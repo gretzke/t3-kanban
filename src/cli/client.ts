@@ -56,7 +56,7 @@ export class Client {
     return this.#send('GET', path, {})
   }
 
-  send<T>(method: 'POST' | 'PATCH' | 'DELETE', path: string, body: object = {}): Promise<T> {
+  send<T>(method: 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, body: object = {}): Promise<T> {
     const json = JSON.stringify(body)
     // Node adds no length to the body of a DELETE.
     const headers = { 'Content-Type': 'application/json', 'Content-Length': String(Buffer.byteLength(json)) }

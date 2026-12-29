@@ -17,7 +17,7 @@ const GLOBAL_HELP = `Options for all commands:
   --help          Show help
 
 STATUS is one of backlog, todo, in-progress, review, done.
-"-" as TEXT reads the standard input. "--" ends the options.
+"-" as TEXT or FILE reads the standard input. "--" ends the options.
 Exit codes: 0 ok, 1 server error, 2 wrong usage, 3 conflict, 4 not found, 5 server not reachable.`
 
 const QUESTION_NOTE = 'Only the user can answer, on the board.'
@@ -40,10 +40,12 @@ async function main(argv: string[]): Promise<void> {
     thread: (values.thread as string | undefined) ?? process.env.T3CODE_THREAD_ID,
   })
   const output: Output = await command.run({ client, args, values: readerOf(values) })
-  print(values.json ? JSON.stringify(output.json, null, 2) : output.text)
+  if (values.json) print(JSON.stringify(output.json, null, 2))
+  else if (output.isExact) process.stdout.write(output.text)
+  else print(output.text)
 }
 
-const COMMAND_GROUPS = ['tag', 'question', 'orchestrator']
+const COMMAND_GROUPS = ['tag', 'question', 'orchestrator', 'doc', 'commit']
 
 /** The first word, or the first two for a group. Options can stand before and between them. */
 function commandName(argv: string[]): string {

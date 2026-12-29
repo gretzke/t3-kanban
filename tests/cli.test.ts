@@ -3,8 +3,9 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { COMMANDS } from '../src/cli/commands.ts'
-import type { Project, Question, TicketDetail } from '../src/shared/types.ts'
+import type { DocSummary, Project, Question, SearchHit, TicketDetail } from '../src/shared/types.ts'
 import { runCli, type CliResult } from './cli-runner.ts'
+import { GitRepo } from './git-repo.ts'
 import { Board, DEMO, temporaryFolder } from './harness.ts'
 
 const THREAD = 'cli-thread'
@@ -60,6 +61,7 @@ test('each command prints its object with --json', async (t) => {
   const { board, json } = await cliBoard(t)
   const file = join(board.home, 'log.txt')
   writeFileSync(file, 'content')
+  new GitRepo(board.home).commit('Fix', 'fix.ts')
   const created = await json<TicketDetail>(['create', 'A', '--status', 'in-progress', '--attach', file])
   const { key } = created
   assert.equal(created.status, 'in_progress')
@@ -82,6 +84,16 @@ test('each command prints its object with --json', async (t) => {
     [['question', 'list'], (questions) => questions.map((question: Question) => question.status), ['open']],
     [['question', 'show', 'Q-1'], (question) => question.options, ['Yes', 'No']],
     [['question', 'withdraw', 'Q-1'], (question) => question.status, 'withdrawn'],
+    [['doc', 'add', key, file], (doc) => [doc.key, doc.title, doc.body], ['D-1', 'log', 'content']],
+    [['doc', 'update', 'D-1', file, '--title', 'Log'], (result) => [result.changed, result.doc.version], [true, 2]],
+    [['doc', 'show', 'D-1', '--version', '1'], (doc) => [doc.title, doc.versions.length], ['log', 2]],
+    [['doc', 'list'], (docs) => docs.map((doc: DocSummary) => doc.title), ['Log']],
+    [['doc', 'delete', 'D-1', '--yes'], (output) => output, { deleted: 'D-1' }],
+    [['commit', 'add', key], (result) => result, { added: 1, replaced: 0, known: 0 }],
+    [['lookup', 'fix.ts'], (result) => [result.match, result.tickets[0].key], ['path', key]],
+    [['search', 'B'], (hits) => hits.map((hit: SearchHit) => hit.kind), ['ticket']],
+    [['archive', key], (ticket) => ticket.archivedAt !== null, true],
+    [['restore', key], (ticket) => ticket.archivedAt, null],
     [['move', key, 'review'], (ticket) => ticket.status, 'review'],
     [['delete', key, '--yes'], (output) => output, { deleted: key }],
   ]

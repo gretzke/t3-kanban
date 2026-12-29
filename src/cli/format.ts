@@ -1,19 +1,35 @@
 import type {
   AddTagsResult,
   Comment,
+  Commit,
   Delivery,
+  DocSummary,
+  LookupMatch,
+  LookupResult,
+  LookupTicket,
   Media,
   OrchestratorInfo,
   Project,
   Question,
+  SearchHit,
   Tag,
   TicketDetail,
   TicketSummary,
+  UpdateDocResult,
 } from '../shared/types.ts'
 
 export function ticketLine(ticket: TicketSummary): string {
   const tags = ticket.tags.map((tag) => `#${tag}`).join(' ')
-  return [ticket.key, ticket.status, ticket.title, tags].filter((part) => part !== '').join('  ')
+  return line(ticket.key, ticket.status, ticket.title, tags, archivedMark(ticket.archivedAt !== null))
+}
+
+/** The parts that are not empty. */
+function line(...parts: string[]): string {
+  return parts.filter((part) => part !== '').join('  ')
+}
+
+function archivedMark(isArchived: boolean): string {
+  return isArchived ? '(archived)' : ''
 }
 
 export function ticketList(tickets: TicketSummary[]): string {
@@ -26,16 +42,78 @@ export function ticketText(ticket: TicketDetail): string {
     [
       ticketLine(ticket),
       `Created by ${authorName(ticket.createdBy)} at ${ticket.createdAt}, updated at ${ticket.updatedAt}`,
+      ticket.archivedAt && `Archived: ${ticket.archivedAt}`,
       thread && `Claimed by thread: ${thread.link ?? thread.id}`,
     ]
       .filter(Boolean)
       .join('\n'),
     ticket.description,
-    ticket.media.length > 0 ? `Media:\n${ticket.media.map(mediaLine).join('\n')}` : '',
+    section('Media', ticket.media.map(mediaLine)),
+    section('Docs', ticket.docs.map(ticketDocLine)),
+    section('Commits', ticket.commits.map(commitLine)),
     ...ticket.comments.map(commentText),
     ...ticket.questions.map(questionText),
   ]
   return sections.filter((section) => section !== '').join('\n\n')
+}
+
+function section(title: string, lines: string[]): string {
+  return lines.length === 0 ? '' : [`${title}:`, ...lines].join('\n')
+}
+
+function ticketDocLine(doc: DocSummary): string {
+  return `  ${line(doc.key, doc.title, `version ${doc.version}`, doc.updatedAt)}`
+}
+
+function commitLine(commit: Commit): string {
+  return `  ${line(commit.hash.slice(0, 7), commit.subject)}`
+}
+
+function docLine(doc: DocSummary): string {
+  return line(doc.key, doc.ticketKey, doc.title, `version ${doc.version}`, doc.updatedAt)
+}
+
+export function docList(docs: DocSummary[]): string {
+  return docs.length === 0 ? 'No docs.' : docs.map(docLine).join('\n')
+}
+
+export function updatedDoc({ doc, changed }: UpdateDocResult): string {
+  if (!changed) return `${doc.key} is the same as version ${doc.version}. There is no new version.`
+  return line(doc.key, doc.title, `version ${doc.version}`)
+}
+
+const LOOKUP_NOTES: Record<LookupMatch, string> = {
+  commit: '',
+  patch: 'No ticket has this hash. These tickets have a commit with the same change, for example from before a rebase.',
+  path: 'No ticket has this commit. These tickets changed the same files, so they are a hint and not a proof.',
+}
+
+export function lookupText(label: string, isCommit: boolean, { match, tickets }: LookupResult): string {
+  if (tickets.length === 0) return `${label}\nNo ticket found.`
+  const head = [label, isCommit ? LOOKUP_NOTES[match] : ''].filter((part) => part !== '').join('\n')
+  return [head, ...tickets.map(lookupTicketText)].join('\n\n')
+}
+
+function lookupTicketText(ticket: LookupTicket): string {
+  return [
+    line(ticket.key, ticket.status, ticket.title, archivedMark(ticket.archived)),
+    section('Commits', ticket.commits.map(commitLine)),
+    section('Docs', ticket.docs.map(ticketDocLine)),
+    section('Answers of the user', ticket.questions.map((question) => `  ${questionLine(question)}`)),
+  ]
+    .filter((part) => part !== '')
+    .join('\n')
+}
+
+export function hitList(hits: SearchHit[]): string {
+  return hits.length === 0 ? 'Nothing found.' : hits.map(hitText).join('\n')
+}
+
+function hitText(hit: SearchHit): string {
+  const ticketKey = hit.ticketKey === null || hit.ticketKey === hit.key ? '' : hit.ticketKey
+  const title = hit.title.replace(/\s+/g, ' ')
+  const head = line(hit.key, hit.kind, ticketKey, title, archivedMark(hit.archived))
+  return hit.snippet === '' ? head : `${head}\n  ${hit.snippet}`
 }
 
 export function commentText(comment: Comment): string {

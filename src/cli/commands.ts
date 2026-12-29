@@ -1,21 +1,35 @@
+import { lstatSync, statSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
+import { parse } from 'node:path'
 import type { ParseArgsConfig } from 'node:util'
+import { cutToLine } from '../server/input.ts'
 import {
   LIMITS,
   STATUSES,
+  type AddCommitsResult,
   type AddTagsResult,
   type Comment,
+  type Doc,
+  type DocSummary,
+  type LookupBody,
+  type LookupResult,
   type OrchestratorInfo,
   type Project,
   type Question,
+  type SearchHit,
   type Status,
   type Tag,
   type TicketDetail,
   type TicketSummary,
+  type UpdateDocResult,
 } from '../shared/types.ts'
 import { usageError, type Client } from './client.ts'
 import {
   addedTags,
   commentText,
+  docList,
+  hitList,
+  lookupText,
   orchestratorText,
   projectList,
   questionLine,
@@ -25,7 +39,9 @@ import {
   ticketLine,
   ticketList,
   ticketText,
+  updatedDoc,
 } from './format.ts'
+import { batchesOf, checkNoOption, hashesOf, pathInRepo, readCommit, resolveCommit } from './git.ts'
 
 type Options = NonNullable<ParseArgsConfig['options']>
 
@@ -45,6 +61,8 @@ export interface Invocation {
 export interface Output {
   json: unknown
   text: string
+  /** The text goes out as it is, without a line break at the end. */
+  isExact?: boolean
 }
 
 export interface Command {
@@ -60,17 +78,19 @@ const list = { type: 'string', multiple: true } as const
 const flag = { type: 'boolean' } as const
 
 const ticketPath = (key: string) => `/agent/tickets/${encodeURIComponent(key)}`
+const docPath = (key: string) => `/agent/docs/${encodeURIComponent(key)}`
 const questionPath = (key: string) => `/agent/questions/${encodeURIComponent(key)}`
 const ticketOutput = (ticket: TicketDetail): Output => ({ json: ticket, text: ticketLine(ticket) })
 
 export const COMMANDS: Record<string, Command> = {
   list: {
-    usage: 'list [--all] [--status S]... [--tag T]... [--limit N]',
-    options: { all: flag, status: list, tag: list, limit: text },
+    usage: 'list [--all] [--archived] [--status S]... [--tag T]... [--limit N]',
+    options: { all: flag, archived: flag, status: list, tag: list, limit: text },
     args: [0, 0],
     async run({ client, values }) {
       const query = new URLSearchParams()
       if (values.flag('all')) query.set('all', '1')
+      if (values.flag('archived')) query.set('archived', '1')
       for (const status of values.list('status')) query.append('status', statusOf(status))
       for (const tag of values.list('tag')) query.append('tag', tag)
       const limit = values.text('limit')
@@ -184,15 +204,129 @@ export const COMMANDS: Record<string, Command> = {
       return { json: tags, text: tagList(tags) }
     },
   },
+  archive: {
+    usage: 'archive KEY',
+    args: [1, 1],
+    async run({ client, args }) {
+      return ticketOutput(await client.send('POST', `${ticketPath(args[0]!)}/archive`))
+    },
+  },
+  restore: {
+    usage: 'restore KEY',
+    args: [1, 1],
+    async run({ client, args }) {
+      return ticketOutput(await client.send('POST', `${ticketPath(args[0]!)}/restore`))
+    },
+  },
   delete: {
     usage: 'delete KEY --yes [--force]',
     options: { yes: flag, force: flag },
     args: [1, 1],
     async run({ client, args, values }) {
       const key = args[0]!
-      if (!values.flag('yes')) throw usageError(`This deletes ${key} with its comments and media. Add --yes to confirm.`)
+      if (!values.flag('yes')) throw usageError(`This deletes ${key} with its comments, docs and media. Add --yes to confirm.`)
       await client.send('DELETE', `${ticketPath(key)}${values.flag('force') ? '?force=1' : ''}`)
       return { json: { deleted: key }, text: `Deleted ${key}` }
+    },
+  },
+  'doc add': {
+    usage: 'doc add KEY FILE|- [--title T]',
+    options: { title: text },
+    args: [2, 2],
+    async run({ client, args, values }) {
+      const [key, file] = args as [string, string]
+      const body = await docBody(file)
+      const title = docTitle(values.text('title') ?? headingOf(body) ?? (file === '-' ? undefined : parse(file).name))
+      const doc = await client.send<Doc>('POST', `${ticketPath(key)}/docs`, { title, body })
+      return { json: doc, text: doc.key }
+    },
+  },
+  'doc update': {
+    usage: 'doc update D-KEY FILE|- [--title T]',
+    options: { title: text },
+    args: [2, 2],
+    async run({ client, args, values }) {
+      const title = values.text('title')
+      const body = { title: title === undefined ? undefined : docTitle(title), body: await docBody(args[1]!) }
+      const result = await client.send<UpdateDocResult>('PUT', docPath(args[0]!), body)
+      return { json: result, text: updatedDoc(result) }
+    },
+  },
+  'doc show': {
+    usage: 'doc show D-KEY [--version N]',
+    options: { version: text },
+    args: [1, 1],
+    async run({ client, args, values }) {
+      const version = values.text('version')
+      const query = version === undefined ? '' : `?version=${numberOf('--version', version)}`
+      const doc = await client.get<Doc>(docPath(args[0]!) + query)
+      return { json: doc, text: doc.body, isExact: true }
+    },
+  },
+  'doc list': {
+    usage: 'doc list [KEY]',
+    args: [0, 1],
+    async run({ client, args }) {
+      const query = args.length === 0 ? '' : `?ticket=${encodeURIComponent(args[0]!)}`
+      const docs = await client.get<DocSummary[]>(`/agent/docs${query}`)
+      return { json: docs, text: docList(docs) }
+    },
+  },
+  'doc delete': {
+    usage: 'doc delete D-KEY --yes',
+    options: { yes: flag },
+    args: [1, 1],
+    async run({ client, args, values }) {
+      const key = args[0]!
+      if (!values.flag('yes')) throw usageError(`This deletes ${key} with all its versions. Add --yes to confirm.`)
+      await client.send('DELETE', docPath(key))
+      return { json: { deleted: key }, text: `Deleted ${key}` }
+    },
+  },
+  'commit add': {
+    usage: 'commit add KEY [REV|RANGE]...',
+    args: [1, Infinity],
+    async run({ client, args }) {
+      const [key, ...revisions] = args as [string, ...string[]]
+      const commits = []
+      for (const hash of await hashesOf(revisions.length === 0 ? ['HEAD'] : revisions)) {
+        const { commit, skipped } = await readCommit(hash)
+        for (const path of skipped) {
+          console.error(`Warning: ${hash.slice(0, 7)} without the file ${JSON.stringify(path)}, because the board cannot store its name`)
+        }
+        commits.push(commit)
+      }
+      const total: AddCommitsResult = { added: 0, replaced: 0, known: 0 }
+      for (const batch of batchesOf(commits)) {
+        const result = await client.send<AddCommitsResult>('POST', `${ticketPath(key)}/commits`, { commits: batch })
+        total.added += result.added
+        total.replaced += result.replaced
+        total.known += result.known
+      }
+      return { json: total, text: `${total.added} new, ${total.replaced} replaced, ${total.known} known` }
+    },
+  },
+  lookup: {
+    usage: 'lookup PATH|COMMIT [--path|--commit]',
+    options: { path: flag, commit: flag },
+    args: [1, 1],
+    async run({ client, args, values }) {
+      const { target, label } = await lookupTarget(args[0]!, values.flag('path'), values.flag('commit'))
+      const result = await client.send<LookupResult>('POST', '/agent/lookup', target)
+      return { json: result, text: lookupText(label, 'hash' in target, result) }
+    },
+  },
+  search: {
+    usage: 'search WORDS... [--all] [--limit N]',
+    options: { all: flag, limit: text },
+    args: [1, Infinity],
+    async run({ client, args, values }) {
+      const query = new URLSearchParams({ q: args.join(' ') })
+      if (values.flag('all')) query.set('all', '1')
+      const limit = values.text('limit')
+      if (limit !== undefined) query.set('limit', limit)
+      const hits = await client.get<SearchHit[]>(`/agent/search?${query}`)
+      return { json: hits, text: hitList(hits) }
     },
   },
   projects: {
@@ -288,8 +422,59 @@ function numberOf(name: string, value: string): number {
 
 /** The text itself, or the standard input for "-". */
 async function textOrInput(value: string | undefined): Promise<string | undefined> {
-  if (value !== '-') return value
+  return value === '-' ? (await readInput()).toString('utf8').trimEnd() : value
+}
+
+async function readInput(): Promise<Buffer> {
   const chunks: Buffer[] = []
   for await (const chunk of process.stdin as AsyncIterable<Buffer>) chunks.push(chunk)
-  return Buffer.concat(chunks).toString('utf8').trimEnd()
+  return Buffer.concat(chunks)
+}
+
+async function docBody(file: string): Promise<string> {
+  if (file !== '-' && !statSync(file, { throwIfNoEntry: false })?.isFile()) throw usageError(`${file} is not a file`)
+  const content = file === '-' ? await readInput() : await readFile(file)
+  let body: string
+  try {
+    body = new TextDecoder('utf-8', { fatal: true }).decode(content)
+  } catch {
+    throw usageError(`${file === '-' ? 'The input' : file} is not a UTF-8 text`)
+  }
+  if (body.length > LIMITS.docBody) throw usageError(`The text is too long. The limit is ${LIMITS.docBody} characters.`)
+  return body
+}
+
+/** The first heading "# ..." that is not in a code block. */
+function headingOf(body: string): string | undefined {
+  const withoutCode = body.replace(/^ {0,3}(```|~~~)[^]*?^ {0,3}\1/gm, '')
+  return /^# +(.*\S)/m.exec(withoutCode)?.[1]!.replace(/\s+#+$/, '')
+}
+
+function docTitle(title: string | undefined): string {
+  if (title === undefined) throw usageError('The text has no heading "# ...". Add --title.')
+  return cutToLine(title, LIMITS.docTitle)
+}
+
+/** What the argument of a lookup means. A file or folder that exists comes before a commit. */
+async function lookupTarget(
+  argument: string,
+  isPath: boolean,
+  isCommit: boolean,
+): Promise<{ target: LookupBody; label: string }> {
+  checkNoOption(argument)
+  if (isPath && isCommit) throw usageError('Use only one of --path and --commit')
+  if (!isPath && (isCommit || !lstatSync(argument, { throwIfNoEntry: false }))) {
+    const hash = await resolveCommit(argument)
+    if (hash !== null) {
+      const { patchId, files } = (await readCommit(hash)).commit
+      const target = { hash, patchId, files: files.slice(0, LIMITS.lookupFiles) }
+      return { target, label: `Commit ${hash.slice(0, 7)}` }
+    }
+    if (/^[0-9a-f]{7,64}$/i.test(argument)) {
+      return { target: { hash: argument, patchId: null, files: [] }, label: `Commit ${argument}` }
+    }
+    if (isCommit) throw usageError(`"${argument}" is not a commit in this repository`)
+  }
+  const path = await pathInRepo(argument)
+  return { target: { path }, label: path === '' ? 'Path . (the whole repository)' : `Path ${path}` }
 }
