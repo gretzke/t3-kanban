@@ -1,0 +1,28 @@
+{
+  "name": "t3-kanban",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Self-hosted kanban board for T3 Code projects and their agents",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "tsc -p tsconfig.json",
+    "pretest": "npm run build",
+    "test": "node --disable-warning=ExperimentalWarning --test \"tests/*.test.ts\"",
+    "dev": "node --disable-warning=ExperimentalWarning scripts/dev.ts",
+    "seed": "node --disable-warning=ExperimentalWarning scripts/seed.ts"
+  },
+  "devDependencies": {
+    "@preact/preset-vite": "2.10.6",
+    "@preact/signals": "2.12.0",
+    "@types/node": "22.20.8",
+    "esbuild": "0.28.2",
+    "preact": "11.3.0",
+    "typescript": "7.1.2",
+    "vite": "8.4.6"
+  }
+}
