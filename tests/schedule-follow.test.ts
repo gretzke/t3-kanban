@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { renameSync } from 'node:fs'
+import { renameSync, writeFileSync } from 'node:fs'
 import { createServer, type RequestListener } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
@@ -8,17 +8,17 @@ import { test, type TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { HUMAN } from '../src/server/app.ts'
 import { archiveTicket, restoreTicket } from '../src/server/archive.ts'
-import type { Config } from '../src/server/config.ts'
+import { loadConfig, type Config } from '../src/server/config.ts'
 import { createConnection } from '../src/server/connection.ts'
 import { setOrchestrator } from '../src/server/orchestrator.ts'
 import { retryDelivery } from '../src/server/outbox.ts'
 import { refreshProjects } from '../src/server/projects.ts'
-import { stepOf, type StartFacts } from '../src/server/schedule.ts'
+import { stepBeforeRepeat, stepOf, type StartFacts } from '../src/server/start-step.ts'
 import type { Turn } from '../src/server/t3-db.ts'
-import { addComment, claimTicket, moveTicket } from '../src/server/tickets.ts'
+import { addComment, claimTicket, editTicket, moveTicket } from '../src/server/tickets.ts'
 import { localTime } from '../src/shared/time.ts'
 import type { FakeTurn } from './fake-t3-store.ts'
-import { Board, CHAT, DEMO, GARDEN, settle, waitFor } from './harness.ts'
+import { Board, CHAT, DEMO, GARDEN, settle, temporaryFolder, waitFor } from './harness.ts'
 import { HOUR, MINUTE, ScheduleApp, until } from './schedule-app.ts'
 
 const OFFLINE = 'This Mac has no internet connection. The board sends the message when it is back.'
@@ -28,7 +28,7 @@ const LONG_AGO = () => new Date(Date.now() - 3 * HOUR).toISOString()
 /* What to do about a started ticket. */
 
 const ENDED = '2030-01-01T00:00:00.000Z'
-const failed: Turn = { status: 'failed', endedAt: ENDED, isStopped: false, willResume: false, resetAt: null }
+const failed: Turn = { status: 'failed', endedAt: ENDED, hasStarted: true, isStopped: false, willResume: false, resetAt: null }
 const facts = (fields: Partial<StartFacts>): StartFacts => ({
   sends: 1, arrivals: 1, sentAt: ENDED, turn: failed, chat: 'live', ...fields,
 })
@@ -44,6 +44,10 @@ test('the turn decides what happens next', () => {
     [{ ...turn({ status: 'completed' }), chat: 'gone' }, 'decided'],
     [turn({ status: 'rolled_back' }), 'decided'],
     [turn({ status: 'cancelled' }), 'decided'],
+    [turn({ status: 'cancelled', hasStarted: false }), 'decided-and-late'],
+    [{ ...turn({ status: 'completed' }), sends: 4 }, 'decided'],
+    [{ ...turn({ status: 'completed' }), sends: 5 }, 'decided-and-late'],
+    [{ ...turn({ isStopped: true }), sends: 5 }, 'decided'],
     [turn({ status: 'interrupted', isStopped: true }), 'decided'],
     [turn({ isStopped: true }), 'decided'],
     [{ ...turn({ isStopped: true, willResume: true }), sends: 5 }, 'decided'],
@@ -68,7 +72,12 @@ test('the turn decides what happens next', () => {
     [{ sends: 6 }, 'late'],
     [{ sends: 5, turn: 'none', chat: 'gone' }, 'late'],
   ]
-  for (const [fields, expected] of cases) assert.equal(step(fields), expected, JSON.stringify(fields))
+  for (const [fields, expected] of cases) {
+    assert.equal(step(fields), expected, JSON.stringify(fields))
+    // Before a repeat only the limit is missing, because a Retry of the user goes over it.
+    const last = stepBeforeRepeat(facts(fields), new Date(Date.parse(ENDED) + 24 * HOUR))
+    assert.equal(last, expected === 'late' ? 'send' : expected, JSON.stringify(fields))
+  }
 })
 
 test('the pauses grow, and a usage limit makes them longer', () => {
@@ -89,7 +98,8 @@ test('the pauses grow, and a usage limit makes them longer', () => {
 
 /* No start is missed. Each case ends in one claimed run. */
 
-const soon = (ms = 900) => new Date(Date.now() + ms).toISOString()
+/** Far enough ahead for a slow Mac. */
+const soon = (ms = 2500) => new Date(Date.now() + ms).toISOString()
 
 /** The chat has the ticket in exactly this number of messages, and one claim ends the start. */
 async function claimOnBoard(board: Board, key: string, messages: number, chat = CHAT): Promise<string[]> {
@@ -105,7 +115,7 @@ test('the server is off at the time: the ticket starts after the next server sta
   await board.registerChat()
   const { key } = await board.createTicket('Off', { startAt: soon() })
   await board.kill()
-  await sleep(1000)
+  await sleep(2700)
   assert.equal(board.t3.messages(CHAT).length, 0)
   await board.start()
   await claimOnBoard(board, key, 1)
@@ -116,7 +126,7 @@ test('the Mac sleeps at the time: the ticket starts after the wake', async (t) =
   await board.registerChat()
   const { key } = await board.createTicket('Asleep', { startAt: soon() })
   process.kill(board.pid, 'SIGSTOP')
-  await sleep(1300)
+  await sleep(2700)
   assert.equal(board.t3.messages(CHAT).length, 0)
   process.kill(board.pid, 'SIGCONT')
   await claimOnBoard(board, key, 1)
@@ -140,7 +150,8 @@ test('T3 Code is closed for 6 tries: no notification, and then one message', asy
   world.registerChat()
   world.t3.behave({ show: { fail: 'before' } })
   const key = world.scheduled('Closed')
-  while (world.t3.calls('show').length < 6) await world.run(6 * MINUTE)
+  for (let index = 0; index < 6; index++) await world.run(6 * MINUTE)
+  assert.equal(world.t3.calls('show').length, 6)
   assert.deepEqual([world.sends, world.starts], [0, 0])
   assert.deepEqual(world.notifications(), [])
   assert.match(world.ticket(key).delivery!.error!, /failed before the effect/)
@@ -688,13 +699,13 @@ test('a hidden project with a live chat gets nothing and is late', async (t) => 
 /* A crash between the start of a chat and its registration. */
 
 for (const [moment, behavior] of Object.entries({
-  'before the effect': { beforeMs: 1200 },
-  'after the effect': { afterMs: 1200 },
+  'before the effect': { beforeMs: 2500 },
+  'after the effect': { afterMs: 2500 },
 })) {
   test(`SIGKILL while the chat starts, ${moment}: one chat and one message`, async (t) => {
     const board = await Board.create(t, { allowStart: true })
     board.t3.behave({ start: behavior })
-    const { key } = await board.createTicket('Crash', { startAt: soon(300) })
+    const { key } = await board.createTicket('Crash', { startAt: soon() })
     await waitFor('the start', () => board.t3.calls('start').length === 1)
     if ('afterMs' in behavior) await waitFor('the thread', () => board.t3.startedThreads(DEMO).length === 1)
     await board.kill()
@@ -713,11 +724,11 @@ for (const [moment, behavior] of Object.entries({
 
 test('SIGKILL between the result of the start and the registration: one chat and one message', async (t) => {
   const board = await Board.create(t, { allowStart: true })
-  board.t3.behave({ start: { afterMs: 800 } })
-  await board.createTicket('Not registered', { startAt: soon(300) })
+  board.t3.behave({ start: { afterMs: 2500 } })
+  await board.createTicket('Not registered', { startAt: soon() })
   await waitFor('the thread', () => board.t3.startedThreads(DEMO).length === 1)
   process.kill(board.pid, 'SIGSTOP')
-  await sleep(1500)
+  await sleep(3000)
   await board.kill()
   assert.equal(board.row<{ state: string }>('SELECT state FROM chat_starts').state, 'starting')
   await board.start()
@@ -729,8 +740,8 @@ test('SIGKILL between the result of the start and the registration: one chat and
 
 test('SIGTERM while the board lists the threads: no try is counted, and the next server starts one chat', async (t) => {
   const board = await Board.create(t, { allowStart: true })
-  board.t3.behave({ list: { beforeMs: 800 } })
-  await board.createTicket('Stopped', { startAt: soon(300) })
+  board.t3.behave({ list: { beforeMs: 2500 } })
+  await board.createTicket('Stopped', { startAt: soon() })
   await waitFor('the list', () => board.t3.calls('list').length === 1)
   await board.kill('SIGTERM')
   assert.equal(board.row('SELECT * FROM chat_starts'), undefined)
@@ -954,7 +965,7 @@ test('a board without starts asks nobody, and one with a due ticket does', async
   await board.createTicket('Later', { startAt: soon(HOUR) })
   await board.messages(1)
   assert.equal(requests.length, 0)
-  await board.createTicket('Due', { startAt: soon(300) })
+  await board.createTicket('Due', { startAt: soon() })
   await board.messages(2)
   assert.equal(requests.length, 1)
 })
@@ -1109,10 +1120,289 @@ test('an unclear message: the restored ticket is not delivered, the other one is
   renameSync(away, world.t3.t3Database)
 })
 
+/* Repeats and first sends next to each other. */
+
+const failedTurn = async (world: ScheduleApp) => {
+  await world.run(MINUTE)
+  world.endTurn('failed')
+}
+/** The next send has no clear result, because T3 Code closes. */
+async function unclearRepeat(world: ScheduleApp): Promise<void> {
+  const { sends } = world
+  const away = `${world.t3.t3Database}.away`
+  world.t3.behave({ send: { beforeMs: 800, fail: 'before' } })
+  const next = world.run(MINUTE)
+  await until('the repeat', () => world.sends === sends + 1)
+  renameSync(world.t3.t3Database, away)
+  await next
+  renameSync(away, world.t3.t3Database)
+  world.t3.behave({})
+}
+
+test('a repeat that waits holds back no first send', async (t) => {
+  const world = await ScheduleApp.open(t)
+  world.registerChat()
+  const repeated = world.scheduled('Repeated')
+  await failedTurn(world)
+  world.t3.addTurn(CHAT, { status: 'running' })
+  world.registerChat('second')
+  const first = world.scheduled('First')
+  await world.runMinutes(2)
+  const messages = world.t3.messages('second')
+  assert.equal(messages.length, 1)
+  assert.ok(messages[0]!.includes(`- ${first} First`) && !messages[0]!.includes(repeated), messages[0])
+  assert.equal(world.ticket(repeated).delivery!.state, 'pending')
+})
+
+test('the fifth send of a ticket fails next to a first send: it keeps its delivery, and Retry sends it', async (t) => {
+  const world = await ScheduleApp.open(t)
+  world.registerChat()
+  const last = world.scheduled('Last send')
+  await failedTurn(world)
+  world.app.db.run('UPDATE starts SET sends = 4')
+  const first = world.scheduled('First send')
+  world.t3.behave({ send: { fail: 'before' } })
+  await world.run(MINUTE)
+  const { delivery, lateSince } = world.ticket(last)
+  assert.equal(delivery!.state, 'failed')
+  assert.notEqual(lateSince, null)
+  assert.deepEqual([world.ticket(first).delivery!.state, world.ticket(first).lateSince], ['pending', null])
+  world.t3.behave({})
+  retryDelivery(world.app, HUMAN, delivery!.id)
+  await world.run(MINUTE)
+  // The turn of the other ticket has to end first.
+  world.endTurn('completed')
+  await world.runMinutes(2)
+  assert.deepEqual([last, first].map((key) => world.ticket(key).delivery!.state), ['sent', 'sent'])
+  assert.deepEqual(linesOf(world).map((lines) => lines.length), [1, 1, 1])
+})
+
+test('a Retry does not send a ticket whose turn completed in the meantime', async (t) => {
+  const world = await ScheduleApp.open(t)
+  world.registerChat()
+  const key = world.scheduled('Decided')
+  await failedTurn(world)
+  await unclearRepeat(world)
+  const { delivery } = world.ticket(key)
+  assert.equal(delivery!.state, 'uncertain')
+  world.endTurn('completed')
+  retryDelivery(world.app, HUMAN, delivery!.id)
+  await world.runMinutes(3)
+  assert.equal(world.sends, 2)
+  assert.equal(world.ticket(key).delivery!.state, 'sent')
+})
+
+test('a repeated ticket that is archived and restored is not announced again', async (t) => {
+  const world = await ScheduleApp.open(t)
+  world.registerChat()
+  const key = world.scheduled('Told')
+  await failedTurn(world)
+  world.t3.behave({ send: { fail: 'before' } })
+  await world.run(MINUTE)
+  assert.equal(world.sends, 2)
+  world.t3.behave({})
+  archiveAndRestore(world, key)
+  await world.runMinutes(3)
+  assert.equal(world.sends, 2)
+  assert.equal(world.ticket(key).delivery!.state, 'sent')
+})
+
+test('a repeat starts no chat if the first turn completed in the meantime', async (t) => {
+  const world = await ScheduleApp.open(t)
+  world.t3.allowStart()
+  world.registerChat()
+  world.scheduled('Completed')
+  await failedTurn(world)
+  world.isOnline = false
+  await world.run(MINUTE)
+  assert.notEqual(world.app.db.get("SELECT 1 FROM messages WHERE state = 'pending'"), undefined)
+  world.endTurn('completed')
+  world.t3.endThread(CHAT, 'archived_at')
+  world.isOnline = true
+  await world.runMinutes(3)
+  assert.deepEqual([world.starts, world.sends], [0, 1])
+})
+
+test('a Retry of a ticket that is not decided starts a chat', async (t) => {
+  const world = await ScheduleApp.open(t)
+  world.t3.allowStart()
+  world.registerChat()
+  const key = world.scheduled('Again')
+  await failedTurn(world)
+  await unclearRepeat(world)
+  world.endTurn('failed', { resetAt: world.now(3 * HOUR) })
+  world.t3.endThread(CHAT, 'archived_at')
+  await world.runMinutes(2)
+  assert.equal(world.starts, 0)
+  retryDelivery(world.app, HUMAN, world.ticket(key).delivery!.id)
+  await world.runMinutes(2)
+  assert.equal(world.starts, 1)
+})
+
+test('the fifth turn completed without a claim: late at once', async (t) => {
+  const world = await ScheduleApp.open(t)
+  world.registerChat()
+  const key = world.scheduled('Fifth')
+  await world.run(MINUTE)
+  world.app.db.run('UPDATE starts SET sends = 5')
+  world.endTurn('completed')
+  await world.run(1000)
+  assert.notEqual(world.ticket(key).lateSince, null)
+  await world.run(5 * HOUR)
+  assert.deepEqual([world.sends, world.notifications().length], [1, 1])
+})
+
+test('a turn that was cancelled in the queue: late at once, and one that had started causes no notification', async (t) => {
+  for (const started of [false, true]) {
+    await t.test(String(started), async (t) => {
+      const world = await ScheduleApp.open(t)
+      world.registerChat()
+      world.scheduled('Cancelled')
+      await world.run(MINUTE)
+      world.endTurn('cancelled', { started })
+      await world.run(1000)
+      assert.equal(world.notifications().length, started ? 0 : 1)
+      await world.run(5 * HOUR)
+      assert.equal(world.sends, 1)
+    })
+  }
+})
+
+/* The clock. */
+
+test('the clock jumps back before the send: the server still follows the ticket', async (t) => {
+  const world = await ScheduleApp.open(t)
+  world.isOnline = false
+  world.scheduled('Earlier')
+  await world.run(MINUTE)
+  world.advance(-10 * MINUTE)
+  world.isOnline = true
+  world.registerChat()
+  await world.deliver()
+  assert.equal(world.sends, 1)
+  world.endTurn('failed')
+  await world.run(MINUTE)
+  assert.equal(world.sends, 2)
+})
+
+test('after a jump back a new start does not count the messages of the last one', async (t) => {
+  const world = await ScheduleApp.open(t)
+  world.registerChat()
+  const key = world.scheduled('Twice')
+  await world.run(MINUTE)
+  world.endTurn('completed')
+  world.advance(-30 * MINUTE)
+  moveTicket(world.app, HUMAN, key, { status: 'backlog' })
+  editTicket(world.app, HUMAN, key, { startAt: world.now(MINUTE) })
+  await world.run(MINUTE)
+  assert.equal(world.sends, 2)
+  assert.doesNotMatch(world.t3.messages(CHAT)[1]!, /message 2/)
+})
+
+test('a ticket that joins a message in its quiet time is followed too', async (t) => {
+  const world = await ScheduleApp.open(t)
+  Object.assign(world.app.config.timing, { quietMs: 10_000, quietMaxMs: 30_000 })
+  world.registerChat()
+  world.scheduled('One')
+  const second = world.create('Two', { startAt: world.now(MINUTE + 5000) })
+  await world.run(MINUTE)
+  await world.run(5000)
+  await world.run(11_000)
+  assert.deepEqual(linesOf(world).map((lines) => lines.length), [2])
+  world.endTurn('failed')
+  await world.run(MINUTE)
+  await world.run(11_000)
+  assert.deepEqual(linesOf(world).map((lines) => lines.length), [2, 2])
+  assert.match(world.t3.messages(CHAT)[1]!, new RegExp(`- ${second} Two \\(start time [^)]+, message 2 `))
+})
+
+test('the Mac sleeps while the board lists the threads: the try counts from the end of the sleep', async (t) => {
+  const world = await ScheduleApp.open(t)
+  world.t3.allowStart()
+  world.t3.behave({ list: { beforeMs: 500 }, start: { fail: 'before' } })
+  world.scheduled('Slept')
+  world.advance(MINUTE)
+  const check = world.schedule.check(new Date())
+  await until('the list', () => world.t3.calls('list').length === 1)
+  world.advance(2 * HOUR)
+  await check
+  assert.equal(world.starts, 1)
+  await world.run(HOUR - MINUTE)
+  assert.equal(world.starts, 1)
+  await world.run(MINUTE)
+  assert.equal(world.starts, 2)
+})
+
+/* The thread of a try. */
+
+test('T3 Code closes after the start of a chat that replaces one: the next check registers it', async (t) => {
+  const world = await ScheduleApp.open(t)
+  world.t3.allowStart()
+  world.registerChat()
+  world.t3.endThread(CHAT, 'archived_at')
+  world.t3.behave({ start: { afterMs: 1000 } })
+  world.scheduled('Not forgotten')
+  world.advance(MINUTE)
+  const check = world.schedule.check(new Date())
+  await until('the thread', () => world.t3.startedThreads(DEMO).length === 1)
+  const [chat] = world.t3.startedThreads(DEMO)
+  renameSync(world.t3.t3Database, `${world.t3.t3Database}.away`)
+  await check
+  const state = () => world.app.db.get<{ state: string }>('SELECT state FROM chat_starts')!.state
+  assert.deepEqual([world.chat(), state()], [CHAT, 'starting'])
+  renameSync(`${world.t3.t3Database}.away`, world.t3.t3Database)
+  await world.run(MINUTE)
+  assert.deepEqual([world.chat(), state()], [chat, 'started'])
+  await world.run(2 * HOUR)
+  assert.deepEqual([world.starts, world.sends], [1, 1])
+})
+
+async function afterFailedStart(t: TestContext) {
+  const world = await ScheduleApp.open(t)
+  world.t3.allowStart()
+  world.t3.behave({ start: { fail: 'before' } })
+  world.scheduled('Due')
+  await world.run(MINUTE)
+  world.t3.behave({})
+  const { ref } = world.app.db.get<{ ref: string }>("SELECT ref FROM chat_starts WHERE state = 'failed'")!
+  return { world, ref }
+}
+
+test('after 30 days the board does not look for the thread of a failed try any more', async (t) => {
+  const { world, ref } = await afterFailedStart(t)
+  const old = world.t3.startThread(DEMO, 'Orchestrator', `Reference: ${ref}`)
+  await world.run(31 * 24 * HOUR)
+  assert.equal(world.starts, 2)
+  assert.notEqual(world.chat(), old)
+})
+
+test('a thread whose id looks like an option is not registered', async (t) => {
+  const { world, ref } = await afterFailedStart(t)
+  world.t3.addThread({ id: '--delete', projectId: DEMO, title: 'Orchestrator' })
+  world.t3.addMessage('--delete', `Reference: ${ref}`)
+  await world.run(MINUTE)
+  assert.equal(world.chat(), null)
+})
+
+test('the addresses of the connection check have no credentials', (t) => {
+  const home = temporaryFolder(t)
+  const load = (...connectionChecks: string[]) => {
+    writeFileSync(join(home, 'config.json'), JSON.stringify({ connectionChecks }))
+    return loadConfig(home).config.connectionChecks
+  }
+  assert.deepEqual(load(' HTTP://Example.com ', 'https://example.com/a?b'), ['http://example.com/', 'https://example.com/a?b'])
+  for (const url of ['https://me@example.com', 'https://:secret@example.com', 'https://me:secret@example.com']) {
+    assert.throws(() => load(url), /"connectionChecks" must not contain credentials/)
+  }
+  for (const url of ['example.com', 'ftp://example.com']) {
+    assert.throws(() => load(url), /"connectionChecks" must contain only http or https URLs/)
+  }
+})
+
 test('a start tells the chat on a real server, also for a ticket of an agent', async (t) => {
   const board = await Board.create(t)
   await board.registerChat()
-  await board.agent('agent-1', 'POST', '/agent/tickets', { title: 'By an agent', startAt: soon(300) })
+  await board.agent('agent-1', 'POST', '/agent/tickets', { title: 'By an agent', startAt: soon() })
   const [message] = await board.messages(1)
   assert.match(message!, /- DEMO-1 By an agent \(start time /)
   await settle()

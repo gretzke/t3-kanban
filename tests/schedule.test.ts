@@ -26,7 +26,10 @@ import { Board, CHAT, DEMO, errorOf, temporaryFolder } from './harness.ts'
 
 const AGENT: Actor = { type: 'agent', threadId: 'agent-1' }
 const LONG_QUIET = { quietMs: 60_000, quietMaxMs: 60_000 }
-const AT = '2030-01-04T00:00:00.000Z'
+/** The routes refuse a time in the past, so the dates move with the clock. */
+const YEAR = new Date().getUTCFullYear() + 2
+const AT = `${YEAR}-01-04T00:00:00.000Z`
+const INSTANT = '2030-01-04T00:00:00.000Z'
 const FAR = new Date('2099-01-01')
 
 async function openApp(t: TestContext) {
@@ -74,7 +77,7 @@ test('the update of a database of version 3 keeps all rows, and the database gua
   old.run("INSERT INTO projects (id, title, root, prefix, updated_at) VALUES ('demo', 'Demo', '/tmp/demo', 'DEMO', '')")
   const statuses = ['backlog', 'todo', 'in_progress', 'review', 'done']
   let id = 0
-  for (const archivedAt of [null, '2029-01-01T00:00:00.000Z']) {
+  for (const archivedAt of [null, `${YEAR - 1}-01-01T00:00:00.000Z`]) {
     for (const status of statuses) {
       for (const isChild of [false, true]) {
         id++
@@ -122,11 +125,11 @@ test('the update of a database of version 3 keeps all rows, and the database gua
 test('the start: not one millisecond early, in the order of the times, all in one message, once', async (t) => {
   const { app, create, ticket, messages } = await openApp(t)
   create('Already in Todo', {}, AGENT)
-  const late = create('Second', { startAt: '2030-01-04T00:00:00.000Z' })
-  const early = create('First', { startAt: '2030-01-03T00:00:00.000Z' }, AGENT)
-  const same = create('Third', { startAt: '2030-01-04T00:00:00.000Z' })
-  const later = create('Later', { startAt: '2030-01-04T00:00:00.001Z' })
-  startDue(app, new Date('2030-01-02T23:59:59.999Z'))
+  const late = create('Second', { startAt: `${YEAR}-01-04T00:00:00.000Z` })
+  const early = create('First', { startAt: `${YEAR}-01-03T00:00:00.000Z` }, AGENT)
+  const same = create('Third', { startAt: `${YEAR}-01-04T00:00:00.000Z` })
+  const later = create('Later', { startAt: `${YEAR}-01-04T00:00:00.001Z` })
+  startDue(app, new Date(`${YEAR}-01-02T23:59:59.999Z`))
   assert.equal(ticket(early).status, 'backlog')
   assert.deepEqual(messages(), [])
 
@@ -134,7 +137,7 @@ test('the start: not one millisecond early, in the order of the times, all in on
   app.db.onChange = (event) => events.push(event)
   startDue(app, new Date(AT))
   assert.deepEqual([late, early, same, later].map((key) => ticket(key).status), ['todo', 'todo', 'todo', 'backlog'])
-  assert.deepEqual([late, early, same, later].map((key) => ticket(key).startAt), [null, null, null, '2030-01-04T00:00:00.001Z'])
+  assert.deepEqual([late, early, same, later].map((key) => ticket(key).startAt), [null, null, null, `${YEAR}-01-04T00:00:00.001Z`])
   assert.deepEqual(messages(), [[1, `${early} ${late} ${same}`]])
   const { tickets, projects } = boardState(app, HUMAN)
   const todo = tickets.filter(({ status }) => status === 'todo').sort((a, b) => a.position - b.position)
@@ -170,7 +173,7 @@ test('what removes a start time: only what still has one starts', async (t) => {
       moveTicket(app, HUMAN, key, { status: 'backlog' })
     }, false],
     ['a new order in Backlog', (app, key) => moveTicket(app, HUMAN, key, { status: 'backlog', before: 'DEMO-1' }), true],
-    ['a new time', (app, key) => editTicket(app, AGENT, key, { startAt: '2031-01-01T00:00:00.000Z' }), true],
+    ['a new time', (app, key) => editTicket(app, AGENT, key, { startAt: `${YEAR + 1}-01-01T00:00:00.000Z` }), true],
   ]
   for (const [name, change, starts] of cases) {
     await t.test(name, async (t) => {
@@ -178,7 +181,7 @@ test('what removes a start time: only what still has one starts', async (t) => {
       create('Neighbor', { status: 'backlog' })
       const key = create('Scheduled', { startAt: AT })
       change(app, key)
-      startDue(app, new Date('2030-06-01'))
+      startDue(app, new Date(`${YEAR}-06-01`))
       assert.equal(app.db.get<{ count: number }>('SELECT COUNT(*) AS count FROM starts')!.count, name === 'a new order in Backlog' ? 1 : 0)
       assert.deepEqual(startAt2099(), starts ? [key] : [])
     })
@@ -188,23 +191,23 @@ test('what removes a start time: only what still has one starts', async (t) => {
 test('sub-tickets have their own time, and share the archive and the delete of the parent', async (t) => {
   const { app, create, ticket, messages, startAt2099 } = await openApp(t)
   const parent = create('Parent', { startAt: AT })
-  const child = create('Child', { startAt: '2030-02-01T00:00:00.000Z', parentKey: parent })
+  const child = create('Child', { startAt: `${YEAR}-02-01T00:00:00.000Z`, parentKey: parent })
   const free = create('No time', { status: 'backlog', parentKey: parent })
   startDue(app, new Date(AT))
   assert.deepEqual([parent, child, free].map((key) => ticket(key).status), ['todo', 'backlog', 'backlog'])
   moveTicket(app, HUMAN, parent, { status: 'done' })
-  startDue(app, new Date('2030-02-01'))
+  startDue(app, new Date(`${YEAR}-02-01`))
   assert.deepEqual([parent, child, free].map((key) => ticket(key).status), ['done', 'todo', 'backlog'])
   assert.deepEqual(messages().at(-1), [1, child])
 
-  const archived = create('Archived', { startAt: '2040-01-01T00:00:00.000Z' })
-  const inArchive = create('Archived child', { startAt: '2040-01-01T00:00:00.000Z', parentKey: archived })
+  const archived = create('Archived', { startAt: `${YEAR + 10}-01-01T00:00:00.000Z` })
+  const inArchive = create('Archived child', { startAt: `${YEAR + 10}-01-01T00:00:00.000Z`, parentKey: archived })
   archiveTicket(app, HUMAN, archived)
   assert.deepEqual([archived, inArchive].map((key) => ticket(key).startAt), [null, null])
   restoreTicket(app, HUMAN, archived)
   assert.deepEqual([archived, inArchive].map((key) => ticket(key).startAt), [null, null])
-  const deleted = create('Deleted', { startAt: '2040-01-01T00:00:00.000Z' })
-  create('Deleted child', { startAt: '2040-01-01T00:00:00.000Z', parentKey: deleted })
+  const deleted = create('Deleted', { startAt: `${YEAR + 10}-01-01T00:00:00.000Z` })
+  create('Deleted child', { startAt: `${YEAR + 10}-01-01T00:00:00.000Z`, parentKey: deleted })
   deleteTicket(app, HUMAN, deleted, { force: false, subtickets: 'all' })
   assert.deepEqual(startAt2099(), [child])
 })
@@ -259,7 +262,7 @@ test('create and edit on both routes', async (t) => {
 
   const read = async (response: Promise<{ body: Buffer }>) => JSON.parse((await response).body.toString()) as TicketDetail
   for (const send of [create, agentCreate]) {
-    const ticket = await read(send({ startAt: '2030-01-04T01:00+01:00' }))
+    const ticket = await read(send({ startAt: `${YEAR}-01-04T01:00+01:00` }))
     assert.deepEqual([ticket.status, ticket.startAt, ticket.lateSince], ['backlog', AT, null])
     assert.equal((await read(send({}))).status, 'todo')
     assert.equal((await read(send({ startAt: AT, status: 'backlog' }))).status, 'backlog')
@@ -276,11 +279,11 @@ test('create and edit on both routes', async (t) => {
     assert.equal(errorOf(refused).message, `${inTodo} is in Todo. Only a ticket in Backlog can have a start time.`)
     assert.equal((await send(inTodo!, { startAt: null })).status, 200)
     assert.equal((await read(send(scheduled!, { startAt: null }))).startAt, null)
-    assert.equal((await read(send(scheduled!, { startAt: '2031-01-01T00:00Z' }))).startAt, '2031-01-01T00:00:00.000Z')
+    assert.equal((await read(send(scheduled!, { startAt: `${YEAR + 1}-01-01T00:00Z` }))).startAt, `${YEAR + 1}-01-01T00:00:00.000Z`)
   }
   assert.deepEqual([(await board.ticket(scheduled!)).title, (await board.ticket(inTodo!)).title], ['Web', 'Web'])
   await board.web('POST', `/api/tickets/DEMO-3/archive`)
-  const archived = await edit('DEMO-3', { startAt: '2031-01-01T00:00Z' })
+  const archived = await edit('DEMO-3', { startAt: `${YEAR + 1}-01-01T00:00Z` })
   assert.deepEqual([archived.status, errorOf(archived).message], [409, 'DEMO-3 is archived. Restore it first.'])
 
   for (const query of ['parent=DEMO-1', 'archived=1', 'status=backlog']) {
@@ -301,7 +304,7 @@ test('after its time has passed, the same value is no change, and a repeated cre
   assert.equal(create('Once', { startAt: AT, clientId }), key)
   assert.equal(editTicket(app, HUMAN, key, { startAt: AT }).updatedAt, updatedAt)
   assert.equal(editTicket(app, HUMAN, key, { startAt: AT, title: 'New title' }).title, 'New title')
-  assert.throws(() => editTicket(app, HUMAN, key, { startAt: '2030-01-03T23:00:00.000Z', title: 'No' }), /in the past/)
+  assert.throws(() => editTicket(app, HUMAN, key, { startAt: `${YEAR}-01-03T23:00:00.000Z`, title: 'No' }), /in the past/)
   assert.equal(ticket(key).title, 'New title')
 })
 
@@ -330,10 +333,10 @@ test('no new start time while it is not known whether the last message arrived',
 
 test('the list of scheduled tickets has sub-tickets, tags and a limit', async (t) => {
   const { app, create } = await openApp(t)
-  const last = create('Last', { startAt: '2032-01-01T00:00:00.000Z', tags: ['x'] })
+  const last = create('Last', { startAt: `${YEAR + 2}-01-01T00:00:00.000Z`, tags: ['x'] })
   create('No time', { status: 'backlog', tags: ['x'] })
-  const child = create('Child', { startAt: '2030-01-01T00:00:00.000Z', parentKey: last })
-  const middle = create('Middle', { startAt: '2031-01-01T00:00:00.000Z', tags: ['x'] })
+  const child = create('Child', { startAt: `${YEAR}-01-01T00:00:00.000Z`, parentKey: last })
+  const middle = create('Middle', { startAt: `${YEAR + 1}-01-01T00:00:00.000Z`, tags: ['x'] })
   const keys = (tags: string[], limit = 10, projectId: string | null = 'demo') =>
     listScheduled(app, HUMAN, { projectId, tags, limit }).map(({ key }) => key)
   assert.deepEqual(keys([]), [child, middle, last])
@@ -346,10 +349,10 @@ test('the list of scheduled tickets has sub-tickets, tags and a limit', async (t
 const instant = (text: string) => parseTime(text)?.toISOString() ?? null
 
 test('times with an offset, and texts that are no time', () => {
-  assert.equal(instant('2030-01-04T01:00+01:00'), AT)
+  assert.equal(instant('2030-01-04T01:00+01:00'), INSTANT)
   assert.equal(instant('2030-01-04T01:00:30.250+01:00'), '2030-01-04T00:00:30.250Z')
-  assert.equal(instant('2030-01-04 00:00Z'), AT)
-  assert.equal(instant('2030-01-03T18:30-05:30'), AT)
+  assert.equal(instant('2030-01-04 00:00Z'), INSTANT)
+  assert.equal(instant('2030-01-03T18:30-05:30'), INSTANT)
   assert.equal(instant('2032-02-29T00:00Z'), '2032-02-29T00:00:00.000Z')
   assert.equal(instant('0050-01-01T00:00Z'), '0050-01-01T00:00:00.000Z')
   const broken = [
@@ -394,10 +397,10 @@ test('local times in three zones, with skipped and double hours', async () => {
     })
   }
   await inZone('Europe/Berlin', () => {
-    assert.equal(localTime(new Date(AT)), '2030-01-04T01:00+01:00')
+    assert.equal(localTime(new Date(INSTANT)), '2030-01-04T01:00+01:00')
     assert.equal(localTime(new Date('2030-07-04T07:00:05.900Z')), '2030-07-04T09:00:05+02:00')
   })
-  await inZone('America/New_York', () => assert.equal(localTime(new Date(AT)), '2030-01-03T19:00-05:00'))
+  await inZone('America/New_York', () => assert.equal(localTime(new Date(INSTANT)), '2030-01-03T19:00-05:00'))
 })
 
 test('the command: local times, lists and texts', async (t) => {
@@ -410,21 +413,21 @@ test('the command: local times, lists and texts', async (t) => {
       assert.equal(code, 0, stderr)
       return stdout.trimEnd()
     }
-    const summer = 'DEMO-1  backlog  Summer  #x  starts 2030-07-01T09:00+02:00'
-    assert.equal(await text('create', 'Summer', '--start-at', '2030-07-01T09:00', '--tag', 'x'), summer)
-    assert.equal((await board.ticket('DEMO-1')).startAt, '2030-07-01T07:00:00.000Z')
-    const winter = 'DEMO-2  backlog  Winter  starts 2030-01-04T01:00+01:00  (sub-ticket of DEMO-1)'
-    assert.equal(await text('create', 'Winter', '--start-at', '2030-01-04 00:00Z', '--parent', 'DEMO-1', '--status', 'backlog'), winter)
-    await text('create', 'Garden', '--project', 'GP', '--start-at', '2029-01-04T01:00')
+    const summer = `DEMO-1  backlog  Summer  #x  starts ${YEAR}-07-01T09:00+02:00`
+    assert.equal(await text('create', 'Summer', '--start-at', `${YEAR}-07-01T09:00`, '--tag', 'x'), summer)
+    assert.equal((await board.ticket('DEMO-1')).startAt, `${YEAR}-07-01T07:00:00.000Z`)
+    const winter = `DEMO-2  backlog  Winter  starts ${YEAR}-01-04T01:00+01:00  (sub-ticket of DEMO-1)`
+    assert.equal(await text('create', 'Winter', '--start-at', `${YEAR}-01-04 00:00Z`, '--parent', 'DEMO-1', '--status', 'backlog'), winter)
+    await text('create', 'Garden', '--project', 'GP', '--start-at', `${YEAR - 1}-01-04T01:00`)
     await text('create', 'Plain')
     assert.equal(await text('list', '--scheduled'), `${winter}\n${summer}  0/1 sub-tickets done`)
-    assert.equal((await text('list', '--scheduled', '--all')).split('\n')[0], 'GP-1  backlog  Garden  starts 2029-01-04T01:00+01:00')
+    assert.equal((await text('list', '--scheduled', '--all')).split('\n')[0], `GP-1  backlog  Garden  starts ${YEAR - 1}-01-04T01:00+01:00`)
     assert.equal(await text('list', '--scheduled', '--tag', 'x', '--limit', '1'), `${summer}  0/1 sub-tickets done`)
     const shown = await text('show', 'DEMO-1')
-    assert.match(shown, /^DEMO-1  backlog  Summer  #x  starts 2030-07-01T09:00\+02:00  0\/1 sub-tickets done\n/)
-    assert.match(shown, /\nSub-tickets:\n  DEMO-2  backlog  Winter  starts 2030-01-04T01:00\+01:00\n?/)
+    assert.ok(shown.startsWith(`${summer}  0/1 sub-tickets done\n`), shown)
+    assert.ok(shown.includes(`\nSub-tickets:\n  DEMO-2  backlog  Winter  starts ${YEAR}-01-04T01:00+01:00`), shown)
 
-    assert.match(await text('edit', 'DEMO-1', '--start-at', '2030-07-02T09:00'), /starts 2030-07-02T09:00\+02:00/)
+    assert.ok((await text('edit', 'DEMO-1', '--start-at', `${YEAR}-07-02T09:00`)).includes(`starts ${YEAR}-07-02T09:00+02:00`))
     assert.doesNotMatch(await text('edit', 'DEMO-1', '--start-at', 'NONE'), /starts/)
     const json = JSON.parse(await text('show', 'DEMO-2', '--json')) as TicketDetail
     assert.deepEqual([json.startAt, json.lateSince], [AT, null])
@@ -455,8 +458,8 @@ test('wrong usage of the command ends with 2 before an upload', async (t) => {
       [create('--start-at', '2030-03-31T02:30'), `Error: "2030-03-31T02:30${NOT_A_TIME}`],
       [create('--start-at', 'none'), `Error: "none${NOT_A_TIME}`],
       [create('--start-at', '2020-01-04T01:00'), 'Error: The start time is in the past\n'],
-      [create('--start-at', '2030-01-04T01:00', '--claim'), 'Error: A ticket with a start time cannot be claimed now\n'],
-      [create('--start-at', '2030-01-04T01:00', '--status', 'todo'), 'Error: A ticket with a start time must be in Backlog until then\n'],
+      [create('--start-at', `${YEAR}-01-04T01:00`, '--claim'), 'Error: A ticket with a start time cannot be claimed now\n'],
+      [create('--start-at', `${YEAR}-01-04T01:00`, '--status', 'todo'), 'Error: A ticket with a start time must be in Backlog until then\n'],
       [['edit', 'DEMO-1', '--start-at', '2030-13-04T01:00'], `Error: "2030-13-04T01:00${NOT_A_TIME}`],
       [['edit', 'DEMO-1', '--start-at', '2020-01-04T01:00'], 'Error: The start time is in the past\n'],
       [['edit', 'DEMO-1'], 'Error: Add --title, --description, --parent or --start-at\n'],
@@ -481,10 +484,10 @@ test('wrong usage of the command ends with 2 before an upload', async (t) => {
 test('the instant stays when the time zone of the server changes', async (t) => {
   const board = await inZone('Europe/Berlin', async () => {
     const created = await Board.create(t)
-    await runCli(created.home, ['create', 'Moves', '--project', 'DEMO', '--start-at', '2030-07-01T09:00'])
+    await runCli(created.home, ['create', 'Moves', '--project', 'DEMO', '--start-at', `${YEAR}-07-01T09:00`])
     await created.kill('SIGTERM')
     return created
   })
   await inZone('America/New_York', () => board.start())
-  assert.equal((await board.ticket('DEMO-1')).startAt, '2030-07-01T07:00:00.000Z')
+  assert.equal((await board.ticket('DEMO-1')).startAt, `${YEAR}-07-01T07:00:00.000Z`)
 })

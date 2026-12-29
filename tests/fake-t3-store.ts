@@ -38,6 +38,8 @@ export interface NewFakeThread {
 export interface FakeTurn {
   status: string
   endedAt?: string | null
+  /** False if it ended in the queue. */
+  started?: boolean
   /** The user stopped it. */
   stopped?: boolean
   /** It failed at a usage limit that ends then. */
@@ -328,11 +330,11 @@ function addRun(t3: DatabaseSync, threadId: string, payload: object): string {
 function writeTurn(t3: DatabaseSync, threadId: string, runId: string, turn: FakeTurn): void {
   const isActive = ['queued', 'preparing', 'starting', 'running', 'waiting'].includes(turn.status)
   const endedAt = turn.endedAt ?? new Date().toISOString()
-  t3.prepare('UPDATE orchestration_v2_projection_runs SET status = ?, completed_at = ? WHERE run_id = ?').run(
-    turn.status,
-    isActive ? null : endedAt,
-    runId,
-  )
+  const hasStarted = turn.started ?? turn.status !== 'queued'
+  t3.prepare(
+    `UPDATE orchestration_v2_projection_runs SET status = ?, completed_at = ?,
+       payload_json = json_set(payload_json, '$.startedAt', ?) WHERE run_id = ?`,
+  ).run(turn.status, isActive ? null : endedAt, hasStarted ? endedAt : null, runId)
   const addItem = (type: string, status: string, payload: object) =>
     t3
       .prepare('INSERT INTO orchestration_v2_projection_turn_items VALUES (?, ?, ?, 1, ?, ?, ?, ?)')

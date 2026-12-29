@@ -99,6 +99,7 @@ export class ScheduleApp {
     this.#isClosed = true
     this.app.db.close()
     this.#t.mock.timers.reset()
+    if (this.starts > 0 && !this.t3.canStart) throw new Error('The board called t3 thread start')
   }
 
   now(offset = 0): string {
