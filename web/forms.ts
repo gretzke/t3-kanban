@@ -6,6 +6,7 @@ import type {
   EditTicketBody,
   TicketDetail,
 } from '../src/shared/types.ts'
+import { incompleteStart, startChange, startInput } from './schedule.ts'
 import { api, Failure } from './api.ts'
 import { STATUSES } from '../src/shared/types.ts'
 import { normalizedTag } from '../src/shared/tags.ts'
@@ -32,7 +33,11 @@ export function draft(projectId: string, saved: string | null): Draft {
       )
         return {
           ...value,
-          startInput: value.status === 'backlog' && typeof value.startInput === 'string' ? value.startInput : '',
+          startInput: value.retry
+            ? startInput(value.retry.startAt)
+            : value.status === 'backlog' && typeof value.startInput === 'string'
+              ? value.startInput
+              : '',
           clientId: value.retry?.clientId ?? crypto.randomUUID(),
           files: recentFiles(value.files),
           tagInput: value.tagInput ?? '',
@@ -60,6 +65,34 @@ export function chooseColumn(data: Draft, status: Draft['status']): Draft {
 
 export function chooseStart(data: Draft, startInput: string): Draft {
   return { ...data, startInput, status: startInput ? 'backlog' : data.status }
+}
+
+export function createRequest(
+  data: Draft,
+  projectId: string,
+  parentKey: string | undefined,
+  files: Media[],
+  badInput: boolean,
+  now = Date.now(),
+): { request: CreateTicketBody } | { error: string } {
+  if (data.retry) return { request: data.retry }
+  if (badInput) return { error: incompleteStart }
+  const change = startChange(data.startInput, '', now)
+  if (change.error) return { error: change.error }
+  const { title, description, status, clientId } = data
+  return {
+    request: {
+      clientId,
+      title,
+      description,
+      projectId,
+      parentKey,
+      status,
+      startAt: change.startAt ?? undefined,
+      tags: tagsFor(data),
+      mediaIds: files.map((f) => f.id),
+    },
+  }
 }
 
 export function availableProject(id: string, projects: Pick<Project, 'hidden' | 'id'>[]) {

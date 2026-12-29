@@ -1,4 +1,11 @@
 import { localTime, parseTime } from '../src/shared/time.ts'
+import { Failure } from './api.ts'
+
+export const incompleteStart = 'Enter the complete start date and time.'
+
+export function isStartError(error: unknown): error is Failure {
+  return error instanceof Failure && [400, 409].includes(error.status) && /\b(start time|startAt)\b/i.test(error.message)
+}
 
 export function startInput(instant: string | null) {
   return instant ? localTime(new Date(instant)).slice(0, 16) : ''
@@ -9,10 +16,30 @@ export function startInput(instant: string | null) {
 export function startChange(value: string, initial = '', now = Date.now()) {
   if (value === initial) return {}
   if (!value) return { startAt: null }
+  if (/^\d{5,}-/.test(value)) return { error: 'Use four digits for the year.' }
   const time = parseTime(value)
   if (!time) return { error: 'This time does not exist. Check the date and the clock change.' }
   if (time.getTime() <= now) return { error: 'The start time must be in the future.' }
   return { startAt: time.toISOString() }
+}
+
+interface StartEdit {
+  original: string | null
+  live: string | null
+  uncertain: boolean
+  badInput: boolean
+}
+
+// Only the Remove button sends null. A retry of the original wall time must keep
+// the exact instant, including any seconds and the offset of a repeated hour.
+export function editStart(value: string, { original, live, uncertain, badInput }: StartEdit, now = Date.now()) {
+  if (badInput || !value) return { error: incompleteStart }
+  const initial = startInput(original)
+  if (original && value === initial && (uncertain || live !== original)) {
+    if (Date.parse(original) <= now) return { error: 'The start time must be in the future.' }
+    return { startAt: original }
+  }
+  return startChange(value, initial, now)
 }
 
 const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
