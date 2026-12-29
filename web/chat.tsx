@@ -39,17 +39,17 @@ export function ChatPicker() {
 
 function Chooser({ item }: { item: Project }) {
   const chat = item.orchestrator
-  const [threads, list] = useState<ProjectThread[] | null>(null)
+  const [threads, setThreads] = useState<ProjectThread[] | null>(null)
   const [error, setError] = useState('')
-  const [attempt, retry] = useState(0)
-  const [busy, saving] = useState(false)
+  const [attempt, setAttempt] = useState(0)
+  const [busy, setBusy] = useState(false)
   const close = () => (chatProject.value = null)
   useEffect(() => {
     let active = true
     api
       .threads(item.id)
       .then((result) => {
-        if (active) list(result)
+        if (active) setThreads(result)
       })
       .catch((e) => {
         if (active) setError(e.message)
@@ -68,7 +68,7 @@ function Chooser({ item }: { item: Project }) {
       )
     )
       return
-    saving(true)
+    setBusy(true)
     setError('')
     try {
       await api.orchestrator(item.id, next?.id ?? null)
@@ -77,7 +77,7 @@ function Chooser({ item }: { item: Project }) {
     } catch (error) {
       setError((error as Error).message)
     } finally {
-      saving(false)
+      setBusy(false)
     }
   }
   return (
@@ -89,7 +89,7 @@ function Chooser({ item }: { item: Project }) {
             <button
               onClick={() => {
                 setError('')
-                retry(attempt + 1)
+                setAttempt(attempt + 1)
               }}
             >
               Retry

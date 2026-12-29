@@ -25,6 +25,10 @@ const paths: Record<string, string> = {
   failed: 'M12 7v6m0 4h.1M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0',
   play: 'M6 4v16l13-8Z',
 }
+export function hasIcon(name: string) {
+  return Object.hasOwn(paths, name)
+}
+
 export function Icon({ name, size = 20 }: { name: string; size?: number }) {
   return (
     <svg
@@ -38,7 +42,7 @@ export function Icon({ name, size = 20 }: { name: string; size?: number }) {
       stroke-linecap="round"
       stroke-linejoin="round"
     >
-      <path d={Object.hasOwn(paths, name) ? paths[name] : paths.folder} />
+      <path d={hasIcon(name) ? paths[name] : paths.folder} />
     </svg>
   )
 }

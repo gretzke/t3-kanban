@@ -3,7 +3,7 @@ import { useEffect, useRef } from 'preact/hooks'
 import { STATUSES, STATUS_LABELS, type Status, type Delivery } from '../src/shared/types.ts'
 import { chatProject, act, board, ticket, back, moving, move, projects } from './state.ts'
 import { deliveryIssue } from './logic.ts'
-import { Icon } from './icons.tsx'
+import { Icon, hasIcon } from './icons.tsx'
 import { api } from './api.ts'
 
 export function Sheet({ title, close, children }: { title: string; close: () => void; children: ComponentChildren }) {
@@ -35,13 +35,27 @@ export function Sheet({ title, close, children }: { title: string; close: () => 
   )
 }
 
+const monogramColors = ['blue', 'violet', 'green', 'pink', 'cyan', 'orange', 'red', 'indigo']
+
+function monogramColor(id: string) {
+  let hash = 0
+  for (const char of id) hash = (Math.imul(31, hash) + char.codePointAt(0)!) >>> 0
+  return monogramColors[hash % monogramColors.length]
+}
+
 export function Project({ id }: { id: string }) {
   const p = projects.value.find((p) => p.id === id)
   return (
     <span class="project">
-      <span class="glyph" data-color={p?.icon?.color}>
-        <Icon name={p?.icon?.name || 'folder'} size={16} />
-      </span>
+      {p?.icon?.kind === 'lucide' && hasIcon(p.icon.name) ? (
+        <span class="glyph" data-color={p.icon.color}>
+          <Icon name={p.icon.name} size={16} />
+        </span>
+      ) : (
+        <span aria-hidden="true" class="glyph monogram" data-color={monogramColor(id)}>
+          {p?.prefix[0] || '?'}
+        </span>
+      )}
       <span>{p?.label || id}</span>
     </span>
   )
@@ -116,16 +130,14 @@ export function DeliveryState({ item, projectId }: { item?: Delivery | null; pro
           <button onClick={() => (chatProject.value = projectId)}>Choose chat</button>
         ) : (
           <>
-            {(item.state !== 'pending' || item.error || item.reason === 'thread_input') && (
-              <button
-                onClick={() => {
-                  if (!unclear || confirm('The message may arrive twice. Send it again?'))
-                    void act(() => api.delivery(item.id, 'retry'))
-                }}
-              >
-                {unclear ? 'Send again' : 'Retry'}
-              </button>
-            )}
+            <button
+              onClick={() => {
+                if (!unclear || confirm('The message may arrive twice. Send it again?'))
+                  void act(() => api.delivery(item.id, 'retry'))
+              }}
+            >
+              {unclear ? 'Send again' : 'Retry'}
+            </button>
             {unclear && <button onClick={() => void act(() => api.delivery(item.id, 'resolve'))}>Mark as sent</button>}
           </>
         )}

@@ -42,11 +42,11 @@ function ProjectPicker({ close }: { close: () => void }) {
 
 function Filters({ tickets }: { tickets: TicketSummary[] }) {
   const waiting = tickets.filter((t) => t.delivery?.reason === 'no_orchestrator')
-  const [dialog, open] = useState('')
-  const close = () => open('')
+  const [dialog, setDialog] = useState('')
+  const close = () => setDialog('')
   return (
     <header class="filters">
-      <button aria-label="Choose project" class="project-menu" onClick={() => open('Projects')}>
+      <button aria-label="Choose project" class="project-menu" onClick={() => setDialog('Projects')}>
         {project.value ? <Project id={project.value} /> : 'All projects'}
         <Icon name="down" />
       </button>
@@ -56,7 +56,7 @@ function Filters({ tickets }: { tickets: TicketSummary[] }) {
           class="blocked"
           onClick={() => {
             if (waiting.every((t) => t.projectId === waiting[0].projectId)) chatProject.value = waiting[0].projectId
-            else open('Projects')
+            else setDialog('Projects')
           }}
         >
           <Icon name="failed" size={17} />
@@ -75,7 +75,7 @@ function Filters({ tickets }: { tickets: TicketSummary[] }) {
           <Icon name="close" size={16} />
         </button>
       )}
-      <button aria-label="Filter" class="filter" onClick={() => open('Filter')}>
+      <button aria-label="Filter" class="filter" onClick={() => setDialog('Filter')}>
         <Icon name="filter" />
         <span>Filter</span>
       </button>

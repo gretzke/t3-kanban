@@ -179,6 +179,27 @@ header {
   flex: none;
   justify-content: center;
 }
+.monogram {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0;
+}
+[data-color='violet'] {
+  color: light-dark(#7231aa, #d3abff);
+}
+[data-color='pink'] {
+  color: light-dark(#9e275e, #ffa7d4);
+}
+[data-color='red'] {
+  color: var(--bad);
+}
+[data-color='indigo'] {
+  color: var(--accent);
+}
 [data-color='green'],
 .open-question {
   color: var(--green);
