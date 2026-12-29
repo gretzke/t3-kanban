@@ -5,7 +5,7 @@ import { request, type IncomingMessage } from 'node:http'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import type { Media } from '../src/shared/types.ts'
-import { Board, errorOf, REPO, send, settle, waitFor, type Response } from './harness.ts'
+import { Board, errorOf, previewTools, REPO, send, settle, waitFor, type Response } from './harness.ts'
 
 const mediaFolders = (board: Board) => readdirSync(join(board.home, 'media'))
 const get = (board: Board, path: string, headers: Record<string, string> = {}) =>
@@ -227,6 +227,20 @@ test('previews of a real image, and no preview for a broken one', async (t) => {
   await settle()
   assert.equal((await board.ticket(key)).media[1]!.previewUrl, null)
   assert.deepEqual(readFileSync(storedFile(board, good)), image)
+})
+
+test('SIGTERM ends a running preview, and the next start continues', async (t) => {
+  const board = await Board.create(t)
+  for (let index = 0; index < 5; index++) await board.upload(`clip-${index}.mp4`, 'x')
+  const tool = await waitFor('a preview process', () => previewTools(board.home)[0])
+  process.kill(tool, 'SIGSTOP')
+  await board.kill('SIGTERM')
+  await waitFor('no preview process', () => previewTools(board.home).length === 0)
+  const pending = () => board.row<{ count: number }>("SELECT COUNT(*) AS count FROM media WHERE preview = 'pending'").count
+  const left = pending()
+  assert.ok(left > 0)
+  await board.start()
+  await waitFor('a finished preview', () => pending() < left)
 })
 
 test('the sweep deletes only old leftovers', async (t) => {

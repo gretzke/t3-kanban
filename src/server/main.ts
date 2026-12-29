@@ -9,7 +9,7 @@ import { Events } from './events.ts'
 import { listen } from './http.ts'
 import { takeLock } from './lock.ts'
 import { createLog } from './log.ts'
-import { resumePreviews, sweepMedia } from './media.ts'
+import { resumePreviews, stopPreviews, sweepMedia } from './media.ts'
 import { shellWord } from './messages.ts'
 import { createOutboxWorker } from './outbox.ts'
 import { refreshProjects } from './projects.ts'
@@ -94,6 +94,7 @@ async function main(): Promise<void> {
     timers.forEach(clearInterval)
     listeners.close()
     events.close()
+    stopPreviews()
     await Promise.race([app.t3.stop(), new Promise((resolve) => setTimeout(resolve, STOP_TIMEOUT_MS))])
     log('info', 'server.stopped')
     db.close()

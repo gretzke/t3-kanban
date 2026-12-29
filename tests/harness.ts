@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from 'node:child_process'
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { request, type IncomingHttpHeaders, type RequestOptions } from 'node:http'
 import { createServer, type AddressInfo } from 'node:net'
@@ -107,6 +107,15 @@ export function createFakeT3(folder: string, projects: FakeProject[]): { t3: Fak
   return { t3, command }
 }
 
+/** The processes that make previews for the server of this folder. They outlive a server that is killed. */
+export function previewTools(home: string): number[] {
+  const { stdout } = spawnSync('/bin/ps', ['-axww', '-o', 'pid=,command='], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+  return stdout
+    .split('\n')
+    .filter((line) => /^\s*\d+ \/usr\/bin\/(qlmanage|sips) /.test(line) && line.includes(`${home}/`))
+    .map((line) => Number.parseInt(line, 10))
+}
+
 /** A real server process with its own data folder, ports and fake T3 Code. */
 export class Board {
   readonly home: string
@@ -127,6 +136,7 @@ export class Board {
     let board: Board | undefined
     const home = temporaryFolder(t, async () => {
       await board?.kill()
+      previewTools(home).forEach((pid) => process.kill(pid, 'SIGKILL'))
       const starts = board?.t3.calls('start').length ?? 0
       if (starts > 0) throw new Error('The board called t3 thread start')
     })

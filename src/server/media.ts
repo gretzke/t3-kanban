@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process'
+import { execFile, type ChildProcess } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { createReadStream, createWriteStream, existsSync } from 'node:fs'
 import { mkdir, open, readdir, rename, rm, stat } from 'node:fs/promises'
@@ -342,6 +342,8 @@ export function parseRange(
 }
 
 let previewJobs = Promise.resolve()
+let previewTool: ChildProcess | undefined
+let isStopping = false
 
 /** One preview at a time. */
 function queuePreview(app: App, id: string): void {
@@ -356,6 +358,12 @@ export function resumePreviews(app: App): void {
   }
 }
 
+/** The preview stays pending, so the next start makes it. */
+export function stopPreviews(): void {
+  isStopping = true
+  previewTool?.kill('SIGKILL')
+}
+
 async function makePreview(app: App, id: string): Promise<void> {
   const row = app.db.get<MediaRow>('SELECT * FROM media WHERE id = ?', id)
   if (!row) return
@@ -364,6 +372,7 @@ async function makePreview(app: App, id: string): Promise<void> {
     () => existsSync(previewPath(app, id)),
     () => false,
   )
+  if (isStopping) return
   const changed = app.db.tx(() => {
     const current = app.db.get<MediaRow>('SELECT * FROM media WHERE id = ?', id)
     if (!current) return false
@@ -394,7 +403,10 @@ function convertToJpeg(source: string, target: string): Promise<void> {
 }
 
 async function runTool(command: string, args: string[]): Promise<void> {
-  await promisify(execFile)(command, args, { timeout: PREVIEW_TIMEOUT_MS, killSignal: 'SIGKILL' })
+  if (isStopping) throw new Error('The server stops')
+  const run = promisify(execFile)(command, args, { timeout: PREVIEW_TIMEOUT_MS, killSignal: 'SIGKILL' })
+  previewTool = run.child
+  await run
 }
 
 /** Removes uploads that nobody used, and leftovers of broken uploads and deletes. */
