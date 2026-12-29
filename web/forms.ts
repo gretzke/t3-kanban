@@ -8,6 +8,7 @@ import type {
 } from '../src/shared/types.ts'
 import { api, Failure } from './api.ts'
 import { STATUSES } from '../src/shared/types.ts'
+import { normalizedTag } from '../src/shared/tags.ts'
 
 export interface Draft extends Omit<Required<CreateTicketBody>, 'mediaIds'> {
   files: Media[]
@@ -141,11 +142,6 @@ export function textChanges(base: EditBaseline, local: Fields, live: Fields) {
     if (live[field] !== base[field] && live[field] !== attempted) conflicts.push(field)
   }
   return { patch, conflicts }
-}
-
-// Compare local input in the server's spelling, even after a partial save.
-function normalizedTag(tag: string) {
-  return tag.trim().replace(/^#/, '').trim().toLowerCase().replace(/\s+/g, '-')
 }
 
 export function mergeTags(base: string[], local: string[], live: string[], uncertain?: Set<string>) {

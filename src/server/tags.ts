@@ -1,4 +1,5 @@
 import { LIMITS, type AddTagsResult, type Tag, type TicketDetail } from '../shared/types.ts'
+import { normalizedTag } from '../shared/tags.ts'
 import type { Actor, App } from './app.ts'
 import { badRequest } from './errors.ts'
 import { hasControlCharacter } from './input.ts'
@@ -9,7 +10,7 @@ const MAX_DISTANCE = 2
 
 export function normalizeTag(value: string): string {
   if (hasControlCharacter(value)) throw badRequest('A tag must not contain line breaks or control characters')
-  const tag = value.trim().replace(/^#/, '').trim().toLowerCase().replace(/\s+/g, '-')
+  const tag = normalizedTag(value)
   if (tag === '') throw badRequest('A tag must not be empty')
   if (tag.length > LIMITS.tag) throw badRequest(`The tag "${tag}" is too long. The limit is ${LIMITS.tag} characters.`)
   return tag
