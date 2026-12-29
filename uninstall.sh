@@ -1,0 +1,23 @@
+#!/bin/bash
+# Removes the installed board. The config, the database, the media, the backups and the logs stay.
+set -euo pipefail
+
+LABEL="io.github.t3-kanban"
+HOME_FOLDER="${KANBAN_HOME:-$HOME/.kanban}"
+AGENTS_FOLDER="${KANBAN_LAUNCH_AGENTS_DIR:-$HOME/Library/LaunchAgents}"
+SERVICE="gui/$(id -u)/$LABEL"
+
+if [ -z "${KANBAN_SKIP_LAUNCHCTL:-}" ] && launchctl print "$SERVICE" >/dev/null 2>&1; then
+  launchctl bootout "$SERVICE"
+fi
+rm -f "${AGENTS_FOLDER:?}/${LABEL:?}.plist"
+
+for folder in "${KANBAN_BIN_DIR:-$HOME/.local/bin}" "$HOME/.local/bin" /opt/homebrew/bin /usr/local/bin; do
+  if [ "$(readlink "$folder/kanban" || true)" = "$HOME_FOLDER/bin/kanban" ]; then
+    rm -f "${folder:?}/kanban"
+  fi
+done
+
+rm -rf "${HOME_FOLDER:?}/app" "${HOME_FOLDER:?}/bin" "${HOME_FOLDER:?}/runtime" "${HOME_FOLDER:?}/run"
+
+echo "Removed the board. Your data is still in $HOME_FOLDER"

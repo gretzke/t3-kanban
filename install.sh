@@ -1,0 +1,300 @@
+#!/bin/bash
+# Builds and installs the board, or updates an existing installation. The data stays.
+set -euo pipefail
+
+LABEL="io.github.t3-kanban"
+REPO="$(cd "$(dirname "$0")" && pwd -P)"
+HOME_FOLDER="${KANBAN_HOME:-$HOME/.kanban}"
+AGENTS_FOLDER="${KANBAN_LAUNCH_AGENTS_DIR:-$HOME/Library/LaunchAgents}"
+PLIST="$AGENTS_FOLDER/$LABEL.plist"
+SKIP_LAUNCHCTL="${KANBAN_SKIP_LAUNCHCTL:-}"
+NODE_FLAG="--disable-warning=ExperimentalWarning"
+SERVICE="gui/$(id -u)/$LABEL"
+LOGINS=()
+
+usage() {
+  cat <<'TEXT'
+Usage: ./install.sh [--allow-login LOGIN]...
+
+Builds the board, installs it to ~/.kanban and starts it at each login.
+Run it again to update the installation. The data and the config stay.
+
+  --allow-login LOGIN  Allow this Tailscale login to use the board from other devices
+  --help               Show this help
+
+Environment variables:
+  KANBAN_HOME               Data folder. Default: ~/.kanban
+  KANBAN_BIN_DIR            Folder for the kanban command. Default: a folder on the PATH
+  KANBAN_LAUNCH_AGENTS_DIR  Default: ~/Library/LaunchAgents
+  KANBAN_SKIP_LAUNCHCTL=1   Write the LaunchAgent, but do not load it
+TEXT
+}
+
+stop_with() {
+  echo "Error: $1" >&2
+  exit 1
+}
+
+read_arguments() {
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --help) usage; exit 0 ;;
+      --allow-login)
+        [ $# -ge 2 ] && [ -n "$2" ] || stop_with "--allow-login needs a login"
+        LOGINS+=("$2")
+        shift 2
+        ;;
+      *) stop_with "Unknown option $1. Run ./install.sh --help." ;;
+    esac
+  done
+}
+
+check_system() {
+  [ "$(uname)" = "Darwin" ] || stop_with "This script works only on macOS."
+  [[ "$HOME_FOLDER" == /* ]] || stop_with "KANBAN_HOME must be an absolute path."
+  command -v node >/dev/null || stop_with "Node.js 22.18 or newer is necessary."
+  node -e 'const [a, b] = process.versions.node.split(".").map(Number); process.exit(a > 22 || (a === 22 && b >= 18) ? 0 : 1)' ||
+    stop_with "Node.js 22.18 or newer is necessary. This is $(node --version)."
+}
+
+# Agents run without the interactive setup of the shell, so only the PATH of a login shell counts.
+choose_bin_folder() {
+  if [ -n "${KANBAN_BIN_DIR:-}" ]; then
+    BIN_FOLDER="$KANBAN_BIN_DIR"
+    return
+  fi
+  local login_path folder
+  login_path="$(/bin/zsh -lc 'printf %s "$PATH"' 2>/dev/null || true)"
+  for folder in "$HOME/.local/bin" /opt/homebrew/bin /usr/local/bin; do
+    if [ -d "$folder" ] && [ -w "$folder" ] && [[ ":$login_path:" == *":$folder:"* ]]; then
+      BIN_FOLDER="$folder"
+      return
+    fi
+  done
+  BIN_FOLDER="$HOME/.local/bin"
+  NEEDS_PATH=1
+}
+
+check_bin_link() {
+  local link="$BIN_FOLDER/kanban"
+  if [ -e "$link" ] || [ -L "$link" ]; then
+    [ "$(readlink "$link" || true)" = "$HOME_FOLDER/bin/kanban" ] ||
+      stop_with "$link exists and does not belong to this installation. Remove it, or set KANBAN_BIN_DIR."
+  fi
+}
+
+find_tailscale() {
+  TAILSCALE="$(command -v tailscale || true)"
+  if [ -z "$TAILSCALE" ] && [ -x /Applications/Tailscale.app/Contents/MacOS/Tailscale ]; then
+    TAILSCALE=/Applications/Tailscale.app/Contents/MacOS/Tailscale
+  fi
+  TAILSCALE_STATUS=""
+  if [ -n "$TAILSCALE" ]; then
+    TAILSCALE_STATUS="$("$TAILSCALE" status --json 2>/dev/null || true)"
+  fi
+}
+
+create_folders() {
+  mkdir -p "$HOME_FOLDER"
+  chmod 700 "$HOME_FOLDER"
+  local folder
+  for folder in backups bin logs media previews run; do
+    mkdir -p "$HOME_FOLDER/$folder"
+    chmod 700 "$HOME_FOLDER/$folder"
+  done
+  mkdir -p "$BIN_FOLDER" "$AGENTS_FOLDER"
+}
+
+runs_kanban() {
+  env -i "$1" -e 'require("node:sqlite")' >/dev/null 2>&1
+}
+
+# A version manager can delete the folder of its node, so the installation has its own copy.
+stage_runtime() {
+  local source candidate
+  source="$(node -p 'process.execPath')"
+  rm -rf "${HOME_FOLDER:?}/runtime.new"
+  mkdir "$HOME_FOLDER/runtime.new"
+  cp "$source" "$HOME_FOLDER/runtime.new/node"
+  chmod 755 "$HOME_FOLDER/runtime.new/node"
+  runs_kanban "$HOME_FOLDER/runtime.new/node" && return
+  # The node of Homebrew needs its libraries, so a copy does not run.
+  for candidate in /opt/homebrew/bin/node /usr/local/bin/node "$source"; do
+    if [ -x "$candidate" ] && runs_kanban "$candidate"; then
+      printf '#!/bin/sh\nexec "%s" "$@"\n' "$candidate" >"$HOME_FOLDER/runtime.new/node"
+      return
+    fi
+  done
+  stop_with "No Node.js binary runs outside of this shell."
+}
+
+stage_app() {
+  rm -rf "${HOME_FOLDER:?}/app.new"
+  mkdir "$HOME_FOLDER/app.new"
+  cp -R "$REPO/dist" "$REPO/package.json" "$HOME_FOLDER/app.new/"
+  if [ -d "$REPO/skills" ]; then
+    cp -R "$REPO/skills" "$HOME_FOLDER/app.new/"
+  fi
+}
+
+# Prints localPort, tailnetPort, publicUrl, whether logins are allowed, and the login of this Mac.
+write_config() {
+  TAILSCALE_STATUS="$TAILSCALE_STATUS" node "$NODE_FLAG" "$REPO/scripts/install-config.ts" \
+    "$HOME_FOLDER/config.json" ${LOGINS[@]+"${LOGINS[@]}"}
+}
+
+check_config() {
+  KANBAN_HOME="$HOME_FOLDER" "$HOME_FOLDER/runtime.new/node" "$NODE_FLAG" \
+    "$HOME_FOLDER/app.new/dist/server.mjs" --check-config ||
+    stop_with "Correct $HOME_FOLDER/config.json and run this script again. The installed version did not change."
+}
+
+stop_service() {
+  [ -z "$SKIP_LAUNCHCTL" ] || return 0
+  launchctl print "$SERVICE" >/dev/null 2>&1 || return 0
+  launchctl bootout "$SERVICE" 2>/dev/null || true
+  local deadline=$(($(date +%s) + 20))
+  while launchctl print "$SERVICE" >/dev/null 2>&1; do
+    [ "$(date +%s)" -lt "$deadline" ] || stop_with "The running kanban server does not stop."
+    sleep 0.2
+  done
+}
+
+replace_folder() {
+  local name="$1"
+  rm -rf "${HOME_FOLDER:?}/${name:?}.old"
+  if [ -e "$HOME_FOLDER/$name" ]; then
+    mv "$HOME_FOLDER/$name" "$HOME_FOLDER/$name.old"
+  fi
+  mv "$HOME_FOLDER/$name.new" "$HOME_FOLDER/$name"
+  rm -rf "${HOME_FOLDER:?}/${name:?}.old"
+}
+
+write_command() {
+  cat >"$HOME_FOLDER/bin/kanban" <<TEXT
+#!/bin/sh
+export KANBAN_HOME="$HOME_FOLDER"
+exec "$HOME_FOLDER/runtime/node" $NODE_FLAG "$HOME_FOLDER/app/dist/cli.mjs" "\$@"
+TEXT
+  chmod 755 "$HOME_FOLDER/bin/kanban"
+  ln -sfn "$HOME_FOLDER/bin/kanban" "$BIN_FOLDER/kanban"
+}
+
+xml() {
+  printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'
+}
+
+write_plist() {
+  local home
+  home="$(xml "$HOME_FOLDER")"
+  cat >"$PLIST" <<TEXT
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>$LABEL</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>$home/runtime/node</string>
+    <string>$NODE_FLAG</string>
+    <string>$home/app/dist/server.mjs</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>KANBAN_HOME</key>
+    <string>$home</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>ThrottleInterval</key>
+  <integer>10</integer>
+  <key>StandardOutPath</key>
+  <string>$home/logs/launchd.log</string>
+  <key>StandardErrorPath</key>
+  <string>$home/logs/launchd.log</string>
+</dict>
+</plist>
+TEXT
+}
+
+start_service() {
+  [ -z "$SKIP_LAUNCHCTL" ] || return 0
+  launchctl bootstrap "gui/$(id -u)" "$PLIST"
+  local deadline=$(($(date +%s) + 15))
+  until "$HOME_FOLDER/bin/kanban" projects >/dev/null 2>&1; do
+    if [ "$(date +%s)" -ge "$deadline" ]; then
+      tail -n 20 "$HOME_FOLDER/logs/launchd.log" >&2 || true
+      stop_with "The kanban server did not start."
+    fi
+    sleep 0.5
+  done
+}
+
+print_next_steps() {
+  local step=1
+  echo
+  echo "Open on this Mac: http://127.0.0.1:$LOCAL_PORT"
+  echo
+  echo "To use the board on your other devices:"
+  if [ "$HAS_LOGINS" = "no" ]; then
+    echo "$step. Allow your Tailscale login:"
+    echo "   ./install.sh --allow-login ${DETECTED_LOGIN:-you@example.com}"
+    step=$((step + 1))
+  fi
+  echo "$step. Share the board in your tailnet:"
+  echo "   ${TAILSCALE:-tailscale} serve --bg --https=8443 http://127.0.0.1:$TAILNET_PORT"
+  step=$((step + 1))
+  if [ -n "$PUBLIC_URL" ]; then
+    echo "$step. Open $PUBLIC_URL on your phone."
+  else
+    echo "$step. Set \"publicUrl\" in $HOME_FOLDER/config.json to https://<name of this Mac>.<tailnet>.ts.net:8443, then run the restart command."
+  fi
+  echo
+  echo "Config: $HOME_FOLDER/config.json"
+  echo "After a change: launchctl kickstart -k $SERVICE"
+  if [ -n "${NEEDS_PATH:-}" ]; then
+    echo
+    echo "Add this line to ~/.zprofile, so that agents find the kanban command:"
+    echo "   export PATH=\"\$HOME/.local/bin:\$PATH\""
+  fi
+  if [ -f "$HOME_FOLDER/app/skills/kanban/SKILL.md" ]; then
+    echo
+    echo "Give the skill to your agents:"
+    echo "   ln -s \"$HOME_FOLDER/app/skills/kanban\" ~/.claude/skills/kanban"
+    echo "   ln -s \"$HOME_FOLDER/app/skills/kanban\" ~/.codex/skills/kanban"
+  fi
+}
+
+read_arguments "$@"
+check_system
+choose_bin_folder
+check_bin_link
+find_tailscale
+
+cd "$REPO"
+npm ci
+npm run build
+
+create_folders
+stage_runtime
+stage_app
+SETTINGS="$(write_config)"
+{
+  read -r LOCAL_PORT
+  read -r TAILNET_PORT
+  read -r PUBLIC_URL
+  read -r HAS_LOGINS
+  read -r DETECTED_LOGIN
+} <<<"$SETTINGS" || true
+check_config
+
+stop_service
+replace_folder app
+replace_folder runtime
+write_command
+write_plist
+start_service
+print_next_steps
