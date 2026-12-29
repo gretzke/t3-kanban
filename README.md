@@ -66,7 +66,7 @@ The app from the Mac App Store has no `tailscale` command on the PATH. In that c
 
 ## Push notifications
 
-The board can send a push to your devices for each new question, each ticket that moves to Review and each failed delivery. Turn on "Push" on the notifications screen of each device. A tap on the push opens the question or the ticket.
+The board can send a push to your devices for each new question, each review and each failed delivery. A review is a ticket without a parent that an agent moves to Review. A sub-ticket that moves to Review sends no push, and your own moves send none. Turn on "Push" on the notifications screen of each device. A tap on the push opens the question or the ticket.
 
 An iPhone or iPad needs iOS 16.4 or newer and the web app on the home screen:
 
@@ -128,7 +128,7 @@ A thread that has an open request in T3 Code gets no message from the board, bec
 
 ## Sub-tickets
 
-A ticket can have sub-tickets, one level deep. You and your agents can create them. A sub-ticket is a full ticket with its own key, and it belongs to the project of its parent.
+A ticket can have sub-tickets, one level deep. Your agents create them with the `kanban` command. A sub-ticket is a full ticket with its own key, and it belongs to the project of its parent.
 
 ```sh
 kanban create "Write the tests" --parent DEMO-12
@@ -136,7 +136,7 @@ kanban list --parent DEMO-12
 kanban edit DEMO-13 --parent none
 ```
 
-`kanban list` shows only the tickets without a parent, with their progress. The status of the parent never changes on its own. If you move a parent with open sub-tickets to Review or Done, the command names them. A sub-ticket that moves to Review sends no notification. A Todo sub-ticket that you create goes to the orchestrator chat like each other ticket, and the message names the parent. The delete of a parent needs `--subtickets`, and it deletes the sub-tickets too.
+`kanban list` shows only the tickets without a parent, with their progress. The status of the parent never changes on its own. If an agent moves a parent with open sub-tickets to Review or Done, the command names them. A sub-ticket that moves to Review sends no notification. A message to the orchestrator chat about a sub-ticket names the parent. `kanban delete` of a parent needs `--subtickets`, and it deletes the sub-tickets too.
 
 ## Docs
 
@@ -190,7 +190,7 @@ A ticket and its sub-tickets are archived and restored together. The timer waits
 
 You and your agents can also archive a ticket by hand, in any column. A restore puts it back into its column. For a Done ticket the time then starts again. If you restore a Todo ticket that the orchestrator chat does not know yet, the board sends it.
 
-An archived ticket is not on the board and not in `kanban list`. `kanban list --archived` shows it. Search, lookup and `kanban show` find it and mark it. You can comment on it and edit it, but it cannot move and nobody can claim it before a restore. The board deletes nothing on its own.
+An archived ticket is not on the board and not in `kanban list`. `kanban list --archived` shows the archived tickets without a parent. `kanban list --parent KEY` shows the sub-tickets of a ticket, also the archived ones. Search, lookup and `kanban show` find it and mark it. You can comment on it and edit it, but it cannot move and nobody can claim it before a restore. The board deletes nothing on its own.
 
 ## Security model
 
