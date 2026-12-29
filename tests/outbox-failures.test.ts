@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
-import { renameSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { existsSync, readdirSync, renameSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { Delivery } from '../src/shared/types.ts'
@@ -14,6 +16,17 @@ async function occupyT3(board: Board): Promise<() => Promise<void>> {
   return async () => void (await Promise.all(lists))
 }
 
+/** A child that ended stays in the list as a zombie, because the stopped server does not collect it. */
+function hasRunningChild(pid: number): boolean {
+  const { stdout } = spawnSync('/bin/ps', ['-ax', '-o', 'ppid=,stat='], { encoding: 'utf8' })
+  return stdout.split('\n').some((line) => {
+    const [parent, state] = line.trim().split(/\s+/)
+    return parent === String(pid) && !state!.startsWith('Z')
+  })
+}
+
+const messageState = (board: Board) => board.row<{ state: string }>('SELECT state FROM messages').state
+
 test('SIGKILL during the quiet time: the message arrives once after the restart', async (t) => {
   const board = await Board.create(t, { timing: { quietMs: 2000, quietMaxMs: 2000 } })
   await board.registerChat()
@@ -27,7 +40,6 @@ test('SIGKILL during the quiet time: the message arrives once after the restart'
 for (const [moment, behavior] of Object.entries({
   'before the message arrives': { beforeMs: 1200 },
   'between the arrival and the end of t3': { afterMs: 1200 },
-  'after the end of t3': { afterMs: 300 },
 })) {
   test(`SIGKILL ${moment}: the message arrives once`, async (t) => {
     const board = await Board.create(t)
@@ -37,14 +49,161 @@ for (const [moment, behavior] of Object.entries({
     await waitFor('send', () => board.t3.calls('send').length === 1)
     if ('afterMs' in behavior) await waitFor('message', () => board.t3.messages(CHAT).length === 1)
     await board.kill()
-    // The saved state is the same if the server ends between the end of t3 and the save.
-    if (moment === 'after the end of t3') await sleep(1000)
     board.t3.behave({})
     await board.start()
     await board.ticketState(key, 'sent')
     await board.messages(1)
   })
 }
+
+test('SIGKILL between the end of t3 and the save: the message arrives once', async (t) => {
+  const board = await Board.create(t)
+  await board.registerChat()
+  board.t3.behave({ send: { afterMs: 1000 } })
+  const { key } = await board.createTicket('Not saved')
+  await waitFor('message', () => board.t3.messages(CHAT).length === 1)
+  process.kill(board.pid, 'SIGSTOP')
+  await waitFor('end of t3', () => !hasRunningChild(board.pid))
+  await board.kill()
+  assert.equal(messageState(board), 'sending')
+  board.t3.behave({})
+  await board.start()
+  await board.ticketState(key, 'sent')
+  await board.messages(1)
+})
+
+test('SIGKILL before t3 reads a long message: it arrives once and complete', async (t) => {
+  const board = await Board.create(t)
+  await board.registerChat()
+  board.t3.behave({ send: { readMs: 1500 } })
+  const { key } = await board.createTicket('Long', { status: 'backlog' })
+  const bodies = ['a', 'b'].map((letter) => letter.repeat(40_000))
+  for (const body of bodies) await board.comment(key, body)
+  await waitFor('send', () => board.t3.calls('send').length === 1)
+  await board.kill()
+  board.t3.behave({})
+  await board.start()
+  const [message] = await board.messages(1)
+  for (const body of bodies) assert.ok(message!.includes(body))
+  assert.ok(message!.includes(board.firstRef()))
+  assert.equal(messageState(board), 'sent')
+})
+
+test('the server removes a message file that a crash left behind', async (t) => {
+  const board = await Board.create(t)
+  await board.kill()
+  const left = join(board.home, 'run/message-left.txt')
+  writeFileSync(left, 'text of the user')
+  await board.start()
+  assert.ok(!existsSync(left))
+  await board.registerChat()
+  board.t3.behave({ send: { beforeMs: 1000 } })
+  await board.createTicket('No file')
+  await waitFor('send', () => board.t3.calls('send').length === 1)
+  assert.ok(!readdirSync(join(board.home, 'run')).some((name) => name.startsWith('message-')))
+  await board.messages(1)
+})
+
+test('SIGTERM between the check and the send: nothing is sent before the restart', async (t) => {
+  const board = await Board.create(t)
+  await board.registerChat()
+  const shows = board.t3.calls('show').length
+  board.t3.behave({ show: { beforeMs: 1000 } })
+  const { key } = await board.createTicket('Stopped')
+  await waitFor('check', () => board.t3.calls('show').length === shows + 1)
+  await board.kill('SIGTERM')
+  assert.equal(messageState(board), 'pending')
+  assert.equal(board.t3.calls('send').length, 0)
+  board.t3.behave({})
+  await board.start()
+  await board.ticketState(key, 'sent')
+  await board.messages(1)
+})
+
+test('SIGTERM during a send: the message arrives once', async (t) => {
+  const board = await Board.create(t)
+  await board.registerChat()
+  board.t3.behave({ send: { beforeMs: 1000 } })
+  const { key } = await board.createTicket('Stopped')
+  await waitFor('send', () => board.t3.calls('send').length === 1)
+  await board.kill('SIGTERM')
+  assert.equal(messageState(board), 'sent')
+  board.t3.behave({})
+  await board.start()
+  await board.ticketState(key, 'sent')
+  await board.messages(1)
+})
+
+test('a board message that waits for its next try holds back the next one', async (t) => {
+  const board = await Board.create(t, { timing: { retry1Ms: 3000 } })
+  await board.registerChat()
+  board.t3.behave({ send: { fail: 'before' } })
+  const first = await board.createTicket('First')
+  await board.ticketDelivery(first.key, 'failed once', ({ state, error }) => state === 'pending' && error !== null)
+  board.t3.behave({})
+  const second = await board.createTicket('Second')
+  await settle()
+  assert.equal(board.t3.calls('send').length, 1)
+  const { delivery } = await board.ticket(second.key)
+  assert.equal(delivery!.state, 'pending')
+  assert.notEqual(delivery!.id, (await board.ticket(first.key)).delivery!.id)
+  const [one, two] = await board.messages(2)
+  assert.match(one!, /Tickets in Todo:\n- DEMO-1 First\n\n/)
+  assert.match(two!, /Tickets in Todo:\n- DEMO-2 Second\n\n/)
+})
+
+test('a notification follows the tickets that are left in the message, and is read without any', async (t) => {
+  const board = await Board.create(t, { timing: { quietMs: 1500, quietMaxMs: 60_000 } })
+  await board.registerChat()
+  board.t3.behave({ show: { fail: 'before' } })
+  const keys: string[] = []
+  for (const title of ['A', 'B', 'C']) keys.push((await board.createTicket(title)).key)
+  const [a, b, c] = keys as [string, string, string]
+  await waitFor('notification', async () => (await board.notifications()).length === 1)
+  const shown = async () => {
+    const [{ ticketKey, title, readAt } = assert.fail('no notification'), ...others] = await board.notifications()
+    assert.equal(others.length, 0)
+    return [ticketKey, title, readAt === null]
+  }
+  assert.deepEqual(await shown(), [a, `${a} A`, true])
+  await board.move(a, 'backlog')
+  assert.deepEqual(await shown(), [b, `${b} B`, true])
+  await board.web('DELETE', `/api/tickets/${b}`)
+  assert.deepEqual(await shown(), [c, `${c} C`, true])
+  await board.move(c, 'backlog')
+  assert.deepEqual(await shown(), [c, `${c} C`, false])
+  assert.equal(messageState(board), 'cancelled')
+})
+
+test('the notification of an uncertain message survives the delete of its first ticket', async (t) => {
+  const board = await Board.create(t, { timing: { quietMs: 1500, quietMaxMs: 60_000 } })
+  await board.registerChat()
+  renameSync(board.t3.t3Database, `${board.t3.t3Database}.away`)
+  board.t3.behave({ send: { fail: 'after' } })
+  const first = await board.createTicket('First')
+  const second = await board.createTicket('Second')
+  await board.ticketState(second.key, 'uncertain')
+  await board.web('DELETE', `/api/tickets/${first.key}?force=1`)
+  const [notification] = await board.notifications()
+  assert.deepEqual([notification!.ticketKey, notification!.readAt], [second.key, null])
+})
+
+test('an uncertain message stays reachable when the ticket left Todo during the send', async (t) => {
+  const board = await Board.create(t)
+  await board.registerChat()
+  renameSync(board.t3.t3Database, `${board.t3.t3Database}.away`)
+  board.t3.behave({ send: { beforeMs: 1000, fail: 'after' } })
+  const { key } = await board.createTicket('Moved')
+  await waitFor('send', () => board.t3.calls('send').length === 1)
+  await board.move(key, 'backlog')
+  assert.equal((await board.ticket(key)).delivery, null)
+  const { id } = await board.ticketState(key, 'uncertain')
+  assert.equal((await board.webRaw('DELETE', `/api/tickets/${key}`)).status, 409)
+  await board.web('POST', `/api/deliveries/${id}/resolve`)
+  assert.equal((await board.ticket(key)).delivery, null)
+  await board.web('DELETE', `/api/tickets/${key}`)
+  await board.messages(1)
+})
 
 test('a delete during the wait for t3 stops the message', async (t) => {
   const board = await Board.create(t, { timing: { quietMs: 1, quietMaxMs: 1 } })
@@ -85,8 +244,7 @@ test('a ticket that leaves Todo during a send that fails gets no second try', as
   await waitFor('send', () => board.t3.calls('send').length === 1)
   assert.equal((await board.webRaw('DELETE', `/api/tickets/${key}`)).status, 409)
   await board.move(key, 'backlog')
-  const state = () => board.row<{ state: string }>('SELECT state FROM messages').state
-  await waitFor('cancelled', () => state() === 'cancelled')
+  await waitFor('cancelled', () => messageState(board) === 'cancelled')
   await settle()
   assert.equal(board.t3.calls('send').length, 1)
 })

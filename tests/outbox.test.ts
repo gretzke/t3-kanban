@@ -96,6 +96,17 @@ test('a comment of the user goes out from any column with its files, a repeated 
   )
 })
 
+test('a repeated request for a new ticket gives the same ticket and one message', async (t) => {
+  const board = await Board.create(t)
+  await board.registerChat()
+  const clientId = crypto.randomUUID()
+  const first = await board.createTicket('Once', { clientId })
+  assert.equal((await board.createTicket('Once', { clientId })).key, first.key)
+  assert.match((await board.messages(1))[0]!, /Tickets in Todo:\n- DEMO-1 Once\n\nRead/)
+  assert.equal((await board.createTicket('Once', { clientId })).key, first.key)
+  await board.messages(1)
+})
+
 test('close tickets and comments share one message, a later one gets its own', async (t) => {
   const board = await Board.create(t, { timing: { quietMs: 3000, quietMaxMs: 60_000 } })
   await board.registerChat()
