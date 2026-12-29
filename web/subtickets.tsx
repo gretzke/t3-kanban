@@ -2,10 +2,12 @@ import { useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { LIMITS, STATUS_LABELS, type TicketDetail, type TicketRef, type TicketSummary } from '../src/shared/types.ts'
 import { api } from './api.ts'
 import { Dial, Sheet } from './common.tsx'
-import { draft, postIntent } from './forms.ts'
+import { signal, type Signal } from '@preact/signals'
+import { nextPart, restoreQueue, updateQueue, type QueuedPart, type PartQueue, type QueueAction } from './part-queue.ts'
+import { draft } from './forms.ts'
 import { Icon } from './icons.tsx'
 import { deliveryIssue, parentChoices } from './logic.ts'
-import { act, board, go, moving, projects, questions, refresh } from './state.ts'
+import { act, board, go, moving, projects, questions, refresh, ticket, path } from './state.ts'
 
 export function ParentLink({ parent }: { parent: TicketRef }) {
   return (
@@ -96,22 +98,123 @@ function PartRow({ item, archived, answerIssue }: { item: TicketSummary; archive
   )
 }
 
-export function Subtickets({ item }: { item: TicketDetail }) {
-  const storage = 'draft:' + item.key
-  const buffer = storage + ':next'
-  const [adding, setAdding] = useState(false)
-  const [data, setData] = useState(() =>
-    draft(item.projectId, localStorage.getItem(storage) ?? localStorage.getItem(buffer)),
+// Reopening a parent during a POST rejoins the same sender. Idle queues live only on the page and in storage.
+const sending = new Map<string, Signal<PartQueue>>()
+
+function usePartQueue({ key, projectId }: TicketDetail) {
+  const storage = 'parts:' + key
+  const [queue] = useState(() => sending.get(key) ?? signal(restoreQueue(localStorage.getItem(storage))))
+  function save(action: QueueAction) {
+    const next = updateQueue(queue.peek(), action)
+    if (next === queue.peek()) return
+    if (next.rows.length || next.text) localStorage.setItem(storage, JSON.stringify(next))
+    else localStorage.removeItem(storage)
+    queue.value = next
+  }
+
+  async function send() {
+    sending.set(key, queue)
+    try {
+      for (let row = nextPart(queue.peek()); row; row = nextPart(queue.peek())) {
+        const { clientId, title } = row
+        let child: TicketDetail
+        try {
+          child = await api.create({ clientId, projectId, parentKey: key, status: 'todo', title })
+        } catch (error) {
+          save({ type: 'failed', clientId, error: (error as Error).message })
+          break
+        }
+        // Replace the waiting row immediately, even when the board refresh is slow.
+        const parent = ticket.peek()
+        if (parent?.key === key && child.parent?.key === key && !parent.subtickets.some((t) => t.key === child.key)) {
+          const subtickets = [...parent.subtickets, child]
+          ticket.value = {
+            ...parent,
+            subtickets,
+            progress: { total: subtickets.length, done: subtickets.filter((t) => t.status === 'done').length },
+          }
+        }
+        save({ type: 'sent', clientId })
+      }
+    } finally {
+      sending.delete(key)
+      if (path.peek() === '/t/' + key || path.peek() === '/') void refresh()
+    }
+  }
+
+  function dispatch(action: QueueAction) {
+    save(action)
+    if (!sending.has(key) && nextPart(queue.peek())) void send()
+  }
+  return { ...queue.value, dispatch }
+}
+
+function WaitingRow({
+  row,
+  first,
+  dispatch,
+}: {
+  row: QueuedPart
+  first: boolean
+  dispatch: (action: QueueAction) => void
+}) {
+  const { clientId, title, state, error } = row
+  return (
+    <div class="part-row queued">
+      <span class="part-status" role="img" aria-label="Todo">
+        <Dial status="todo" />
+      </span>
+      <div class="queued-title">
+        <strong>{title}</strong>
+        {error && (
+          <span class="error" role="alert">
+            {error}
+          </span>
+        )}
+      </div>
+      {state === 'waiting' ? (
+        <span class="part-key" role="status">
+          {first ? 'Sending…' : 'Waiting'}
+        </span>
+      ) : (
+        <>
+          <button class="retry" disabled={!first} onClick={() => dispatch({ type: 'retry', clientId })}>
+            Retry
+          </button>
+          <button
+            class="remove-part"
+            aria-label={'Remove ' + title}
+            onClick={() => dispatch({ type: 'remove', clientId })}
+          >
+            <Icon name="close" size={17} />
+          </button>
+        </>
+      )}
+    </div>
   )
+}
+
+export function Subtickets({ item }: { item: TicketDetail }) {
+  const { text, rows, dispatch } = usePartQueue(item)
+  const [adding, setAdding] = useState(false)
   const input = useRef<HTMLInputElement>(null)
   const add = useRef<HTMLButtonElement>(null)
-  const pending = useRef<typeof data | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
   const list = useRef<HTMLElement>(null)
   const canAdd = !item.archivedAt && !projects.value.find((p) => p.id === item.projectId)?.hidden
   const progress = item.progress
-  const more = () => go('/new?parent=' + encodeURIComponent(item.key))
+  const hasRows = !!progress || rows.length > 0
+  function more() {
+    if (text.trim()) {
+      const storage = 'draft:' + item.key
+      const full = draft(item.projectId, localStorage.getItem(storage))
+      if (!full.retry) {
+        if (full.title && full.title !== text && !confirm('Replace the title in the saved draft?')) return
+        localStorage.setItem(storage, JSON.stringify({ ...full, title: text }))
+        dispatch({ type: 'write', text: '' })
+      }
+    }
+    go('/new?parent=' + encodeURIComponent(item.key))
+  }
   useLayoutEffect(() => {
     const { part, top, ...rest } = history.state ?? {}
     if (!part) return
@@ -123,50 +226,10 @@ export function Subtickets({ item }: { item: TicketDetail }) {
     if (adding) input.current?.focus()
   }, [adding])
   function toggle() {
-    if (
-      !adding &&
-      (data.description || data.files.length || data.tags.length || data.tagInput || data.status !== 'todo')
-    ) {
-      more()
-      return
-    }
     setAdding(!adding)
     if (adding) add.current?.focus()
   }
-  async function create() {
-    if (!data.title.trim() || pending.current || !canAdd) return
-    // Keep the submitted request intact for retry while the field edits a separate title.
-    const queued = localStorage.getItem(storage) ? localStorage.getItem(buffer) : null
-    pending.current = draft(item.projectId, queued)
-    setData(pending.current)
-    setBusy(true)
-    setError('')
-    if (input.current?.form?.contains(document.activeElement)) input.current.focus()
-    const request = data.retry ?? {
-      clientId: data.clientId,
-      projectId: item.projectId,
-      parentKey: item.key,
-      title: data.title,
-      status: 'todo' as const,
-    }
-    let submitted = data
-    try {
-      await postIntent(storage, data, request, api.create, (retry) => {
-        submitted = { ...data, retry }
-      })
-      if (pending.current.title && !localStorage.getItem(storage))
-        localStorage.setItem(storage, JSON.stringify(pending.current))
-      localStorage.removeItem(buffer)
-      void refresh()
-    } catch (e) {
-      setData(submitted)
-      setError((e as Error).message)
-    } finally {
-      pending.current = null
-      setBusy(false)
-    }
-  }
-  if (!progress && !canAdd) return null
+  if (!hasRows && !canAdd) return null
   const answerIssues = new Map<string, string>()
   if (progress)
     for (const q of questions.value ?? []) {
@@ -176,12 +239,14 @@ export function Subtickets({ item }: { item: TicketDetail }) {
   return (
     <section class="parts" ref={list} aria-label="Sub-tickets">
       <div class="parts-head">
-        {progress && (
+        {hasRows && (
           <h2>
             Sub-tickets{' '}
-            <span>
-              {progress.done}/{progress.total}
-            </span>
+            {progress && (
+              <span>
+                {progress.done}/{progress.total}
+              </span>
+            )}
           </h2>
         )}
         {canAdd && (
@@ -191,10 +256,9 @@ export function Subtickets({ item }: { item: TicketDetail }) {
             aria-label={adding ? 'Close sub-ticket form' : 'Add sub-ticket'}
             aria-expanded={adding}
             onClick={toggle}
-            disabled={busy}
           >
             <Icon name={adding ? 'close' : 'plus'} size={18} />
-            {!adding && (progress ? 'Add' : 'Add sub-ticket')}
+            {!adding && (hasRows ? 'Add' : 'Add sub-ticket')}
           </button>
         )}
       </div>
@@ -203,7 +267,8 @@ export function Subtickets({ item }: { item: TicketDetail }) {
           class="part-form"
           onSubmit={(e) => {
             e.preventDefault()
-            void create()
+            if (canAdd) dispatch({ type: 'enqueue', clientId: crypto.randomUUID() })
+            input.current?.focus()
           }}
         >
           <div class="line">
@@ -213,43 +278,30 @@ export function Subtickets({ item }: { item: TicketDetail }) {
               aria-label="Sub-ticket title"
               placeholder="Sub-ticket title"
               maxLength={LIMITS.title}
-              value={data.title}
-              readOnly={!!data.retry}
-              onInput={(e) => {
-                const next = { ...data, title: e.currentTarget.value }
-                setData(next)
-                if (pending.current) pending.current = next
-                localStorage.setItem(pending.current ? buffer : storage, JSON.stringify(next))
-              }}
+              value={text}
+              onInput={(e) => dispatch({ type: 'write', text: e.currentTarget.value })}
               onKeyDown={(e) => {
-                if (e.key === 'Escape' && !busy) {
+                if (e.key === 'Escape') {
                   e.preventDefault()
                   toggle()
                 }
                 if (e.key === 'Enter' && (e.repeat || e.isComposing || e.keyCode === 229)) e.preventDefault()
               }}
             />
-            <button type="button" disabled={busy} aria-label="More fields" title="More fields" onClick={more}>
+            <button type="button" aria-label="More fields" title="More fields" onClick={more}>
               <Icon name="more" />
             </button>
-            <button
-              type="submit"
-              class="primary"
-              aria-label={error || data.retry ? 'Retry' : 'Create sub-ticket'}
-              disabled={busy || !data.title.trim()}
-            >
-              {error || data.retry ? 'Retry' : <Icon name="send" size={18} />}
+            <button type="submit" class="primary" aria-label="Create sub-ticket" disabled={!text.trim()}>
+              <Icon name="send" size={18} />
             </button>
           </div>
-          {error && (
-            <div class="error" role="alert">
-              {error}
-            </div>
-          )}
         </form>
       )}
       {item.subtickets.map((t) => (
         <PartRow key={t.key} item={t} answerIssue={answerIssues.get(t.key)} archived={!!item.archivedAt} />
+      ))}
+      {rows.map((row, index) => (
+        <WaitingRow key={row.clientId} row={row} first={index === 0} dispatch={dispatch} />
       ))}
     </section>
   )

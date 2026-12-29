@@ -239,10 +239,13 @@ function MoveOptions({ id: key, held }: { id: string; held?: boolean }) {
     }
     function cleanup() {
       window.clearTimeout(timer)
+      document.removeEventListener('touchstart', cleanup, true)
       document.removeEventListener('touchend', release, true)
       document.removeEventListener('touchcancel', release, true)
       document.removeEventListener('click', ignore, true)
     }
+    // Removing the original card can leave its touch without an end event.
+    document.addEventListener('touchstart', cleanup, true)
     document.addEventListener('touchend', release, true)
     document.addEventListener('touchcancel', release, true)
     document.addEventListener('click', ignore, true)

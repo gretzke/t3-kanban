@@ -120,11 +120,8 @@ function change(key: string, action: AnswerAction) {
 export function useQuestionView(key: string, item?: Question) {
   const previous = useRef<QuestionView | undefined>(undefined)
   const draft = key ? drafts.value.get(key) : undefined
-  // A fresh list can retire a draft in the same render that closes the view.
-  const lastDraft = useRef(draft)
   const prior = previous.current?.key === key ? previous.current : undefined
-  const view = questionView(prior, item, draft ?? (prior && lastDraft.current))
-  lastDraft.current = draft
+  const view = questionView(prior, item, draft)
   previous.current = view
   useLayoutEffect(() => {
     if (view?.notice && draft && !draft.sending && !draft.receipt) change(key, { type: 'clear' })
@@ -163,6 +160,10 @@ async function submit(item: Question) {
 export function useAnswer(item: QuestionView, close?: () => void) {
   const draft = drafts.value.get(item.key)
   const { selected, text, sending, error, receipt } = draft ?? blankAnswer
+  // A list can prune the draft before this view receives the closure. Explicit edits,
+  // including clearing the field, still replace the text kept for the notice.
+  const last = useRef({ key: item.key, text })
+  if (last.current.key !== item.key || draft) last.current = { key: item.key, text }
   const confirmed = useRef(false)
   useLayoutEffect(() => {
     if (confirmed.current && !receipt) close?.()
@@ -175,9 +176,12 @@ export function useAnswer(item: QuestionView, close?: () => void) {
     busy,
     error,
     receipt,
-    closed: item.notice,
+    closed: item.notice && { ...item.notice, text: item.notice.text || last.current.text },
     select: (index: number | null) => change(item.key, { type: 'select', index }),
-    write: (text: string) => change(item.key, { type: 'write', text }),
+    write: (text: string) => {
+      last.current.text = text
+      change(item.key, { type: 'write', text })
+    },
     send: () => submit(item),
   }
 }

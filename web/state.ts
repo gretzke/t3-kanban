@@ -282,7 +282,15 @@ export function removeTicket(item: TicketDetail) {
         warning = error.reason + '. Delete anyway?'
         continue
       }
-      if (path.value === '/t/' + key) go(latest.parent ? '/t/' + latest.parent.key : '/', true)
+      if (path.value !== '/t/' + key) return
+      const destination = latest.parent ? '/t/' + latest.parent.key : '/'
+      if (latest.parent && history.state?.from === destination) {
+        // Wait for navigation before act() refreshes the current page.
+        await new Promise<void>((resolve) => {
+          window.addEventListener('popstate', () => resolve(), { once: true })
+          history.back()
+        })
+      } else go(destination, true)
       return
     }
   })
