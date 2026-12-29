@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { BoardState, Question, TicketSummary } from '../src/shared/types.ts'
-import { boardRows, movedBoard, openQuestionsByTicket, parentChoices, routePath, sameSubtickets } from '../web/logic.ts'
+import { boardRows, deleteQuestion, movedBoard, openQuestionsByTicket, parentChoices, routePath, sameSubtickets } from '../web/logic.ts'
 
 function ticket(key: string, fields: Partial<TicketSummary> = {}): TicketSummary {
   return { key, title: key, projectId: 'A', tags: [], status: 'todo', parent: null, ...fields } as TicketSummary
@@ -77,6 +77,23 @@ test('delete confirmation covers only the same sub-ticket keys, including same-c
   assert.ok(!sameSubtickets([], [child]))
   assert.ok(!sameSubtickets([child, other], [child]))
   assert.ok(!sameSubtickets([child], [other]))
+})
+
+test('the delete question names the changed sub-tickets, the new ones first and always all of them', () => {
+  const parts = (from: number, to: number) =>
+    Array.from({ length: to - from + 1 }, (_, i) => ticket('A-' + (from + i), { title: 'Part' }))
+  assert.equal(deleteQuestion('A-1', []), 'Delete A-1?')
+  assert.equal(deleteQuestion('A-1', [child]), 'Delete A-1 and 1 sub-ticket?')
+  assert.equal(
+    deleteQuestion('A-1', [child, other], [child]),
+    'A-3 Choose audio format\nA-2 Encode audio\nDelete A-1 and 2 sub-tickets?',
+  )
+  assert.equal(deleteQuestion('A-1', [], [child]), 'Delete A-1?')
+  const lines = deleteQuestion('A-1', parts(10, 21), parts(10, 20)).split('\n')
+  assert.deepEqual([lines.length, lines[0], lines[1], lines[9]], [12, 'A-21 Part', 'A-10 Part', 'A-18 Part'])
+  assert.deepEqual(lines.slice(10), ['and 2 more', 'Delete A-1 and 12 sub-tickets?'])
+  const added = deleteQuestion('A-1', parts(10, 25), parts(10, 12)).split('\n')
+  assert.deepEqual([added.length, added[0], added[12], added[13]], [15, 'A-13 Part', 'A-25 Part', 'and 3 more'])
 })
 
 test('pinned notices follow the project, family tag and search even after the question disappears', () => {

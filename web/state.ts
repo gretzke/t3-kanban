@@ -8,6 +8,7 @@ import { resourceRequests } from './requests.ts'
 import {
   archivePages,
   currentRequest,
+  deleteQuestion,
   movedBoard,
   routePath,
   sameSubtickets,
@@ -245,7 +246,7 @@ export function removeQuestion(key: string) {
     } catch (error) {
       if (!(error instanceof Failure && error.status === 409)) throw error
       if (!confirm(error.reason + '. Delete anyway?')) return
-      await api.remove('questions', key, true)
+      await api.remove('questions', key, { force: true })
     }
     go('/q', true)
   })
@@ -253,45 +254,40 @@ export function removeQuestion(key: string) {
 
 export function removeTicket(item: TicketDetail) {
   const { key } = item
+  const page = '/t/' + key
   void act(async () => {
-    let parts = item.subtickets
-    let warning = ''
-    while (path.value === '/t/' + key) {
-      const count = parts.length
-      const suffix = count ? ' and ' + count + (count === 1 ? ' sub-ticket' : ' sub-tickets') : ''
-      if (!confirm(warning || 'Delete ' + key + suffix + '?')) return
-      const latest = await api.ticket(key)
-      if (path.value !== '/t/' + key) return
-      if (!sameSubtickets(parts, latest.subtickets)) {
-        parts = latest.subtickets
-        warning = ''
-        continue
-      }
+    let latest = item
+    let force = false
+    let question = deleteQuestion(key, latest.subtickets)
+    while (path.value === page) {
+      if (!confirm(question)) return
+      const confirmed = latest.subtickets
       try {
-        await api.remove('tickets', key, !!warning, count > 0)
+        await api.remove('tickets', key, { force, subtickets: confirmed.map((t) => t.key) })
+        break
       } catch (error) {
         if (!(error instanceof Failure && error.status === 409)) throw error
-        // A first child may have appeared between the read and DELETE.
-        const current = await api.ticket(key)
-        if (!sameSubtickets(parts, current.subtickets)) {
-          parts = current.subtickets
-          warning = ''
-          continue
+        latest = await api.ticket(key)
+        if (path.value !== page) return
+        if (!sameSubtickets(confirmed, latest.subtickets)) {
+          ticket.value = latest
+          force = false
+          question = deleteQuestion(key, latest.subtickets, confirmed)
+        } else {
+          if (force) throw new Error(error.reason)
+          force = true
+          question = error.reason + '. Delete anyway?'
         }
-        if (warning) throw new Error(error.reason)
-        warning = error.reason + '. Delete anyway?'
-        continue
       }
-      if (path.value !== '/t/' + key) return
-      const destination = latest.parent ? '/t/' + latest.parent.key : '/'
-      if (latest.parent && history.state?.from === destination) {
-        // Wait for navigation before act() refreshes the current page.
-        await new Promise<void>((resolve) => {
-          window.addEventListener('popstate', () => resolve(), { once: true })
-          history.back()
-        })
-      } else go(destination, true)
-      return
     }
+    if (path.value !== page) return
+    const destination = latest.parent ? '/t/' + latest.parent.key : '/'
+    if (latest.parent && history.state?.from === destination) {
+      // Wait for navigation before act() refreshes the current page.
+      await new Promise<void>((resolve) => {
+        window.addEventListener('popstate', () => resolve(), { once: true })
+        history.back()
+      })
+    } else go(destination, true)
   })
 }

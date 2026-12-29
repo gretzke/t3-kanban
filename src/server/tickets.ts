@@ -16,7 +16,7 @@ import { commitsOfTicket } from './commits.ts'
 import { now } from './db.ts'
 import { docsOfTicket } from './docs.ts'
 import { badRequest, conflict, notFound } from './errors.ts'
-import { statusLabel } from './input.ts'
+import { statusLabel, type DeleteOptions } from './input.ts'
 import { assignMedia, mediaOf, removeFilesAfterCommit, toMedia, type MediaRow } from './media.ts'
 import { boardCounts, notifyReview } from './notifications.ts'
 import {
@@ -474,18 +474,11 @@ function checkClaim(app: App, ticket: TicketRow, threadId: string, takeover: boo
   }
 }
 
-export function deleteTicket(
-  app: App,
-  actor: Actor,
-  key: string,
-  options: { force: boolean; subtickets: boolean },
-): void {
+export function deleteTicket(app: App, actor: Actor, key: string, options: DeleteOptions): void {
   app.db.tx(() => {
     const ticket = ticketByKey(app, key)
     const subtickets = subticketsOf(app, ticket.id)
-    if (subtickets.length > 0 && !options.subtickets) {
-      throw conflict(`${ticket.key} has sub-tickets: ${nameTickets(subtickets)}`, 'Use --subtickets to delete them too.')
-    }
+    if (options.subtickets !== 'all') checkSubtickets(ticket, subtickets, options.subtickets)
     const undelivered = [ticket, ...subtickets].find(({ id }) => hasUndeliveredNews(app, id))
     if (undelivered && !options.force) {
       throw conflict(
@@ -495,6 +488,19 @@ export function deleteTicket(
     }
     for (const row of [...subtickets, ticket]) deleteInTransaction(app, actor, row)
   })
+}
+
+function checkSubtickets(ticket: TicketRow, subtickets: TicketRow[], confirmed: string[]): void {
+  const keys = new Set(confirmed)
+  if (keys.size === subtickets.length && subtickets.every(({ key }) => keys.has(key))) return
+  if (keys.size === 0) {
+    throw conflict(`${ticket.key} has sub-tickets: ${nameTickets(subtickets)}`, 'Use --subtickets to delete them too.')
+  }
+  const current = subtickets.length === 0 ? ' none.' : `: ${nameTickets(subtickets)}`
+  throw conflict(
+    `The sub-tickets of ${ticket.key} changed. It now has${current}`,
+    'Read the ticket again before you delete it.',
+  )
 }
 
 function nameTickets(tickets: TicketRow[]): string {

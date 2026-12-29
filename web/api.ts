@@ -72,9 +72,13 @@ export const api = {
   comment: (key: string, body: CreateCommentBody) => request('tickets/' + key + '/comments', 'POST', body),
   answer: (key: string, body: AnswerBody) => request<Question>('questions/' + key + '/answer', 'POST', body),
   delivery: (id: number, action: 'retry' | 'resolve') => request('deliveries/' + id + '/' + action, 'POST', {}),
-  remove: (kind: 'tickets' | 'questions', key: string, force = false, subtickets = false) => {
+  remove: (
+    kind: 'tickets' | 'questions',
+    key: string,
+    { force = false, subtickets = [] }: { force?: boolean; subtickets?: string[] } = {},
+  ) => {
     const params = new URLSearchParams()
-    if (subtickets) params.set('subtickets', '1')
+    if (subtickets.length) params.set('subtickets', subtickets.join())
     if (force) params.set('force', '1')
     return request(kind + '/' + key + (params.size ? '?' + params : ''), 'DELETE')
   },

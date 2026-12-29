@@ -82,6 +82,27 @@ export function sameSubtickets(a: Pick<TicketSummary, 'key'>[], b: Pick<TicketSu
   return a.length === b.length && b.every((t) => keys.has(t.key))
 }
 
+const NAMED_IN_QUESTION = 10
+
+/** After a change it names the sub-tickets, first those that the user has not confirmed yet. */
+export function deleteQuestion(
+  key: string,
+  subtickets: Pick<TicketSummary, 'key' | 'title'>[],
+  confirmed?: Pick<TicketSummary, 'key'>[],
+) {
+  const count = subtickets.length
+  const suffix = count ? ' and ' + count + (count === 1 ? ' sub-ticket' : ' sub-tickets') : ''
+  const question = 'Delete ' + key + suffix + '?'
+  if (!confirmed || !count) return question
+  const known = new Set(confirmed.map((t) => t.key))
+  const added = subtickets.filter((t) => !known.has(t.key))
+  const others = subtickets.filter((t) => known.has(t.key))
+  const named = [...added, ...others.slice(0, Math.max(0, NAMED_IN_QUESTION - added.length))]
+  const lines = named.map((t) => t.key + ' ' + t.title)
+  if (named.length < count) lines.push('and ' + (count - named.length) + ' more')
+  return [...lines, question].join('\n')
+}
+
 export function parentChoices(tickets: TicketSummary[], item: TicketSummary, search: string) {
   const query = search.trim().toLowerCase()
   if (item.progress || item.archivedAt) return []

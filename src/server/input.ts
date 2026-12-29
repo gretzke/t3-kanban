@@ -122,8 +122,18 @@ export function ticketChanges(fields: Fields): EditTicketBody {
   return changes
 }
 
-export function deleteOptions(query: URLSearchParams): { force: boolean; subtickets: boolean } {
-  return { force: query.get('force') === '1', subtickets: query.get('subtickets') === '1' }
+export interface DeleteOptions {
+  force: boolean
+  /** The keys that the user confirmed, or all. */
+  subtickets: 'all' | string[]
+}
+
+export function deleteOptions(query: URLSearchParams): DeleteOptions {
+  const subtickets = query.get('subtickets') ?? ''
+  return {
+    force: query.get('force') === '1',
+    subtickets: subtickets === '1' ? 'all' : subtickets.split(',').filter(Boolean),
+  }
 }
 
 export function docVersion(query: URLSearchParams): number | undefined {

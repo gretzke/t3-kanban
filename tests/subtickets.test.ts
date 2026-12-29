@@ -232,7 +232,7 @@ test('a changed parent and each change of a sub-ticket report the right tickets'
       app.db.run("UPDATE messages SET state = 'uncertain'")
       resolveDelivery(app, HUMAN, app.db.get<{ id: number }>('SELECT id FROM messages')!.id)
     },
-    delete: () => deleteTicket(app, HUMAN, 'DEMO-3', { force: false, subtickets: false }),
+    delete: () => deleteTicket(app, HUMAN, 'DEMO-3', { force: false, subtickets: [] }),
   }
   for (const [name, action] of Object.entries(actions)) {
     assert.deepEqual(changesOf(action).ticketKeys, ['DEMO-1', 'DEMO-3'], name)
@@ -535,14 +535,40 @@ test('the refusal of a delete names up to 5 sub-tickets, and a Todo sub-ticket n
   const { app, create, changesOf } = await openApp(t)
   create('Parent')
   for (let number = 2; number <= 6; number++) create('Part', { parentKey: 'DEMO-1', status: 'todo' })
-  const remove = (subtickets: boolean) => deleteTicket(app, HUMAN, 'DEMO-1', { force: false, subtickets })
+  const remove = (subtickets: 'all' | string[]) => deleteTicket(app, HUMAN, 'DEMO-1', { force: false, subtickets })
   const five = 'DEMO-1 has sub-tickets: DEMO-2, DEMO-3, DEMO-4, DEMO-5, DEMO-6'
-  assert.throws(() => remove(false), { code: 'conflict', message: five, hint: 'Use --subtickets to delete them too.' })
+  assert.throws(() => remove([]), { code: 'conflict', message: five, hint: 'Use --subtickets to delete them too.' })
   for (let number = 7; number <= 9; number++) create('Part', { parentKey: 'DEMO-1' })
-  assert.throws(() => remove(false), { message: `${five} and 3 more` })
+  assert.throws(() => remove([]), { message: `${five} and 3 more` })
   const keys = Array.from({ length: 9 }, (_, index) => `DEMO-${index + 1}`)
-  assert.deepEqual(changesOf(() => remove(true)).ticketKeys, keys)
+  assert.deepEqual(changesOf(() => remove('all')).ticketKeys, keys)
   assert.equal(app.db.get<{ state: string }>('SELECT state FROM messages')!.state, 'cancelled')
+})
+
+test('a delete takes exactly the confirmed sub-tickets, also with force', async (t) => {
+  const board = await Board.create(t)
+  await board.createTicket('Parent', { status: 'backlog' })
+  for (const title of ['One', 'Two', 'Three']) await board.createTicket(title, { status: 'backlog', parentKey: 'DEMO-1' })
+  await board.createTicket('Alone', { status: 'backlog' })
+  const remove = (keys: string) => board.webRaw('DELETE', `/api/tickets/DEMO-1?subtickets=${keys}`)
+  const changed = 'The sub-tickets of DEMO-1 changed. It now has: DEMO-2, DEMO-3, DEMO-4'
+  for (const keys of ['DEMO-2,DEMO-3', 'DEMO-2,DEMO-3,DEMO-4,DEMO-5', 'DEMO-2,DEMO-3,DEMO-5']) {
+    for (const force of ['', '&force=1']) {
+      const refused = await remove(keys + force)
+      assert.deepEqual(refusal(refused), [409, changed], keys + force)
+      assert.equal(errorOf(refused).hint, 'Read the ticket again before you delete it.')
+    }
+  }
+  assert.equal((await board.state()).tickets.length, 5)
+
+  await board.web('DELETE', '/api/tickets/DEMO-4')
+  assert.equal((await remove('DEMO-2,DEMO-3,DEMO-4')).status, 409)
+  assert.equal((await remove('DEMO-3,DEMO-2')).status, 204)
+  assert.deepEqual(keysOf((await board.state()).tickets), ['DEMO-5'])
+
+  const gone = await board.webRaw('DELETE', '/api/tickets/DEMO-5?subtickets=DEMO-2&force=1')
+  assert.deepEqual(refusal(gone), [409, 'The sub-tickets of DEMO-5 changed. It now has none.'])
+  assert.equal((await board.webRaw('DELETE', '/api/tickets/DEMO-5')).status, 204)
 })
 
 test('search, lookup and the search in the archive find sub-tickets and name the parent', async (t) => {
