@@ -107,7 +107,7 @@ export async function refresh(change?: ChangeEvent) {
   )
     work.push(requests.load(api.ticket(key), ticket))
   if (route === '/archive') {
-    if (!change) work.push(requests.load(api.settings(), settings))
+    if (!change || change.topics.includes('settings')) work.push(requests.load(api.settings(), settings))
     if (changed('tickets') || changed('questions')) work.push(loadArchive())
   }
   if (route.startsWith('/d/') && shouldLoadDoc(doc.value?.ticketKey, change)) {
