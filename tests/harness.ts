@@ -1,0 +1,301 @@
+import { spawn, type ChildProcess } from 'node:child_process'
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { request, type IncomingHttpHeaders, type RequestOptions } from 'node:http'
+import { createServer, type AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import type { TestContext } from 'node:test'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { fileURLToPath } from 'node:url'
+import type { BoardState, Media, Notification, Question, TicketDetail } from '../src/shared/types.ts'
+import { FakeT3, type FakeProject } from './fake-t3-store.ts'
+
+export const REPO = fileURLToPath(new URL('..', import.meta.url))
+export const NODE = [process.execPath, '--disable-warning=ExperimentalWarning'] as const
+export const DEMO = 'project-demo'
+export const GARDEN = 'project-garden'
+
+const FAST_TIMING = {
+  t3CallMs: 30_000,
+  settleMs: 150,
+  recheckMs: 200,
+  dispatchMs: 500,
+  monitorMs: 100,
+  showMs: 100,
+  graceMs: 300,
+  claimWaitMs: 3000,
+  retry1Ms: 150,
+  retry2Ms: 150,
+  retry3Ms: 150,
+  inputRetryMs: 200,
+}
+
+export interface Response {
+  status: number
+  headers: IncomingHttpHeaders
+  body: Buffer
+}
+
+export interface BoardOptions {
+  config?: Record<string, unknown>
+  timing?: Partial<typeof FAST_TIMING>
+  projects?: FakeProject[]
+}
+
+export async function freePorts(count: number): Promise<number[]> {
+  const servers = await Promise.all(
+    Array.from(
+      { length: count },
+      () =>
+        new Promise<ReturnType<typeof createServer>>((resolve) => {
+          const server = createServer().listen(0, '127.0.0.1', () => resolve(server))
+        }),
+    ),
+  )
+  const ports = servers.map((server) => (server.address() as AddressInfo).port)
+  await Promise.all(servers.map((server) => new Promise((resolve) => server.close(resolve))))
+  return ports
+}
+
+export async function waitFor<T>(what: string, find: () => T | Promise<T>, timeoutMs = 60_000): Promise<NonNullable<T>> {
+  const deadline = Date.now() + timeoutMs
+  for (;;) {
+    const value = await find()
+    if (value) return value
+    if (Date.now() > deadline) throw new Error(`Timed out: ${what}`)
+    await sleep(30)
+  }
+}
+
+export function send(options: RequestOptions, body?: string | Buffer): Promise<Response> {
+  return new Promise((resolve, reject) => {
+    // Node adds no length to the body of a DELETE.
+    const headers = { ...(body === undefined ? {} : { 'Content-Length': Buffer.byteLength(body) }), ...options.headers }
+    const call = request({ agent: false, ...options, headers }, (response) => {
+      const chunks: Buffer[] = []
+      response.on('data', (chunk: Buffer) => chunks.push(chunk))
+      response.on('error', reject)
+      response.on('end', () =>
+        resolve({ status: response.statusCode!, headers: response.headers, body: Buffer.concat(chunks) }),
+      )
+    })
+    call.on('error', reject)
+    call.end(body)
+  })
+}
+
+/** The folder disappears after the test, when the given work is done. */
+export function temporaryFolder(t: TestContext, before: () => Promise<void> = async () => {}): string {
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), 'kb-')))
+  t.after(async () => {
+    await before()
+    rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+  })
+  return folder
+}
+
+/** Writes the wrapper that gives the fake its state folder, because the server clears the environment. */
+export function createFakeT3(folder: string, projects: FakeProject[]): { t3: FakeT3; command: string } {
+  mkdirSync(folder, { recursive: true })
+  const t3 = new FakeT3(folder)
+  t3.create(projects)
+  const command = join(folder, 't3')
+  const fake = join(REPO, 'tests/fake-t3.mjs')
+  writeFileSync(
+    command,
+    `#!/bin/sh\nFAKE_T3_FOLDER='${folder}' exec '${NODE[0]}' ${NODE[1]} '${fake}' "$@"\n`,
+  )
+  chmodSync(command, 0o755)
+  return { t3, command }
+}
+
+/** A real server process with its own data folder, ports and fake T3 Code. */
+export class Board {
+  readonly home: string
+  readonly t3: FakeT3
+  readonly port: number
+  readonly tailnetPort: number
+  #server: ChildProcess | undefined
+  #output = ''
+
+  private constructor(home: string, t3: FakeT3, port: number, tailnetPort: number) {
+    this.home = home
+    this.t3 = t3
+    this.port = port
+    this.tailnetPort = tailnetPort
+  }
+
+  static async create(t: TestContext, options: BoardOptions = {}): Promise<Board> {
+    let board: Board | undefined
+    const home = temporaryFolder(t, async () => board?.kill())
+    const roots = { demo: join(home, 'work/demo'), garden: join(home, 'work/garden') }
+    Object.values(roots).forEach((root) => mkdirSync(root, { recursive: true }))
+    const projects = options.projects ?? [
+      { id: DEMO, title: 'Demo', root: roots.demo },
+      { id: GARDEN, title: 'Garden planner', root: roots.garden },
+    ]
+    const { t3, command } = createFakeT3(join(home, 'fake-t3'), projects)
+    const [port, tailnetPort] = await freePorts(2)
+    const config = {
+      localPort: port,
+      tailnetPort,
+      t3Command: command,
+      t3Database: t3.t3Database,
+      timing: { ...FAST_TIMING, ...options.timing },
+      ...options.config,
+    }
+    writeFileSync(join(home, 'config.json'), JSON.stringify(config))
+    board = new Board(home, t3, port!, tailnetPort!)
+    await board.start()
+    return board
+  }
+
+  async start(): Promise<void> {
+    const server = spawn(NODE[0], [NODE[1], join(REPO, 'src/server/main.ts')], {
+      env: { ...process.env, KANBAN_HOME: this.home },
+    })
+    this.#server = server
+    this.#output = ''
+    server.stdout.on('data', (chunk: Buffer) => (this.#output += chunk.toString()))
+    server.stderr.on('data', (chunk: Buffer) => (this.#output += chunk.toString()))
+    await waitFor('server start', () => {
+      if (server.exitCode !== null) throw new Error(`The server ended: ${this.#output}`)
+      return this.#output.includes('kanban runs on')
+    })
+  }
+
+  get pid(): number {
+    return this.#server!.pid!
+  }
+
+  /** Ends the server without a chance to save anything. */
+  async kill(signal: NodeJS.Signals = 'SIGKILL'): Promise<void> {
+    const server = this.#server
+    if (!server || server.exitCode !== null || server.signalCode !== null) return
+    const ended = new Promise((resolve) => server.once('exit', resolve))
+    server.kill(signal)
+    await ended
+  }
+
+  /** A request as the web app on this Mac sends it. */
+  async web<T>(method: string, path: string, body?: object): Promise<T> {
+    return expectOk<T>(`${method} ${path}`, await this.webRaw(method, path, body))
+  }
+
+  webRaw(method: string, path: string, body?: object, headers: Record<string, string> = {}): Promise<Response> {
+    const isChange = method !== 'GET' && method !== 'HEAD'
+    const changeHeaders = {
+      Origin: `http://127.0.0.1:${this.port}`,
+      'X-Kanban': '1',
+      'Content-Type': 'application/json',
+    }
+    return send(
+      {
+        host: '127.0.0.1',
+        port: this.port,
+        method,
+        path,
+        headers: { ...(isChange ? changeHeaders : {}), ...headers },
+      },
+      isChange ? JSON.stringify(body ?? {}) : undefined,
+    )
+  }
+
+  async upload(name: string, content: Buffer | string): Promise<Media> {
+    const response = await this.uploadRaw(name, content)
+    return expectOk('upload', response)
+  }
+
+  uploadRaw(name: string, content: Buffer | string, type = 'application/octet-stream'): Promise<Response> {
+    return send(
+      {
+        host: '127.0.0.1',
+        port: this.port,
+        method: 'POST',
+        path: '/api/media',
+        headers: {
+          Origin: `http://127.0.0.1:${this.port}`,
+          'X-Kanban': '1',
+          'Content-Type': type,
+          'X-File-Name': encodeURIComponent(name),
+        },
+      },
+      Buffer.from(content),
+    )
+  }
+
+  /** A request of an agent in a T3 thread through the socket. */
+  async agent<T>(thread: string | null, method: string, path: string, body?: object): Promise<T> {
+    return expectOk<T>(`${method} ${path}`, await this.agentRaw(thread, method, path, body))
+  }
+
+  agentRaw(thread: string | null, method: string, path: string, body?: object, project = 'DEMO'): Promise<Response> {
+    const headers: Record<string, string> = { 'X-Kanban-Project': project, 'Content-Type': 'application/json' }
+    if (thread) headers['X-Kanban-Thread'] = thread
+    return send({ socketPath: join(this.home, 'run/agent.sock'), method, path, headers }, JSON.stringify(body ?? {}))
+  }
+
+  createTicket(title: string, fields: object = {}): Promise<TicketDetail> {
+    return this.web('POST', '/api/tickets', { clientId: crypto.randomUUID(), projectId: DEMO, title, ...fields })
+  }
+
+  comment(key: string, body: string, fields: object = {}): Promise<unknown> {
+    return this.web('POST', `/api/tickets/${key}/comments`, { clientId: crypto.randomUUID(), body, ...fields })
+  }
+
+  move(key: string, status: string, fields: object = {}): Promise<TicketDetail> {
+    return this.web('POST', `/api/tickets/${key}/move`, { status, ...fields })
+  }
+
+  ticket(key: string): Promise<TicketDetail> {
+    return this.web('GET', `/api/tickets/${key}`)
+  }
+
+  question(key: string): Promise<Question> {
+    return this.web('GET', `/api/questions/${key}`)
+  }
+
+  state(): Promise<BoardState> {
+    return this.web('GET', '/api/state')
+  }
+
+  notifications(): Promise<Notification[]> {
+    return this.web('GET', '/api/notifications')
+  }
+
+  ticketWhere(key: string, what: string, matches: (ticket: TicketDetail) => boolean): Promise<TicketDetail> {
+    return waitFor(`${key} ${what}`, async () => {
+      const ticket = await this.ticket(key)
+      return matches(ticket) ? ticket : null
+    })
+  }
+
+  /** A ticket whose thread started. Returns the thread id. */
+  async startedThread(key: string): Promise<string> {
+    const ticket = await this.ticketWhere(key, 'started', ({ pickup }) => pickup?.state === 'started')
+    return ticket.thread!.id
+  }
+
+  row<T>(query: string): T {
+    const database = new DatabaseSync(join(this.home, 'kanban.db'), { readOnly: true })
+    try {
+      return database.prepare(query).get() as T
+    } finally {
+      database.close()
+    }
+  }
+}
+
+function expectOk<T>(what: string, response: Response): T {
+  const text = response.body.toString('utf8')
+  if (response.status >= 400) throw new Error(`${what}: ${response.status} ${text}`)
+  return (text === '' ? undefined : JSON.parse(text)) as T
+}
+
+export function errorOf(response: Response): { code: string; message: string; hint?: string } {
+  return JSON.parse(response.body.toString('utf8')).error
+}
+
+/** Time for a wrong second start or message to show up. */
+export const settle = () => sleep(800)

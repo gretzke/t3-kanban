@@ -1,0 +1,140 @@
+import assert from 'node:assert/strict'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
+import {
+  chmodSync,
+  cpSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
+import { join } from 'node:path'
+import { test, type TestContext } from 'node:test'
+import { createFakeT3, DEMO, freePorts, REPO, temporaryFolder, waitFor } from './harness.ts'
+
+const TAILSCALE_STATUS = {
+  Self: { DNSName: 'my-mac.example.ts.net.', UserID: 1 },
+  User: { 1: { LoginName: 'you@example.com' } },
+}
+
+function setUp(t: TestContext) {
+  const folder = temporaryFolder(t)
+  const repo = join(folder, 'repo')
+  const files = execFileSync('git', ['-C', REPO, 'ls-files', '-co', '--exclude-standard'], { encoding: 'utf8' })
+  for (const file of files.trim().split('\n')) {
+    if (existsSync(join(REPO, file))) cpSync(join(REPO, file), join(repo, file))
+  }
+  const tools = join(folder, 'tools')
+  mkdirSync(tools)
+  writeFileSync(join(tools, 'tailscale'), `#!/bin/sh\ncat <<'JSON'\n${JSON.stringify(TAILSCALE_STATUS)}\nJSON\n`)
+  chmodSync(join(tools, 'tailscale'), 0o755)
+
+  const home = join(folder, 'home')
+  const bin = join(folder, 'bin')
+  const agents = join(folder, 'agents')
+  const env = {
+    ...process.env,
+    PATH: `${tools}:${process.env.PATH}`,
+    KANBAN_HOME: home,
+    KANBAN_BIN_DIR: bin,
+    KANBAN_LAUNCH_AGENTS_DIR: agents,
+    KANBAN_SKIP_LAUNCHCTL: '1',
+  }
+  const run = (script: string, ...args: string[]) =>
+    spawnSync('/bin/bash', [join(repo, script), ...args], { env, encoding: 'utf8' })
+  return { folder, repo, home, bin, agents, run }
+}
+
+const readConfig = (home: string) => JSON.parse(readFileSync(join(home, 'config.json'), 'utf8'))
+
+test('install twice, use the installed command, uninstall', async (t) => {
+  const { folder, home, bin, agents, run } = setUp(t)
+  const first = run('install.sh')
+  assert.equal(first.status, 0, first.stderr)
+  assert.equal(statSync(home).mode & 0o777, 0o700)
+  assert.equal(statSync(join(home, 'config.json')).mode & 0o777, 0o600)
+  assert.equal(readConfig(home).publicUrl, 'https://my-mac.example.ts.net:8443')
+  assert.deepEqual(readConfig(home).allowedLogins, [])
+  assert.match(first.stdout, /Open on this Mac: http:\/\/127\.0\.0\.1:4170/)
+  assert.match(first.stdout, /1\. Allow your Tailscale login:\n {3}\.\/install\.sh --allow-login you@example\.com\n2\. Share/)
+  assert.match(first.stdout, /tailscale serve --bg --https=8443 http:\/\/127\.0\.0\.1:4171\n3\. Open https:/)
+
+  const plist = join(agents, 'io.github.t3-kanban.plist')
+  execFileSync('/usr/bin/plutil', ['-lint', plist])
+  const program = JSON.parse(execFileSync('/usr/bin/plutil', ['-convert', 'json', '-o', '-', plist], { encoding: 'utf8' }))
+  assert.equal(program.ProgramArguments[0], join(home, 'runtime/node'))
+  assert.equal(program.EnvironmentVariables.KANBAN_HOME, home)
+
+  const { command, t3 } = createFakeT3(join(folder, 'fake-t3'), [{ id: DEMO, title: 'Demo', root: '/tmp/demo' }])
+  const [localPort, tailnetPort] = await freePorts(2)
+  const config = { ...readConfig(home), localPort, tailnetPort, t3Command: command, t3Database: t3.t3Database, own: 1 }
+  writeFileSync(join(home, 'config.json'), JSON.stringify(config))
+  writeFileSync(join(home, 'media/data'), 'stays')
+
+  const second = run('install.sh', '--allow-login', 'You@example.com', '--allow-login', 'you@example.com')
+  assert.equal(second.status, 0, second.stderr)
+  assert.deepEqual(readConfig(home), { ...config, allowedLogins: ['you@example.com'] })
+  assert.equal(readFileSync(join(home, 'media/data'), 'utf8'), 'stays')
+  assert.doesNotMatch(second.stdout, /Allow your Tailscale login/)
+  assert.ok(!readdirSync(home).some((name) => /\.(new|old)$/.test(name)))
+  assert.equal(readlinkSync(join(bin, 'kanban')), join(home, 'bin/kanban'))
+
+  const server = spawn(program.ProgramArguments[0], program.ProgramArguments.slice(1), {
+    env: { HOME: process.env.HOME, KANBAN_HOME: home },
+  })
+  try {
+    const kanban = (...args: string[]) =>
+      spawnSync(
+        '/usr/bin/env',
+        ['-i', `HOME=${process.env.HOME}`, 'PATH=/usr/bin:/bin', join(bin, 'kanban'), ...args],
+        { encoding: 'utf8', cwd: '/' },
+      )
+    await waitFor('installed server', () => kanban('projects').status === 0)
+    assert.equal(kanban('projects').stdout, 'DEMO  Demo  /tmp/demo\n')
+    assert.equal(kanban('create', 'Installed', '--project', 'DEMO').stdout, 'DEMO-1  todo  Installed\n')
+    const page = await fetch(`http://127.0.0.1:${localPort}/`)
+    assert.match(await page.text(), /<title>/)
+  } finally {
+    server.kill()
+  }
+
+  assert.equal(run('uninstall.sh').status, 0)
+  assert.deepEqual(readdirSync(home).sort(), [
+    'backups',
+    'config.json',
+    'kanban.db',
+    ...['kanban.db-shm', 'kanban.db-wal'].filter((name) => existsSync(join(home, name))),
+    'logs',
+    'media',
+    'previews',
+  ])
+  assert.ok(!existsSync(plist))
+  assert.throws(() => lstatSync(join(bin, 'kanban')))
+})
+
+test('a foreign kanban file stops the installation before any change', (t) => {
+  const { home, bin, run } = setUp(t)
+  mkdirSync(bin)
+  writeFileSync(join(bin, 'kanban'), 'foreign')
+  const result = run('install.sh')
+  assert.equal(result.status, 1)
+  assert.match(result.stderr, /kanban exists and does not belong to this installation/)
+  assert.equal(readFileSync(join(bin, 'kanban'), 'utf8'), 'foreign')
+  assert.ok(!existsSync(home))
+})
+
+test('a wrong config stops the installation and keeps the installed version', (t) => {
+  const { home, run } = setUp(t)
+  mkdirSync(join(home, 'app'), { recursive: true })
+  writeFileSync(join(home, 'app/installed'), 'old version')
+  writeFileSync(join(home, 'config.json'), '{"localPort":"x"}')
+  const result = run('install.sh')
+  assert.equal(result.status, 1)
+  assert.match(result.stderr, /"localPort" must be a whole number/)
+  assert.equal(readFileSync(join(home, 'app/installed'), 'utf8'), 'old version')
+  assert.equal(run('install.sh', '--nope').status, 1)
+})

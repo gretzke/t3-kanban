@@ -1,0 +1,157 @@
+import assert from 'node:assert/strict'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { readdirSync, statSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { test } from 'node:test'
+import { loadConfig } from '../src/server/config.ts'
+import { MIGRATIONS, openDatabase } from '../src/server/db.ts'
+import { isSimilar, normalizeTag } from '../src/server/tags.ts'
+import { Board, freePorts, NODE, REPO, temporaryFolder } from './harness.ts'
+
+function startServer(home: string, ...args: string[]) {
+  return spawnSync(NODE[0], [NODE[1], join(REPO, 'src/server/main.ts'), ...args], {
+    env: { ...process.env, KANBAN_HOME: home },
+    encoding: 'utf8',
+    timeout: 60_000,
+  })
+}
+
+test('a migration makes a backup first and keeps the newest 5', async (t) => {
+  const home = temporaryFolder(t)
+  const first = await openDatabase(home)
+  first.run("INSERT INTO threads (thread_id, seen_at) VALUES ('kept', 'now')")
+  first.close()
+  assert.throws(() => readdirSync(join(home, 'backups')))
+
+  const migrations = [...MIGRATIONS]
+  for (let version = 2; version <= 8; version++) {
+    migrations.push(`CREATE TABLE extra_${version} (id INTEGER)`)
+    ;(await openDatabase(home, migrations)).close()
+  }
+  const backups = readdirSync(join(home, 'backups')).sort()
+  assert.deepEqual(
+    backups.map((name) => name.slice(0, 9)),
+    ['kanban-v3', 'kanban-v4', 'kanban-v5', 'kanban-v6', 'kanban-v7'],
+  )
+  const backup = new DatabaseSync(join(home, 'backups', backups[0]!), { readOnly: true })
+  assert.equal(backup.prepare('PRAGMA user_version').get()!.user_version, 3)
+  assert.equal(backup.prepare('SELECT thread_id FROM threads').get()!.thread_id, 'kept')
+  assert.throws(() => backup.prepare('SELECT * FROM extra_4'))
+  backup.close()
+  await assert.rejects(openDatabase(home), /too old for it/)
+})
+
+test('a second server on the same folder ends with 1', async (t) => {
+  const board = await Board.create(t)
+  const second = startServer(board.home)
+  assert.equal(second.status, 1)
+  assert.equal(second.stderr.trim(), `Another kanban server uses ${board.home}`)
+  assert.equal((await board.webRaw('GET', '/api/state')).status, 200)
+})
+
+test('a busy port ends the server with the config key', async (t) => {
+  const board = await Board.create(t)
+  const home = temporaryFolder(t)
+  const [free] = await freePorts(1)
+  writeFileSync(join(home, 'config.json'), JSON.stringify({ localPort: free, tailnetPort: board.tailnetPort }))
+  const { status, stderr } = startServer(home)
+  assert.equal(status, 1)
+  assert.equal(
+    stderr.trim(),
+    `Port ${board.tailnetPort} is already in use. Change "tailnetPort" in config.json.`,
+  )
+})
+
+test('the data folder and the socket are private', async (t) => {
+  const board = await Board.create(t)
+  const mode = (path: string) => statSync(join(board.home, path)).mode & 0o777
+  assert.equal(mode('.'), 0o700)
+  assert.equal(mode('run'), 0o700)
+  assert.equal(mode('run/agent.sock'), 0o600)
+  const listeners = execFileSync('/usr/sbin/lsof', ['-a', '-p', String(board.pid), '-iTCP', '-sTCP:LISTEN', '-nP'], {
+    encoding: 'utf8',
+  })
+  const addresses = [...listeners.matchAll(/TCP (\S+) \(LISTEN\)/g)].map((match) => match[1])
+  assert.deepEqual(addresses.sort(), [`127.0.0.1:${board.port}`, `127.0.0.1:${board.tailnetPort}`].sort())
+})
+
+test('the log has no text of tickets and comments', async (t) => {
+  const board = await Board.create(t)
+  const { key } = await board.createTicket('Secret title', { description: 'Secret description' })
+  await board.startedThread(key)
+  await board.comment(key, 'Secret comment')
+  await board.kill('SIGTERM')
+  const log = execFileSync('/bin/cat', [join(board.home, 'logs/server.log')], { encoding: 'utf8' })
+  assert.match(log, new RegExp(`pickup.started key="${key}"`))
+  assert.match(log, /server\.stopped/)
+  assert.doesNotMatch(log, /secret/i)
+})
+
+test('wrong values in config.json', (t) => {
+  const home = temporaryFolder(t)
+  const check = (content: string) => {
+    writeFileSync(join(home, 'config.json'), content)
+    return startServer(home, '--check-config')
+  }
+  const wrong: [string, RegExp][] = [
+    ['{', /config\.json is not valid JSON/],
+    ['[]', /must contain a JSON object/],
+    ['{"localPort":"4170"}', /"localPort" must be a whole number/],
+    ['{"localPort":4171}', /"tailnetPort" must be different/],
+    ['{"publicUrl":"http://my-mac.example.ts.net"}', /"publicUrl" must start with https/],
+    ['{"publicUrl":"https://my-mac.example.ts.net/board"}', /"publicUrl" must not contain a path/],
+    ['{"publicUrl":"https://a:b@my-mac.example.ts.net"}', /"publicUrl" must not contain credentials/],
+    ['{"allowedLogins":"you@example.com"}', /"allowedLogins" must be a list/],
+    ['{"allowedLogins":[" "]}', /"allowedLogins" must not contain an empty login/],
+    ['{"defaultModel":{"provider":"x"}}', /"defaultModel" must be a text/],
+    ['{"timing":{"nope":1}}', /"timing" has an unknown interval "nope"/],
+  ]
+  for (const [content, message] of wrong) {
+    const { status, stderr } = check(content)
+    assert.equal(status, 1, content)
+    assert.match(stderr, message)
+  }
+  const unknown = check('{"colour":"red"}')
+  assert.equal(unknown.status, 0)
+  assert.match(unknown.stderr, /Unknown key "colour"/)
+  writeFileSync(join(home, 'config.json'), '{"publicUrl":"https://My-Mac.example.ts.net:443/"}')
+  assert.equal(loadConfig(home).config.publicUrl, 'https://my-mac.example.ts.net')
+  assert.equal(loadConfig(temporaryFolder(t)).config.localPort, 4170)
+})
+
+test('tags are normalized, and similar names are found', () => {
+  assert.equal(normalizeTag('  #Mobile  App '), 'mobile-app')
+  assert.throws(() => normalizeTag('#'))
+  assert.throws(() => normalizeTag('a\nb'))
+  assert.ok(isSimilar('auth', 'auht'))
+  assert.ok(isSimilar('auth', 'authentication'))
+  assert.ok(!isSimilar('ui-kit', 'backend'))
+  assert.ok(!isSimilar('ab', 'abcdef'))
+})
+
+test('tickets keep their place, also after many moves between the same neighbors', async (t) => {
+  const board = await Board.create(t, { config: { maxRunningPerProject: 0 } })
+  const keys: string[] = []
+  for (const title of ['a', 'b', 'c', 'd']) keys.push((await board.createTicket(title)).key)
+  const order = async () => {
+    const tickets = (await board.state()).tickets.filter(({ status }) => status === 'todo')
+    return tickets.sort((a, b) => a.position - b.position).map(({ title }) => title).join('')
+  }
+  assert.equal(await order(), 'abcd')
+  const [a, b, c, d] = keys as [string, string, string, string]
+  await board.move(d, 'todo', { before: a })
+  assert.equal(await order(), 'dabc')
+  await board.move(d, 'todo', { before: null })
+  assert.equal(await order(), 'abcd')
+  for (let round = 0; round < 40; round++) {
+    await board.move(c, 'todo', { before: b })
+    await board.move(d, 'todo', { before: c })
+    await board.move(c, 'todo', { before: d })
+    await board.move(b, 'todo', { before: c })
+    await board.move(b, 'todo', { before: null })
+    assert.equal(await order(), 'acdb')
+  }
+  await board.move(b, 'review')
+  assert.equal((await board.webRaw('POST', `/api/tickets/${c}/move`, { status: 'todo', before: b })).status, 409)
+})
