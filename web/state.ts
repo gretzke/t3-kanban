@@ -2,6 +2,7 @@ import { signal, computed, effect } from '@preact/signals'
 import type { BoardState, Doc, ChangeEvent, Question, Notification, TicketDetail, Status } from '../src/shared/types.ts'
 import type { ArchiveQuery, TicketSummary, Settings } from '../src/shared/types.ts'
 import { api, Failure } from './api.ts'
+import { prepareGallery } from './media-size.ts'
 import { resourceRequests } from './requests.ts'
 import { archivePages, currentRequest, routePath, shouldLoadDoc, visibleOnBoard } from './logic.ts'
 
@@ -103,7 +104,7 @@ export async function refresh(change?: ChangeEvent) {
       changed('questions') ||
       change?.topics.includes('projects'))
   )
-    work.push(requests.load(api.ticket(key), ticket))
+    work.push(requests.load(api.ticket(key).then(prepareGallery), ticket))
   if (route === '/archive') {
     if (!change || change.topics.includes('settings')) work.push(requests.load(api.settings(), settings))
     if (changed('tickets') || changed('questions')) work.push(loadArchive())
@@ -113,7 +114,7 @@ export async function refresh(change?: ChangeEvent) {
   }
   if (!questions.value || changed('questions')) work.push(requests.load(api.questions(), questions))
   if (route.startsWith('/q/') && (question.value?.key !== key || changed('questions', change?.questionKeys)))
-    work.push(requests.load(api.question(key), question))
+    work.push(requests.load(api.question(key).then(prepareGallery), question))
   if (route === '/n' && (!notices.value || !change || change.topics.includes('notifications')))
     work.push(requests.load(api.notifications(), notices))
   await Promise.all(work)

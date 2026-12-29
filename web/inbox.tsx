@@ -92,15 +92,7 @@ export function Questions() {
         </div>
         {active && paneReady && (
           <aside class="decision-pane">
-            <div class="line">
-              <a class="action" href={'/q/' + active.key}>
-                {active.key}
-                <Icon name="link" size={16} />
-              </a>
-              <span class="grow" />
-              <Thread url={active.thread.link} title={active.thread.title} />
-            </div>
-            <Answer key={active.key} item={active} />
+            <Answer key={active.key} item={active} pane />
           </aside>
         )}
       </div>
@@ -151,7 +143,15 @@ export function QuestionPage({ item: q }: { item: Question }) {
   )
 }
 
-function Answer({ item: q, close }: { item: Question; close?: () => void }) {
+export function Recommended() {
+  return (
+    <span class="recommended" role="img" aria-label="Recommended">
+      <Icon name="star" size={14} />
+    </span>
+  )
+}
+
+function Answer({ item: q, close, pane }: { item: Question; close?: () => void; pane?: boolean }) {
   const [selected, setSelected] = useState<number | null>(null)
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
@@ -167,77 +167,95 @@ function Answer({ item: q, close }: { item: Question; close?: () => void }) {
   }
   return (
     <div class="content answer-body">
-      <div class="line">
-        <Project id={q.projectId} />
-        {q.ticketKey && (
-          <a class="action" href={'/t/' + q.ticketKey}>
-            {q.ticketKey}
-          </a>
-        )}
-        <span class="grow" />
-        <Status item={q} />
-      </div>
-      <h1>{q.question}</h1>
-      <Markdown text={q.context} />
-      <Gallery files={q.media} />
-      <div class="reply-form">
-        <div class="options">
-          {choices(q).map(({ text: option, index: i }) => (
-            <button
-              class={option.length > 52 ? 'long' : ''}
-              disabled={!open || busy}
-              aria-pressed={(open ? selected : q.answer?.option) === i}
-              onClick={() => {
-                setText('')
-                setSelected(i)
-              }}
-            >
-              <i />
-              <strong>{option}</strong>
-              {q.recommended === i && <span>Recommended</span>}
-            </button>
-          ))}
+      <div class="answer-scroll">
+        <div class="prompt">
+          <div class="line">
+            <Project id={q.projectId} />
+            {q.ticketKey && (
+              <a class="action" href={'/t/' + q.ticketKey}>
+                {q.ticketKey}
+              </a>
+            )}
+            <span class="grow" />
+            {pane ? <Thread url={q.thread.link} title={q.thread.title} /> : <Status item={q} />}
+          </div>
+          <h1>
+            {pane ? (
+              <a href={'/q/' + q.key}>
+                {q.question} <Icon name="link" size={18} />
+              </a>
+            ) : (
+              q.question
+            )}
+          </h1>
+          <Markdown text={q.context} />
+          <Gallery files={q.media} />
         </div>
-        {open ? (
-          <>
-            <textarea
-              aria-label="Your answer"
-              placeholder="Your answer"
-              rows={2}
-              maxLength={LIMITS.answer}
-              value={text}
-              onInput={(e) => {
-                setSelected(null)
-                setText(e.currentTarget.value)
-              }}
-              disabled={busy}
-            />
-            {retry && close && (
-              <div class="error" role="alert">
-                Answer could not be sent
-              </div>
-            )}
-            <button
-              class="primary confirm"
-              disabled={busy || (selected === null && !text.trim())}
-              onClick={() => void answer()}
-            >
-              {retry ? 'Retry' : 'Send answer'}
-            </button>
-          </>
-        ) : (
-          <>
-            {q.answer && (
-              <>
-                <h2>Your answer</h2>
-                <Markdown text={q.answer.text} />
-              </>
-            )}
-            {q.withdrawReason && <p>{q.withdrawReason}</p>}
-            <DeliveryState item={q.delivery} />
-          </>
-        )}
+        <div class="reply-form">
+          <div class="options">
+            {choices(q).map(({ text: option, index: i }) => (
+              <button
+                class={option.length > 52 ? 'long' : ''}
+                disabled={!open || busy}
+                aria-pressed={(open ? selected : q.answer?.option) === i}
+                onClick={() => {
+                  setText('')
+                  setSelected(i)
+                }}
+              >
+                <i />
+                <strong>
+                  {q.recommended === i && <Recommended />}
+                  {option}
+                </strong>
+              </button>
+            ))}
+          </div>
+          {open ? (
+            <>
+              <textarea
+                aria-label="Your answer"
+                placeholder="Your answer"
+                rows={2}
+                maxLength={LIMITS.answer}
+                value={text}
+                onInput={(e) => {
+                  setSelected(null)
+                  setText(e.currentTarget.value)
+                }}
+                disabled={busy}
+              />
+              {retry && close && (
+                <div class="error" role="alert">
+                  Answer could not be sent
+                </div>
+              )}
+            </>
+          ) : (
+            <>
+              {q.answer && (
+                <>
+                  <h2>Your answer</h2>
+                  <Markdown text={q.answer.text} />
+                </>
+              )}
+              {q.withdrawReason && <p>{q.withdrawReason}</p>}
+              <DeliveryState item={q.delivery} />
+            </>
+          )}
+        </div>
       </div>
+      {open && (
+        <div class="answer-actions">
+          <button
+            class="primary confirm"
+            disabled={busy || (selected === null && !text.trim())}
+            onClick={() => void answer()}
+          >
+            {retry ? 'Retry' : 'Send answer'}
+          </button>
+        </div>
+      )}
     </div>
   )
 }

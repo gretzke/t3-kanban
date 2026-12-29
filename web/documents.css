@@ -62,7 +62,7 @@
   accent-color: var(--accent);
 }
 .document .content {
-  padding: 20px 21px 60px;
+  padding: 20px 16px 24px;
 }
 .document .content h1 {
   margin: 4px 0 8px;

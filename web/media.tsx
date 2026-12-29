@@ -4,6 +4,7 @@ import { api } from './api.ts'
 import { shouldUploadPaste } from './logic.ts'
 import { board } from './state.ts'
 import { Icon } from './icons.tsx'
+import { previewRatio, rememberRatio } from './media-size.ts'
 import { Sheet } from './common.tsx'
 
 export function Gallery({ files }: { files: Media[] }) {
@@ -13,15 +14,8 @@ export function Gallery({ files }: { files: Media[] }) {
     <div class="gallery">
       {files.map((file) => (
         <div key={file.id}>
-          {file.kind === 'image' && (
-            <button class="photo" onClick={() => setFull(file)}>
-              <img loading="lazy" alt={file.name} src={file.previewUrl || file.url} />
-            </button>
-          )}
-          {file.kind === 'video' && (
-            <video controls playsInline preload="metadata" poster={file.previewUrl ?? undefined} src={file.url} />
-          )}
           {file.kind === 'audio' && <audio controls preload="metadata" src={file.url} />}
+          {(file.kind === 'image' || file.kind === 'video') && <Preview file={file} open={() => setFull(file)} />}
           <a class="download" href={file.url + '?download=1'} download={file.name}>
             <Icon name="attach" size={15} />
             {file.name}
@@ -40,6 +34,33 @@ export function Gallery({ files }: { files: Media[] }) {
             }}
           />
         </Sheet>
+      )}
+    </div>
+  )
+}
+
+function Preview({ file, open }: { file: Media; open: () => void }) {
+  const [ratio] = useState(() => previewRatio(file))
+  return (
+    <div class="frame" style={{ '--ratio': ratio }}>
+      {file.kind === 'image' ? (
+        <button class="photo" onClick={open}>
+          <img
+            loading="lazy"
+            alt={file.name}
+            src={file.previewUrl || file.url}
+            onLoad={({ currentTarget: img }) => rememberRatio(file, img.naturalWidth, img.naturalHeight)}
+          />
+        </button>
+      ) : (
+        <video
+          controls
+          playsInline
+          preload="metadata"
+          poster={file.previewUrl ?? undefined}
+          src={file.url}
+          onLoadedMetadata={({ currentTarget: video }) => rememberRatio(file, video.videoWidth, video.videoHeight)}
+        />
       )}
     </div>
   )

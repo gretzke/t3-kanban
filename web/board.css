@@ -55,6 +55,7 @@
 }
 .issues {
   color: var(--bad);
+  background: light-dark(#fce0e3, #4e2732);
 }
 
 .issues .wide,
@@ -503,7 +504,7 @@
     border-radius: 0;
     text-align: left;
     justify-content: space-between;
-    padding: 13px 4px;
+    padding: 12px 0;
     min-height: 66px;
     gap: 14px;
   }
@@ -553,7 +554,6 @@
     font-size: 14px;
   }
   .issues {
-    background: color-mix(in srgb, var(--bad) 8%, var(--paper));
     border-radius: 24px;
   }
   .filters input {
@@ -698,6 +698,15 @@ body:not(.dragging) .tag-group .column:has(.vacant) {
   }
 }
 @media (min-width: 760px) {
+  .branch .open-card {
+    grid-template-columns: minmax(0, 1fr) auto max-content;
+  }
+  .branch .elapsed {
+    grid-column: 3;
+    grid-row: 1/3;
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+  }
   .parked,
   .jump {
     display: none;
@@ -825,9 +834,6 @@ body:not(.dragging) .tag-group .column:has(.vacant) {
   color: white;
   background: #103d3b;
 }
-.quick button:not(.answer) svg {
-  fill: currentColor;
-}
 .quick button:hover {
   box-shadow: inset 0 0 0 2px var(--ink);
 }
@@ -921,10 +927,6 @@ body:not(.dragging) .tag-group .column:has(.vacant) {
   .slip .turn {
     display: none;
   }
-  .other-questions button {
-    padding-inline: 8px;
-    border-radius: 12px;
-  }
   .other-questions button:focus-visible {
     outline-offset: 0;
   }
@@ -942,6 +944,15 @@ body:not(.dragging) .tag-group .column:has(.vacant) {
   }
   .open-card:not(:has(.cover)) h3 {
     padding-right: 28px;
+  }
+  .branch .card:is(:hover, :focus-within) .elapsed {
+    opacity: 0;
+  }
+  .branch .cover {
+    max-width: 72px;
+  }
+  .branch .elapsed {
+    min-width: 34px;
   }
   .card:has(.cover) .move {
     right: 6px;
@@ -1058,8 +1069,6 @@ body:not(.dragging) .tag-group .column:has(.vacant) {
     background: light-dark(#ffe8c8, #503422);
   }
   .work-buttons .issues {
-    color: var(--bad);
-    background: light-dark(#fce0e3, #4e2732);
     margin: 0;
   }
   .workspace .column,
@@ -1104,7 +1113,7 @@ body:not(.dragging) .tag-group .column:has(.vacant) {
   .parked button:before {
     content: '';
     position: absolute;
-    inset: 6px 0;
+    inset: 2px 0;
     background: var(--paper);
     border-radius: 10px;
     z-index: -1;
@@ -1127,8 +1136,17 @@ body:not(.dragging) .tag-group .column:has(.vacant) {
     order: 6;
   }
   .slip {
-    padding: 0 14px 10px;
-    border-radius: 17px;
+    padding: 4px 14px 10px;
+    border-radius: 16px;
+  }
+  .turn {
+    margin-right: -6px;
+  }
+  .turn button {
+    background: #664d0014;
+    border: 2px solid transparent;
+    background-clip: padding-box;
+    border-radius: 12px;
   }
   .slip h3 {
     margin: 0 0 7px;
@@ -1189,7 +1207,7 @@ body:not(.dragging) .tag-group .column:has(.vacant) {
     left: -18px;
   }
   .branch .card {
-    border-radius: 11px;
+    border-radius: 12px;
     background: color-mix(in srgb, var(--paper) 80%, transparent);
     box-shadow: none;
   }
@@ -1206,7 +1224,8 @@ body:not(.dragging) .tag-group .column:has(.vacant) {
   .branch .open-card h3 {
     font-size: 15px;
     line-height: 1.24;
-    width: 100%;
+    flex: 1;
+    min-width: 0;
     text-wrap: pretty;
   }
 
@@ -1215,7 +1234,9 @@ body:not(.dragging) .tag-group .column:has(.vacant) {
       background: var(--active);
     }
   }
-  .branch .meta,
+  .branch .meta:not(:has(.has-question)),
+  .branch .meta > :not(.has-question),
+  .branch .elapsed,
   .branch .cover,
   .in_progress .move {
     display: none;
@@ -1294,7 +1315,7 @@ body:not(.dragging) .tag-group .column:has(.vacant) {
   }
 }
 .board-empty {
-  min-height: 60dvh;
+  min-height: calc(100dvh - var(--nav) - var(--top) - 180px);
   text-align: center;
   gap: 16px;
 }

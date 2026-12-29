@@ -12,7 +12,7 @@ import { board, questions, project, boardProjects, selectProject, tag, grouped, 
 import { deliveryIssue, filter, groups, tagsOf, place } from './logic.ts'
 import { Project, Sheet, Dial } from './common.tsx'
 import { api } from './api.ts'
-import { AnswerSheet, choices, sendAnswer } from './inbox.tsx'
+import { AnswerSheet, Recommended, choices, sendAnswer } from './inbox.tsx'
 import { ChatRow } from './chat.tsx'
 import { Icon } from './icons.tsx'
 
@@ -233,6 +233,7 @@ function Card({ item }: { item: TicketSummary }) {
   useEffect(() => cancelHold, [])
   const cover = item.cover
   const issue = deliveryIssue(item.delivery)
+  const overview = item.status === 'in_progress' && !project.value
   return (
     <article
       class="card"
@@ -302,30 +303,34 @@ function Card({ item }: { item: TicketSummary }) {
               {issue}
             </span>
           )}
-          {item.status === 'in_progress' && <Elapsed date={item.statusChangedAt} />}
+          {!overview && item.status === 'in_progress' && <Elapsed date={item.statusChangedAt} />}
           <span>{item.key}</span>
-          {item.tags.map((name) => (
-            <span class="tag">{name}</span>
-          ))}
-          {!!item.openQuestions && (
+          {!overview && item.tags.map((name) => <span class="tag">{name}</span>)}
+          {overview && !!item.openQuestions && (
+            <span class="waiting has-question" role="img" aria-label="Open question">
+              <Icon name="questions" size={18} />
+            </span>
+          )}
+          {!overview && !!item.openQuestions && (
             <span class="waiting">
               <Icon name="questions" size={16} />
               {item.openQuestions}
             </span>
           )}
-          {!!item.docCount && (
+          {!overview && !!item.docCount && (
             <span aria-label={item.docCount + ' docs'}>
               <Icon name="document" size={15} />
               {item.docCount}
             </span>
           )}
-          {!!item.commentCount && (
+          {!overview && !!item.commentCount && (
             <span>
               <Icon name="comment" size={15} />
               {item.commentCount}
             </span>
           )}
         </div>
+        {overview && <Elapsed date={item.statusChangedAt} />}
         {cover && (
           <div class="cover">
             {(cover.previewUrl || cover.kind === 'image') && (
@@ -482,11 +487,10 @@ function QuickReply({ item, details }: { item: Question; details: () => void }) 
             <button
               key={index}
               disabled={busy}
-              aria-label={text + (recommended ? ', recommended' : '')}
               aria-pressed={selected === index}
               onClick={() => select(index === selected ? null : index)}
             >
-              {recommended && <Icon name="star" size={14} />}
+              {recommended && <Recommended />}
               {text}
             </button>
           ))}
@@ -698,7 +702,7 @@ function Decisions({ items }: { items: Question[] }) {
                     {q.blocking && <span class="waiting">Work blocked</span>}
                     <strong>{q.question}</strong>
                   </span>
-                  <Icon name="up" size={17} />
+                  <Icon name="down" size={17} />
                 </button>
               ))}
           </div>

@@ -132,8 +132,12 @@ function Entry({ item }: { item: TicketSummary }) {
         </div>
         <h3>{item.title}</h3>
         <div class="line">
-          <Dial status={item.status} />
-          {STATUS_LABELS[item.status]}
+          {item.status !== 'done' && (
+            <>
+              <Dial status={item.status} />
+              {STATUS_LABELS[item.status]}
+            </>
+          )}
           <time dateTime={item.archivedAt!}>{dateLabel(item.archivedAt!)}</time>
           {item.tags.map((t) => (
             <span class="tag">{t}</span>
