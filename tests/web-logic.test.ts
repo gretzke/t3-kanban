@@ -59,7 +59,7 @@ test('normal delivery stays quiet and blocked or unclear messages stay visible',
   assert.equal(deliveryIssue({ ...pending, error: 'Offline' }), 'Not delivered')
 })
 
-test('only the newest refresh can set or clear a load error', () => {
+test('only the newest action can report a failure', () => {
   const begin = currentRequest()
   const older = begin()
   const newer = begin()

@@ -1,7 +1,7 @@
 import { signal, computed } from '@preact/signals'
 import type { BoardState, ChangeEvent, Question, Notification, TicketDetail, Status } from '../src/shared/types.ts'
 import { api, Failure } from './api.ts'
-
+import { resourceRequests } from './requests.ts'
 import { currentRequest, routePath } from './logic.ts'
 
 export const path = signal(routePath(location.pathname))
@@ -38,40 +38,26 @@ export function back(fallback: string) {
   else go(fallback, true)
 }
 
+const requests = resourceRequests((message) => (loadError.value = message))
+const beginAction = currentRequest()
+
 function navigate() {
   chatProject.value = null
   path.value = routePath(location.pathname)
   moving.value = null
   problem.value = ''
-  loadError.value = ''
+  beginAction()
+  requests.clear()
   window.scrollTo(0, 0)
   void refresh()
 }
 
-// Resources may refresh independently, but the error banner belongs to the newest refresh.
-const latest = new WeakMap<object, Promise<unknown>>()
-const beginRefresh = currentRequest()
 export async function refresh(change?: ChangeEvent) {
-  const current = beginRefresh()
   const route = path.value
   const key = encodeURIComponent(route.split('/')[2] ?? '')
   const changed = (type: 'tickets' | 'questions', keys?: string[]) =>
     !change || (change.topics.includes(type) && (!keys || keys.includes(key)))
-  const work: Promise<unknown>[] = []
-  function load<T>(get: Promise<T>, dest: { value: T | null }) {
-    latest.set(dest, get)
-    work.push(
-      get.then(
-        (data) => {
-          if (latest.get(dest) === get) dest.value = data
-        },
-        (error) => {
-          if (latest.get(dest) === get) throw error
-        },
-      ),
-    )
-  }
-  load(api.state(), board)
+  const work = [requests.load(api.state(), board)]
   if (
     route.startsWith('/t/') &&
     (ticket.value?.key !== key ||
@@ -79,24 +65,13 @@ export async function refresh(change?: ChangeEvent) {
       changed('questions') ||
       change?.topics.includes('projects'))
   )
-    load(api.ticket(key), ticket)
-  if (route === '/q' && (!questions.value || changed('questions'))) load(api.questions(), questions)
+    work.push(requests.load(api.ticket(key), ticket))
+  if (route === '/q' && (!questions.value || changed('questions'))) work.push(requests.load(api.questions(), questions))
   if (route.startsWith('/q/') && (question.value?.key !== key || changed('questions', change?.questionKeys)))
-    load(api.question(key), question)
+    work.push(requests.load(api.question(key), question))
   if (route === '/n' && (!notices.value || !change || change.topics.includes('notifications')))
-    load(api.notifications(), notices)
-  try {
-    await Promise.all(work)
-    if (current() && route === path.value) loadError.value = ''
-  } catch (error) {
-    if (current() && route === path.value) {
-      if (error instanceof Failure && error.status === 404) {
-        if (route.startsWith('/t/')) ticket.value = null
-        if (route.startsWith('/q/')) question.value = null
-      }
-      loadError.value = (error as Error).message
-    }
-  }
+    work.push(requests.load(api.notifications(), notices))
+  await Promise.all(work)
 }
 
 let channel: EventSource | undefined
@@ -143,12 +118,12 @@ export function connect() {
 }
 
 export async function act(run: () => Promise<unknown>, done?: () => void) {
-  const route = path.value
+  const current = beginAction()
   problem.value = ''
   try {
     await run()
   } catch (error) {
-    if (route === path.value) problem.value = (error as Error).message
+    if (current()) problem.value = (error as Error).message
     return false
   }
   done?.()
