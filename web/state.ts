@@ -3,8 +3,17 @@ import type { BoardState, Doc, ChangeEvent, Question, Notification, TicketDetail
 import type { ArchiveQuery, TicketSummary, Settings } from '../src/shared/types.ts'
 import { api, Failure } from './api.ts'
 import { prepareGallery } from './media-size.ts'
+import { pruneAnswers, type Answers } from './answers.ts'
 import { resourceRequests } from './requests.ts'
-import { archivePages, currentRequest, movedBoard, routePath, shouldLoadDoc, visibleOnBoard } from './logic.ts'
+import {
+  archivePages,
+  currentRequest,
+  movedBoard,
+  routePath,
+  sameSubtickets,
+  shouldLoadDoc,
+  visibleOnBoard,
+} from './logic.ts'
 
 export const path = signal(routePath(location.pathname, location.search))
 export const board = signal<BoardState | null>(null)
@@ -13,6 +22,7 @@ export const projects = computed(() => board.value?.projects ?? [])
 export const boardProjects = computed(() => projects.value.filter((p) => visibleOnBoard(p, board.value!.tickets)))
 export const doc = signal<Doc | null>(null)
 export const ticket = signal<TicketDetail | null>(null)
+export const drafts = signal<Answers>(new Map())
 export const questions = signal<Question[] | null>(null)
 export const question = signal<Question | { key: string; missing: true } | null>(null)
 export const notices = signal<Notification[] | null>(null)
@@ -96,6 +106,12 @@ export function changeArchive(key: string, action: 'restore' | 'archive') {
   })
 }
 
+function loadQuestions() {
+  return requests.load(api.questions(), questions, (list) => {
+    drafts.value = pruneAnswers(drafts.peek(), list)
+  })
+}
+
 export async function refresh(change?: ChangeEvent) {
   const route = path.value
   const [page, search] = route.split('?')
@@ -110,7 +126,12 @@ export async function refresh(change?: ChangeEvent) {
       changed('questions') ||
       change?.topics.includes('projects'))
   )
-    work.push(requests.load(api.ticket(key).then(prepareGallery), ticket))
+    work.push(
+      requests.load(api.ticket(key).then(prepareGallery), ticket, (detail) => {
+        // The child summaries omit answer delivery. Load one list for the entire parent.
+        if (detail.subtickets.length) void loadQuestions()
+      }),
+    )
   if (route === '/archive') {
     if (!change || change.topics.includes('settings')) work.push(requests.load(api.settings(), settings))
     if (changed('tickets') || changed('questions')) work.push(loadArchive())
@@ -118,8 +139,7 @@ export async function refresh(change?: ChangeEvent) {
   if (route.startsWith('/d/') && shouldLoadDoc(doc.value?.ticketKey, change)) {
     work.push(requests.load(api.doc(key, new URLSearchParams(search).get('version')), doc))
   }
-  if ((route === '/' || route === '/q') && (!questions.value || changed('questions')))
-    work.push(requests.load(api.questions(), questions))
+  if ((route === '/' || route === '/q') && (!questions.value || changed('questions'))) work.push(loadQuestions())
   if (route.startsWith('/q/') && (question.value?.key !== key || changed('questions', change?.questionKeys))) {
     const detail = api
       .question(key)
@@ -216,22 +236,54 @@ export function move(key: string, status: Status, before?: string | null) {
     if (path.value === '/') lastMove.value = key
   })
 }
-export function remove(kind: 'tickets' | 'questions', key: string, count = 0) {
-  const parts = count ? ' and ' + count + (count === 1 ? ' sub-ticket' : ' sub-tickets') : ''
-  if (!confirm('Delete ' + key + parts + '?')) return
+
+export function removeQuestion(key: string) {
+  if (!confirm('Delete ' + key + '?')) return
   void act(async () => {
     try {
-      await api.remove(kind, key, false, count > 0)
+      await api.remove('questions', key)
     } catch (error) {
       if (!(error instanceof Failure && error.status === 409)) throw error
-      // A sub-ticket may have arrived after the first confirmation.
-      if (kind === 'tickets' && !count && error.message.includes('--subtickets')) {
-        void refresh()
-        throw error
-      }
-      if (!confirm(error.message + ' Delete anyway?')) return
-      await api.remove(kind, key, true, count > 0)
+      if (!confirm(error.reason + '. Delete anyway?')) return
+      await api.remove('questions', key, true)
     }
-    go(kind === 'tickets' ? '/' : '/q', true)
+    go('/q', true)
+  })
+}
+
+export function removeTicket(item: TicketDetail) {
+  const { key } = item
+  void act(async () => {
+    let parts = item.subtickets
+    let warning = ''
+    while (path.value === '/t/' + key) {
+      const count = parts.length
+      const suffix = count ? ' and ' + count + (count === 1 ? ' sub-ticket' : ' sub-tickets') : ''
+      if (!confirm(warning || 'Delete ' + key + suffix + '?')) return
+      const latest = await api.ticket(key)
+      if (path.value !== '/t/' + key) return
+      if (!sameSubtickets(parts, latest.subtickets)) {
+        parts = latest.subtickets
+        warning = ''
+        continue
+      }
+      try {
+        await api.remove('tickets', key, !!warning, count > 0)
+      } catch (error) {
+        if (!(error instanceof Failure && error.status === 409)) throw error
+        // A first child may have appeared between the read and DELETE.
+        const current = await api.ticket(key)
+        if (!sameSubtickets(parts, current.subtickets)) {
+          parts = current.subtickets
+          warning = ''
+          continue
+        }
+        if (warning) throw new Error(error.reason)
+        warning = error.reason + '. Delete anyway?'
+        continue
+      }
+      if (path.value === '/t/' + key) go(latest.parent ? '/t/' + latest.parent.key : '/', true)
+      return
+    }
   })
 }

@@ -80,7 +80,7 @@ export function questionView(
   if (!prior || current?.status === 'open') return current
   if (draft?.sending) return prior
   if (draft?.receipt) return current ?? { ...prior, status: 'answered' }
-  if (prior.notice) return prior
+  if (prior.notice) return current ? { ...current, notice: prior.notice } : prior
   if (prior.status !== 'open') return current
   const message = !current
     ? 'Question deleted'

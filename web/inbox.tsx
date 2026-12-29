@@ -1,17 +1,7 @@
-import { signal } from '@preact/signals'
-import {
-  answerBody,
-  blankAnswer,
-  updateAnswer,
-  pruneAnswers,
-  questionView,
-  type QuestionView,
-  type Answers,
-  type AnswerAction,
-} from './answers.ts'
+import { answerBody, blankAnswer, updateAnswer, questionView, type QuestionView, type AnswerAction } from './answers.ts'
 import { useState, useEffect, useRef, useLayoutEffect } from 'preact/hooks'
 import { LIMITS, type Question } from '../src/shared/types.ts'
-import { act, notices, question, questions, remove, refresh, ticket } from './state.ts'
+import { act, drafts, notices, question, questions, removeQuestion, refresh, ticket } from './state.ts'
 import { api } from './api.ts'
 import {
   blocked,
@@ -123,22 +113,18 @@ export function Questions() {
 }
 
 // Keep drafts in memory across route changes, sheet dismissal and pane switches.
-const drafts = signal<Answers>(new Map())
 function change(key: string, action: AnswerAction) {
   drafts.value = updateAnswer(drafts.peek(), key, action)
-}
-export function useDraftCleanup() {
-  const list = questions.value
-  useLayoutEffect(() => {
-    if (list) drafts.value = pruneAnswers(drafts.peek(), list)
-  }, [list])
 }
 
 export function useQuestionView(key: string, item?: Question) {
   const previous = useRef<QuestionView | undefined>(undefined)
-  const draft = key && item?.status !== 'open' ? drafts.value.get(key) : undefined
-  const prior = previous.current
-  const view = questionView(prior?.key === key ? prior : undefined, item, draft)
+  const draft = key ? drafts.value.get(key) : undefined
+  // A fresh list can retire a draft in the same render that closes the view.
+  const lastDraft = useRef(draft)
+  const prior = previous.current?.key === key ? previous.current : undefined
+  const view = questionView(prior, item, draft ?? (prior && lastDraft.current))
+  lastDraft.current = draft
   previous.current = view
   useLayoutEffect(() => {
     if (view?.notice && draft && !draft.sending && !draft.receipt) change(key, { type: 'clear' })
@@ -238,7 +224,7 @@ export function QuestionPage({ item: q }: { item: QuestionView }) {
       <PageHeader title={q.key} to="/q">
         <Thread url={q.thread.link} title={q.thread.title} />
         {!(q.notice && q.status === 'open') && (
-          <button aria-label="Delete question" onClick={() => remove('questions', q.key)}>
+          <button aria-label="Delete question" onClick={() => removeQuestion(q.key)}>
             <Icon name="trash" />
           </button>
         )}
@@ -326,6 +312,10 @@ function Answer({ item: q, close, pane }: { item: QuestionView; close?: () => vo
               {open ? (
                 <textarea
                   aria-label="Your answer"
+                  class={selected === null ? undefined : 'inactive-answer'}
+                  onClick={() => {
+                    if (selected !== null) select(null)
+                  }}
                   placeholder="Your answer"
                   rows={2}
                   maxLength={LIMITS.answer}

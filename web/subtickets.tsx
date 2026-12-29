@@ -5,7 +5,7 @@ import { Dial, Sheet } from './common.tsx'
 import { draft, postIntent } from './forms.ts'
 import { Icon } from './icons.tsx'
 import { deliveryIssue, parentChoices } from './logic.ts'
-import { act, board, go, moving, projects, refresh } from './state.ts'
+import { act, board, go, moving, projects, questions, refresh } from './state.ts'
 
 export function ParentLink({ parent }: { parent: TicketRef }) {
   return (
@@ -53,9 +53,9 @@ export function ParentPicker({ item, close }: { item: TicketDetail; close: () =>
   )
 }
 
-function PartRow({ item, archived }: { item: TicketSummary; archived: boolean }) {
+function PartRow({ item, archived, answerIssue }: { item: TicketSummary; archived: boolean; answerIssue?: string }) {
   const status = STATUS_LABELS[item.status]
-  const problem = deliveryIssue(item.delivery)
+  const problem = deliveryIssue(item.delivery) ?? answerIssue
   return (
     <div class={'part-row' + (item.status === 'done' ? ' complete' : '')}>
       {archived ? (
@@ -98,11 +98,14 @@ function PartRow({ item, archived }: { item: TicketSummary; archived: boolean })
 
 export function Subtickets({ item }: { item: TicketDetail }) {
   const storage = 'draft:' + item.key
+  const buffer = storage + ':next'
   const [adding, setAdding] = useState(false)
-  const [data, setData] = useState(() => draft(item.projectId, localStorage.getItem(storage)))
+  const [data, setData] = useState(() =>
+    draft(item.projectId, localStorage.getItem(storage) ?? localStorage.getItem(buffer)),
+  )
   const input = useRef<HTMLInputElement>(null)
   const add = useRef<HTMLButtonElement>(null)
-  const pending = useRef(false)
+  const pending = useRef<typeof data | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const list = useRef<HTMLElement>(null)
@@ -132,9 +135,13 @@ export function Subtickets({ item }: { item: TicketDetail }) {
   }
   async function create() {
     if (!data.title.trim() || pending.current || !canAdd) return
-    pending.current = true
+    // Keep the submitted request intact for retry while the field edits a separate title.
+    const queued = localStorage.getItem(storage) ? localStorage.getItem(buffer) : null
+    pending.current = draft(item.projectId, queued)
+    setData(pending.current)
     setBusy(true)
     setError('')
+    if (input.current?.form?.contains(document.activeElement)) input.current.focus()
     const request = data.retry ?? {
       clientId: data.clientId,
       projectId: item.projectId,
@@ -142,19 +149,30 @@ export function Subtickets({ item }: { item: TicketDetail }) {
       title: data.title,
       status: 'todo' as const,
     }
+    let submitted = data
     try {
-      await postIntent(storage, data, request, api.create, (retry) => setData({ ...data, retry }))
-      setData(draft(item.projectId, null))
-      await refresh()
+      await postIntent(storage, data, request, api.create, (retry) => {
+        submitted = { ...data, retry }
+      })
+      if (pending.current.title && !localStorage.getItem(storage))
+        localStorage.setItem(storage, JSON.stringify(pending.current))
+      localStorage.removeItem(buffer)
+      void refresh()
     } catch (e) {
+      setData(submitted)
       setError((e as Error).message)
     } finally {
-      pending.current = false
+      pending.current = null
       setBusy(false)
-      input.current?.focus()
     }
   }
   if (!progress && !canAdd) return null
+  const answerIssues = new Map<string, string>()
+  if (progress)
+    for (const q of questions.value ?? []) {
+      const issue = deliveryIssue(q.delivery)
+      if (q.ticketKey && issue) answerIssues.set(q.ticketKey, issue)
+    }
   return (
     <section class="parts" ref={list} aria-label="Sub-tickets">
       <div class="parts-head">
@@ -196,14 +214,15 @@ export function Subtickets({ item }: { item: TicketDetail }) {
               placeholder="Sub-ticket title"
               maxLength={LIMITS.title}
               value={data.title}
-              readOnly={busy || !!data.retry}
+              readOnly={!!data.retry}
               onInput={(e) => {
                 const next = { ...data, title: e.currentTarget.value }
                 setData(next)
-                localStorage.setItem(storage, JSON.stringify(next))
+                if (pending.current) pending.current = next
+                localStorage.setItem(pending.current ? buffer : storage, JSON.stringify(next))
               }}
               onKeyDown={(e) => {
-                if (e.key === 'Escape') {
+                if (e.key === 'Escape' && !busy) {
                   e.preventDefault()
                   toggle()
                 }
@@ -230,7 +249,7 @@ export function Subtickets({ item }: { item: TicketDetail }) {
         </form>
       )}
       {item.subtickets.map((t) => (
-        <PartRow key={t.key} item={t} archived={!!item.archivedAt} />
+        <PartRow key={t.key} item={t} answerIssue={answerIssues.get(t.key)} archived={!!item.archivedAt} />
       ))}
     </section>
   )

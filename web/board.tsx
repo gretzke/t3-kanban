@@ -381,7 +381,7 @@ function TicketCard({ item, sparse, moved, badge }: CardProps) {
         <h3>{item.title}</h3>
         <div class="meta">
           {issue && (
-            <span class={'card-issue ' + (item.delivery?.reason ? 'waiting' : 'failed')} aria-label={issue}>
+            <span role="img" class={'card-issue ' + (item.delivery?.reason ? 'waiting' : 'failed')} aria-label={issue}>
               <Icon name="failed" size={15} />
               <span>{issue}</span>
             </span>
@@ -870,18 +870,19 @@ export function Board() {
     '',
   )
   const query = search.trim().toLowerCase()
-  const { visible, related, issues, family } = boardRows(
+  const { visible, related, issues, family, matchesQuestion } = boardRows(
     all,
-    (questions.value ?? []).filter((q) => !project.value || q.projectId === project.value),
+    questions.value ?? [],
     tag.value,
     query,
+    project.value,
   )
   const open = related.filter((q) => q.status === 'open').sort((a, b) => Number(b.blocking) - Number(a.blocking))
   const view = useQuestionView(
     focus,
     questions.value?.find((q) => q.key === focus),
   )
-  const pinned = view && (view.notice || open.includes(view) || pendingAnswer(view.key))
+  const pinned = view && matchesQuestion(view) && (view.notice || open.includes(view) || pendingAnswer(view.key))
   const current = pinned ? view : open[0]
   const active = useQuestionView(
     sheet,

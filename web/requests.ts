@@ -5,12 +5,13 @@ export function resourceRequests(showError: (message: string) => void) {
   const latest = new Map<object, Promise<unknown>>()
   const errors = new Map<object, string>()
 
-  async function load<T>(get: Promise<T>, dest: { value: T | null }) {
+  async function load<T>(get: Promise<T>, dest: { value: T | null }, accepted?: (data: T) => void) {
     latest.set(dest, get)
     try {
       const data = await get
       if (latest.get(dest) !== get) return
       dest.value = data
+      accepted?.(data)
       errors.delete(dest)
     } catch (error) {
       if (latest.get(dest) !== get) return

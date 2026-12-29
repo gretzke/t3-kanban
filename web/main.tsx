@@ -16,7 +16,6 @@ import {
   questions,
   reconnect,
   ticket,
-  ticketsByKey,
 } from './state.ts'
 import { DocumentPage } from './document.tsx'
 import { Archive } from './archive.tsx'
@@ -24,7 +23,7 @@ import { Board } from './board.tsx'
 import { ChatPicker } from './chat.tsx'
 import { MoveSheet } from './common.tsx'
 import { Ticket, TicketForm } from './ticket.tsx'
-import { Questions, QuestionPage, Notifications, useDraftCleanup, useQuestionView } from './inbox.tsx'
+import { Questions, QuestionPage, Notifications, useQuestionView } from './inbox.tsx'
 import { startPush } from './push.ts'
 import { Icon } from './icons.tsx'
 import './style.css'
@@ -80,7 +79,6 @@ function Loading() {
 
 function Content() {
   const route = path.value
-  useDraftCleanup()
   const key = route.startsWith('/q/') ? route.slice(3) : ''
   const item = question.value?.key === key ? question.value : undefined
   const missing = item && 'missing' in item
@@ -93,16 +91,8 @@ function Content() {
   if (route === '/archive') return <Archive />
   if (route === '/new') return <TicketForm key={route} />
   if (route.startsWith('/new?parent=')) {
-    const parent = ticketsByKey.value.get(decodeURIComponent(route.slice('/new?parent='.length)))
-    if (parent && !parent.parent) return <TicketForm key={route} parent={parent} />
-    return (
-      <div class="empty">
-        <h2>Parent unavailable</h2>
-        <a class="action" href="/">
-          Back to board
-        </a>
-      </div>
-    )
+    const parentKey = decodeURIComponent(route.slice('/new?parent='.length))
+    return <TicketForm key={route} parentKey={parentKey} />
   }
   if (route === '/q') return <Questions />
   if (route === '/n') return <Notifications />

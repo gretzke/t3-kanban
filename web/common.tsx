@@ -226,36 +226,28 @@ export function MoveSheet() {
 
 // A release over the newly opened sheet must not count as a second tap.
 function MoveOptions({ id: key, held }: { id: string; held?: boolean }) {
-  const holding = useRef(!!held)
-  const pressed = useRef<HTMLButtonElement | null>(null)
   useLayoutEffect(() => {
-    let reset: number | undefined
+    if (!held) return
+    let timer: number | undefined
+    function ignore(event: MouseEvent) {
+      event.preventDefault()
+      event.stopImmediatePropagation()
+    }
     function release(event: TouchEvent) {
-      if (!holding.current || event.touches?.length) return
-      if (event.cancelable) event.preventDefault()
-      holding.current = false
+      if (event.touches?.length || timer !== undefined) return
+      timer = window.setTimeout(cleanup, 400)
     }
-    function cancel() {
-      window.clearTimeout(reset)
-      pressed.current = null
-    }
-    function up() {
-      window.clearTimeout(reset)
-      // Safari on a phone can send the click some time after the release.
-      if (pressed.current) reset = window.setTimeout(cancel, 700)
-    }
-    document.addEventListener('touchend', release, { capture: true, passive: false })
-    document.addEventListener('touchcancel', release, true)
-    document.addEventListener('pointerup', up, true)
-    document.addEventListener('pointercancel', cancel, true)
-    return () => {
-      cancel()
+    function cleanup() {
+      window.clearTimeout(timer)
       document.removeEventListener('touchend', release, true)
       document.removeEventListener('touchcancel', release, true)
-      document.removeEventListener('pointerup', up, true)
-      document.removeEventListener('pointercancel', cancel, true)
+      document.removeEventListener('click', ignore, true)
     }
-  }, [])
+    document.addEventListener('touchend', release, true)
+    document.addEventListener('touchcancel', release, true)
+    document.addEventListener('click', ignore, true)
+    return cleanup
+  }, [held])
 
   const status = board.value?.tickets.find((t) => t.key === key)?.status ?? ticket.value?.status
   return (
@@ -264,15 +256,8 @@ function MoveOptions({ id: key, held }: { id: string; held?: boolean }) {
         <button
           class="row"
           aria-pressed={status === s}
-          onPointerDown={(event) => {
-            pressed.current = holding.current ? null : event.currentTarget
-          }}
           onClick={async (event) => {
-            const keyboard = event.detail === 0
-            // Chromium can dispatch a native tap after the pointerup task.
-            // The opening touch is cancelled in release().
-            const tap = event.isTrusted && 'pointerType' in event && event.pointerType === 'touch'
-            if (holding.current || (!keyboard && !tap && pressed.current !== event.currentTarget)) return
+            const keyboard = event.currentTarget.matches(':focus-visible')
             moving.value = null
             if (status === s || !(await move(key, s)) || !keyboard) return
             // The original opener can disappear after the move response.

@@ -65,7 +65,7 @@ test('closing a question keeps its notice and typed text only in the open view',
     const current = status && { ...prior, status }
     const view = questionView(prior, current, draft)
     assert.deepEqual(view?.notice, { message, text: draft.text })
-    assert.equal(questionView(view, current), view)
+    assert.deepEqual(questionView(view, current), view)
     assert.equal(questionView(undefined, current)?.notice, undefined)
     assert.equal(questionView(prior, current, { ...draft, sending: true }), prior)
     assert.equal(questionView(prior, current, { ...draft, receipt: 'Sent' })?.notice, undefined)
@@ -100,4 +100,29 @@ test('refresh prunes closed and missing drafts but never a request, receipt or o
   ])
   assert.deepEqual([...result.keys()], ['open', 'pending', 'sent'])
   assert.equal(state.size, 6)
+})
+
+test('an option leaves the text inactive until the user taps or edits the field', () => {
+  const text = updateAnswer(new Map(), 'A', { type: 'write', text: 'Later' })
+  const selected = updateAnswer(text, 'A', { type: 'select', index: 1 })
+  assert.deepEqual(answerBody(selected.get('A')!), { option: 1 })
+  for (const action of [
+    { type: 'select', index: null },
+    { type: 'write', text: 'Later today' },
+  ] as const) {
+    const active = updateAnswer(selected, 'A', action).get('A')!
+    assert.equal(active.selected, null)
+    assert.deepEqual(answerBody(active), { text: action.type === 'select' ? 'Later' : 'Later today' })
+  }
+})
+
+test('a closure notice keeps the local draft while delivery and other fields change', () => {
+  const open = { key: 'A', status: 'open' } as Question
+  const answered = { ...open, status: 'answered', delivery: { state: 'pending' } } as Question
+  const closed = questionView(open, answered, { ...blankAnswer, text: 'My draft' })
+  const latest = { ...answered, context: 'Updated', delivery: { state: 'failed' } } as Question
+  assert.deepEqual(questionView(closed, latest), {
+    ...latest,
+    notice: { message: 'Already answered', text: 'My draft' },
+  })
 })

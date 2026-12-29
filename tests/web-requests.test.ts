@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { blankAnswer, pruneAnswers, type Answers } from '../web/answers.ts'
 import { Failure } from '../web/api.ts'
 import { resourceRequests } from '../web/requests.ts'
 
@@ -57,4 +58,22 @@ test('navigation clears the old page errors and invalidates outstanding loads', 
   await pending
   assert.equal(error, '')
   assert.equal(ticket.value, 'open')
+})
+
+test('only an accepted server list prunes drafts, never a cached edit or superseded response', async () => {
+  const requests = resourceRequests(() => {})
+  const cache = { value: [{ key: 'old', status: 'open' as 'open' | 'answered' }] }
+  let drafts: Answers = new Map([['new', { ...blankAnswer, text: 'Keep this' }]])
+  const prune = (list: typeof cache.value) => {
+    drafts = pruneAnswers(drafts, list)
+  }
+  const late = Promise.withResolvers<typeof cache.value>()
+  const pending = requests.load(late.promise, cache, prune)
+  cache.value = [{ key: 'old', status: 'answered' }]
+  await requests.load(Promise.resolve([...cache.value, { key: 'new', status: 'open' as const }]), cache, prune)
+  late.resolve([])
+  await pending
+  assert.equal(drafts.get('new')?.text, 'Keep this')
+  await requests.load(Promise.resolve([]), cache, prune)
+  assert.equal(drafts.size, 0)
 })

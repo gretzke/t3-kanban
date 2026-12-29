@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { BoardState, Question, TicketSummary } from '../src/shared/types.ts'
-import { boardRows, movedBoard, openQuestionsByTicket, parentChoices, routePath } from '../web/logic.ts'
+import { boardRows, movedBoard, openQuestionsByTicket, parentChoices, routePath, sameSubtickets } from '../web/logic.ts'
 
 function ticket(key: string, fields: Partial<TicketSummary> = {}): TicketSummary {
   return { key, title: key, projectId: 'A', tags: [], status: 'todo', parent: null, ...fields } as TicketSummary
@@ -65,8 +65,27 @@ test('crossing Done updates only the parent progress, once, in both directions',
 test('parent search excludes the ticket itself, sub-tickets, archives and other projects', () => {
   const candidates = [...tickets, ticket('B-1', { projectId: 'B' }), ticket('A-6', { archivedAt: '2026-01-01' })]
   assert.deepEqual(parentChoices(candidates, tickets[3], ''), [top])
-  assert.deepEqual(parentChoices(candidates, child, 'export'), [top])
+  assert.deepEqual(parentChoices(candidates, child, 'export'), [])
   assert.deepEqual(parentChoices(candidates, top, ''), [])
   assert.deepEqual(parentChoices(candidates, child, 'a-4'), [tickets[3]])
   assert.equal(routePath('/new', '?parent=a-1'), '/new?parent=A-1')
+})
+
+test('delete confirmation covers only the same sub-ticket keys, including same-count replacements', () => {
+  assert.ok(sameSubtickets([], []))
+  assert.ok(sameSubtickets([other, child], [child, other]))
+  assert.ok(!sameSubtickets([], [child]))
+  assert.ok(!sameSubtickets([child, other], [child]))
+  assert.ok(!sameSubtickets([child], [other]))
+})
+
+test('pinned notices follow the project, family tag and search even after the question disappears', () => {
+  const prior = { ...questions[0], projectId: 'A' }
+  const matches = (project: string, tag: string, search: string) =>
+    boardRows(tickets, [], tag, search, project).matchesQuestion(prior)
+  assert.ok(matches('A', 'codec', 'audio'))
+  assert.ok(matches('', '', 'export'))
+  assert.ok(!matches('B', '', ''))
+  assert.ok(!matches('A', 'other', ''))
+  assert.ok(!matches('', '', 'A-4'))
 })

@@ -77,16 +77,27 @@ function matches(ticket: TicketSummary, query: string) {
   return !query || [ticket.key, ticket.title, ...ticket.tags].some((text) => text.toLowerCase().includes(query))
 }
 
+export function sameSubtickets(a: Pick<TicketSummary, 'key'>[], b: Pick<TicketSummary, 'key'>[]) {
+  const keys = new Set(a.map((t) => t.key))
+  return a.length === b.length && b.every((t) => keys.has(t.key))
+}
+
 export function parentChoices(tickets: TicketSummary[], item: TicketSummary, search: string) {
   const query = search.trim().toLowerCase()
   if (item.progress || item.archivedAt) return []
   return tickets.filter(
-    (t) => t.projectId === item.projectId && !t.parent && !t.archivedAt && t.key !== item.key && matches(t, query),
+    (t) =>
+      t.projectId === item.projectId &&
+      !t.parent &&
+      !t.archivedAt &&
+      t.key !== item.key &&
+      t.key !== item.parent?.key &&
+      matches(t, query),
   )
 }
 
 // Search the whole family, but keep the parent's position, status and tags on its card.
-export function boardRows(tickets: TicketSummary[], questions: Question[], tag: string, search: string) {
+export function boardRows(tickets: TicketSummary[], questions: Question[], tag: string, search: string, project = '') {
   const query = search.trim().toLowerCase()
   const matching = new Set<string>()
   const parents = new Map<string, string>()
@@ -95,10 +106,10 @@ export function boardRows(tickets: TicketSummary[], questions: Question[], tag: 
     if ((!tag || t.tags.includes(tag)) && matches(t, query)) matching.add(t.parent?.key ?? t.key)
   }
   const family = tickets.filter((t) => matching.has(t.parent?.key ?? t.key))
-  const related =
-    tag || query
-      ? questions.filter((q) => q.ticketKey && matching.has(parents.get(q.ticketKey) ?? q.ticketKey))
-      : questions
+  const matchesQuestion = (q: Question) =>
+    (!project || q.projectId === project) &&
+    ((!tag && !query) || (!!q.ticketKey && matching.has(parents.get(q.ticketKey) ?? q.ticketKey)))
+  const related = questions.filter(matchesQuestion)
   const issues = [...family, ...related].filter((item) => deliveryIssue(item.delivery))
   const problems = new Map<string, Delivery>()
   for (const item of issues) {
@@ -111,7 +122,7 @@ export function boardRows(tickets: TicketSummary[], questions: Question[], tag: 
       const issue = problems.get(t.key)
       return issue && !deliveryIssue(t.delivery) ? { ...t, delivery: issue } : t
     })
-  return { visible, related, issues, family }
+  return { visible, related, issues, family, matchesQuestion }
 }
 
 export function tagsOf(tickets: TicketSummary[]) {

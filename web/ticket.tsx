@@ -1,13 +1,6 @@
 import { useState, useLayoutEffect, useRef } from 'preact/hooks'
-import {
-  LIMITS,
-  STATUSES,
-  STATUS_LABELS,
-  type TicketDetail,
-  type TicketSummary,
-  type Status,
-} from '../src/shared/types.ts'
-import { act, changeArchive, board, go, moving, project, projects, remove } from './state.ts'
+import { LIMITS, STATUSES, STATUS_LABELS, type TicketDetail, type Status } from '../src/shared/types.ts'
+import { act, changeArchive, board, go, moving, project, projects, ticketsByKey, removeTicket } from './state.ts'
 import {
   draft,
   availableProject,
@@ -18,7 +11,7 @@ import {
   saveEdit,
   tagsFor,
 } from './forms.ts'
-import { api } from './api.ts'
+import { api, Failure } from './api.ts'
 import { filter, tagsOf } from './logic.ts'
 import { ParentLink, ParentPicker, Subtickets } from './subtickets.tsx'
 import { History, References, TicketQuestions } from './references.tsx'
@@ -91,14 +84,37 @@ function TagEditor({
 
 export function TicketForm({
   item,
-  parent,
+  parentKey,
   cancel,
 }: {
   item?: TicketDetail
-  parent?: TicketSummary
+  parentKey?: string
   cancel?: () => void
 }) {
-  const storage = parent ? 'draft:' + parent.key : 'draft'
+  // Keep the draft and its storage key even if the parent leaves the board.
+  const storage = parentKey ? 'draft:' + parentKey : 'draft'
+  const candidate = parentKey ? ticketsByKey.value.get(parentKey) : undefined
+  const parent = candidate?.parent ? undefined : candidate
+  const unavailable = !!parentKey && !parent
+  const [reason, setReason] = useState('')
+  useLayoutEffect(() => {
+    if (!parentKey || candidate) {
+      setReason('')
+      return
+    }
+    let active = true
+    void api.ticket(encodeURIComponent(parentKey)).then(
+      (result) => {
+        if (active && result.archivedAt) setReason('is archived')
+      },
+      (error) => {
+        if (active && error instanceof Failure && error.status === 404) setReason('was deleted')
+      },
+    )
+    return () => {
+      active = false
+    }
+  }, [parentKey, !!candidate])
   const home = parent ? '/t/' + parent.key : '/'
   const available = projects.value.filter((p) => !p.hidden)
   const last = project.value || localStorage.getItem('project')
@@ -213,6 +229,11 @@ export function TicketForm({
       <div class="fields">
         <fieldset disabled={busy || locked}>
           {parent && <ParentLink parent={parent} />}
+          {unavailable && (
+            <p class="parent-error error" role="alert">
+              {parentKey} {candidate ? 'is now a sub-ticket' : reason || 'is unavailable'}.
+            </p>
+          )}
           {!item && (
             <div class="selects">
               <label class={parent ? 'fixed-project' : undefined}>
@@ -306,13 +327,15 @@ export function TicketForm({
           <button class="primary" type="submit" disabled={!canSubmit}>
             {busy
               ? 'Saving…'
-              : failed || locked
-                ? 'Retry'
-                : item
-                  ? 'Save changes'
-                  : parent
-                    ? 'Create sub-ticket'
-                    : 'Create ticket'}
+              : unavailable && !locked
+                ? 'Create without parent'
+                : failed || locked
+                  ? 'Retry'
+                  : item
+                    ? 'Save changes'
+                    : parent
+                      ? 'Create sub-ticket'
+                      : 'Create ticket'}
           </button>
         </div>
       </div>
@@ -491,7 +514,7 @@ export function Ticket({ item: t }: { item: TicketDetail }) {
         aria-label="Delete ticket"
         onClick={() => {
           setMenu(false)
-          remove('tickets', t.key, t.subtickets.length)
+          removeTicket(t)
         }}
       >
         <Icon name="trash" />

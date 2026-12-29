@@ -22,9 +22,11 @@ import type {
 
 export class Failure extends Error {
   status: number
+  reason: string
   constructor(status: number, body?: ApiError) {
     super([body?.error?.message || 'Request failed (' + status + ')', body?.error?.hint].filter(Boolean).join(' '))
     this.status = status
+    this.reason = body?.error?.message || this.message
   }
 }
 

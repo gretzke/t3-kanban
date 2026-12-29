@@ -420,6 +420,9 @@ time,
   height: 44px;
   text-overflow: ellipsis;
 }
+.parent-error {
+  margin-bottom: 12px;
+}
 .editor textarea.title {
   line-height: 1.25;
   overflow: hidden;
@@ -642,6 +645,9 @@ dialog .answer-body {
 }
 dialog:has(.answer-actions) header {
   flex: none;
+}
+.answer-body textarea.inactive-answer {
+  opacity: 0.5;
 }
 .answer-body textarea {
   min-height: 52px;
