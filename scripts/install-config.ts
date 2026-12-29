@@ -1,5 +1,6 @@
-// Used by install.sh. Creates or completes config.json and prints the values for the next steps, one per line.
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+// Used by install.sh. Writes a completed copy of config.json to a second file and prints the values for the
+// next steps, one per line.
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { DEFAULT_CONFIG } from '../src/server/config.ts'
 
 interface ConfigFile {
@@ -9,7 +10,7 @@ interface ConfigFile {
   allowedLogins?: string[]
 }
 
-const [file, ...logins] = process.argv.slice(2) as [string, ...string[]]
+const [file, stagedFile, ...logins] = process.argv.slice(2) as [string, string, ...string[]]
 
 function readTailscale(): { host: string | null; login: string } {
   try {
@@ -35,16 +36,12 @@ function readConfig(): ConfigFile {
 
 const tailscale = readTailscale()
 const config = readConfig()
-const before = JSON.stringify(config)
 if (!config.publicUrl && tailscale.host) config.publicUrl = `https://${tailscale.host}:8443`
 for (const login of logins.map((value) => value.trim().toLowerCase())) {
   config.allowedLogins ??= []
   if (!config.allowedLogins.some((known) => known.toLowerCase() === login)) config.allowedLogins.push(login)
 }
-if (!existsSync(file) || JSON.stringify(config) !== before) {
-  writeFileSync(`${file}.new`, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 })
-  renameSync(`${file}.new`, file)
-}
+writeFileSync(stagedFile, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 })
 
 console.log(config.localPort ?? DEFAULT_CONFIG.localPort)
 console.log(config.tailnetPort ?? DEFAULT_CONFIG.tailnetPort)

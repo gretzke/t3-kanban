@@ -25,11 +25,12 @@ const STOP_TIMEOUT_MS = 5000
 
 async function main(): Promise<void> {
   const home = kanbanHome()
-  const { config, warnings } = loadConfig(home)
-  if (process.argv.includes('--check-config')) {
-    for (const warning of warnings) console.error(`Warning: ${warning}`)
+  const [option, checkedFile] = process.argv.slice(2)
+  if (option === '--check-config') {
+    for (const warning of loadConfig(home, checkedFile).warnings) console.error(`Warning: ${warning}`)
     return
   }
+  const { config, warnings } = loadConfig(home)
   const socketPath = join(home, 'run', 'agent.sock')
   if (Buffer.byteLength(socketPath) > MAX_SOCKET_PATH_BYTES) {
     throw new StartupError(`The path ${socketPath} is too long for a socket. Set KANBAN_HOME to a shorter folder.`)

@@ -8,7 +8,7 @@ AGENTS_FOLDER="${KANBAN_LAUNCH_AGENTS_DIR:-$HOME/Library/LaunchAgents}"
 SERVICE="gui/$(id -u)/$LABEL"
 
 if [ -z "${KANBAN_SKIP_LAUNCHCTL:-}" ] && launchctl print "$SERVICE" >/dev/null 2>&1; then
-  launchctl bootout "$SERVICE"
+  launchctl bootout "$SERVICE" || true
 fi
 rm -f "${AGENTS_FOLDER:?}/${LABEL:?}.plist"
 

@@ -21,7 +21,26 @@ const TAILSCALE_STATUS = {
   User: { 1: { LoginName: 'you@example.com' } },
 }
 
-function setUp(t: TestContext) {
+/** Runs the installed server without launchd. The process id stands for the loaded service. */
+const FAKE_LAUNCHCTL = `#!/bin/sh
+pid_file="$KANBAN_HOME/run/fake-launchctl.pid"
+case "$1" in
+  print) [ -f "$pid_file" ] ;;
+  bootout)
+    pid="$(cat "$pid_file")"
+    kill "$pid"
+    while kill -0 "$pid" 2>/dev/null; do sleep 0.1; done
+    rm "$pid_file"
+    exit "\${FAKE_BOOTOUT_EXIT:-0}"
+    ;;
+  bootstrap)
+    "$KANBAN_HOME/runtime/node" "$KANBAN_HOME/app/dist/server.mjs" >>"$KANBAN_HOME/logs/launchd.log" 2>&1 </dev/null &
+    echo $! >"$pid_file"
+    ;;
+esac
+`
+
+function setUp(t: TestContext, extra: NodeJS.ProcessEnv = { KANBAN_SKIP_LAUNCHCTL: '1' }) {
   const folder = temporaryFolder(t)
   const repo = join(folder, 'repo')
   const files = execFileSync('git', ['-C', REPO, 'ls-files', '-co', '--exclude-standard'], { encoding: 'utf8' })
@@ -31,7 +50,8 @@ function setUp(t: TestContext) {
   const tools = join(folder, 'tools')
   mkdirSync(tools)
   writeFileSync(join(tools, 'tailscale'), `#!/bin/sh\ncat <<'JSON'\n${JSON.stringify(TAILSCALE_STATUS)}\nJSON\n`)
-  chmodSync(join(tools, 'tailscale'), 0o755)
+  writeFileSync(join(tools, 'launchctl'), FAKE_LAUNCHCTL)
+  for (const tool of ['tailscale', 'launchctl']) chmodSync(join(tools, tool), 0o755)
 
   const home = join(folder, 'home')
   const bin = join(folder, 'bin')
@@ -42,7 +62,7 @@ function setUp(t: TestContext) {
     KANBAN_HOME: home,
     KANBAN_BIN_DIR: bin,
     KANBAN_LAUNCH_AGENTS_DIR: agents,
-    KANBAN_SKIP_LAUNCHCTL: '1',
+    ...extra,
   }
   const run = (script: string, ...args: string[]) =>
     spawnSync('/bin/bash', [join(repo, script), ...args], { env, encoding: 'utf8' })
@@ -114,6 +134,34 @@ test('install twice, use the installed command, uninstall', async (t) => {
   ])
   assert.ok(!existsSync(plist))
   assert.throws(() => lstatSync(join(bin, 'kanban')))
+})
+
+test('a new version that does not start is replaced by the old one', async (t) => {
+  const { folder, repo, home, bin, run } = setUp(t, { FAKE_BOOTOUT_EXIT: '1' })
+  const { command, t3 } = createFakeT3(join(folder, 'fake-t3'), [{ id: DEMO, title: 'Demo', root: '/tmp/demo' }])
+  const [localPort, tailnetPort] = await freePorts(2)
+  const config = { localPort, tailnetPort, t3Command: command, t3Database: t3.t3Database }
+  mkdirSync(home)
+  writeFileSync(join(home, 'config.json'), JSON.stringify(config))
+  const projects = () => spawnSync(join(bin, 'kanban'), ['projects'], { encoding: 'utf8', cwd: '/' }).stdout
+  try {
+    const first = run('install.sh')
+    assert.equal(first.status, 0, first.stderr)
+    assert.equal(projects(), 'DEMO  Demo  /tmp/demo\n')
+    const installed = readFileSync(join(home, 'app/dist/server.mjs'), 'utf8')
+
+    const main = join(repo, 'src/server/main.ts')
+    writeFileSync(main, `${readFileSync(main, 'utf8')}\nif (process.argv.length === 2) process.exit(7)\n`)
+    const failed = run('install.sh', '--allow-login', 'you@example.com')
+    assert.equal(failed.status, 1)
+    assert.match(failed.stderr, /The kanban server did not start\.\nThe update failed\. The old version runs again\.\n$/)
+    assert.equal(projects(), 'DEMO  Demo  /tmp/demo\n')
+    assert.equal(readFileSync(join(home, 'app/dist/server.mjs'), 'utf8'), installed)
+    assert.deepEqual(readConfig(home).allowedLogins ?? [], [])
+    assert.ok(!readdirSync(home).some((name) => /\.(new|old)$/.test(name)))
+  } finally {
+    assert.equal(run('uninstall.sh').status, 0)
+  }
 })
 
 test('a foreign kanban file stops the installation before any change', (t) => {

@@ -133,8 +133,10 @@ export function kanbanHome(): string {
   return process.env.KANBAN_HOME ? resolve(expandHome(process.env.KANBAN_HOME)) : defaultHome()
 }
 
-export function loadConfig(home: string): { config: Config; warnings: string[] } {
-  const file = join(home, 'config.json')
+export function loadConfig(
+  home: string,
+  file: string = join(home, 'config.json'),
+): { config: Config; warnings: string[] } {
   const values: Record<string, unknown> = { ...DEFAULT_CONFIG, ...readConfigFile(file) }
   const warnings = Object.keys(values)
     .filter((key) => !Object.hasOwn(READERS, key))

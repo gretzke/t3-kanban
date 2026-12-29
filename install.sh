@@ -11,6 +11,11 @@ SKIP_LAUNCHCTL="${KANBAN_SKIP_LAUNCHCTL:-}"
 NODE_FLAG="--disable-warning=ExperimentalWarning"
 SERVICE="gui/$(id -u)/$LABEL"
 LOGINS=()
+# What an update replaces. The new version waits next to it as .new, and the old one stays as .old until
+# the new server answers.
+REPLACED=("$HOME_FOLDER/app" "$HOME_FOLDER/runtime" "$HOME_FOLDER/bin/kanban" "$HOME_FOLDER/config.json" "$PLIST")
+IS_REPLACING=""
+HAS_OLD_VERSION=""
 
 usage() {
   cat <<'TEXT'
@@ -138,14 +143,15 @@ stage_app() {
 }
 
 # Prints localPort, tailnetPort, publicUrl, whether logins are allowed, and the login of this Mac.
-write_config() {
+stage_config() {
+  rm -f "${HOME_FOLDER:?}/config.json.new"
   TAILSCALE_STATUS="$TAILSCALE_STATUS" node "$NODE_FLAG" "$REPO/scripts/install-config.ts" \
-    "$HOME_FOLDER/config.json" ${LOGINS[@]+"${LOGINS[@]}"}
+    "$HOME_FOLDER/config.json" "$HOME_FOLDER/config.json.new" ${LOGINS[@]+"${LOGINS[@]}"}
 }
 
 check_config() {
   KANBAN_HOME="$HOME_FOLDER" "$HOME_FOLDER/runtime.new/node" "$NODE_FLAG" \
-    "$HOME_FOLDER/app.new/dist/server.mjs" --check-config ||
+    "$HOME_FOLDER/app.new/dist/server.mjs" --check-config "$HOME_FOLDER/config.json.new" ||
     stop_with "Correct $HOME_FOLDER/config.json and run this script again. The installed version did not change."
 }
 
@@ -155,39 +161,70 @@ stop_service() {
   launchctl bootout "$SERVICE" 2>/dev/null || true
   local deadline=$(($(date +%s) + 20))
   while launchctl print "$SERVICE" >/dev/null 2>&1; do
-    [ "$(date +%s)" -lt "$deadline" ] || stop_with "The running kanban server does not stop."
+    if [ "$(date +%s)" -ge "$deadline" ]; then
+      echo "The running kanban server does not stop." >&2
+      return 1
+    fi
     sleep 0.2
   done
 }
 
-replace_folder() {
-  local name="$1"
-  rm -rf "${HOME_FOLDER:?}/${name:?}.old"
-  if [ -e "$HOME_FOLDER/$name" ]; then
-    mv "$HOME_FOLDER/$name" "$HOME_FOLDER/$name.old"
-  fi
-  mv "$HOME_FOLDER/$name.new" "$HOME_FOLDER/$name"
-  rm -rf "${HOME_FOLDER:?}/${name:?}.old"
+replace_old_version() {
+  local path
+  for path in "${REPLACED[@]}"; do
+    # Without the current version, .old is the only copy that an interrupted update left behind.
+    if [ -e "$path" ]; then
+      rm -rf "${path:?}.old"
+      mv "$path" "$path.old"
+    fi
+    mv "$path.new" "$path"
+  done
 }
 
-write_command() {
-  cat >"$HOME_FOLDER/bin/kanban" <<TEXT
+remove_old_version() {
+  local path
+  for path in "${REPLACED[@]}"; do
+    rm -rf "${path:?}.old"
+  done
+}
+
+# Runs at the end of the script. After a failed update the old version starts again.
+restore_old_version() {
+  [ -n "$IS_REPLACING" ] || return 0
+  set +e
+  stop_service
+  [ -n "$HAS_OLD_VERSION" ] || return 0
+  local path
+  for path in "${REPLACED[@]}"; do
+    if [ -e "$path.old" ]; then
+      rm -rf "${path:?}"
+      mv "$path.old" "$path"
+    fi
+  done
+  if start_service; then
+    echo "The update failed. The old version runs again." >&2
+  else
+    echo "The update failed, and the old version did not start." >&2
+  fi
+}
+
+stage_command() {
+  cat >"$HOME_FOLDER/bin/kanban.new" <<TEXT
 #!/bin/sh
 export KANBAN_HOME="$HOME_FOLDER"
 exec "$HOME_FOLDER/runtime/node" $NODE_FLAG "$HOME_FOLDER/app/dist/cli.mjs" "\$@"
 TEXT
-  chmod 755 "$HOME_FOLDER/bin/kanban"
-  ln -sfn "$HOME_FOLDER/bin/kanban" "$BIN_FOLDER/kanban"
+  chmod 755 "$HOME_FOLDER/bin/kanban.new"
 }
 
 xml() {
   printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'
 }
 
-write_plist() {
+stage_plist() {
   local home
   home="$(xml "$HOME_FOLDER")"
-  cat >"$PLIST" <<TEXT
+  cat >"$PLIST.new" <<TEXT
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -222,12 +259,14 @@ TEXT
 
 start_service() {
   [ -z "$SKIP_LAUNCHCTL" ] || return 0
-  launchctl bootstrap "gui/$(id -u)" "$PLIST"
+  [ -e "$PLIST" ] || return 1
+  launchctl bootstrap "gui/$(id -u)" "$PLIST" || return 1
   local deadline=$(($(date +%s) + 15))
   until "$HOME_FOLDER/bin/kanban" projects >/dev/null 2>&1; do
     if [ "$(date +%s)" -ge "$deadline" ]; then
       tail -n 20 "$HOME_FOLDER/logs/launchd.log" >&2 || true
-      stop_with "The kanban server did not start."
+      echo "The kanban server did not start." >&2
+      return 1
     fi
     sleep 0.5
   done
@@ -281,7 +320,9 @@ npm run build
 create_folders
 stage_runtime
 stage_app
-SETTINGS="$(write_config)"
+stage_command
+stage_plist
+SETTINGS="$(stage_config)"
 {
   read -r LOCAL_PORT
   read -r TAILNET_PORT
@@ -291,10 +332,15 @@ SETTINGS="$(write_config)"
 } <<<"$SETTINGS" || true
 check_config
 
+if [ -e "$HOME_FOLDER/app" ] || [ -e "$HOME_FOLDER/app.old" ]; then
+  HAS_OLD_VERSION=1
+fi
+trap restore_old_version EXIT
+IS_REPLACING=1
 stop_service
-replace_folder app
-replace_folder runtime
-write_command
-write_plist
+replace_old_version
 start_service
+IS_REPLACING=""
+remove_old_version
+ln -sfn "$HOME_FOLDER/bin/kanban" "$BIN_FOLDER/kanban"
 print_next_steps
