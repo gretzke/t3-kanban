@@ -1,0 +1,194 @@
+import { readFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { StartupError } from './errors.ts'
+
+export interface Model {
+  provider: string
+  model: string
+  options: Record<string, string>
+}
+
+const DEFAULT_TIMING = {
+  t3CallMs: 60_000,
+  settleMs: 15_000,
+  recheckMs: 30_000,
+  dispatchMs: 30_000,
+  monitorMs: 30_000,
+  showMs: 180_000,
+  graceMs: 120_000,
+  claimWaitMs: 25_000,
+  /** Wait before the second, the third and each later try of a delivery. */
+  retry1Ms: 15_000,
+  retry2Ms: 60_000,
+  retry3Ms: 300_000,
+  /** Wait while the thread has an open T3 request. */
+  inputRetryMs: 60_000,
+}
+
+export type Timing = typeof DEFAULT_TIMING
+
+export interface Config {
+  localPort: number
+  tailnetPort: number
+  publicUrl: string | null
+  allowedLogins: string[]
+  t3Command: string
+  t3Database: string
+  defaultModel: Model | null
+  maxRunningPerProject: number
+  maxUploadMB: number
+  timing: Timing
+}
+
+type Reader<T> = (value: unknown) => T
+
+class ConfigValueError extends Error {}
+
+function fail(reason: string): never {
+  throw new ConfigValueError(reason)
+}
+
+function integer(min: number, max: number): Reader<number> {
+  return (value) => {
+    if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) {
+      fail(`must be a whole number from ${min} to ${max}`)
+    }
+    return value
+  }
+}
+
+function text(value: unknown): string {
+  if (typeof value !== 'string' || value === '') fail('must be a text that is not empty')
+  return value
+}
+
+function path(value: unknown): string {
+  return expandHome(text(value))
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function publicUrl(value: unknown): string | null {
+  if (value === null) return null
+  const raw = text(value)
+  if (!URL.canParse(raw)) fail('must be an https URL, for example https://my-mac.example.ts.net:8443')
+  const url = new URL(raw)
+  if (url.protocol !== 'https:') fail('must start with https://')
+  if (url.username || url.password) fail('must not contain credentials')
+  if (url.pathname !== '/' || url.search || url.hash) fail('must not contain a path')
+  return url.origin
+}
+
+function logins(value: unknown): string[] {
+  if (!Array.isArray(value)) fail('must be a list of logins')
+  return value.map((login) => {
+    const trimmed = text(login).trim().toLowerCase()
+    return trimmed === '' ? fail('must not contain an empty login') : trimmed
+  })
+}
+
+function model(value: unknown): Model | null {
+  if (value === null) return null
+  if (!isRecord(value)) fail('must be null or {"provider", "model", "options"}')
+  const options = value.options ?? {}
+  if (!isRecord(options)) fail('options must be an object')
+  return {
+    provider: text(value.provider),
+    model: text(value.model),
+    options: Object.fromEntries(Object.entries(options).map(([key, option]) => [key, text(option)])),
+  }
+}
+
+function timing(value: unknown): Timing {
+  if (!isRecord(value)) fail('must be an object')
+  const result = { ...DEFAULT_TIMING }
+  for (const [key, ms] of Object.entries(value)) {
+    if (!Object.hasOwn(result, key)) fail(`has an unknown interval "${key}"`)
+    result[key as keyof Timing] = integer(1, 2 ** 31 - 1)(ms)
+  }
+  return result
+}
+
+const READERS: { [K in keyof Config]: Reader<Config[K]> } = {
+  localPort: integer(1, 65_535),
+  tailnetPort: integer(1, 65_535),
+  publicUrl,
+  allowedLogins: logins,
+  t3Command: path,
+  t3Database: path,
+  defaultModel: model,
+  maxRunningPerProject: integer(0, 1000),
+  maxUploadMB: integer(1, 1_000_000),
+  timing,
+}
+
+/** The content of a new config.json. The installer writes it. */
+export const DEFAULT_CONFIG = {
+  localPort: 4170,
+  tailnetPort: 4171,
+  publicUrl: null,
+  allowedLogins: [],
+  t3Command: '~/.t3/bin/t3',
+  t3Database: '~/.t3/userdata/statev2.sqlite',
+  defaultModel: null,
+  maxRunningPerProject: 3,
+  maxUploadMB: 4096,
+  timing: {},
+}
+
+export function expandHome(value: string): string {
+  return value.startsWith('~/') ? join(homedir(), value.slice(2)) : value
+}
+
+export function defaultHome(): string {
+  return join(homedir(), '.kanban')
+}
+
+export function kanbanHome(): string {
+  return process.env.KANBAN_HOME ? resolve(expandHome(process.env.KANBAN_HOME)) : defaultHome()
+}
+
+export function loadConfig(home: string): { config: Config; warnings: string[] } {
+  const file = join(home, 'config.json')
+  const values: Record<string, unknown> = { ...DEFAULT_CONFIG, ...readConfigFile(file) }
+  const warnings = Object.keys(values)
+    .filter((key) => !Object.hasOwn(READERS, key))
+    .map((key) => `Unknown key "${key}" in ${file}`)
+  const config = Object.fromEntries(
+    Object.entries(READERS).map(([key, read]) => [key, readValue(file, key, read, values[key])]),
+  ) as unknown as Config
+  if (config.localPort === config.tailnetPort) {
+    throw new StartupError(`${file}: "tailnetPort" must be different from "localPort"`)
+  }
+  return { config, warnings }
+}
+
+function readConfigFile(file: string): Record<string, unknown> {
+  let content: string
+  try {
+    content = readFileSync(file, 'utf8')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {}
+    throw error
+  }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(content)
+  } catch {
+    throw new StartupError(`${file} is not valid JSON`)
+  }
+  if (!isRecord(parsed)) throw new StartupError(`${file} must contain a JSON object`)
+  return parsed
+}
+
+function readValue(file: string, key: string, read: Reader<unknown>, value: unknown): unknown {
+  try {
+    return read(value)
+  } catch (error) {
+    if (error instanceof ConfigValueError) throw new StartupError(`${file}: "${key}" ${error.message}`)
+    throw error
+  }
+}

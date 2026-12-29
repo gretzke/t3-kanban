@@ -1,0 +1,154 @@
+import type { Counts, Notification, NotificationKind } from '../shared/types.ts'
+import { requireHuman, type Actor, type App } from './app.ts'
+import { now } from './db.ts'
+import { notFound } from './errors.ts'
+import type { TicketRow } from './tickets.ts'
+
+const MAX_LISTED = 200
+
+interface NotificationRow {
+  id: number
+  kind: NotificationKind
+  project_id: string
+  ticket_key: string | null
+  question_number: number | null
+  title: string
+  body: string
+  created_at: string
+  read_at: string | null
+}
+
+/** Creates a notification once per dedupe key. It runs in the transaction of the caller. */
+function notify(
+  app: App,
+  notification: {
+    kind: NotificationKind
+    dedupeKey: string
+    projectId: string
+    ticketId?: number
+    questionNumber?: number
+    title: string
+    body: string
+  },
+): void {
+  app.db.run(
+    `INSERT OR IGNORE INTO notifications
+       (kind, dedupe_key, project_id, ticket_id, question_number, title, body, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    notification.kind,
+    notification.dedupeKey,
+    notification.projectId,
+    notification.ticketId ?? null,
+    notification.questionNumber ?? null,
+    notification.title,
+    notification.body,
+    now(),
+  )
+  app.db.changed('notifications')
+}
+
+export function notifyTicket(
+  app: App,
+  ticket: TicketRow,
+  kind: Exclude<NotificationKind, 'question'>,
+  dedupe: string,
+  body: string,
+): void {
+  notify(app, {
+    kind,
+    dedupeKey: `${kind}:${ticket.id}:${dedupe}`,
+    projectId: ticket.project_id,
+    ticketId: ticket.id,
+    title: `${ticket.key} ${ticket.title}`,
+    body,
+  })
+}
+
+export function notifyQuestion(
+  app: App,
+  question: { number: number; projectId: string; text: string },
+  projectLabel: string,
+): void {
+  notify(app, {
+    kind: 'question',
+    dedupeKey: `question:${question.number}`,
+    projectId: question.projectId,
+    questionNumber: question.number,
+    title: `Q-${question.number} ${question.text}`,
+    body: projectLabel,
+  })
+}
+
+export function readQuestionNotification(app: App, number: number): void {
+  app.db.run('UPDATE notifications SET read_at = ? WHERE question_number = ? AND read_at IS NULL', now(), number)
+  app.db.changed('notifications')
+}
+
+export function listNotifications(app: App): Notification[] {
+  const rows = app.db.all<NotificationRow>(
+    `SELECT n.*, prefix || '-' || t.number AS ticket_key
+     FROM notifications n
+     LEFT JOIN questions q ON q.number = n.question_number
+     LEFT JOIN tickets t ON t.id = COALESCE(n.ticket_id, q.ticket_id)
+     LEFT JOIN projects p ON p.id = t.project_id
+     WHERE n.deleted_at IS NULL
+     ORDER BY n.id DESC LIMIT ?`,
+    MAX_LISTED,
+  )
+  return rows.map((row) => ({
+    id: row.id,
+    kind: row.kind,
+    projectId: row.project_id,
+    ticketKey: row.ticket_key,
+    questionKey: row.question_number === null ? null : `Q-${row.question_number}`,
+    title: row.title,
+    body: row.body,
+    createdAt: row.created_at,
+    readAt: row.read_at,
+  }))
+}
+
+export function boardCounts(app: App): Counts {
+  return app.db.get<Counts>(
+    `SELECT
+       (SELECT COUNT(*) FROM questions q LEFT JOIN deliveries d ON d.question_number = q.number
+        WHERE q.status = 'open' OR d.state IN ('failed', 'uncertain')
+          OR (d.state IN ('pending', 'sending') AND d.error IS NOT NULL)) AS openQuestions,
+       (SELECT COUNT(*) FROM notifications WHERE read_at IS NULL AND deleted_at IS NULL) AS unreadNotifications`,
+  )!
+}
+
+export function readNotifications(app: App, actor: Actor, ids: number[] | 'all'): Counts {
+  requireHuman(actor)
+  return app.db.tx(() => {
+    if (ids === 'all') app.db.run('UPDATE notifications SET read_at = ? WHERE read_at IS NULL', now())
+    else {
+      for (const id of ids) {
+        app.db.run('UPDATE notifications SET read_at = ? WHERE id = ? AND read_at IS NULL', now(), id)
+      }
+    }
+    app.db.changed('notifications')
+    return boardCounts(app)
+  })
+}
+
+/** A deleted row stays hidden, so that its dedupe key still stops a second notification for the same event. */
+export function deleteNotification(app: App, actor: Actor, id: number): Counts {
+  requireHuman(actor)
+  return app.db.tx(() => {
+    if (app.db.run('UPDATE notifications SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL', now(), id) === 0) {
+      throw notFound('This notification does not exist')
+    }
+    app.db.changed('notifications')
+    return boardCounts(app)
+  })
+}
+
+export function deleteAllNotifications(app: App, actor: Actor): Counts {
+  requireHuman(actor)
+  return app.db.tx(() => {
+    app.db.run('UPDATE notifications SET deleted_at = ? WHERE deleted_at IS NULL', now())
+    app.db.changed('notifications')
+    return boardCounts(app)
+  })
+}

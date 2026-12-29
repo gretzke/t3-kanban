@@ -1,0 +1,81 @@
+import { LIMITS, STATUSES, STATUS_LABELS, type Status } from '../shared/types.ts'
+import { badRequest } from './errors.ts'
+
+/** Turns values of a request into checked values. */
+
+export type Fields = Record<string, unknown>
+
+const CONTROL_CHARACTER = /[\p{Cc}\u2028\u2029]/u
+
+export function hasControlCharacter(value: string): boolean {
+  return CONTROL_CHARACTER.test(value)
+}
+
+export function textField(fields: Fields, name: string, max: number): string {
+  const value = fields[name]
+  if (typeof value !== 'string') throw badRequest(`"${name}" must be a text`)
+  if (value.length > max) throw badRequest(`"${name}" is too long. The limit is ${max} characters.`)
+  return value
+}
+
+export function optionalText(fields: Fields, name: string, max: number): string | undefined {
+  return fields[name] === undefined ? undefined : textField(fields, name, max)
+}
+
+/** A text that is not empty after the trim. */
+export function requiredText(fields: Fields, name: string, max: number): string {
+  const value = textField(fields, name, max).trim()
+  if (value === '') throw badRequest(`"${name}" must not be empty`)
+  return value
+}
+
+/** A required text without line breaks and control characters. */
+export function lineField(fields: Fields, name: string, max: number): string {
+  const value = requiredText(fields, name, max)
+  if (hasControlCharacter(value)) throw badRequest(`"${name}" must not contain line breaks or control characters`)
+  return value
+}
+
+export function listField(fields: Fields, name: string, max: number): string[] {
+  const value = fields[name] ?? []
+  if (!Array.isArray(value) || !value.every((item) => typeof item === 'string')) {
+    throw badRequest(`"${name}" must be a list of texts`)
+  }
+  if (value.length > max) throw badRequest(`"${name}" has too many entries. The limit is ${max}.`)
+  return value
+}
+
+export function mediaIdsField(fields: Fields): string[] {
+  return listField(fields, 'mediaIds', LIMITS.mediaPerRequest)
+}
+
+export function booleanField(fields: Fields, name: string): boolean {
+  const value = fields[name] ?? false
+  if (typeof value !== 'boolean') throw badRequest(`"${name}" must be true or false`)
+  return value
+}
+
+export function optionalIndex(fields: Fields, name: string): number | undefined {
+  const value = fields[name]
+  if (value === undefined || value === null) return undefined
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
+    throw badRequest(`"${name}" must be a zero-based index`)
+  }
+  return value
+}
+
+export function statusValue(value: unknown): Status {
+  const status = STATUSES.find((known) => known === value)
+  if (!status) throw badRequest(`The status must be one of ${STATUSES.join(', ')}`)
+  return status
+}
+
+export function statusLabel(status: Status): string {
+  return STATUS_LABELS[status]
+}
+
+export function clientIdField(fields: Fields): string {
+  const value = textField(fields, 'clientId', 36).toLowerCase()
+  if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value)) throw badRequest('"clientId" must be a UUID')
+  return value
+}

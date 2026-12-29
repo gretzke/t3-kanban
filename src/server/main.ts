@@ -1,0 +1,124 @@
+import { chmodSync, mkdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import type { App } from './app.ts'
+import { defaultHome, kanbanHome, loadConfig } from './config.ts'
+import { openDatabase } from './db.ts'
+import { createDeliveryWorker } from './deliveries.ts'
+import { messageOf, StartupError } from './errors.ts'
+import { Events } from './events.ts'
+import { listen } from './http.ts'
+import { takeLock } from './lock.ts'
+import { createLog } from './log.ts'
+import { resumePreviews, sweepMedia } from './media.ts'
+import { createMonitor } from './monitor.ts'
+import { createDispatcher } from './pickups.ts'
+import { refreshProjects } from './projects.ts'
+import { agentRoutes } from './routes-agent.ts'
+import { humanRoutes } from './routes-human.ts'
+import { T3Cli } from './t3-cli.ts'
+import { T3Db } from './t3-db.ts'
+
+const MAX_SOCKET_PATH_BYTES = 100
+const PROJECTS_INTERVAL_MS = 60_000
+const SWEEP_INTERVAL_MS = 3_600_000
+const STOP_TIMEOUT_MS = 5000
+
+async function main(): Promise<void> {
+  const home = kanbanHome()
+  const { config, warnings } = loadConfig(home)
+  if (process.argv.includes('--check-config')) {
+    for (const warning of warnings) console.error(`Warning: ${warning}`)
+    return
+  }
+  const socketPath = join(home, 'run', 'agent.sock')
+  if (Buffer.byteLength(socketPath) > MAX_SOCKET_PATH_BYTES) {
+    throw new StartupError(`The path ${socketPath} is too long for a socket. Set KANBAN_HOME to a shorter folder.`)
+  }
+
+  for (const folder of [home, join(home, 'run'), join(home, 'media'), join(home, 'previews')]) {
+    mkdirSync(folder, { recursive: true, mode: 0o700 })
+    chmodSync(folder, 0o700)
+  }
+  const lock = takeLock(home)
+  const log = createLog(home)
+  for (const warning of warnings) log('warn', 'config', { warning })
+  const db = await openDatabase(home)
+  const app: App = {
+    home,
+    command: home === defaultHome() ? 'kanban' : join(home, 'bin', 'kanban'),
+    config,
+    db,
+    log,
+    t3: new T3Cli(config),
+    t3db: new T3Db(config.t3Database, log),
+  }
+
+  const events = new Events()
+  const listeners = await listen({
+    config,
+    webFolder: webFolder(),
+    socketPath,
+    humanRoutes: humanRoutes(app, events),
+    agentRoutes: agentRoutes(app),
+    log,
+  })
+  refreshProjects(app)
+
+  const dispatcher = createDispatcher(app)
+  const deliveries = createDeliveryWorker(app)
+  const monitor = createMonitor(app)
+  const work = () => {
+    dispatcher.dispatch()
+    deliveries.pump()
+  }
+  let isPlanned = false
+  db.onChange = (event) => {
+    events.send(event)
+    if (isPlanned) return
+    isPlanned = true
+    setImmediate(() => {
+      isPlanned = false
+      work()
+    })
+  }
+  dispatcher.recover()
+  deliveries.recover()
+  work()
+  monitor()
+  resumePreviews(app)
+  const sweep = () => void sweepMedia(app).catch((error) => log('error', 'media.sweep', { error: messageOf(error) }))
+  sweep()
+  const timers = [
+    setInterval(work, config.timing.dispatchMs),
+    setInterval(monitor, config.timing.monitorMs),
+    setInterval(() => refreshProjects(app), PROJECTS_INTERVAL_MS),
+    setInterval(sweep, SWEEP_INTERVAL_MS),
+  ]
+  log('info', 'server.started', { localPort: config.localPort, tailnetPort: config.tailnetPort })
+  console.log(`kanban runs on http://127.0.0.1:${config.localPort}`)
+
+  const stop = async () => {
+    timers.forEach(clearInterval)
+    listeners.close()
+    events.close()
+    await Promise.race([app.t3.stop(), new Promise((resolve) => setTimeout(resolve, STOP_TIMEOUT_MS))])
+    log('info', 'server.stopped')
+    db.close()
+    lock.close()
+    process.exit(0)
+  }
+  process.once('SIGTERM', stop)
+  process.once('SIGINT', stop)
+}
+
+/** The build puts the web app next to the bundled server. */
+function webFolder(): string {
+  const isBundled = import.meta.url.endsWith('/server.mjs')
+  return fileURLToPath(new URL(isBundled ? './web' : '../../dist/web', import.meta.url))
+}
+
+main().catch((error: unknown) => {
+  console.error(error instanceof StartupError ? error.message : error)
+  process.exit(1)
+})

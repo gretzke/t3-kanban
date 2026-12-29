@@ -1,0 +1,292 @@
+import { mkdirSync, readdirSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { backup, DatabaseSync, type SQLInputValue, type StatementSync } from 'node:sqlite'
+import type { ChangeEvent, Topic } from '../shared/types.ts'
+import { StartupError } from './errors.ts'
+
+const KEPT_BACKUPS = 5
+
+export const MIGRATIONS = [
+  `
+  CREATE TABLE projects (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    root TEXT NOT NULL,
+    icon_json TEXT,
+    default_model_json TEXT,
+    prefix TEXT NOT NULL UNIQUE,
+    next_number INTEGER NOT NULL DEFAULT 1,
+    hidden INTEGER NOT NULL DEFAULT 0,
+    last_used_at TEXT,
+    updated_at TEXT NOT NULL
+  );
+  CREATE TABLE tickets (
+    id INTEGER PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id),
+    number INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL CHECK (status IN ('backlog', 'todo', 'in_progress', 'review', 'done')),
+    position REAL NOT NULL,
+    created_by TEXT NOT NULL CHECK (created_by IN ('human', 'agent')),
+    created_by_thread TEXT,
+    client_id TEXT UNIQUE,
+    thread_id TEXT,
+    thread_state TEXT CHECK (thread_state IN ('running', 'needs_input', 'waiting_answer', 'ended', 'failed')),
+    thread_run_id TEXT,
+    thread_error TEXT,
+    claimed_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    status_changed_at TEXT NOT NULL,
+    UNIQUE (project_id, number)
+  );
+  CREATE INDEX tickets_status ON tickets(status, position);
+  CREATE INDEX tickets_thread ON tickets(thread_id);
+  CREATE TABLE tags (
+    id INTEGER PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id),
+    name TEXT NOT NULL,
+    UNIQUE (project_id, name)
+  );
+  CREATE TABLE ticket_tags (
+    ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+    tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+    PRIMARY KEY (ticket_id, tag_id)
+  );
+  CREATE INDEX ticket_tags_tag ON ticket_tags(tag_id);
+  CREATE TABLE comments (
+    id INTEGER PRIMARY KEY,
+    ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+    author TEXT NOT NULL CHECK (author IN ('human', 'agent')),
+    thread_id TEXT,
+    body TEXT NOT NULL,
+    client_id TEXT UNIQUE,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX comments_ticket ON comments(ticket_id);
+  CREATE TABLE questions (
+    number INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id TEXT NOT NULL REFERENCES projects(id),
+    thread_id TEXT NOT NULL,
+    ticket_id INTEGER REFERENCES tickets(id) ON DELETE SET NULL,
+    question TEXT NOT NULL,
+    context TEXT NOT NULL,
+    options_json TEXT NOT NULL,
+    recommended INTEGER,
+    blocking INTEGER NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('open', 'answered', 'withdrawn')),
+    answer_option INTEGER,
+    answer_text TEXT,
+    withdraw_reason TEXT,
+    created_at TEXT NOT NULL,
+    closed_at TEXT
+  );
+  CREATE INDEX questions_ticket ON questions(ticket_id);
+  CREATE INDEX questions_thread ON questions(thread_id);
+  CREATE TABLE media (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    file_name TEXT NOT NULL,
+    mime TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    created_by TEXT NOT NULL CHECK (created_by IN ('human', 'agent')),
+    ticket_id INTEGER REFERENCES tickets(id) ON DELETE CASCADE,
+    comment_id INTEGER REFERENCES comments(id) ON DELETE CASCADE,
+    question_id INTEGER REFERENCES questions(number) ON DELETE CASCADE,
+    preview TEXT NOT NULL CHECK (preview IN ('none', 'pending', 'ready', 'failed')),
+    created_at TEXT NOT NULL,
+    CHECK ((ticket_id IS NOT NULL) + (comment_id IS NOT NULL) + (question_id IS NOT NULL) <= 1)
+  );
+  CREATE INDEX media_ticket ON media(ticket_id);
+  CREATE INDEX media_comment ON media(comment_id);
+  CREATE INDEX media_question ON media(question_id);
+  CREATE TABLE pickups (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+    mode TEXT NOT NULL CHECK (mode IN ('start', 'resume')),
+    state TEXT NOT NULL CHECK (state IN ('queued', 'starting', 'started', 'failed', 'cancelled')),
+    thread_id TEXT,
+    attempt_at TEXT,
+    error TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE INDEX pickups_ticket ON pickups(ticket_id);
+  CREATE UNIQUE INDEX pickups_live ON pickups(ticket_id) WHERE state IN ('queued', 'starting');
+  CREATE TABLE deliveries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL CHECK (kind IN ('comment', 'answer', 'resume')),
+    comment_id INTEGER UNIQUE REFERENCES comments(id) ON DELETE CASCADE,
+    question_number INTEGER UNIQUE REFERENCES questions(number) ON DELETE CASCADE,
+    pickup_id INTEGER UNIQUE REFERENCES pickups(id) ON DELETE CASCADE,
+    thread_id TEXT,
+    ref TEXT NOT NULL UNIQUE,
+    state TEXT NOT NULL CHECK (state IN ('pending', 'sending', 'sent', 'failed', 'uncertain', 'cancelled')),
+    attempts INTEGER NOT NULL DEFAULT 0,
+    failures INTEGER NOT NULL DEFAULT 0,
+    attempt_at TEXT,
+    next_try_at TEXT,
+    error TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE INDEX deliveries_open ON deliveries(thread_id, id) WHERE state IN ('pending', 'sending');
+  CREATE TABLE notifications (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL CHECK (kind IN ('question', 'review', 'pickup_failed', 'thread_ended')),
+    dedupe_key TEXT NOT NULL UNIQUE,
+    project_id TEXT NOT NULL REFERENCES projects(id),
+    ticket_id INTEGER REFERENCES tickets(id) ON DELETE CASCADE,
+    question_number INTEGER REFERENCES questions(number) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    read_at TEXT,
+    deleted_at TEXT
+  );
+  CREATE INDEX notifications_ticket ON notifications(ticket_id);
+  CREATE INDEX notifications_question ON notifications(question_number);
+  CREATE TABLE threads (
+    thread_id TEXT PRIMARY KEY,
+    project_id TEXT,
+    link TEXT,
+    title TEXT,
+    seen_at TEXT NOT NULL
+  );
+  `,
+]
+
+export async function openDatabase(home: string, migrations: string[] = MIGRATIONS): Promise<Db> {
+  const sql = new DatabaseSync(join(home, 'kanban.db'))
+  sql.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON')
+  const version = (sql.prepare('PRAGMA user_version').get() as { user_version: number }).user_version
+  if (version > migrations.length) {
+    sql.close()
+    throw new StartupError(`The database in ${home} has version ${version}. This kanban version is too old for it.`)
+  }
+  if (version > 0 && version < migrations.length) await backUp(sql, home, version)
+  for (let next = version; next < migrations.length; next++) {
+    sql.exec(`BEGIN IMMEDIATE; ${migrations[next]}; PRAGMA user_version=${next + 1}; COMMIT`)
+  }
+  return new Db(sql)
+}
+
+async function backUp(sql: DatabaseSync, home: string, version: number): Promise<void> {
+  const folder = join(home, 'backups')
+  mkdirSync(folder, { recursive: true, mode: 0o700 })
+  const timestamp = new Date().toISOString().replaceAll(':', '-')
+  await backup(sql, join(folder, `kanban-v${version}-${timestamp}.db`))
+  const byTime = (name: string) => name.replace(/^kanban-v\d+-/, '')
+  const backups = readdirSync(folder)
+    .filter((name) => /^kanban-v\d+-.+\.db$/.test(name))
+    .sort((a, b) => byTime(b).localeCompare(byTime(a)))
+  for (const old of backups.slice(KEPT_BACKUPS)) rmSync(join(folder, old))
+}
+
+/** Values for the ? parameters, or one object for the :name parameters. */
+type Parameters = SQLInputValue[] | [Record<string, SQLInputValue>]
+
+type Change = { topic: Topic; key?: string }
+
+export class Db {
+  readonly #sql: DatabaseSync
+  readonly #statements = new Map<string, StatementSync>()
+  #open = false
+  #changes: Change[] = []
+  #afterCommit: (() => void)[] = []
+  /** Gets each committed change. */
+  onChange: (event: ChangeEvent) => void = () => {}
+
+  constructor(sql: DatabaseSync) {
+    this.#sql = sql
+  }
+
+  all<T>(query: string, ...values: Parameters): T[] {
+    return this.#prepare(query).all(...(values as SQLInputValue[])) as T[]
+  }
+
+  get<T>(query: string, ...values: Parameters): T | undefined {
+    return this.#prepare(query).get(...(values as SQLInputValue[])) as T | undefined
+  }
+
+  /** Returns the number of changed rows. */
+  run(query: string, ...values: Parameters): number {
+    return Number(this.#prepare(query).run(...(values as SQLInputValue[])).changes)
+  }
+
+  insert(query: string, ...values: Parameters): number {
+    return Number(this.#prepare(query).run(...(values as SQLInputValue[])).lastInsertRowid)
+  }
+
+  /** Runs all writes of fn in one transaction. A nested call joins the open transaction. */
+  tx<T>(fn: () => T): T {
+    if (this.#open) return fn()
+    this.#sql.exec('BEGIN IMMEDIATE')
+    this.#open = true
+    let result: T
+    try {
+      result = fn()
+      this.#sql.exec('COMMIT')
+    } catch (error) {
+      if (this.#sql.isTransaction) this.#sql.exec('ROLLBACK')
+      this.#changes = []
+      this.#afterCommit = []
+      throw error
+    } finally {
+      this.#open = false
+    }
+    this.#publish()
+    return result
+  }
+
+  /** Reports a change to the open boards after the commit. No key means that the topic changed as a whole. */
+  changed(topic: Topic, key?: string): void {
+    this.#changes.push(key === undefined ? { topic } : { topic, key })
+  }
+
+  afterCommit(fn: () => void): void {
+    this.#afterCommit.push(fn)
+  }
+
+  close(): void {
+    this.#sql.close()
+  }
+
+  #prepare(query: string): StatementSync {
+    let statement = this.#statements.get(query)
+    if (!statement) {
+      statement = this.#sql.prepare(query)
+      this.#statements.set(query, statement)
+    }
+    return statement
+  }
+
+  #publish(): void {
+    const changes = this.#changes
+    const callbacks = this.#afterCommit
+    this.#changes = []
+    this.#afterCommit = []
+    for (const callback of callbacks) callback()
+    if (changes.length > 0) this.onChange(mergeChanges(changes))
+  }
+}
+
+function mergeChanges(changes: Change[]): ChangeEvent {
+  const event: ChangeEvent = { topics: [...new Set(changes.map((change) => change.topic))] }
+  const ticketKeys = keysOf(changes, 'tickets')
+  const questionKeys = keysOf(changes, 'questions')
+  if (ticketKeys) event.ticketKeys = ticketKeys
+  if (questionKeys) event.questionKeys = questionKeys
+  return event
+}
+
+function keysOf(changes: Change[], topic: Topic): string[] | null {
+  const keys = changes.filter((change) => change.topic === topic).map((change) => change.key)
+  if (keys.length === 0 || keys.includes(undefined)) return null
+  return [...new Set(keys as string[])]
+}
+
+export function now(): string {
+  return new Date().toISOString()
+}
