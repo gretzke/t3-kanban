@@ -266,7 +266,6 @@ export interface Notification {
 }
 
 export interface Counts {
-  /** Open questions, plus answered ones whose answer has a delivery error. */
   openQuestions: number
   unreadNotifications: number
 }

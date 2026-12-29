@@ -164,9 +164,7 @@ export function listNotifications(app: App): Notification[] {
 export function boardCounts(app: App): Counts {
   return app.db.get<Counts>(
     `SELECT
-       (SELECT COUNT(*) FROM questions q LEFT JOIN messages m ON m.question_number = q.number
-        WHERE q.status = 'open' OR m.state IN ('failed', 'uncertain')
-          OR (m.state IN ('pending', 'sending') AND m.error IS NOT NULL)) AS openQuestions,
+       (SELECT COUNT(*) FROM questions WHERE status = 'open') AS openQuestions,
        (SELECT COUNT(*) FROM notifications WHERE read_at IS NULL AND deleted_at IS NULL) AS unreadNotifications`,
   )!
 }

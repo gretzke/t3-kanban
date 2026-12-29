@@ -139,7 +139,7 @@ test('without the T3 database the answer is uncertain after a crash, and retry a
   const uncertain = await questionWhere(board, question.key, 'uncertain')
   await settle()
   assert.equal(board.t3.messages(ASKER).length, 1)
-  assert.equal((await board.state()).counts.openQuestions, 2)
+  assert.equal((await board.state()).counts.openQuestions, 1)
   assert.equal((await board.webRaw('DELETE', `/api/questions/${question.key}`)).status, 409)
   const listed = await board.web<Question[]>('GET', '/api/questions')
   assert.deepEqual(
@@ -176,13 +176,13 @@ test('a retry finds a message that arrived late', async (t) => {
   assert.equal(board.t3.messages(ASKER).length, 1)
 })
 
-test('an answer that cannot be delivered counts as open and is only deleted with force', async (t) => {
+test('an answer that cannot be delivered is not an open question and is only deleted with force', async (t) => {
   const { board, question } = await boardWithQuestion(t)
   board.t3.behave({ show: { fail: 'before' } })
   await board.web('POST', `/api/questions/${question.key}/answer`, { option: 0 })
   await waitFor('error', async () => (await board.question(question.key)).delivery!.error)
   assert.equal((await board.question(question.key)).delivery!.state, 'pending')
-  assert.equal((await board.state()).counts.openQuestions, 1)
+  assert.equal((await board.state()).counts.openQuestions, 0)
   assert.equal((await board.webRaw('DELETE', `/api/questions/${question.key}`)).status, 409)
   assert.equal((await board.webRaw('DELETE', `/api/questions/${question.key}?force=1`)).status, 204)
   assert.deepEqual((await board.state()).counts, { openQuestions: 0, unreadNotifications: 0 })

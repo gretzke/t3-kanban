@@ -30,7 +30,6 @@ import './style.css'
 
 function Navigation() {
   const counts = board.value?.counts
-  const count = questions.value?.filter((q) => q.status === 'open').length ?? counts?.openQuestions
   const route = path.value
   const inArchive = route === '/archive' || (route.startsWith('/t/') && !!ticket.value?.archivedAt)
   return (
@@ -51,7 +50,7 @@ function Navigation() {
         </a>
         <a href="/q" aria-current={route.startsWith('/q') ? 'page' : undefined}>
           <Icon name="questions" />
-          Questions{!!count && <b>{count}</b>}
+          Questions{!!counts?.openQuestions && <b>{counts.openQuestions}</b>}
         </a>
         <a href="/n" aria-current={route === '/n' ? 'page' : undefined}>
           <Icon name="bell" />
