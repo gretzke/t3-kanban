@@ -1,6 +1,6 @@
 import { STATUSES, type TicketSummary, type CreateTicketBody, type Status, type Media } from '../src/shared/types.ts'
 
-export interface Draft extends Required<CreateTicketBody> {
+export interface Draft extends Omit<Required<CreateTicketBody>,'mediaIds'> {
   files: Media[]
 }
 
@@ -11,7 +11,7 @@ export function draft(projectId:string, saved:string|null):Draft {
       if(typeof value.title==='string' && typeof value.description==='string' && typeof value.projectId==='string' && typeof value.clientId==='string' && STATUSES.includes(value.status) && Array.isArray(value.tags) && Array.isArray(value.files)) return value
     } catch { /* Ignore incomplete storage. */ }
   }
-  return {projectId,title:'',description:'',tags:[],status:'todo',clientId:crypto.randomUUID(),files:[],mediaIds:[]}
+  return {projectId,title:'',description:'',tags:[],status:'todo',clientId:crypto.randomUUID(),files:[]}
 }
 
 export function filter(tickets:TicketSummary[], project:string, tag:string){

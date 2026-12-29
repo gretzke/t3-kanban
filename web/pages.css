@@ -2,6 +2,23 @@
 .page-head{position:sticky;top:var(--top);z-index:2;background:var(--paper);padding:6px 8px;gap:3px;border-bottom:1px solid var(--line);color:var(--muted)}
 .page-head h2{flex:1;color:var(--text);font-size:17px}
 .page .content,.page.editor fieldset{padding:14px 18px 26px}
+.ticket .content{padding-top:6px}
+.ticket .content h1{margin-top:4px}
+.ticket .gallery{margin:10px 0}
+.ticket .question-link{font-size:14px}
+.ticket .content h2{margin-top:14px}
+.editor .suggestions button{color:var(--accent);font-weight:500}
+::placeholder{opacity:1;color:var(--muted)}
+.page textarea{resize:none}
+@media(min-width:850px){
+ .ticket.page{max-width:980px}
+ .ticket .content{display:grid;grid-template-columns: minmax(0,1.25fr) minmax(0,1fr);column-gap:32px}
+ .ticket .conversation{grid-column:2;grid-row:1;border-left:1px solid var(--line);padding-left:28px}
+ .ticket .content .gallery{grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr))}
+ .ticket .gallery :is(.photo,video,img){height:150px}
+ .ticket .content h1{font-size:26px}
+ .ticket .composer{margin-left:54%;border-radius:0 0 18px 0}
+}
 .content .line{font-size:13px;font-weight:550;gap:8px;flex-wrap:wrap}
 .content h1{margin:12px 0}
 .content h2{margin:22px 0 12px}
@@ -21,7 +38,7 @@
 .full{max-height:70dvh;width:100%;object-fit:contain}
 dialog:has(.full){max-width:min(100%,1080px)}
 .question-link{display:flex;gap:10px;align-items:center;padding:12px 0;min-height:44px;color:var(--accent);border-block:1px solid var(--line)}
-.question-link span{margin-left:auto;font-size:13px}
+.question-link span{margin-left:auto;white-space:nowrap;font-size:13px}
 .comment{border-top:1px solid var(--line);padding:14px 0}
 .comment .markdown{margin:4px 0}
 time,.delivery{color:var(--muted);font-size:13px;font-weight:400}
@@ -30,7 +47,7 @@ time,.delivery{color:var(--muted);font-size:13px;font-weight:400}
 .composer .attach span{display:none}
 .composer .primary{padding:0 10px}
 .page textarea,.editor input,.editor select{font-size:16px;width:100%;min-height:44px;padding:10px 12px;border-radius:10px;background:var(--bg)}
-.page textarea{resize:vertical;display:block;field-sizing:content;max-height:36dvh}
+.page textarea{display:block;field-sizing:content;max-height:36dvh}
 .composer textarea{max-height:20dvh}
 .uploads{max-height:26dvh;overflow-y:auto}
 .uploads>div{display:flex;align-items:center;gap:9px;font-size:14px}

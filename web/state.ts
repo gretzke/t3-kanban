@@ -44,37 +44,37 @@ function navigate(){
   void refresh()
 }
 
-let generation=0
+const latest=new WeakMap<object,Promise<unknown>>()
 export async function refresh(change?:ChangeEvent){
-  const current=++generation
   const route=path.value
   const key=encodeURIComponent(route.split('/')[2]??'')
   const changed=(type:'tickets'|'questions',keys?:string[])=>!change||change.topics.includes(type)&&(!keys||keys.includes(key))
   const work:Promise<unknown>[]=[]
   function load<T>(get:Promise<T>,dest:{value:T|null}){
-    work.push(get.then(data=>{if(generation===current) dest.value=data}))
+    latest.set(dest,get)
+    work.push(get.then(data=>{if(latest.get(dest)===get)dest.value=data}))
   }
   load(api.state(),board)
-  if(route.startsWith('/t/') && (ticket.value?.key!==key||changed('tickets',change?.ticketKeys)||changed('questions',change?.questionKeys)))load(api.ticket(key),ticket)
+  if(route.startsWith('/t/') && (ticket.value?.key!==key||changed('tickets',change?.ticketKeys)||changed('questions')))load(api.ticket(key),ticket)
   if(route==='/q' && (!questions.value||changed('questions')))load(api.questions(),questions)
   if(route.startsWith('/q/') && (question.value?.key!==key||changed('questions',change?.questionKeys)))load(api.question(key),question)
   if(route==='/n' && (!notices.value||!change||change.topics.includes('notifications')))load(api.notifications(),notices)
   try {
     await Promise.all(work)
-    if(current===generation)loadError.value=''
+    if(route===path.value)loadError.value=''
   }catch(error){
-    if(current===generation)loadError.value=(error as Error).message
+    if(route===path.value)loadError.value=(error as Error).message
   }
 }
 
 export function connect(){
   window.addEventListener('popstate',navigate)
   const events=api.events()
-  events.onopen=()=>{offline.value=false;void refresh()}
+  events.onopen=()=>{if(offline.value)void refresh();offline.value=false}
   events.onerror=()=>{offline.value=true}
   events.addEventListener('change',event=>void refresh(JSON.parse(event.data)))
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)void refresh()})
-  window.addEventListener('pageshow',()=>void refresh())
+  window.addEventListener('pageshow',event=>{if(event.persisted)void refresh()})
   void refresh()
 }
 

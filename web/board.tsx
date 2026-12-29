@@ -9,12 +9,12 @@ function Filters({tickets}:{tickets:TicketSummary[]}){
   const [dialog,open]=useState('')
   const close=()=>open('')
   return <header class="filters">
-    <button class="project-menu" onClick={()=>open('Projects')}>{project.value?<Project id={project.value}/>:'All projects'}<Icon name="down"/></button>
+    <button aria-label="Choose project" class="project-menu" onClick={()=>open('Projects')}>{project.value?<Project id={project.value}/>:'All projects'}<Icon name="down"/></button>
     <div class="grow"/>
     {(tag.value||grouped.value)&&<button class="reset" onClick={()=>{tag.value='';grouped.value=false}}><span>{tag.value||'By tag'}</span><Icon name="close" size={16}/></button>}
     <button aria-label="Filter" class="filter" onClick={()=>open('Filter')}><Icon name="filter"/><span>Filter</span></button>
     {dialog==='Projects'&&<Sheet title={dialog} close={close}>{['',...projects.value.map(p=>p.id)].map(id=>
-      <button class="row" aria-pressed={id===project.value} onClick={()=>{selectProject(id);close()}}>{id?<Project id={id}/>:'All projects'}<span class="grow"/>{id===project.value&&<Icon name="check"/>}</button>)}</Sheet>}
+      <button class="row" aria-pressed={id===project.value} onClick={()=>{selectProject(id);close()}}>{id?<Project id={id}/>:'All projects'}<span class="grow"/>{id&&<span class="counts">{STATUSES.map(status=><span><Dial status={status}/>{projects.value.find(p=>p.id===id)!.counts[status]}</span>)}</span>}{id===project.value&&<Icon name="check"/>}</button>)}</Sheet>}
     {dialog==='Filter'&&<Sheet title={dialog} close={close}>
       <button class="row" role="switch" aria-checked={grouped.value} onClick={()=>grouped.value=!grouped.value}>Group by tag<span class="grow"/><i class="switch"/></button>
       {['',...tagsOf(tickets)].map(name=><button aria-pressed={name===tag.value} class="row" onClick={()=>{tag.value=name;close()}}><Icon name="tag" size={16}/>{name||'All tags'}<span class="grow"/>{name===tag.value&&<Icon name="check"/>}</button>)}
@@ -33,12 +33,11 @@ function Card({item}:{item:TicketSummary}){
     if(a&&a.clientX-b.clientX>65&&Math.abs(a.clientY-b.clientY)<35){e.preventDefault();moving.value=item.key}
   }}>
     <a class="open-card" draggable={false} href={'/t/'+item.key}>
-      <div class="identity">{!project.value&&<Project id={item.projectId}/>}<span>{item.key}</span></div>
+      <div class="identity"><Project id={item.projectId}/><span>{item.key}</span></div>
       <h3>{item.title}</h3>
       {cover && <div class="cover">{(cover.previewUrl||cover.kind==='image')&&<img loading="lazy" decoding="async" src={cover.previewUrl||cover.url} alt={cover.name}/>}
         {cover.kind==='video'&&<Icon name="play"/>}</div>}
-      {item.tags.length>0&&<div class="tags">{item.tags.map(name=><span>{name}</span>)}</div>}
-      <div class="meta"><Activity ticket={item}/><span class="grow"/>
+      <div class="meta"><Activity ticket={item}/>{item.tags.map(name=><span class="tag">{name}</span>)}<span class="grow"/>
         {!!item.openQuestions&&<span class="waiting_answer"><Icon name="questions" size={16}/>{item.openQuestions}</span>}
         {!!item.commentCount&&<span><Icon name="comment" size={15}/>{item.commentCount}</span>}
       </div>
@@ -75,13 +74,13 @@ function Column({status,tickets}:{status:Status,tickets:TicketSummary[]}){
 export function Board(){
   const all=filter(board.value!.tickets,project.value,'')
   const visible=filter(all,'',tag.value)
-  return <div class="board">
+  return <div class={project.value?"board single":"board"}>
     <div class="controls"><Filters tickets={all}/>
     <div class="lanes">{STATUSES.map(s=><button aria-pressed={lane.value===s} onClick={()=>{lane.value=s;window.scrollTo(0,0)}}><span><Dial status={s}/>{visible.filter(t=>t.status===s).length}</span>{STATUS_LABELS[s]}</button>)}</div></div>
-    {groups(visible,grouped.value).map(group=><div key={group.label}>
+    {groups(visible,grouped.value).map(group=><div key={group.label} class={group.label?"tag-group":""}>
       {group.label&&<h2 class="group"><Icon name="tag" size={17}/>{group.label}</h2>}
       <div class="columns">{STATUSES.map(status=><Column key={status} status={status} tickets={group.tickets.filter(t=>t.status===status)}/>)}</div>
     </div>)}
-    {!visible.length&&grouped.value&&<div class="empty">No tickets</div>}
+    {grouped.value&&!visible.some(t=>t.status===lane.value)&&<div class="empty no-groups">No tickets</div>}
   </div>
 }

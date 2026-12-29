@@ -37,7 +37,10 @@ export function TicketForm({item,cancel}:{item?:TicketDetail,cancel?:()=>void}){
   const [busy,saving]=useState(false)
   const [failed,fail]=useState(false)
   useEffect(()=>{
-    if(!item)localStorage.setItem('draft',JSON.stringify({...data,files}))
+    if(!item){
+      if(data.title||data.description||data.tags.length||files.length||data.status!=='todo')localStorage.setItem('draft',JSON.stringify({...data,files}))
+      else localStorage.removeItem('draft')
+    }
   },[data,files])
   async function submit(){
     if(busy||pending||!data.title.trim())return
@@ -64,7 +67,7 @@ export function TicketForm({item,cancel}:{item?:TicketDetail,cancel?:()=>void}){
   return <form class="editor page" onSubmit={e=>{e.preventDefault();void submit()}}>
     {item?<header class="page-head"><button type="button" onClick={cancel}>Cancel</button><h2>{item.key}</h2></header>:<PageHeader title="New ticket" to="/"/>}
     <fieldset disabled={busy}>
-      {!item&&<div class="selects"><select aria-label="Project" value={data.projectId} onChange={e=>set({...data,projectId:e.currentTarget.value,tags:[]})}>{available.map(p=><option value={p.id}>{p.label}</option>)}</select>
+      {!item&&<div class="selects"><select aria-label="Project" value={data.projectId} onChange={e=>{localStorage.setItem('project',e.currentTarget.value);set({...data,projectId:e.currentTarget.value,tags:[]})}}>{available.map(p=><option value={p.id}>{p.label}</option>)}</select>
         <select aria-label="Column" value={data.status} onChange={e=>set({...data,status:e.currentTarget.value as Status})}>{STATUSES.map(s=><option value={s}>{STATUS_LABELS[s]}</option>)}</select></div>}
       <input class="title" placeholder="Title" aria-label="Title" value={data.title} required maxLength={LIMITS.title} onInput={e=>set({...data,title:e.currentTarget.value})}/>
       <textarea aria-label="Description" placeholder="Description" value={data.description} maxLength={LIMITS.description} rows={5} onInput={e=>set({...data,description:e.currentTarget.value})}/>
@@ -109,7 +112,7 @@ export function Ticket({item:t}:{item:TicketDetail}){
   if(editing)return <TicketForm item={t} cancel={()=>edit(false)}/>
   return <article class="page ticket">
     <PageHeader title={t.key} to="/"><Thread url={t.thread?.link}/><button aria-label="Edit ticket" onClick={()=>edit(true)}><Icon name="edit"/></button><button aria-label="Delete ticket" onClick={()=>remove('tickets',t.key)}><Icon name="trash"/></button></PageHeader>
-    <div class="content">
+    <div class="content"><section>
       <div class="line"><Project id={t.projectId}/><span class="grow"/><button class="status" onClick={()=>moving.value=t.key}><Dial status={t.status}/>{STATUS_LABELS[t.status]}<Icon name="down" size={16}/></button></div>
       <h1>{t.title}</h1>
       <div class="details"><Activity ticket={t}/>{t.tags.map(tag=><span class="tag">{tag}</span>)}</div>
@@ -120,10 +123,10 @@ export function Ticket({item:t}:{item:TicketDetail}){
       <div class="markdown">{markdown(t.description)}</div>
       <Gallery files={t.media}/>
       {t.questions.map(q=><a class="question-link" href={'/q/'+q.key}><Icon name="questions"/>{q.question}<span>{q.status}</span></a>)}
-      <h2>Comments ({t.comments.length})</h2>
+      </section><section class="conversation"><h2>Comments ({t.comments.length})</h2>
       {t.comments.map(c=><section class="comment" key={c.id}><div class="line"><strong>{c.author==='human'?'You':'Agent'}</strong><Time date={c.createdAt}/></div>
         <div class="markdown">{markdown(c.body)}</div><Gallery files={c.media}/><DeliveryState item={c.delivery}/></section>)}
-    </div>
+    </section></div>
     <Composer id={t.key}/>
   </article>
 }

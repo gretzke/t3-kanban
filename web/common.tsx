@@ -1,7 +1,7 @@
 import type { ComponentChildren } from 'preact'
 import { useEffect,useRef } from 'preact/hooks'
 import { STATUSES, STATUS_LABELS, type TicketSummary, type Delivery, type Status } from '../src/shared/types.ts'
-import { act,back, moving,move,projects } from './state.ts'
+import { act,board,ticket,back, moving,move,projects } from './state.ts'
 import { activity,threadLabels } from './logic.ts'
 import { Icon } from './icons.tsx'
 import { api } from './api.ts'
@@ -24,7 +24,7 @@ export function Project({id}:{id:string}){
 }
 
 export function PageHeader({title,to,children}:{title:string,to:string,children?:ComponentChildren}){
-  return <header class="page-head"><button aria-label="Back" onClick={()=>back(to)}><Icon name="back"/></button><h2>{title}</h2>{children}</header>
+  return <header class="page-head"><button type="button" aria-label="Back" onClick={()=>back(to)}><Icon name="back"/></button><h2>{title}</h2>{children}</header>
 }
 
 export function Thread({url}:{url?:string|null}){
@@ -46,8 +46,9 @@ export function Dial({status}:{status:Status}){
 export function MoveSheet(){
   const key=moving.value
   if(!key)return null
+  const status=board.value?.tickets.find(t=>t.key===key)?.status??ticket.value?.status
   return <Sheet title={'Move '+key} close={()=>moving.value=null}>
-    {STATUSES.map(s=><button class="row" onClick={()=>{moving.value=null;move(key,s)}}><Dial status={s}/>{STATUS_LABELS[s]}</button>)}
+    {STATUSES.map(s=><button class="row" aria-pressed={status===s} onClick={()=>{moving.value=null;if(status!==s)move(key,s)}}><Dial status={s}/>{STATUS_LABELS[s]}<span class="grow"/>{status===s&&<Icon name="check"/>}</button>)}
   </Sheet>
 }
 
