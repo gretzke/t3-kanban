@@ -9,10 +9,10 @@ SERVICE="gui/$(id -u)/$LABEL"
 
 if [ -z "${KANBAN_SKIP_LAUNCHCTL:-}" ] && launchctl print "$SERVICE" >/dev/null 2>&1; then
   launchctl bootout "$SERVICE" 2>/dev/null || true
-  deadline=$(($(date +%s) + 20))
+  deadline=$(($(date +%s) + ${KANBAN_STOP_WAIT:-30}))
   while launchctl print "$SERVICE" >/dev/null 2>&1; do
     if [ "$(date +%s)" -ge "$deadline" ]; then
-      echo "Error: The kanban server does not stop. Nothing was removed." >&2
+      echo "Error: The kanban server did not stop in time. Nothing was removed. The server can be off now. Run ./install.sh again to start it." >&2
       exit 1
     fi
     sleep 0.2

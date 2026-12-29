@@ -170,7 +170,7 @@ All data is in `~/.kanban`: the config, the database `kanban.db`, the original f
 
 ## Update and uninstall
 
-To update, get the new version and run the script again. The data and the config stay. If the new version does not start, the script puts the old version back.
+To update, get the new version and run the script again. The data and the config stay. If the new version does not start, the script puts the old version back. If an update was interrupted, run the script again to repair the installation.
 
 ```sh
 git pull

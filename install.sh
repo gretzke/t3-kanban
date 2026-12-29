@@ -14,6 +14,9 @@ LOGINS=()
 # What an update replaces. The new version waits next to it as .new, and the old one stays as .old until
 # the new server answers.
 REPLACED=("$HOME_FOLDER/app" "$HOME_FOLDER/runtime" "$HOME_FOLDER/bin/kanban" "$HOME_FOLDER/config.json" "$PLIST")
+# Exists from the first replacement until the new server answered or the old version is back. So the next
+# run knows whether an .old file is the last working version or a leftover.
+UPDATE_MARKER="$HOME_FOLDER/update-running"
 IS_REPLACING=""
 HAS_OLD_VERSION=""
 
@@ -32,6 +35,7 @@ Environment variables:
   KANBAN_BIN_DIR            Folder for the kanban command. Default: a folder on the PATH
   KANBAN_LAUNCH_AGENTS_DIR  Default: ~/Library/LaunchAgents
   KANBAN_SKIP_LAUNCHCTL=1   Write the LaunchAgent, but do not load it
+  KANBAN_STOP_WAIT          Seconds to wait until the running server stops. Default: 30
 TEXT
 }
 
@@ -110,14 +114,13 @@ create_folders() {
   mkdir -p "$BIN_FOLDER" "$AGENTS_FOLDER"
 }
 
-# An update that was interrupted can leave a file only as .old.
-restore_missing_files() {
-  local path
-  for path in "${REPLACED[@]}"; do
-    if [ ! -e "$path" ] && [ -e "$path.old" ]; then
-      mv "$path.old" "$path"
-    fi
-  done
+finish_last_update() {
+  if [ -e "$UPDATE_MARKER" ]; then
+    stop_or_exit
+    put_back_old_files
+  else
+    remove_old_files
+  fi
 }
 
 runs_kanban() {
@@ -169,25 +172,40 @@ stop_service() {
   [ -z "$SKIP_LAUNCHCTL" ] || return 0
   launchctl print "$SERVICE" >/dev/null 2>&1 || return 0
   launchctl bootout "$SERVICE" 2>/dev/null || true
-  local deadline=$(($(date +%s) + 20))
+  local deadline=$(($(date +%s) + ${KANBAN_STOP_WAIT:-30}))
   while launchctl print "$SERVICE" >/dev/null 2>&1; do
     [ "$(date +%s)" -lt "$deadline" ] || return 1
     sleep 0.2
   done
 }
 
+stop_or_exit() {
+  stop_service || stop_with "The running kanban server did not stop in time. The installed version did not change. The server can be off now. Run ./install.sh again to start it."
+}
+
 replace_old_version() {
+  touch "$UPDATE_MARKER"
   local path
   for path in "${REPLACED[@]}"; do
     if [ -e "$path" ]; then
-      rm -rf "${path:?}.old"
       mv "$path" "$path.old"
     fi
     mv "$path.new" "$path"
   done
 }
 
-remove_old_version() {
+put_back_old_files() {
+  local path
+  for path in "${REPLACED[@]}"; do
+    if [ -e "$path.old" ]; then
+      rm -rf "${path:?}"
+      mv "$path.old" "$path"
+    fi
+  done
+  rm -f "${UPDATE_MARKER:?}"
+}
+
+remove_old_files() {
   local path
   for path in "${REPLACED[@]}"; do
     rm -rf "${path:?}.old"
@@ -198,15 +216,12 @@ remove_old_version() {
 restore_old_version() {
   [ -n "$IS_REPLACING" ] || return 0
   set +e
-  stop_service
+  if ! stop_service; then
+    echo "The update failed. The new server did not stop in time, so the old version could not be put back. Run ./install.sh again to repair the installation." >&2
+    return
+  fi
+  put_back_old_files
   [ -n "$HAS_OLD_VERSION" ] || return 0
-  local path
-  for path in "${REPLACED[@]}"; do
-    if [ -e "$path.old" ]; then
-      rm -rf "${path:?}"
-      mv "$path.old" "$path"
-    fi
-  done
   if start_service; then
     echo "The update failed. The old version runs again." >&2
   else
@@ -328,7 +343,7 @@ npm ci
 npm run build
 
 create_folders
-restore_missing_files
+finish_last_update
 stage_runtime
 stage_app
 stage_command
@@ -346,12 +361,13 @@ check_config
 if [ -e "$HOME_FOLDER/app" ]; then
   HAS_OLD_VERSION=1
 fi
-stop_service || stop_with "The running kanban server does not stop. The installed version did not change."
+stop_or_exit
 trap restore_old_version EXIT
 IS_REPLACING=1
 replace_old_version
 start_service
+rm -f "${UPDATE_MARKER:?}"
 IS_REPLACING=""
-remove_old_version
+remove_old_files
 ln -sfn "$HOME_FOLDER/bin/kanban" "$BIN_FOLDER/kanban"
 print_next_steps

@@ -9,6 +9,7 @@ import {
   readdirSync,
   readFileSync,
   readlinkSync,
+  renameSync,
   statSync,
   writeFileSync,
 } from 'node:fs'
@@ -23,6 +24,21 @@ const TAILSCALE_STATUS = {
 
 /** A service that is loaded and never stops. */
 const STUCK_LAUNCHCTL = '#!/bin/sh\nexit 0\n'
+
+/** No service is loaded, and none starts. */
+const FAILING_LAUNCHCTL = '#!/bin/sh\nexit 1\n'
+
+/** No service is loaded. The new one does not start, and then it does not stop. */
+const STUCK_START_LAUNCHCTL = `#!/bin/sh
+loaded="$KANBAN_HOME/run/loaded"
+case "$1" in
+  print) [ -f "$loaded" ] ;;
+  bootstrap) touch "$loaded"; exit 1 ;;
+esac
+`
+
+/** Ends the script with SIGKILL between two replacements of an update. */
+const KILLING_MV = '#!/bin/sh\ncase "$1" in */runtime.new) kill -9 $PPID; exit 1 ;; esac\nexec /bin/mv "$@"\n'
 
 /** Runs the installed server without launchd. The process id stands for the loaded service. */
 const FAKE_LAUNCHCTL = `#!/bin/sh
@@ -65,6 +81,7 @@ function setUp(t: TestContext, extra: NodeJS.ProcessEnv = { KANBAN_SKIP_LAUNCHCT
     KANBAN_HOME: home,
     KANBAN_BIN_DIR: bin,
     KANBAN_LAUNCH_AGENTS_DIR: agents,
+    KANBAN_STOP_WAIT: '1',
     ...extra,
   }
   const run = (script: string, ...args: string[]) =>
@@ -72,6 +89,25 @@ function setUp(t: TestContext, extra: NodeJS.ProcessEnv = { KANBAN_SKIP_LAUNCHCT
   return { folder, repo, tools, home, bin, agents, run }
 }
 
+function installOldVersion(home: string): void {
+  for (const folder of ['app', 'runtime']) {
+    mkdirSync(join(home, folder), { recursive: true })
+    writeFileSync(join(home, folder, 'installed'), 'old version')
+  }
+  writeFileSync(join(home, 'config.json'), OLD_CONFIG)
+}
+
+function checkOldVersion(home: string): void {
+  for (const folder of ['app', 'runtime']) {
+    assert.equal(readFileSync(join(home, folder, 'installed'), 'utf8'), 'old version')
+  }
+  assert.equal(readFileSync(join(home, 'config.json'), 'utf8'), OLD_CONFIG)
+  assert.ok(!hasLeftovers(home))
+}
+
+const OLD_CONFIG = '{"localPort":4175}'
+const MARKER = 'update-running'
+const hasLeftovers = (home: string) => readdirSync(home).some((name) => name === MARKER || name.endsWith('.old'))
 const readConfig = (home: string) => JSON.parse(readFileSync(join(home, 'config.json'), 'utf8'))
 
 test('install twice, use the installed command, uninstall', async (t) => {
@@ -161,7 +197,7 @@ test('a new version that does not start is replaced by the old one', async (t) =
     assert.equal(projects(), 'DEMO  Demo  /tmp/demo\n')
     assert.equal(readFileSync(join(home, 'app/dist/server.mjs'), 'utf8'), installed)
     assert.deepEqual(readConfig(home).allowedLogins ?? [], [])
-    assert.ok(!readdirSync(home).some((name) => /\.(new|old)$/.test(name)))
+    assert.ok(!readdirSync(home).some((name) => name === MARKER || /\.(new|old)$/.test(name)))
   } finally {
     assert.equal(run('uninstall.sh').status, 0)
   }
@@ -170,39 +206,82 @@ test('a new version that does not start is replaced by the old one', async (t) =
 test('a server that does not stop: the update and the uninstall change nothing', (t) => {
   const { tools, home, agents, run } = setUp(t, {})
   writeFileSync(join(tools, 'launchctl'), STUCK_LAUNCHCTL)
-  mkdirSync(join(home, 'app'), { recursive: true })
+  installOldVersion(home)
   mkdirSync(agents)
   const plist = join(agents, 'io.github.t3-kanban.plist')
-  writeFileSync(join(home, 'app/installed'), 'old version')
-  writeFileSync(join(home, 'config.json'), '{"localPort":4175}')
   writeFileSync(plist, 'old plist')
-  const isUnchanged = () => {
-    assert.equal(readFileSync(join(home, 'app/installed'), 'utf8'), 'old version')
-    assert.equal(readFileSync(join(home, 'config.json'), 'utf8'), '{"localPort":4175}')
-    assert.equal(readFileSync(plist, 'utf8'), 'old plist')
-    assert.ok(!readdirSync(home).some((name) => name.endsWith('.old')))
-  }
+  const again = /The server can be off now\. Run \.\/install\.sh again to start it\.\n$/
+
   const update = run('install.sh')
   assert.equal(update.status, 1)
-  assert.match(update.stderr, /The running kanban server does not stop\. The installed version did not change\.\n$/)
-  isUnchanged()
+  assert.match(update.stderr, /did not stop in time\. The installed version did not change\./)
+  assert.match(update.stderr, again)
   const removal = run('uninstall.sh')
   assert.equal(removal.status, 1)
-  assert.match(removal.stderr, /The kanban server does not stop\. Nothing was removed\.\n$/)
-  isUnchanged()
+  assert.match(removal.stderr, /did not stop in time\. Nothing was removed\./)
+  assert.match(removal.stderr, again)
+  checkOldVersion(home)
+  assert.equal(readFileSync(plist, 'utf8'), 'old plist')
+})
+
+test('the old version survives an interrupted update and a failed one after it', (t) => {
+  const { tools, home, run } = setUp(t, {})
+  writeFileSync(join(tools, 'launchctl'), FAILING_LAUNCHCTL)
+  writeFileSync(join(tools, 'mv'), KILLING_MV)
+  chmodSync(join(tools, 'mv'), 0o755)
+  installOldVersion(home)
+  assert.equal(run('install.sh').signal, 'SIGKILL')
+  assert.ok(existsSync(join(home, MARKER)))
+  assert.ok(existsSync(join(home, 'app/dist')))
+  assert.ok(!existsSync(join(home, 'runtime')))
+
+  writeFileSync(join(tools, 'mv'), '#!/bin/sh\nexec /bin/mv "$@"\n')
+  const failed = run('install.sh')
+  assert.equal(failed.status, 1)
+  assert.match(failed.stderr, /The update failed, and the old version did not start\.\n$/)
+  checkOldVersion(home)
+})
+
+test('a new server that does not stop keeps both versions, and the next run repairs it', (t) => {
+  const { tools, home, run } = setUp(t, {})
+  writeFileSync(join(tools, 'launchctl'), STUCK_START_LAUNCHCTL)
+  installOldVersion(home)
+  const stuck = run('install.sh')
+  assert.equal(stuck.status, 1)
+  assert.match(stuck.stderr, /the old version could not be put back\. Run \.\/install\.sh again to repair the installation\.\n$/)
+  const checkBoth = () => {
+    assert.ok(existsSync(join(home, 'app/dist')))
+    assert.equal(readFileSync(join(home, 'app.old/installed'), 'utf8'), 'old version')
+    assert.ok(existsSync(join(home, MARKER)))
+  }
+  checkBoth()
+  assert.equal(run('install.sh').status, 1)
+  checkBoth()
+
+  writeFileSync(join(tools, 'launchctl'), FAILING_LAUNCHCTL)
+  assert.equal(run('install.sh').status, 1)
+  checkOldVersion(home)
 })
 
 test('an install after an interrupted update keeps the settings', (t) => {
   const { home, run } = setUp(t)
-  mkdirSync(join(home, 'app.old'), { recursive: true })
-  writeFileSync(join(home, 'app.old/installed'), 'old version')
-  writeFileSync(join(home, 'config.json.old'), '{"localPort":4175,"own":1}')
+  installOldVersion(home)
+  renameSync(join(home, 'config.json'), join(home, 'config.json.old'))
+  writeFileSync(join(home, MARKER), '')
   const result = run('install.sh')
   assert.equal(result.status, 0, result.stderr)
   assert.equal(readConfig(home).localPort, 4175)
-  assert.equal(readConfig(home).own, 1)
-  assert.ok(!existsSync(join(home, 'app/installed')))
-  assert.ok(!readdirSync(home).some((name) => /\.(new|old)$/.test(name)))
+  assert.ok(!hasLeftovers(home))
+})
+
+test('old files of a finished update are only removed', (t) => {
+  const { home, run } = setUp(t)
+  installOldVersion(home)
+  writeFileSync(join(home, 'config.json.old'), '{"localPort":4999}')
+  const result = run('install.sh')
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(readConfig(home).localPort, 4175)
+  assert.ok(!hasLeftovers(home))
 })
 
 test('a foreign kanban file stops the installation before any change', (t) => {
