@@ -80,11 +80,17 @@ test('the limits of the doc routes', async (t) => {
     assert.equal(response.status, 400)
     assert.match(errorOf(response).message, message)
   }
-  const twoMegabytes = 'x'.repeat(2 * 1024 * 1024)
-  const other = await send('POST', '/agent/tickets/DEMO-1/comments', { body: twoMegabytes })
-  assert.equal(other.status, 413)
-  assert.match(errorOf(other).message, /larger than 1 MB/)
-  assert.equal((await send('POST', '/agent/tickets/DEMO-1/docs', { body: twoMegabytes.repeat(2) })).status, 413)
+  // The server does not read the rest, so the client can see a closed connection before the answer.
+  const refusal = (path: string, megabytes: number) =>
+    send('POST', path, { title: 'x', body: 'x'.repeat(megabytes * 1024 * 1024) }).then(
+      ({ status }) => status,
+      (error: NodeJS.ErrnoException) => error.code,
+    )
+  for (const [path, megabytes] of [['comments', 1.1], ['docs', 3.1]] as const) {
+    const reason = await refusal(`/agent/tickets/DEMO-1/${path}`, megabytes)
+    assert.ok([413, 'EPIPE', 'ENOTCONN', 'ECONNRESET'].includes(reason!), `${path}: ${reason}`)
+  }
+  assert.equal(await refusal('/agent/tickets/DEMO-1/docs', 2.9), 400)
 })
 
 test('the doc commands', async (t) => {

@@ -68,8 +68,10 @@ export async function waitFor<T>(what: string, find: () => T | Promise<T>, timeo
 
 export function send(options: RequestOptions, body?: string | Buffer): Promise<Response> {
   return new Promise((resolve, reject) => {
-    // Node adds no length to the body of a DELETE.
-    const headers = { ...(body === undefined ? {} : { 'Content-Length': Buffer.byteLength(body) }), ...options.headers }
+    // Node adds no length to the body of a DELETE. The client closes the connection, because a server that
+    // closes it directly after the answer can make the last write of the client fail on macOS.
+    const length = body === undefined ? {} : { 'Content-Length': Buffer.byteLength(body) }
+    const headers = { Connection: 'keep-alive', ...length, ...options.headers }
     const call = request({ agent: false, ...options, headers }, (response) => {
       const chunks: Buffer[] = []
       response.on('data', (chunk: Buffer) => chunks.push(chunk))
