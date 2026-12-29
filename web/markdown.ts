@@ -1,4 +1,6 @@
 import { h, type ComponentChildren } from 'preact'
+import { useMemo } from 'preact/hooks'
+import { decodeHTMLStrict } from 'entities'
 import { lexer, type Token, type Tokens } from 'marked'
 
 function webLink(href: string, label: ComponentChildren) {
@@ -12,9 +14,9 @@ function webLink(href: string, label: ComponentChildren) {
   return label
 }
 
-function elements(tokens: Token[], depth = 0): ComponentChildren {
+function elements(tokens: Token[], depth = 0, inLink = false): ComponentChildren {
   if (depth > 50) throw new RangeError('Markdown nesting limit')
-  const children = (items: Token[] = []) => elements(items, depth + 1)
+  const children = (items: Token[] = []) => elements(items, depth + 1, inLink)
   const row = (cells: Tokens.TableCell[], tag: 'th' | 'td') =>
     h(
       'tr',
@@ -24,10 +26,12 @@ function elements(tokens: Token[], depth = 0): ComponentChildren {
 
   return tokens.map((token): ComponentChildren => {
     switch (token.type) {
+      case 'def':
       case 'space':
         return null
       case 'text':
-        return token.tokens ? children(token.tokens) : token.text
+        // Marked can escape bare ampersands and decode numeric references in the same token.
+        return token.tokens ? children(token.tokens) : decodeHTMLStrict(token.raw)
       case 'escape':
         return token.text
       case 'paragraph':
@@ -43,7 +47,9 @@ function elements(tokens: Token[], depth = 0): ComponentChildren {
       case 'hr':
         return h(token.type, null)
       case 'list':
-        return h(token.ordered ? 'ol' : 'ul', null, children(token.items))
+        return token.ordered
+          ? h('ol', token.start === 1 ? null : { start: token.start }, children(token.items))
+          : h('ul', null, children(token.items))
       case 'list_item':
         return h('li', null, children(token.tokens))
       case 'checkbox':
@@ -55,10 +61,13 @@ function elements(tokens: Token[], depth = 0): ComponentChildren {
         return h('pre', null, h('code', { class: language }, token.text))
       }
       case 'link':
-        return webLink(token.href, children(token.tokens))
-      case 'image':
-        return webLink(token.href, token.text || token.href)
+        return inLink ? children(token.tokens) : webLink(token.href, elements(token.tokens ?? [], depth + 1, true))
+      case 'image': {
+        const alt = decodeHTMLStrict(token.text)
+        return inLink ? alt : webLink(token.href, alt || token.href)
+      }
       case 'table':
+        if (token.header.length * (token.rows.length + 1) > 5000) return h('div', { class: 'plain' }, token.raw)
         return h(
           'div',
           { class: 'table-scroll' },
@@ -79,12 +88,25 @@ function elements(tokens: Token[], depth = 0): ComponentChildren {
   })
 }
 
-export function Markdown({ text }: { text: string }) {
+// Bound expensive nesting before the lexer descends into quotes and lists.
+function withinLimits(text: string) {
+  if (/(?:>[ \t]*){51}/.test(text)) return false
+  let items = 0
+  for (const [, indent] of text.matchAll(/^([ \t]*)(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)/gm)) {
+    if (++items > 3000 || indent.replace(/\t/g, '    ').length > 40) return false
+  }
+  return true
+}
+
+function renderMarkdown(text: string) {
   try {
-    // Bound repeated quote markers before the lexer descends into them.
-    if (!/(?:>[ \t]*){51}/.test(text)) return h('div', { class: 'markdown' }, elements(lexer(text)))
+    if (withinLimits(text)) return h('div', { class: 'markdown' }, elements(lexer(text)))
   } catch {
     // Preserve the entire source if lexing or mapping fails.
   }
   return h('div', { class: 'markdown plain' }, text)
+}
+
+export function Markdown({ text }: { text: string }) {
+  return useMemo(() => renderMarkdown(text), [text])
 }

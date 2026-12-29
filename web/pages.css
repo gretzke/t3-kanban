@@ -127,8 +127,12 @@
   line-height: 1.55;
 }
 .markdown p,
-.markdown.plain {
+.markdown.plain,
+.markdown .plain {
   white-space: pre-wrap;
+}
+.document .markdown p {
+  white-space: normal;
 }
 .markdown p + p,
 .error p {
