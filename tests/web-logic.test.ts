@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { draft } from '../web/forms.ts'
 import {
+  archivePages,
+  shouldLoadDoc,
   filter,
   groups,
   place,
@@ -11,7 +13,7 @@ import {
   visibleOnBoard,
   shouldUploadPaste,
 } from '../web/logic.ts'
-import type { TicketSummary } from '../src/shared/types.ts'
+import type { ArchiveQuery, TicketSummary } from '../src/shared/types.ts'
 
 const tickets = [['A-1', 'red'], ['B-1', 'red', 'green'], ['A-2'], ['B-2', 'green']].map(
   ([key, ...tags]) => ({ key, tags, projectId: key[0] }) as TicketSummary,
@@ -94,4 +96,54 @@ test('hidden projects with only done or archived tickets stay off the board', ()
   assert.equal(visibleOnBoard({ hidden: true, counts }), false)
   assert.equal(visibleOnBoard({ hidden: false, counts }), true)
   assert.equal(visibleOnBoard({ hidden: true, counts: { ...counts, review: 1 } }), true)
+})
+
+test('doc reloads follow its parent ticket, unscoped ticket events and reconnects', () => {
+  assert.equal(shouldLoadDoc('A-1'), true)
+  assert.equal(shouldLoadDoc(undefined, { topics: ['tickets'], ticketKeys: ['B-1'] }), false)
+  assert.equal(shouldLoadDoc('A-1', { topics: ['tickets'] }), true)
+  assert.equal(shouldLoadDoc('A-1', { topics: ['tickets'], ticketKeys: [] }), true)
+  assert.equal(shouldLoadDoc('A-1', { topics: ['tickets'], ticketKeys: ['B-1', 'A-1'] }), true)
+  assert.equal(shouldLoadDoc('A-1', { topics: ['tickets'], ticketKeys: ['B-1'] }), false)
+  assert.equal(shouldLoadDoc('A-1', { topics: ['questions'] }), false)
+})
+
+function archiveFixture() {
+  const items = Array.from({ length: 64 }, (_, i) => ({ ...tickets[0], key: 'A-' + (i + 1) }))
+  const cursors: (string | undefined)[] = []
+  const fetchPage = async ({ before, tag }: ArchiveQuery) => {
+    assert.equal(tag, 'red')
+    cursors.push(before)
+    const start = before ? items.findIndex((t) => t.key === before) + 1 : 0
+    return items.slice(start, start + 50)
+  }
+  return { items, cursors, fetchPage }
+}
+
+test('archive appends a page with the last visible key and keeps its filters', async () => {
+  const { items, cursors, fetchPage } = archiveFixture()
+  const first = await archivePages(fetchPage, { tag: 'red' }, [], false)
+  assert.equal(first.more, true)
+  const result = await archivePages(fetchPage, { tag: 'red' }, first.items, true)
+  assert.deepEqual(cursors, [undefined, 'A-50'])
+  assert.deepEqual(result, { items, more: false })
+  assert.equal(first.items.length, 50)
+})
+
+test('archive refresh reloads both visible pages', async () => {
+  const { items, cursors, fetchPage } = archiveFixture()
+  const previous = [...items]
+  items[60] = { ...items[60], title: 'New' }
+  const result = await archivePages(fetchPage, { tag: 'red' }, previous, false)
+  assert.deepEqual(result, { items, more: false })
+  assert.deepEqual(cursors, [undefined, 'A-50'])
+})
+
+test('archive refresh uses the shifted boundary after restoring the old cursor', async () => {
+  const { items, cursors, fetchPage } = archiveFixture()
+  const previous = [...items]
+  items.splice(49, 1)
+  const result = await archivePages(fetchPage, { tag: 'red' }, previous, false)
+  assert.deepEqual(result, { items, more: false })
+  assert.deepEqual(cursors, [undefined, 'A-51'])
 })

@@ -1,4 +1,13 @@
-import { STATUSES, type Project, type TicketSummary, type Delivery, type PushState } from '../src/shared/types.ts'
+import {
+  LIMITS,
+  STATUSES,
+  type ChangeEvent,
+  type ArchiveQuery,
+  type Project,
+  type TicketSummary,
+  type Delivery,
+  type PushState,
+} from '../src/shared/types.ts'
 
 export function shouldUploadPaste(text: string, files: ArrayLike<{ name: string }>) {
   if (!files.length) return false
@@ -65,4 +74,31 @@ export function place(column: TicketSummary[], key: string, target: string, afte
 
 export function visibleOnBoard(p: Pick<Project, 'hidden' | 'counts'>) {
   return !p.hidden || STATUSES.some((status) => status !== 'done' && p.counts[status] > 0)
+}
+
+export function shouldLoadDoc(ticketKey: string | undefined, change?: ChangeEvent) {
+  if (!change) return true
+  return (
+    change.topics.includes('tickets') &&
+    (!change.ticketKeys?.length || (!!ticketKey && change.ticketKeys.includes(ticketKey)))
+  )
+}
+
+// Refresh every visible page with fresh cursors. Restoring a ticket may shift a page boundary.
+export async function archivePages(
+  fetchPage: (query: ArchiveQuery) => Promise<TicketSummary[]>,
+  filters: ArchiveQuery,
+  previous: TicketSummary[],
+  append: boolean,
+  active: () => boolean = () => true,
+) {
+  const items = append ? [...previous] : []
+  let more = false
+  do {
+    const cursor = items.at(-1)?.key
+    const next = await fetchPage(cursor ? { ...filters, before: cursor } : filters)
+    items.push(...next)
+    more = next.length === LIMITS.archivePage
+  } while (active() && more && items.length < previous.length)
+  return { items, more }
 }

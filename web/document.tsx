@@ -1,13 +1,9 @@
 import type { Doc } from '../src/shared/types.ts'
 import { api } from './api.ts'
-import { PageHeader } from './common.tsx'
+import { dateLabel, PageHeader } from './common.tsx'
 import { Icon } from './icons.tsx'
 import { Markdown } from './markdown.ts'
 import { act, back, go, path } from './state.ts'
-
-export function dateLabel(iso: string) {
-  return new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
-}
 
 export function DocumentPage({ item }: { item: Doc }) {
   const parent = '/t/' + item.ticketKey

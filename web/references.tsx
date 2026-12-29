@@ -1,6 +1,6 @@
 import type { TicketDetail } from '../src/shared/types.ts'
 import { useState } from 'preact/hooks'
-import { dateLabel } from './document.tsx'
+import { dateLabel } from './common.tsx'
 import { Icon } from './icons.tsx'
 
 export function References({ item }: { item: TicketDetail }) {

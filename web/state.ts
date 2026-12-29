@@ -1,9 +1,9 @@
-import { signal, computed } from '@preact/signals'
+import { signal, computed, effect } from '@preact/signals'
 import type { BoardState, Doc, ChangeEvent, Question, Notification, TicketDetail, Status } from '../src/shared/types.ts'
-import { LIMITS, type ArchiveQuery, type TicketSummary, type Settings } from '../src/shared/types.ts'
+import type { ArchiveQuery, TicketSummary, Settings } from '../src/shared/types.ts'
 import { api, Failure } from './api.ts'
 import { resourceRequests } from './requests.ts'
-import { currentRequest, routePath, visibleOnBoard } from './logic.ts'
+import { archivePages, currentRequest, routePath, shouldLoadDoc, visibleOnBoard } from './logic.ts'
 
 export const path = signal(routePath(location.pathname, location.search))
 export const board = signal<BoardState | null>(null)
@@ -27,6 +27,16 @@ export const archiveQuery = signal<ArchiveQuery>({})
 export const archived = signal<{ items: TicketSummary[]; more: boolean } | null>(null)
 export const loadingArchive = signal(false)
 export const moving = signal<string | null>(null)
+
+function onBoard(key: string) {
+  return board.value?.tickets.some((t) => t.key === key)
+}
+
+// A live update can archive or delete the ticket while the move sheet is open.
+effect(() => {
+  const key = moving.value
+  if (key && board.value && !onBoard(key)) moving.value = null
+})
 
 export function selectProject(id: string) {
   project.value = id
@@ -69,19 +79,7 @@ export async function loadArchive(append = false) {
   const filters = archiveQuery.value
   const previous = archived.value?.items ?? []
   loadingArchive.value = true
-  async function pages() {
-    // Keep already visible pages in place across restores and live updates.
-    const items = append ? [...previous] : []
-    let more = false
-    do {
-      const cursor = items.at(-1)?.key
-      const next = await api.archive(cursor ? { ...filters, before: cursor } : filters)
-      items.push(...next)
-      more = next.length === LIMITS.archivePage
-    } while (active() && more && items.length < previous.length)
-    return { items, more }
-  }
-  await requests.load(pages(), archived)
+  await requests.load(archivePages(api.archive, filters, previous, append, active), archived)
   if (active()) loadingArchive.value = false
 }
 
@@ -112,7 +110,7 @@ export async function refresh(change?: ChangeEvent) {
     if (!change) work.push(requests.load(api.settings(), settings))
     if (changed('tickets') || changed('questions')) work.push(loadArchive())
   }
-  if (route.startsWith('/d/') && (!doc.value || changed('tickets'))) {
+  if (route.startsWith('/d/') && shouldLoadDoc(doc.value?.ticketKey, change)) {
     work.push(requests.load(api.doc(key, new URLSearchParams(search).get('version')), doc))
   }
   if (route === '/q' && (!questions.value || changed('questions'))) work.push(requests.load(api.questions(), questions))
@@ -182,6 +180,7 @@ export async function act(run: () => Promise<unknown>, done?: () => void) {
 }
 
 export function move(key: string, status: Status, before?: string | null) {
+  if (!onBoard(key)) return
   void act(
     () => api.move(key, { status, before }),
     () => {

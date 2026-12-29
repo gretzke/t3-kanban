@@ -160,3 +160,7 @@ export function Time({ date }: { date: string }) {
     </time>
   )
 }
+
+export function dateLabel(iso: string) {
+  return new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
+}

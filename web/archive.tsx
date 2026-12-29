@@ -15,8 +15,7 @@ import {
 } from './state.ts'
 import { tagsOf } from './logic.ts'
 import { Icon } from './icons.tsx'
-import { Project, Dial } from './common.tsx'
-import { dateLabel } from './document.tsx'
+import { Project, Dial, dateLabel } from './common.tsx'
 
 function ArchiveSetting() {
   const [busy, setBusy] = useState(false)
