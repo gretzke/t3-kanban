@@ -19,8 +19,23 @@ import type {
 } from '../shared/types.ts'
 
 export function ticketLine(ticket: TicketSummary): string {
+  return lineOf(ticket, parentMark(ticket.parent?.key))
+}
+
+/** For a place that already shows the parent. */
+function lineWithoutParent(ticket: TicketSummary): string {
+  return lineOf(ticket, '')
+}
+
+function lineOf(ticket: TicketSummary, parent: string): string {
+  const { key, status, title, progress, archivedAt } = ticket
   const tags = ticket.tags.map((tag) => `#${tag}`).join(' ')
-  return line(ticket.key, ticket.status, ticket.title, tags, archivedMark(ticket.archivedAt !== null))
+  const done = progress ? `${progress.done}/${progress.total} sub-tickets done` : ''
+  return line(key, status, title, tags, done, parent, archivedMark(archivedAt !== null))
+}
+
+function parentMark(parentKey: string | null | undefined): string {
+  return parentKey ? `(sub-ticket of ${parentKey})` : ''
 }
 
 /** The parts that are not empty. */
@@ -36,11 +51,22 @@ export function ticketList(tickets: TicketSummary[]): string {
   return tickets.length === 0 ? 'No tickets.' : tickets.map(ticketLine).join('\n')
 }
 
+export function subticketList(tickets: TicketSummary[]): string {
+  return tickets.length === 0 ? 'No tickets.' : tickets.map(lineWithoutParent).join('\n')
+}
+
+/** The ticket, and the names of its sub-tickets that are not in Done. */
+export function ticketWithOpenWork(ticket: TicketDetail): string {
+  const open = ticket.subtickets.filter(({ status }) => status !== 'done').map(({ key, status }) => `${key} (${status})`)
+  return open.length === 0 ? ticketLine(ticket) : `${ticketLine(ticket)}\nOpen sub-tickets: ${open.join(', ')}`
+}
+
 export function ticketText(ticket: TicketDetail): string {
-  const { thread } = ticket
+  const { parent, thread } = ticket
   const sections = [
     [
-      ticketLine(ticket),
+      lineWithoutParent(ticket),
+      parent && `Parent: ${line(parent.key, parent.title)}`,
       `Created by ${authorName(ticket.createdBy)} at ${ticket.createdAt}, updated at ${ticket.updatedAt}`,
       ticket.archivedAt && `Archived: ${ticket.archivedAt}`,
       thread && `Claimed by thread: ${thread.link ?? thread.id}`,
@@ -48,6 +74,7 @@ export function ticketText(ticket: TicketDetail): string {
       .filter(Boolean)
       .join('\n'),
     ticket.description,
+    section('Sub-tickets', ticket.subtickets.map((subticket) => `  ${lineWithoutParent(subticket)}`)),
     section('Media', ticket.media.map(mediaLine)),
     section('Docs', ticket.docs.map(ticketDocLine)),
     section('Commits', ticket.commits.map(commitLine)),
@@ -96,7 +123,7 @@ export function lookupText(label: string, isCommit: boolean, { match, tickets }:
 
 function lookupTicketText(ticket: LookupTicket): string {
   return [
-    line(ticket.key, ticket.status, ticket.title, archivedMark(ticket.archived)),
+    line(ticket.key, ticket.status, ticket.title, parentMark(ticket.parent?.key), archivedMark(ticket.archived)),
     section('Commits', ticket.commits.map(commitLine)),
     section('Docs', ticket.docs.map(ticketDocLine)),
     section('Answers of the user', ticket.questions.map((question) => `  ${questionLine(question)}`)),
@@ -112,7 +139,7 @@ export function hitList(hits: SearchHit[]): string {
 function hitText(hit: SearchHit): string {
   const ticketKey = hit.ticketKey === null || hit.ticketKey === hit.key ? '' : hit.ticketKey
   const title = hit.title.replace(/\s+/g, ' ')
-  const head = line(hit.key, hit.kind, ticketKey, title, archivedMark(hit.archived))
+  const head = line(hit.key, hit.kind, ticketKey, title, parentMark(hit.parentKey), archivedMark(hit.archived))
   return hit.snippet === '' ? head : `${head}\n  ${hit.snippet}`
 }
 

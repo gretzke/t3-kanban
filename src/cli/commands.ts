@@ -35,10 +35,12 @@ import {
   questionLine,
   questionList,
   questionText,
+  subticketList,
   tagList,
   ticketLine,
   ticketList,
   ticketText,
+  ticketWithOpenWork,
   updatedDoc,
 } from './format.ts'
 import { batchesOf, borderCommits, checkNoOption, hashesOf, pathInRepo, readCommit, resolveCommit } from './git.ts'
@@ -84,11 +86,16 @@ const ticketOutput = (ticket: TicketDetail): Output => ({ json: ticket, text: ti
 
 export const COMMANDS: Record<string, Command> = {
   list: {
-    usage: 'list [--all] [--archived] [--status S]... [--tag T]... [--limit N]',
-    options: { all: flag, archived: flag, status: list, tag: list, limit: text },
+    usage: 'list [--all] [--archived] [--parent KEY] [--status S]... [--tag T]... [--limit N]',
+    options: { all: flag, archived: flag, parent: text, status: list, tag: list, limit: text },
     args: [0, 0],
     async run({ client, values }) {
       const query = new URLSearchParams()
+      const parent = values.text('parent')
+      if (parent !== undefined) {
+        if (values.flag('all') || values.flag('archived')) throw usageError('Use --parent without --all and --archived')
+        query.set('parent', parent)
+      }
       if (values.flag('all')) query.set('all', '1')
       if (values.flag('archived')) query.set('archived', '1')
       for (const status of values.list('status')) query.append('status', statusOf(status))
@@ -96,7 +103,7 @@ export const COMMANDS: Record<string, Command> = {
       const limit = values.text('limit')
       if (limit !== undefined) query.set('limit', limit)
       const tickets = await client.get<TicketSummary[]>(`/agent/tickets?${query}`)
-      return { json: tickets, text: ticketList(tickets) }
+      return { json: tickets, text: parent === undefined ? ticketList(tickets) : subticketList(tickets) }
     },
   },
   show: {
@@ -108,13 +115,15 @@ export const COMMANDS: Record<string, Command> = {
     },
   },
   create: {
-    usage: 'create TITLE [--description TEXT|-] [--status S] [--tag T]... [--attach FILE]... [--claim]',
-    options: { description: text, status: text, tag: list, attach: list, claim: flag },
+    usage:
+      'create TITLE [--parent KEY] [--description TEXT|-] [--status S] [--tag T]... [--attach FILE]... [--claim]',
+    options: { parent: text, description: text, status: text, tag: list, attach: list, claim: flag },
     args: [1, 1],
     async run({ client, args, values }) {
       const status = values.text('status')
       const body = {
         title: args[0],
+        parentKey: values.text('parent'),
         description: await textOrInput(values.text('description')),
         status: status === undefined ? 'todo' : statusOf(status),
         tags: values.list('tag'),
@@ -125,14 +134,18 @@ export const COMMANDS: Record<string, Command> = {
     },
   },
   edit: {
-    usage: 'edit KEY [--title T] [--description TEXT|-]',
-    options: { title: text, description: text },
+    usage: 'edit KEY [--title T] [--description TEXT|-] [--parent KEY|none]',
+    options: { title: text, description: text, parent: text },
     args: [1, 1],
     async run({ client, args, values }) {
       const title = values.text('title')
       const description = await textOrInput(values.text('description'))
-      if (title === undefined && description === undefined) throw usageError('Add --title or --description')
-      return ticketOutput(await client.send('PATCH', ticketPath(args[0]!), { title, description }))
+      const parent = values.text('parent')
+      if (title === undefined && description === undefined && parent === undefined) {
+        throw usageError('Add --title, --description or --parent')
+      }
+      const parentKey = parent?.toLowerCase() === 'none' ? null : parent
+      return ticketOutput(await client.send('PATCH', ticketPath(args[0]!), { title, description, parentKey }))
     },
   },
   claim: {
@@ -154,7 +167,9 @@ export const COMMANDS: Record<string, Command> = {
         comment: await textOrInput(values.text('comment')),
         mediaIds: await client.upload(values.list('attach')),
       }
-      return ticketOutput(await client.send('POST', `${ticketPath(args[0]!)}/move`, body))
+      const ticket = await client.send<TicketDetail>('POST', `${ticketPath(args[0]!)}/move`, body)
+      const isFinished = ticket.status === 'review' || ticket.status === 'done'
+      return isFinished ? { json: ticket, text: ticketWithOpenWork(ticket) } : ticketOutput(ticket)
     },
   },
   comment: {
@@ -208,7 +223,8 @@ export const COMMANDS: Record<string, Command> = {
     usage: 'archive KEY',
     args: [1, 1],
     async run({ client, args }) {
-      return ticketOutput(await client.send('POST', `${ticketPath(args[0]!)}/archive`))
+      const ticket = await client.send<TicketDetail>('POST', `${ticketPath(args[0]!)}/archive`)
+      return { json: ticket, text: ticketWithOpenWork(ticket) }
     },
   },
   restore: {
@@ -219,13 +235,14 @@ export const COMMANDS: Record<string, Command> = {
     },
   },
   delete: {
-    usage: 'delete KEY --yes [--force]',
-    options: { yes: flag, force: flag },
+    usage: 'delete KEY --yes [--subtickets] [--force]',
+    options: { yes: flag, subtickets: flag, force: flag },
     args: [1, 1],
     async run({ client, args, values }) {
       const key = args[0]!
       if (!values.flag('yes')) throw usageError(`This deletes ${key} with its comments, docs and media. Add --yes to confirm.`)
-      await client.send('DELETE', `${ticketPath(key)}${values.flag('force') ? '?force=1' : ''}`)
+      const query = ['subtickets', 'force'].filter((name) => values.flag(name)).map((name) => `${name}=1`)
+      await client.send('DELETE', `${ticketPath(key)}?${query.join('&')}`)
       return { json: { deleted: key }, text: `Deleted ${key}` }
     },
   },
