@@ -1,11 +1,15 @@
 // Fills a data folder with invented demo data and a fake T3 Code.
-import { createReadStream, existsSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { createReadStream, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import type { IncomingMessage } from 'node:http'
 import { basename, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { HUMAN, type Actor, type App } from '../src/server/app.ts'
+import { archiveTicket } from '../src/server/archive.ts'
+import { addCommits } from '../src/server/commits.ts'
 import { defaultHome, loadConfig } from '../src/server/config.ts'
 import { openDatabase } from '../src/server/db.ts'
+import { addDoc, updateDoc } from '../src/server/docs.ts'
 import { takeLock } from '../src/server/lock.ts'
 import { createLog } from '../src/server/log.ts'
 import { uploadMedia } from '../src/server/media.ts'
@@ -37,7 +41,10 @@ import { DEV_PORT, devHome } from './dev-home.ts'
 const REPO = fileURLToPath(new URL('..', import.meta.url))
 const PHOTO = join(REPO, 'scripts/demo/photo.jpg')
 const CLIP = join(REPO, 'scripts/demo/clip.mp4')
+const DESIGN_DOC = join(REPO, 'scripts/demo/price-display.md')
 const HOUR = 3_600_000
+/** More than one page of the archive. */
+const ARCHIVED_TICKETS = 60
 const GONE = 'Thread is no longer available'
 const UNCERTAIN = 'The T3 Code database cannot be read, so it is not known whether the message arrived'
 
@@ -64,6 +71,7 @@ await seedDemoShop()
 await seedGardenPlanner()
 await seedRecipeBox()
 await seedWeatherStation()
+seedArchive()
 seedMany(Number(process.env.KANBAN_SEED_TICKETS ?? 12))
 finish()
 console.log(`Demo data is in ${home}`)
@@ -187,6 +195,19 @@ function age(key: string, hours: number): void {
   app.db.run('UPDATE tickets SET created_at = :time, updated_at = :time WHERE id = :id', { time, id })
 }
 
+function commit(key: string, actor: Actor, subject: string, files: string[], hoursAgo: number): void {
+  const hash = createHash('sha1').update(subject).digest('hex')
+  const committedAt = new Date(Date.now() - hoursAgo * HOUR).toISOString()
+  addCommits(app, actor, key, [{ hash, patchId: null, subject, committedAt, files }])
+}
+
+/** A question that the user answered, with the answer in the chat. */
+function answered(actor: Actor, projectId: string, ticketKey: string, question: string, options: string[], answer: string) {
+  const key = ask(actor, projectId, question, options, { ticketKey })
+  const option = options.indexOf(answer)
+  setDelivery(answerQuestion(app, HUMAN, key, option < 0 ? { text: answer } : { option }).delivery, 'sent')
+}
+
 /** Has an orchestrator chat that works. */
 async function seedDemoShop(): Promise<void> {
   const project = 'demo-shop'
@@ -202,6 +223,14 @@ async function seedDemoShop(): Promise<void> {
   comment(checkout, chat, 'The price has no fixed height. I reserve the space and add a test for 320 px.')
   setDelivery(comment(checkout, HUMAN, 'Also check the gift card row please.').delivery, 'sent')
   comment(checkout, chat, 'Gift card row fixed too. This is the new state.', [await upload(PHOTO, 'after.jpg')])
+  const doc = addDoc(app, chat, checkout, { title: 'Price display', body: '# Price display\n\nFirst idea: a skeleton.\n' })
+  updateDoc(app, chat, doc.key, { body: '# Price display\n\nThe skeleton flickers. The row now reserves the space.\n' })
+  updateDoc(app, chat, doc.key, { title: 'Price display in the cart', body: readFileSync(DESIGN_DOC, 'utf8') })
+  addDoc(app, chat, checkout, { title: 'Test plan', body: '- [x] 320 px\n- [x] 390 px\n- [ ] Landscape\n' })
+  commit(checkout, chat, 'fix: reserve the height of the price row', ['cart/summary.tsx', 'cart/summary.css'], 6)
+  commit(checkout, chat, 'test: check the cart at 320 px', ['cart/summary.test.tsx'], 5)
+  answered(chat, project, checkout, 'Where should the discount show?', ['Below the total', 'In each row'], 'Below the total')
+  answered(chat, project, checkout, 'May the row grow for long names?', ['Yes', 'No'], 'Only up to two lines, then cut the name.')
   age(checkout, 5)
 
   const payment = todo(project, 'Add a second payment provider', 'sent', { tags: ['checkout', 'backend'] })
@@ -288,6 +317,39 @@ async function seedWeatherStation(): Promise<void> {
   fake.removeThread(`${project}-chat-1`)
   todo(project, 'Warn when a sensor is silent', 'failed', { tags: ['sensors'] })
   ticket(project, 'Show the rain of the last 24 hours', { status: 'todo', tags: ['charts'] })
+}
+
+/** Finished work with its rationale, and many small tickets below it. */
+function seedArchive(): void {
+  const project = 'recipe-box'
+  const chat = chatOf(project)
+  const topics = ['Rename a recipe', 'Sort by season', 'Smaller photos', 'Keep the screen on', 'Share a recipe']
+  for (let index = ARCHIVED_TICKETS; index > 0; index--) {
+    const { id } = PROJECTS[index % PROJECTS.length]!
+    const key = ticket(id, `${topics[index % topics.length]} ${index}`, { status: 'done', tags: ['small'] }, chatOf(id))
+    archive(key, 24 * (10 + index))
+  }
+  const units = ticket(project, 'Convert units without rounding errors', {
+    status: 'done',
+    tags: ['recipes'],
+    description: 'Half a cup of milk became **118.294 ml**.',
+  }, chat)
+  addDoc(app, chat, units, {
+    title: 'Why amounts are fractions',
+    body: '# Why amounts are fractions\n\nA fraction keeps `1/3` exact. The display rounds it, the data does not.\n',
+  })
+  commit(units, chat, 'feat: store amounts as fractions', ['recipes/amount.ts', 'recipes/units.ts'], 24 * 9)
+  answered(chat, project, units, 'How many digits do you want?', ['None above 10 g', 'Always one'], 'None above 10 g')
+  comment(units, chat, 'All old recipes are converted.')
+  archive(units, 24 * 8)
+  const parked = ticket(project, 'Read recipes aloud', { tags: ['ideas'], description: 'Later, maybe.' })
+  archive(parked, 24 * 2)
+}
+
+function archive(key: string, hoursAgo: number): void {
+  archiveTicket(app, HUMAN, key)
+  const time = new Date(Date.now() - hoursAgo * HOUR).toISOString()
+  app.db.run('UPDATE tickets SET archived_at = ? WHERE id = ?', time, ticketByKey(app, key).id)
 }
 
 function seedMany(count: number): void {
