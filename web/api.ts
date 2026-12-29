@@ -48,7 +48,7 @@ export const api = {
     request('projects/' + encodeURIComponent(id) + '/orchestrator', 'PUT', { threadId }),
   attach: (key: string, mediaIds: string[]) => request('tickets/' + key + '/media', 'POST', { mediaIds }),
   comment: (key: string, body: CreateCommentBody) => request('tickets/' + key + '/comments', 'POST', body),
-  answer: (key: string, body: AnswerBody) => request('questions/' + key + '/answer', 'POST', body),
+  answer: (key: string, body: AnswerBody) => request<Question>('questions/' + key + '/answer', 'POST', body),
   delivery: (id: number, action: 'retry' | 'resolve') => request('deliveries/' + id + '/' + action, 'POST', {}),
   remove: (kind: 'tickets' | 'questions', key: string, force = false) =>
     request(kind + '/' + key + (force ? '?force=1' : ''), 'DELETE'),

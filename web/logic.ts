@@ -1,5 +1,17 @@
 import { STATUSES, type TicketSummary, type CreateTicketBody, type Media, type Delivery } from '../src/shared/types.ts'
 
+export function routePath(path: string) {
+  return path.replace(/^\/(t|q)\/([^/]+)$/, (_, kind, key) => '/' + kind + '/' + key.toUpperCase())
+}
+
+export function currentRequest() {
+  let latest = 0
+  return () => {
+    const id = ++latest
+    return () => id === latest
+  }
+}
+
 export function deliveryIssue(item?: Delivery | null) {
   if (!item) return null
   if (item.state === 'uncertain') return 'Delivery unknown'

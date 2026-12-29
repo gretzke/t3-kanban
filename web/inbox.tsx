@@ -1,6 +1,6 @@
 import { useState } from 'preact/hooks'
 import { LIMITS, type Question } from '../src/shared/types.ts'
-import { act, notices, questions, remove } from './state.ts'
+import { act, notices, question, questions, remove } from './state.ts'
 import { api } from './api.ts'
 import { Icon } from './icons.tsx'
 import { Gallery } from './media.tsx'
@@ -43,17 +43,20 @@ export function Questions() {
 }
 
 export function QuestionPage({ item: q }: { item: Question }) {
-  const [selected, select] = useState<number | null>(null)
-  const [text, write] = useState('')
-  const [busy, sending] = useState(false)
-  const [retry, fail] = useState(false)
+  const [selected, setSelected] = useState<number | null>(null)
+  const [text, setText] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [retry, setRetry] = useState(false)
   const open = q.status === 'open'
   async function answer() {
     if (busy || (selected === null && !text.trim())) return
-    sending(true)
-    await act(() => api.answer(q.key, selected === null ? { text } : { option: selected }))
-    sending(false)
-    fail(true)
+    setBusy(true)
+    const sent = await act(async () => {
+      const result = await api.answer(q.key, selected === null ? { text } : { option: selected })
+      if (question.value?.key === q.key && question.value.status === 'open') question.value = result
+    })
+    setBusy(false)
+    setRetry(!sent)
   }
   return (
     <article class="page">
@@ -83,7 +86,8 @@ export function QuestionPage({ item: q }: { item: Question }) {
               disabled={!open || busy}
               aria-pressed={(open ? selected : q.answer?.option) === i}
               onClick={() => {
-                select(i)
+                setText('')
+                setSelected(i)
               }}
             >
               <i />
@@ -100,10 +104,9 @@ export function QuestionPage({ item: q }: { item: Question }) {
               rows={2}
               maxLength={LIMITS.answer}
               value={text}
-              onClick={() => select(null)}
               onInput={(e) => {
-                select(null)
-                write(e.currentTarget.value)
+                setSelected(null)
+                setText(e.currentTarget.value)
               }}
               disabled={busy}
             />

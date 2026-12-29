@@ -2,7 +2,9 @@ import { signal, computed } from '@preact/signals'
 import type { BoardState, ChangeEvent, Question, Notification, TicketDetail, Status } from '../src/shared/types.ts'
 import { api, Failure } from './api.ts'
 
-export const path = signal(location.pathname)
+import { currentRequest, routePath } from './logic.ts'
+
+export const path = signal(routePath(location.pathname))
 export const board = signal<BoardState | null>(null)
 export const projects = computed(() => board.value?.projects ?? [])
 export const ticket = signal<TicketDetail | null>(null)
@@ -38,7 +40,7 @@ export function back(fallback: string) {
 
 function navigate() {
   chatProject.value = null
-  path.value = location.pathname
+  path.value = routePath(location.pathname)
   moving.value = null
   problem.value = ''
   loadError.value = ''
@@ -46,8 +48,11 @@ function navigate() {
   void refresh()
 }
 
+// Resources may refresh independently, but the error banner belongs to the newest refresh.
 const latest = new WeakMap<object, Promise<unknown>>()
+const beginRefresh = currentRequest()
 export async function refresh(change?: ChangeEvent) {
+  const current = beginRefresh()
   const route = path.value
   const key = encodeURIComponent(route.split('/')[2] ?? '')
   const changed = (type: 'tickets' | 'questions', keys?: string[]) =>
@@ -82,9 +87,9 @@ export async function refresh(change?: ChangeEvent) {
     load(api.notifications(), notices)
   try {
     await Promise.all(work)
-    if (route === path.value) loadError.value = ''
+    if (current() && route === path.value) loadError.value = ''
   } catch (error) {
-    if (route === path.value) {
+    if (current() && route === path.value) {
       if (error instanceof Failure && error.status === 404) {
         if (route.startsWith('/t/')) ticket.value = null
         if (route.startsWith('/q/')) question.value = null
@@ -94,36 +99,63 @@ export async function refresh(change?: ChangeEvent) {
   }
 }
 
-export function connect() {
-  window.addEventListener('popstate', navigate)
+let channel: EventSource | undefined
+let reconnectTimer: number | undefined
+
+function openChannel() {
+  window.clearTimeout(reconnectTimer)
+  channel?.close()
   const events = api.events()
+  channel = events
   events.onopen = () => {
-    if (offline.value) void refresh()
+    if (channel !== events) return
     offline.value = false
+    void refresh()
   }
   events.onerror = () => {
+    if (channel !== events) return
     offline.value = true
+    // EventSource retries interrupted streams itself, but a rejected handshake can close it for good.
+    if (events.readyState === EventSource.CLOSED) {
+      window.clearTimeout(reconnectTimer)
+      reconnectTimer = window.setTimeout(openChannel, 3000)
+    }
   }
-  events.addEventListener('change', (event) => void refresh(JSON.parse(event.data)))
-  document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) void refresh()
+  events.addEventListener('change', (event) => {
+    if (channel === events) void refresh(JSON.parse(event.data))
   })
-  window.addEventListener('pageshow', (event) => {
-    if (event.persisted) void refresh()
-  })
+}
+
+export function reconnect() {
+  if (!channel || offline.value || channel.readyState === EventSource.CLOSED) openChannel()
   void refresh()
 }
 
+export function connect() {
+  window.addEventListener('popstate', navigate)
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) reconnect()
+  })
+  window.addEventListener('pageshow', (event) => {
+    if (event.persisted) reconnect()
+  })
+  reconnect()
+}
+
 export async function act(run: () => Promise<unknown>, done?: () => void) {
+  const route = path.value
   problem.value = ''
   try {
     await run()
-    done?.()
-    await refresh()
   } catch (error) {
-    problem.value = (error as Error).message
+    if (route === path.value) problem.value = (error as Error).message
+    return false
   }
+  done?.()
+  await refresh()
+  return true
 }
+
 export function move(key: string, status: Status, before?: string | null) {
   void act(
     () => api.move(key, { status, before }),

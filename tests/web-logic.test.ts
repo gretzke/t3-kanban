@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { draft, filter, groups, place, deliveryIssue } from '../web/logic.ts'
+import { draft, filter, groups, place, deliveryIssue, currentRequest, routePath } from '../web/logic.ts'
 import type { TicketSummary } from '../src/shared/types.ts'
 
 const tickets = [['A-1', 'red'], ['B-1', 'red', 'green'], ['A-2'], ['B-2', 'green']].map(
@@ -42,4 +42,24 @@ test('normal delivery stays quiet and blocked or unclear messages stay visible',
   assert.equal(deliveryIssue({ ...pending, reason: 'thread_input' }), 'Waiting for input in T3')
   assert.equal(deliveryIssue({ ...pending, state: 'uncertain' }), 'Delivery unknown')
   assert.equal(deliveryIssue({ ...pending, error: 'Offline' }), 'Not delivered')
+})
+
+test('only the newest refresh can set or clear a load error', () => {
+  const begin = currentRequest()
+  const older = begin()
+  const newer = begin()
+  let message = ''
+  if (newer()) message = 'offline'
+  if (older()) message = ''
+  assert.equal(message, 'offline')
+  const last = begin()
+  if (last()) message = ''
+  if (newer()) message = 'late error'
+  assert.equal(message, '')
+})
+
+test('direct links accept mixed case ticket and question keys', () => {
+  assert.equal(routePath('/t/ds-1'), '/t/DS-1')
+  assert.equal(routePath('/q/q-2'), '/q/Q-2')
+  assert.equal(routePath('/new'), '/new')
 })

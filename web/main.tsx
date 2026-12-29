@@ -1,5 +1,5 @@
 import { render } from 'preact'
-import { board, connect, go, loadError, offline, path, problem, question, refresh, ticket } from './state.ts'
+import { board, connect, go, loadError, offline, path, problem, question, reconnect, ticket } from './state.ts'
 import { Board } from './board.tsx'
 import { ChatPicker } from './chat.tsx'
 import { MoveSheet } from './common.tsx'
@@ -72,7 +72,7 @@ function App() {
               <Icon name="close" />
             </button>
           ) : (
-            <button onClick={() => void refresh()}>Retry</button>
+            <button onClick={reconnect}>Retry</button>
           )}
         </div>
       )}
