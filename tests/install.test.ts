@@ -170,6 +170,7 @@ test('install twice, use the installed command, uninstall', async (t) => {
     'logs',
     'media',
     'previews',
+    'push-key.json',
   ])
   assert.ok(!existsSync(plist))
   assert.throws(() => lstatSync(join(bin, 'kanban')))
