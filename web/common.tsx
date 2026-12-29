@@ -216,7 +216,9 @@ function MoveOptions({ id: key, held }: { id: string; held?: boolean }) {
       pressed.current = null
     }
     function up() {
-      if (pressed.current) reset = window.setTimeout(cancel, 0)
+      window.clearTimeout(reset)
+      // Safari on a phone can send the click some time after the release.
+      if (pressed.current) reset = window.setTimeout(cancel, 700)
     }
     document.addEventListener('touchend', release, { capture: true, passive: false })
     document.addEventListener('touchcancel', release, true)
