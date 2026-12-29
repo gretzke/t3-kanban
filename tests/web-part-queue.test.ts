@@ -166,6 +166,15 @@ test('each tab keeps its unfinished text over a reload, and a new tab gets the l
   assert.deepEqual([one.text(), two.text(), openTab(shared).text()], ['', 'Text two', ''])
 })
 
+test('a tab keeps a text that it took over when another tab queues a title', () => {
+  const shared = fakeStore()
+  shared.setItem('parts:DEMO-1', JSON.stringify({ text: 'Older text', rows: [] }))
+  const [one, two] = [openTab(shared), openTab(shared)]
+  two.enqueue('a', 'Title')
+  one.reload()
+  assert.equal(one.text(), 'Older text')
+})
+
 test('the older format is taken over, also from a tab that writes it again', () => {
   const shared = fakeStore()
   const older = {

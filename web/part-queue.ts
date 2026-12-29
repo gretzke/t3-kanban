@@ -75,9 +75,18 @@ function storedParts(shared: Store, key: string): StoredPart[] {
     .sort((a, b) => a.at - b.at || (a.clientId < b.clientId ? -1 : 1))
 }
 
-function storedText({ shared, tab }: Stores, key: string): string {
-  const texts = [tab, shared].map((store) => parsed(store.getItem(textKey(key)))?.text)
-  return texts.find((text) => typeof text === 'string') ?? ''
+/** A text of another tab or of an earlier page belongs to this tab from now on. */
+function loadText({ shared, tab }: Stores, key: string): string {
+  const own = parsed(tab.getItem(textKey(key)))?.text
+  if (typeof own === 'string') return own
+  const text = parsed(shared.getItem(textKey(key)))?.text
+  if (typeof text !== 'string') return ''
+  saveTabText(tab, key, text)
+  return text
+}
+
+function saveTabText(tab: Store, key: string, text: string) {
+  tab.setItem(textKey(key), JSON.stringify({ text }))
 }
 
 function saveSharedText(shared: Store, key: string, text: string) {
@@ -98,7 +107,7 @@ export function restoreQueue(stored: StoredPart[], { text, rows }: PartQueue = {
 }
 
 export function loadQueue(stores: Stores, key: string): PartQueue {
-  return restoreQueue(storedParts(stores.shared, key), { text: storedText(stores, key), rows: [] })
+  return restoreQueue(storedParts(stores.shared, key), { text: loadText(stores, key), rows: [] })
 }
 
 /** Takes over what the other tabs changed. */
@@ -122,7 +131,7 @@ export function saveAction(stores: Stores, key: string, queue: PartQueue, action
     else shared.removeItem(partKey(key, clientId))
   }
   if (next.text !== current.text) {
-    tab.setItem(textKey(key), JSON.stringify({ text: next.text }))
+    saveTabText(tab, key, next.text)
     saveSharedText(shared, key, next.text)
   }
   return next
