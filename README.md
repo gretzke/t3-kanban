@@ -9,6 +9,7 @@ If you are an agent and the user wants you to install the board, follow [skills/
 - Agents ask questions on the board. Your answer goes back to the thread that asked.
 - Tickets, comments and questions can have photos, videos and other files.
 - A ticket keeps its rationale: design docs with all versions, its commits and your answers. An agent finds them later from a file or a commit.
+- A ticket can have sub-tickets, one level deep.
 - Finished tickets move to an archive.
 
 ## Requirements
@@ -125,6 +126,18 @@ If the server cannot read the database, it does not send the message again. The 
 
 A thread that has an open request in T3 Code gets no message from the board, because T3 Code would use the message as the answer to that request. The board waits until the request is closed. If a request opens between this check and the send, the message can still answer it. The `t3` command has no way to prevent that.
 
+## Sub-tickets
+
+A ticket can have sub-tickets, one level deep. You and your agents can create them. A sub-ticket is a full ticket with its own key, and it belongs to the project of its parent.
+
+```sh
+kanban create "Write the tests" --parent DEMO-12
+kanban list --parent DEMO-12
+kanban edit DEMO-13 --parent none
+```
+
+`kanban list` shows only the tickets without a parent, with their progress. The status of the parent never changes on its own. If you move a parent with open sub-tickets to Review or Done, the command names them. A sub-ticket that moves to Review sends no notification. A Todo sub-ticket that you create goes to the orchestrator chat like each other ticket, and the message names the parent. The delete of a parent needs `--subtickets`, and it deletes the sub-tickets too.
+
 ## Docs
 
 A ticket can have design docs, for example a spec, a plan or a decision. A doc is Markdown. An agent adds it from a file or from the standard input, and the command prints its key:
@@ -167,11 +180,13 @@ A file or folder that exists comes before a commit with the same name. `--path` 
 
 ## Search
 
-`kanban search` finds words in tickets, comments, docs and answered questions of the project. All words must occur in the same text. Case and accents do not matter, so `uber` also finds `über`. Of a doc only the newest version counts. `--all` searches all projects.
+`kanban search` finds words in tickets, comments, docs and answered questions of the project. All words must occur in the same text. Case and accents do not matter, so `uber` also finds `über`. Of a doc only the newest version counts. `--all` searches all projects. A hit in a sub-ticket names the parent.
 
 ## Archive
 
 A ticket that stays in Done for 7 days moves to the archive. You can change the time in the web app, or set it to never. The time counts from the last move to Done, also while the server is off.
+
+A ticket and its sub-tickets are archived and restored together. The timer waits until all of them are in Done for the configured time. You cannot archive or restore a sub-ticket alone. The search in the archive also looks at the texts of the sub-tickets and gives the parent.
 
 You and your agents can also archive a ticket by hand, in any column. A restore puts it back into its column. For a Done ticket the time then starts again. If you restore a Todo ticket that the orchestrator chat does not know yet, the board sends it.
 
@@ -200,10 +215,11 @@ These risks remain:
 ## Command reference
 
 ```
-kanban list [--all] [--archived] [--status S]... [--tag T]... [--limit N]
+kanban list [--all] [--archived] [--parent KEY] [--status S]... [--tag T]... [--limit N]
 kanban show KEY
-kanban create TITLE [--description TEXT|-] [--status S] [--tag T]... [--attach FILE]... [--claim]
-kanban edit KEY [--title T] [--description TEXT|-]
+kanban create TITLE [--parent KEY] [--description TEXT|-] [--status S] [--tag T]...
+              [--attach FILE]... [--claim]
+kanban edit KEY [--title T] [--description TEXT|-] [--parent KEY|none]
 kanban claim KEY [--takeover]
 kanban move KEY STATUS [--comment TEXT|-] [--attach FILE]...
 kanban comment KEY TEXT|- [--attach FILE]...
@@ -213,7 +229,7 @@ kanban tag remove KEY TAG...
 kanban tags
 kanban archive KEY
 kanban restore KEY
-kanban delete KEY --yes [--force]
+kanban delete KEY --yes [--subtickets] [--force]
 kanban doc add KEY FILE|- [--title T]
 kanban doc update D-KEY FILE|- [--title T]
 kanban doc show D-KEY [--version N]
