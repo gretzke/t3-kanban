@@ -40,6 +40,29 @@ export function restoreQueue(saved: string | null): PartQueue {
   return { text: '', rows: [] }
 }
 
+export type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem' | 'key' | 'length'>
+
+export interface Stores {
+  /** All tabs. */
+  shared: Store
+  /** Only this tab, also after a reload. */
+  tab: Store
+}
+
+const queueKey = (key: string) => 'parts:' + key
+
+export function loadQueue({ shared }: Stores, key: string): PartQueue {
+  return restoreQueue(shared.getItem(queueKey(key)))
+}
+
+export function saveAction({ shared }: Stores, key: string, queue: PartQueue, action: QueueAction): PartQueue {
+  const next = updateQueue(queue, action)
+  if (next === queue) return queue
+  if (next.rows.length || next.text) shared.setItem(queueKey(key), JSON.stringify(next))
+  else shared.removeItem(queueKey(key))
+  return next
+}
+
 export function nextPart({ rows }: PartQueue) {
   return rows[0]?.state === 'waiting' ? rows[0] : undefined
 }

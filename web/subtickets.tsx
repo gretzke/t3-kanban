@@ -3,7 +3,7 @@ import { LIMITS, STATUS_LABELS, type TicketDetail, type TicketRef, type TicketSu
 import { api } from './api.ts'
 import { Dial, Sheet } from './common.tsx'
 import { signal, type Signal } from '@preact/signals'
-import { nextPart, restoreQueue, updateQueue, type QueuedPart, type PartQueue, type QueueAction } from './part-queue.ts'
+import { loadQueue, nextPart, saveAction, type QueuedPart, type PartQueue, type QueueAction } from './part-queue.ts'
 import { draft } from './forms.ts'
 import { Icon } from './icons.tsx'
 import { deliveryIssue, parentChoices } from './logic.ts'
@@ -98,18 +98,14 @@ function PartRow({ item, archived, answerIssue }: { item: TicketSummary; archive
   )
 }
 
+const stores = { shared: localStorage, tab: sessionStorage }
 // Reopening a parent during a POST rejoins the same sender. Idle queues live only on the page and in storage.
 const sending = new Map<string, Signal<PartQueue>>()
 
 function usePartQueue({ key, projectId }: TicketDetail) {
-  const storage = 'parts:' + key
-  const [queue] = useState(() => sending.get(key) ?? signal(restoreQueue(localStorage.getItem(storage))))
+  const [queue] = useState(() => sending.get(key) ?? signal(loadQueue(stores, key)))
   function save(action: QueueAction) {
-    const next = updateQueue(queue.peek(), action)
-    if (next === queue.peek()) return
-    if (next.rows.length || next.text) localStorage.setItem(storage, JSON.stringify(next))
-    else localStorage.removeItem(storage)
-    queue.value = next
+    queue.value = saveAction(stores, key, queue.peek(), action)
   }
 
   async function send() {
