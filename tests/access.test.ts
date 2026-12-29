@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { after, before, test, type TestContext } from 'node:test'
 import type { App } from '../src/server/app.ts'
 import { agentRoutes } from '../src/server/routes-agent.ts'
-import { Board } from './harness.ts'
+import { Board, DEMO, errorOf } from './harness.ts'
 
 const PUBLIC_HOST = 'my-mac.example.ts.net:8443'
 const PUBLIC_ORIGIN = `https://${PUBLIC_HOST}`
@@ -211,6 +211,31 @@ test('the socket has no web routes and no route for a control of the user', asyn
     assert.equal((await raw(socket, line, ['Host: kanban', 'Content-Type: application/json'], '{}')).status, 404, line)
   }
   assert.equal((await raw(socket, 'DELETE /agent/questions/Q-1', ['Host: kanban'])).status, 405)
+})
+
+test('a NUL character in a text is refused on both ways', async () => {
+  const { key } = await board.createTicket('No NUL', { status: 'backlog' })
+  const cut = 'before\0after'
+  const web: [string, string, object][] = [
+    ['POST', '/api/tickets', { clientId: crypto.randomUUID(), projectId: DEMO, title: 'x', description: cut }],
+    ['PATCH', `/api/tickets/${key}`, { description: cut }],
+    ['POST', `/api/tickets/${key}/comments`, { clientId: crypto.randomUUID(), body: cut }],
+  ]
+  const agent: [string, string, object][] = [
+    ['POST', '/agent/tickets', { title: 'x', description: cut }],
+    ['POST', `/agent/tickets/${key}/comments`, { body: cut }],
+    ['POST', `/agent/tickets/${key}/move`, { status: 'review', comment: cut }],
+    ['POST', '/agent/questions', { question: cut }],
+    ['POST', '/agent/questions', { question: 'x', options: ['one', cut] }],
+  ]
+  const responses = [
+    ...(await Promise.all(web.map(([method, path, body]) => board.webRaw(method, path, body)))),
+    ...(await Promise.all(agent.map(([method, path, body]) => board.agentRaw('agent-1', method, path, body)))),
+  ]
+  for (const response of responses) {
+    assert.equal(response.status, 400)
+    assert.match(errorOf(response).message, /^"\w+" must not contain a NUL character$/)
+  }
 })
 
 test('paths that try to get around the rules', async () => {

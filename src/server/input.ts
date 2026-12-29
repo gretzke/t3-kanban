@@ -11,10 +11,16 @@ export function hasControlCharacter(value: string): boolean {
   return CONTROL_CHARACTER.test(value)
 }
 
+/** SQLite ends a text at NUL in some functions, so the rest would be lost. */
+function checkNoNul(name: string, value: string): void {
+  if (value.includes('\0')) throw badRequest(`"${name}" must not contain a NUL character`)
+}
+
 export function textField(fields: Fields, name: string, max: number): string {
   const value = fields[name]
   if (typeof value !== 'string') throw badRequest(`"${name}" must be a text`)
   if (value.length > max) throw badRequest(`"${name}" is too long. The limit is ${max} characters.`)
+  checkNoNul(name, value)
   return value
 }
 
@@ -42,6 +48,7 @@ export function listField(fields: Fields, name: string, max: number): string[] {
     throw badRequest(`"${name}" must be a list of texts`)
   }
   if (value.length > max) throw badRequest(`"${name}" has too many entries. The limit is ${max}.`)
+  for (const item of value) checkNoNul(name, item)
   return value
 }
 
