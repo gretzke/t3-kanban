@@ -1,5 +1,6 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import { request, type IncomingHttpHeaders, type RequestOptions } from 'node:http'
 import { createServer, type AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -87,7 +88,8 @@ export function temporaryFolder(t: TestContext, before: () => Promise<void> = as
   const folder = realpathSync(mkdtempSync(join(tmpdir(), 'kb-')))
   t.after(async () => {
     await before()
-    rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+    // rmSync does not list a folder again for its retries, so a process that still writes breaks it.
+    await rm(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
   })
   return folder
 }
