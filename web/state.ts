@@ -17,7 +17,6 @@ export const notices = signal<Notification[] | null>(null)
 export const project = signal('')
 export const tag = signal('')
 export const grouped = signal(false)
-export const lane = signal<Status>('in_progress')
 export const loadError = signal('')
 export const offline = signal(false)
 export const problem = signal('')
@@ -87,7 +86,6 @@ export function changeArchive(key: string, action: 'restore' | 'archive') {
   return act(async () => {
     const result = await api.archiveTicket(key, action)
     if (ticket.value?.key === key) ticket.value = result
-    if (action === 'restore') lane.value = result.status
   })
 }
 
@@ -113,7 +111,8 @@ export async function refresh(change?: ChangeEvent) {
   if (route.startsWith('/d/') && shouldLoadDoc(doc.value?.ticketKey, change)) {
     work.push(requests.load(api.doc(key, new URLSearchParams(search).get('version')), doc))
   }
-  if (route === '/q' && (!questions.value || changed('questions'))) work.push(requests.load(api.questions(), questions))
+  if ((route === '/' || route === '/q') && (!questions.value || changed('questions')))
+    work.push(requests.load(api.questions(), questions))
   if (route.startsWith('/q/') && (question.value?.key !== key || changed('questions', change?.questionKeys)))
     work.push(requests.load(api.question(key), question))
   if (route === '/n' && (!notices.value || !change || change.topics.includes('notifications')))
@@ -185,7 +184,6 @@ export function move(key: string, status: Status, before?: string | null) {
     () => api.move(key, { status, before }),
     () => {
       moving.value = null
-      lane.value = status
     },
   )
 }

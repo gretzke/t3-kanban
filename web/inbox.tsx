@@ -7,7 +7,7 @@ import { Icon } from './icons.tsx'
 import { Gallery } from './media.tsx'
 import { deliveryIssue } from './logic.ts'
 import { Markdown } from './markdown.ts'
-import { Project, DeliveryState, Time, Thread, PageHeader } from './common.tsx'
+import { Project, DeliveryState, Time, Thread, PageHeader, Sheet } from './common.tsx'
 
 function Status({ item: q }: { item: Question }) {
   if (deliveryIssue(q.delivery)) return <span class="failed">Delivery issue</span>
@@ -16,34 +16,75 @@ function Status({ item: q }: { item: Question }) {
 }
 
 export function Questions() {
+  const [key, setKey] = useState('')
+  const active = questions.value?.find((q) => q.key === key)
   return (
-    <article class="page inbox">
+    <article class="page inbox question-list">
       <header>
         <h1>Questions</h1>
       </header>
-      {questions.value?.map((q) => (
-        <a class="question-row" href={'/q/' + q.key} key={q.key}>
-          <div class="line">
-            <Project id={q.projectId} />
-            {q.key}
-            <span class="grow" />
-            <Status item={q} />
+      {questions.value
+        ?.slice()
+        .sort((a, b) => Number(b.blocking && b.status === 'open') - Number(a.blocking && a.status === 'open'))
+        .map((q) => (
+          <div class={'question-row ' + (q.blocking && q.status === 'open' ? 'urgent' : '')} key={q.key}>
+            <a href={'/q/' + q.key}>
+              <div class="line">
+                <Project id={q.projectId} />
+                {q.key}
+                <span class="grow" />
+                <Status item={q} />
+              </div>
+              <h3>{q.question}</h3>
+              {q.answer && (
+                <div class="given">
+                  <Icon name="reply" size={15} />
+                  {q.answer.text}
+                </div>
+              )}
+            </a>
+            {q.status === 'open' && (
+              <button class="answer" onClick={() => setKey(q.key)}>
+                Answer
+                <Icon name="reply" size={16} />
+              </button>
+            )}
           </div>
-          <h3>{q.question}</h3>
-          {q.delivery?.error && <div class="error">{q.delivery.error}</div>}
-        </a>
-      ))}
+        ))}
       {questions.value?.length === 0 && (
         <div class="empty">
           <Icon name="questions" size={36} />
           No questions
         </div>
       )}
+      {active && <AnswerSheet item={active} close={() => setKey('')} />}
     </article>
   )
 }
 
+export function AnswerSheet({ item, close }: { item: Question; close: () => void }) {
+  return (
+    <Sheet title={item.key} close={close}>
+      <Answer key={item.key} item={item} close={close} />
+    </Sheet>
+  )
+}
+
 export function QuestionPage({ item: q }: { item: Question }) {
+  return (
+    <article class="page question-page">
+      <PageHeader title={q.key} to="/q">
+        <Thread url={q.thread.link} title={q.thread.title} />
+        <button aria-label="Delete question" onClick={() => remove('questions', q.key)}>
+          <Icon name="trash" />
+        </button>
+      </PageHeader>
+      <Answer item={q} />
+    </article>
+  )
+}
+
+function Answer({ item: q, close }: { item: Question; close?: () => void }) {
   const [selected, setSelected] = useState<number | null>(null)
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
@@ -54,33 +95,29 @@ export function QuestionPage({ item: q }: { item: Question }) {
     setBusy(true)
     const sent = await act(async () => {
       const result = await api.answer(q.key, selected === null ? { text } : { option: selected })
+      if (questions.value) questions.value = questions.value.map((item) => (item.key === q.key ? result : item))
       if (question.value?.key === q.key && question.value.status === 'open') question.value = result
     })
     setBusy(false)
     setRetry(!sent)
+    if (sent) close?.()
   }
   return (
-    <article class="page">
-      <PageHeader title={q.key} to="/q">
-        <Thread url={q.thread.link} title={q.thread.title} />
-        <button aria-label="Delete question" onClick={() => remove('questions', q.key)}>
-          <Icon name="trash" />
-        </button>
-      </PageHeader>
-      <div class="content">
-        <div class="line">
-          <Project id={q.projectId} />
-          {q.ticketKey && (
-            <a class="action" href={'/t/' + q.ticketKey}>
-              {q.ticketKey}
-            </a>
-          )}
-          <span class="grow" />
-          <Status item={q} />
-        </div>
-        <h1>{q.question}</h1>
-        <Markdown text={q.context} />
-        <Gallery files={q.media} />
+    <div class="content answer-body">
+      <div class="line">
+        <Project id={q.projectId} />
+        {q.ticketKey && (
+          <a class="action" href={'/t/' + q.ticketKey}>
+            {q.ticketKey}
+          </a>
+        )}
+        <span class="grow" />
+        <Status item={q} />
+      </div>
+      <h1>{q.question}</h1>
+      <Markdown text={q.context} />
+      <Gallery files={q.media} />
+      <div class="reply-form">
         <div class="options">
           {q.options.map((option, i) => (
             <button
@@ -92,7 +129,7 @@ export function QuestionPage({ item: q }: { item: Question }) {
               }}
             >
               <i />
-              {option}
+              <strong>{option}</strong>
               {q.recommended === i && <span>Recommended</span>}
             </button>
           ))}
@@ -111,6 +148,11 @@ export function QuestionPage({ item: q }: { item: Question }) {
               }}
               disabled={busy}
             />
+            {retry && close && (
+              <div class="error" role="alert">
+                Answer could not be sent
+              </div>
+            )}
             <button
               class="primary confirm"
               disabled={busy || (selected === null && !text.trim())}
@@ -132,7 +174,7 @@ export function QuestionPage({ item: q }: { item: Question }) {
           </>
         )}
       </div>
-    </article>
+    </div>
   )
 }
 
@@ -190,7 +232,7 @@ function Push() {
 
 export function Notifications() {
   return (
-    <article class="page inbox">
+    <article class="page inbox notifications">
       <header>
         <h1>Notifications</h1>
         {!!notices.value?.length && (
@@ -215,12 +257,16 @@ export function Notifications() {
               if (!n.readAt) void act(() => api.read(n.id))
             }}
           >
+            <span class={'event ' + n.kind}>
+              <Icon name={n.kind === 'review' ? 'review' : n.kind === 'question' ? 'questions' : 'failed'} />
+            </span>
             <div class="line">
               <Project id={n.projectId} />
+              <span class="kind">{n.questionKey || n.ticketKey}</span>
               <span class="grow" />
               <Time date={n.createdAt} />
             </div>
-            <h3>{n.title}</h3>
+            <h3>{n.title.replace((n.questionKey || n.ticketKey) + ' ', '')}</h3>
             {n.kind !== 'question' && <div class={n.kind === 'review' ? '' : 'failed'}>{n.body}</div>}
           </a>
           <button aria-label="Delete notification" onClick={() => void act(() => api.clear(n.id))}>

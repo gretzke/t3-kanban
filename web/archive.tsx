@@ -45,6 +45,7 @@ function ArchiveSetting() {
         ))}
         <option value="0">Never</option>
       </select>
+      <Icon name="down" size={16} />
     </label>
   )
 }

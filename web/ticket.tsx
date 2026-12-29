@@ -1,6 +1,6 @@
 import { useState, useLayoutEffect, useRef } from 'preact/hooks'
 import { LIMITS, STATUSES, STATUS_LABELS, type TicketDetail, type Status } from '../src/shared/types.ts'
-import { act, changeArchive, board, go, lane, moving, project, projects, remove } from './state.ts'
+import { act, changeArchive, board, go, moving, project, projects, remove } from './state.ts'
 import {
   draft,
   availableProject,
@@ -115,6 +115,9 @@ export function TicketForm({ item, cancel }: { item?: TicketDetail; cancel?: () 
       field.style.height = field.scrollHeight + 'px'
     }
     grow()
+    void document.fonts.ready.then(() => {
+      if (field.isConnected) grow()
+    })
     window.addEventListener('resize', grow)
     return () => window.removeEventListener('resize', grow)
   }, [data.title])
@@ -164,7 +167,6 @@ export function TicketForm({ item, cancel }: { item?: TicketDetail; cancel?: () 
       if (!form.current?.isConnected) return
       if (projectId) localStorage.setItem('project', projectId)
       if (project.value) project.value = projectId
-      lane.value = status
       go('/t/' + result.key, true)
     })
     setBusy(false)
@@ -204,7 +206,7 @@ export function TicketForm({ item, cancel }: { item?: TicketDetail; cancel?: () 
                 >
                   {!projectId && (
                     <option disabled value="">
-                      Choose project
+                      {available.length ? 'Choose project' : 'No projects'}
                     </option>
                   )}
                   {available.map((p) => (
@@ -214,6 +216,7 @@ export function TicketForm({ item, cancel }: { item?: TicketDetail; cancel?: () 
                 <Icon name="down" size={16} />
               </label>
               <label>
+                <Dial status={data.status} />
                 <select
                   aria-label="Column"
                   value={data.status}
@@ -324,7 +327,8 @@ function Composer({ id, hidden }: { id: string; hidden: boolean }) {
     )
     setFailed(!sent)
     setBusy(false)
-    if (sent) requestAnimationFrame(() => window.scrollTo(0, document.body.scrollHeight))
+    if (sent)
+      requestAnimationFrame(() => document.querySelector('.comment:last-of-type')?.scrollIntoView({ block: 'end' }))
   }
   return (
     <div class="composer">
@@ -420,11 +424,14 @@ export function Ticket({ item: t }: { item: TicketDetail }) {
             <Gallery files={t.media} />
             <References item={t} />
           </section>
-          <section id="comments" class="conversation">
-            {!!t.comments.length && <h2>Comments ({t.comments.length})</h2>}
+          <section class="conversation">
+            <h2 id="comments">Comments{!!t.comments.length && <span>{t.comments.length}</span>}</h2>
             {t.comments.map((c) => (
-              <section class="comment" key={c.id}>
+              <section class={'comment ' + c.author} key={c.id}>
                 <div class="line">
+                  <span class="author">
+                    <Icon name={c.author === 'human' ? 'person' : 'agent'} size={16} />
+                  </span>
                   <strong>{c.author === 'human' ? 'You' : 'Agent'}</strong>
                   <Time date={c.createdAt} />
                 </div>
@@ -433,9 +440,9 @@ export function Ticket({ item: t }: { item: TicketDetail }) {
                 <DeliveryState item={c.delivery} projectId={t.projectId} />
               </section>
             ))}
+            <Composer id={t.key} hidden={editing} />
           </section>
         </div>
-        <Composer id={t.key} hidden={editing} />
       </article>
     </>
   )

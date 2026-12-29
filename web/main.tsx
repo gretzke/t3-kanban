@@ -16,37 +16,39 @@ function Navigation() {
   const route = path.value
   const inArchive = route === '/archive' || (route.startsWith('/t/') && !!ticket.value?.archivedAt)
   return (
-    <nav>
+    <header class="mast">
       <a class="brand" href="/">
         <img src="/icon.svg" width={32} height={32} alt="" />
         T3 Kanban
       </a>
-      <a
-        href="/"
-        aria-current={
-          !inArchive && (route === '/' || route.startsWith('/t/') || route.startsWith('/d/')) ? 'page' : undefined
-        }
-      >
-        <Icon name="board" />
-        Board
-      </a>
-      <a href="/q" aria-current={route.startsWith('/q') ? 'page' : undefined}>
-        <Icon name="questions" />
-        Questions{!!counts?.openQuestions && <b>{counts.openQuestions}</b>}
-      </a>
-      <a href="/n" aria-current={route === '/n' ? 'page' : undefined}>
-        <Icon name="bell" />
-        Notifications{!!counts?.unreadNotifications && <b>{counts.unreadNotifications}</b>}
-      </a>
-      <a href="/archive" aria-current={inArchive ? 'page' : undefined}>
-        <Icon name="archive" />
-        Archive
-      </a>
-      <a href="/new" aria-label="New ticket" class="primary">
-        <Icon name="plus" size={22} />
-        <span>New ticket</span>
-      </a>
-    </nav>
+      <nav>
+        <a
+          href="/"
+          aria-current={
+            !inArchive && (route === '/' || route.startsWith('/t/') || route.startsWith('/d/')) ? 'page' : undefined
+          }
+        >
+          <Icon name="board" />
+          Board
+        </a>
+        <a href="/q" aria-current={route.startsWith('/q') ? 'page' : undefined}>
+          <Icon name="questions" />
+          Questions{!!counts?.openQuestions && <b>{counts.openQuestions}</b>}
+        </a>
+        <a href="/n" aria-current={route === '/n' ? 'page' : undefined}>
+          <Icon name="bell" />
+          Notifications{!!counts?.unreadNotifications && <b>{counts.unreadNotifications}</b>}
+        </a>
+        <a href="/archive" aria-current={inArchive ? 'page' : undefined}>
+          <Icon name="archive" />
+          Archive
+        </a>
+        <a href="/new" aria-label="New ticket" class="primary">
+          <Icon name="plus" size={22} />
+          <span>New ticket</span>
+        </a>
+      </nav>
+    </header>
   )
 }
 
@@ -113,7 +115,9 @@ document.addEventListener('click', (event) => {
     return
   if (link.origin === location.origin) {
     event.preventDefault()
-    go(link.pathname + link.search)
+    const url = link.pathname + link.search
+    if (url === path.value) window.scrollTo(0, 0)
+    else go(url)
   }
 })
 connect()

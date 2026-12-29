@@ -5,6 +5,7 @@
   gap: 4px;
 }
 .age {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -13,10 +14,16 @@
 }
 .age select {
   font-size: 16px;
-  padding: 0 4px;
-  appearance: auto;
-  min-height: 44px;
+  padding: 0 24px 0 8px;
+  appearance: none;
+  height: 44px;
   font-weight: 550;
+  color: var(--accent);
+}
+.age svg {
+  position: absolute;
+  right: 4px;
+  pointer-events: none;
   color: var(--accent);
 }
 .archive-filters {
@@ -46,6 +53,7 @@
 }
 .archive-filters input {
   width: 100%;
+  min-height: 44px;
   outline: none;
 }
 .archive-filters svg {
@@ -57,7 +65,7 @@
 .archive-entry {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 12px;
   padding: 0 12px 0 18px;
 }
 .archive-entry + .archive-entry {
@@ -72,7 +80,8 @@
   color: var(--accent);
 }
 .archive-entry h3 {
-  margin: 7px 0;
+  margin: 6px 0;
+  font-size: 17px;
 }
 .archive-entry .line,
 .archived {

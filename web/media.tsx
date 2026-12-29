@@ -171,6 +171,7 @@ export function useFiles(initial: Media[] = []) {
 
 function UploadPreview({ file }: { file: Media }) {
   const [preview, setPreview] = useState(file.previewUrl)
+  const [originalFailed, setOriginalFailed] = useState(false)
   const needsPreview = /^image\/hei[cf]$/.test(file.mime)
   useEffect(() => {
     if (!needsPreview || file.previewUrl) return
@@ -195,6 +196,12 @@ function UploadPreview({ file }: { file: Media }) {
     }
   }, [file.id, file.previewUrl, needsPreview])
   if (file.kind !== 'image') return <Icon name={file.kind === 'video' ? 'play' : 'attach'} />
-  if (needsPreview && !preview) return <Icon name="image" />
+  // Safari can display the original while the server generates its JPEG.
+  if (needsPreview && !preview)
+    return originalFailed ? (
+      <Icon name="image" />
+    ) : (
+      <img src={file.url} alt="" onError={() => setOriginalFailed(true)} />
+    )
   return <img src={preview || file.url} alt="" />
 }

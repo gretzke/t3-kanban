@@ -2,7 +2,7 @@
   max-width: 740px;
   margin: auto;
   background: var(--paper);
-  min-height: calc(100dvh - var(--nav) - var(--top));
+  min-height: calc(100dvh - var(--nav) - var(--top) - 60px);
 }
 .page-head {
   position: sticky;
@@ -24,20 +24,62 @@
 .page.editor .fields {
   padding: 14px 18px 26px;
 }
-.ticket .content {
-  padding-top: 6px;
-}
+
 .ticket .content h1 {
-  margin-top: 4px;
+  margin-top: 8px;
+  line-height: 1.15;
 }
-.ticket .gallery {
-  margin: 10px 0;
+.ticket .content > section {
+  min-width: 0;
 }
-.ticket .question-link {
-  font-size: 14px;
+.ticket .conversation h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 19px;
+  margin: 12px 0;
 }
-.ticket .content h2 {
-  margin-top: 14px;
+.conversation h2 span {
+  font-size: 15px;
+  color: var(--muted);
+  font-weight: 500;
+}
+.comment {
+  padding: 10px 0 14px;
+}
+.comment .line {
+  gap: 8px;
+}
+.comment .markdown {
+  margin: 4px 0 0 36px;
+}
+.comment .delivery {
+  margin: 8px 0 0 36px;
+}
+.author {
+  display: grid;
+  place-items: center;
+  background: var(--active);
+  color: var(--accent);
+  border-radius: 9px;
+  width: 28px;
+  height: 28px;
+}
+.human .author {
+  color: var(--text);
+  background: var(--bg);
+}
+.comment time {
+  margin-left: auto;
+  font-size: 12px;
+}
+.ticket .question-link span {
+  text-transform: capitalize;
+}
+.status {
+  padding: 0 12px;
+  border-radius: 22px;
+  background: var(--bg);
 }
 .editor .suggestions button {
   color: var(--accent);
@@ -47,60 +89,86 @@
   opacity: 1;
   color: var(--muted);
 }
-.page textarea {
-  resize: none;
-}
-.ticket .content .question-link span {
-  text-transform: capitalize;
-}
-.ticket .content .line .project,
-.inbox .line .project {
-  flex-shrink: 1;
-  min-width: 0;
-}
-.ticket .content .line .status,
-.inbox .line > span:last-child {
-  flex: none;
-}
-.ticket .content .line time {
-  font-weight: 500;
-}
 @media (max-width: 849px) {
+  .page.ticket .content {
+    display: contents;
+  }
   .ticket:not([hidden]) {
     display: flex;
     flex-direction: column;
+    min-height: calc(100dvh - var(--nav) - var(--top) - 60px);
   }
-  .ticket .content {
-    flex: 1;
+  .ticket .content > section {
+    padding: 10px 18px 0;
+  }
+  .ticket .conversation {
+    display: contents;
+  }
+  .ticket .conversation h2,
+  .ticket .conversation .comment {
+    margin-inline: 18px;
+  }
+  .ticket .conversation h2 {
+    border-top: 1px solid var(--line);
+    padding-top: 18px;
+  }
+  .ticket .composer {
+    margin-top: auto;
   }
 }
 @media (min-width: 850px) {
-  .ticket.page {
-    max-width: 980px;
+  .page.ticket {
+    max-width: 1280px;
+    width: 94%;
+    background: none;
+    box-shadow: none;
   }
-  .ticket .content {
+  .ticket .page-head {
+    background: var(--bg);
+    border: none;
+    margin-bottom: 12px;
+    padding: 8px 0;
+  }
+  .page.ticket .content {
     display: grid;
-    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
-    column-gap: 32px;
+    grid-template-columns: minmax(0, 1.52fr) minmax(0, 1fr);
+    gap: 24px;
+    padding: 0;
+    align-items: start;
   }
-  .ticket .conversation {
-    grid-column: 2;
-    grid-row: 1;
-    border-left: 1px solid var(--line);
-    padding-left: 28px;
+  .ticket .content > section {
+    background: var(--paper);
+    border-radius: 22px;
+    padding: 26px 32px;
   }
-  .ticket .content .gallery {
-    grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  .ticket .content .conversation {
+    position: sticky;
+    top: 144px;
+    padding: 20px 24px 0;
+    max-height: calc(100dvh - 170px);
+    overflow: auto;
   }
-  .ticket .gallery :is(.photo, video, .photo img) {
-    height: 150px;
+  .ticket .conversation h2 {
+    margin: 4px 0 14px;
   }
   .ticket .content h1 {
-    font-size: 26px;
+    font-size: clamp(28px, 2.4vw, 36px);
+    margin-top: 14px;
+  }
+  .ticket .content .gallery {
+    grid-template-columns: repeat(auto-fit, minmax(min(158px, 100%), 1fr));
+  }
+  .ticket .gallery :is(.photo, video, .photo img) {
+    height: clamp(106px, 12vw, 185px);
   }
   .ticket .composer {
-    margin-left: 54%;
-    border-radius: 0 0 18px 0;
+    border-radius: 0 0 22px 22px;
+    margin-top: 8px;
+    padding: 14px 0 20px;
+  }
+  .ticket .content > section:first-child > .markdown {
+    font-size: 16px;
+    line-height: 1.6;
   }
 }
 .content .line {
@@ -117,6 +185,7 @@
 }
 .status {
   font-size: 14px;
+  flex: none;
 }
 .details {
   color: var(--muted);
@@ -127,7 +196,6 @@
   line-height: 1.55;
 }
 .markdown p,
-.markdown.plain {
   white-space: pre-wrap;
 }
 .document .markdown p {
@@ -196,22 +264,17 @@ dialog:has(.full) {
   display: flex;
   gap: 10px;
   align-items: center;
-  padding: 12px 0;
   min-height: 44px;
-  color: var(--accent);
-  border-block: 1px solid var(--line);
+  background: color-mix(in srgb, var(--yellow) 22%, var(--paper));
+  border-radius: 14px;
+  padding: 14px;
+  color: var(--text);
+  font-weight: 600;
 }
 .question-link span {
   margin-left: auto;
   white-space: nowrap;
   font-size: 13px;
-}
-.comment {
-  border-top: 1px solid var(--line);
-  padding: 14px 0;
-}
-.comment .markdown {
-  margin: 4px 0;
 }
 time,
 .delivery {
@@ -234,6 +297,9 @@ time,
   border-top: 1px solid var(--line);
   padding: 10px;
 }
+.composer .line {
+  flex-wrap: nowrap;
+}
 .composer fieldset.line {
   flex: 1;
 }
@@ -243,6 +309,7 @@ time,
 .composer .primary {
   padding: 0 10px;
 }
+.answer-body textarea,
 .page textarea,
 .editor input,
 .editor select {
@@ -253,12 +320,15 @@ time,
   border-radius: 10px;
   background: var(--bg);
 }
+.answer-body textarea,
 .page textarea {
   display: block;
+  resize: none;
   field-sizing: content;
   max-height: 36dvh;
 }
 .composer textarea {
+  flex: 1;
   max-height: 20dvh;
 }
 .uploads {
@@ -313,13 +383,13 @@ time,
   line-height: 1.25;
   overflow: hidden;
   max-height: none;
-  min-height: 0;
-  font-size: 24px;
-  font-weight: 650;
+  min-height: 44px;
+  font-size: 27px;
+  font-weight: 640;
   letter-spacing: -0.02em;
   background: none;
   padding: 14px 0;
-  margin-top: 8px;
+  margin-top: 10px;
   border-radius: 0;
 }
 .editor textarea {
@@ -338,6 +408,9 @@ time,
 .tag-editor input {
   background: none;
   padding: 4px 0;
+}
+.tag-editor .line {
+  flex-wrap: nowrap;
 }
 .tag-editor .actions {
   gap: 4px;
@@ -364,18 +437,47 @@ time,
   padding: 0 10px;
   color: var(--muted);
 }
+
+.selects label:last-child .dial {
+  position: absolute;
+  left: 12px;
+  top: 14px;
+  pointer-events: none;
+}
+.editor .selects label:last-child select {
+  padding-left: 36px;
+}
+.editor .attach {
+  background: var(--active);
+  border-radius: 24px;
+  padding: 0 14px;
+}
+.editor .form-actions {
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+  justify-content: space-between;
+}
+.editor .primary,
+.confirm {
+  border-radius: 24px;
+}
 .options {
   display: grid;
-  gap: 8px;
-  margin: 18px 0 10px;
+  gap: 6px;
+  margin: 14px 0 8px;
 }
 .options button {
   justify-content: flex-start;
-  padding: 12px;
+  padding: 12px 14px;
   gap: 12px;
   text-align: left;
-  border: 1px solid var(--line);
-  min-height: 54px;
+  background: var(--bg);
+  min-height: 52px;
+  border-radius: 14px;
+}
+.options strong {
+  font-weight: 570;
+  line-height: 1.3;
 }
 .options button i {
   border-radius: 50%;
@@ -386,8 +488,7 @@ time,
 }
 .options button[aria-pressed='true'] {
   background: var(--active);
-  border-color: var(--accent);
-  opacity: 1;
+  box-shadow: inset 0 0 0 2px var(--accent);
 }
 .options [aria-pressed='true'] i {
   border: 5px solid var(--accent);
@@ -398,108 +499,318 @@ time,
   color: var(--green);
 }
 .confirm {
-  margin-top: 16px;
+  margin-top: 12px;
   width: 100%;
+  min-height: 48px;
+}
+.answer-body h1 {
+  line-height: 1.16;
+  text-wrap: balance;
+  margin: 8px 0 12px;
+}
+.answer-body .waiting,
+.urgent .waiting {
+  background: var(--yellow);
+  color: #382600;
+  border-radius: 7px;
+  padding: 4px 7px;
+  font-size: 12px;
+}
+.answer-body .gallery :is(.photo, .photo img, video) {
+  height: clamp(115px, 20vh, 210px);
+}
+.answer-body .markdown {
+  margin: 12px 0;
+}
+.answer-body .line {
+  font-size: 13px;
+}
+.answer-body textarea {
+  min-height: 52px;
+}
+.options strong {
+  min-width: 0;
+}
+.options span {
+  flex: none;
+}
+dialog .answer-body {
+  padding: 0 4px 4px;
+}
+dialog .answer-body .gallery :is(.photo, .photo img, video) {
+  height: 120px;
+}
+dialog .answer-body h1 {
+  font-size: 23px;
+}
+dialog .answer-body .gallery {
+  margin: 10px 0;
 }
 .inbox header {
-  padding: 22px 18px 12px;
+  padding: 20px 18px 14px;
   flex-wrap: wrap;
   justify-content: space-between;
-}
-.question-row,
-.notice {
-  display: block;
-  border-top: 1px solid var(--line);
-  padding: 16px 18px;
-  position: relative;
-  font-size: 13px;
-  color: var(--muted);
+  gap: 4px;
 }
 .inbox h3 {
-  margin: 8px 0 4px;
+  margin: 5px 0 0;
   color: var(--text);
+  line-height: 1.33;
+  font-size: 17px;
 }
 .inbox .line {
   gap: 8px;
-  font-weight: 550;
+  font-weight: 510;
 }
-.push {
-  padding: 0 0 8px 18px;
-}
-.push .line {
-  min-height: 44px;
-}
-.push .line:not(.device) {
-  padding-right: 15px;
-}
-.push .device button,
-.push .blocked,
-.push p {
-  color: var(--muted);
-}
-.notice {
-  padding: 0;
+.notice,
+.question-row {
   display: flex;
+  position: relative;
   align-items: center;
+  gap: 8px;
+  padding: 0 8px 0 18px;
+  font-size: 13px;
+  color: var(--muted);
+  border-top: 1px solid var(--line);
+}
+.question-row a,
+.notice a {
+  display: block;
+  flex: 1;
+  min-width: 0;
+  padding: 16px 0;
+}
+.inbox .line > span:last-child {
+  flex: none;
+}
+.given {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  margin-top: 6px;
+}
+.given svg {
+  align-self: start;
+  margin-top: 2px;
+}
+.question-row .answer {
+  background: var(--active);
+  color: var(--accent);
+  flex: none;
+}
+.urgent {
+  background: color-mix(in srgb, var(--yellow) 14%, var(--paper));
+}
+.urgent .answer {
+  background: var(--ink);
+  color: white;
 }
 .notice a {
-  flex: 1;
-  padding: 16px 0 16px 24px;
-  min-width: 0;
+  padding-left: 46px;
+  position: relative;
 }
-.notice.unread {
+.event {
+  position: absolute;
+  top: 16px;
+  left: 0;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
   background: var(--active);
+  color: var(--accent);
+  border-radius: 12px;
 }
-.unread:before {
+.event.question {
+  background: color-mix(in srgb, var(--yellow) 25%, var(--paper));
+  color: var(--amber);
+}
+.event.delivery_failed {
+  background: color-mix(in srgb, var(--bad) 10%, var(--paper));
+  color: var(--bad);
+}
+.notice.unread .event:after {
   content: '';
   position: absolute;
-  left: 9px;
-  top: 24px;
-  height: 7px;
-  width: 7px;
+  top: -2px;
+  right: -2px;
+  width: 9px;
+  height: 9px;
   background: var(--accent);
+  border: 2px solid var(--paper);
   border-radius: 50%;
+}
+.notice a > div:last-child:not(.line) {
+  margin-top: 4px;
+}
+@media (max-width: 620px) {
+  .answer-body .gallery :is(.photo, .photo img, video) {
+    height: 115px;
+  }
+  .answer-body .gallery {
+    margin: 8px 0;
+  }
+  .answer-body .options {
+    margin: 6px 0;
+    gap: 4px;
+  }
+  .options button {
+    min-height: 46px;
+    padding: 8px 12px;
+  }
+  .answer-body .markdown {
+    margin: 8px 0;
+  }
+  .answer-body h1 {
+    font-size: 24px;
+    margin: 6px 0 8px;
+  }
+  .page .answer-body {
+    padding-top: 6px;
+  }
+  .question-row {
+    display: block;
+    padding: 0 18px;
+  }
+  .question-row .line {
+    flex-wrap: wrap;
+  }
+  .question-row .answer {
+    position: absolute;
+    right: 12px;
+    top: calc(50% - 22px);
+    padding: 0 14px;
+  }
+  .question-row .answer svg {
+    display: none;
+  }
+  .question-row .line .grow {
+    display: none;
+  }
+  .notice,
+  .question-row {
+    padding-left: 16px;
+  }
+  .notice {
+    gap: 4px;
+  }
+  .notice a {
+    padding-left: 42px;
+  }
+  .question-row:has(.answer) {
+    padding-right: 104px;
+  }
+  .inbox h3 {
+    font-size: 16px;
+  }
+  .selects label:last-child {
+    width: 46%;
+  }
+  .selects select {
+    font-size: 15px;
+  }
+  .editor .selects label:last-child select {
+    padding-left: 32px;
+  }
+  .selects label:last-child .dial {
+    left: 9px;
+  }
+  .suggestions button {
+    gap: 2px;
+  }
 }
 @media (min-width: 850px) {
   .page {
-    margin: 28px auto;
+    margin: 32px auto;
     min-height: 0;
-    border: 1px solid var(--line);
-    border-radius: 18px;
+    border-radius: 22px;
+    box-shadow: 0 3px 12px #163c3410;
+    width: 94%;
   }
   .page-head {
     top: 68px;
     padding: 10px 16px;
-    border-radius: 18px 18px 0 0;
+    border-radius: 22px 22px 0 0;
   }
   .page .content,
   .page.editor .fields,
-  .inbox header,
-  .question-row {
+  .inbox header {
     padding: 24px 32px;
   }
-  .content h1 {
+  .content h1,
+  .inbox h1,
+  .archive h1 {
+    font-size: 32px;
+  }
+  .editor textarea.title {
     font-size: 30px;
   }
-  .composer {
-    padding: 14px 20px;
-    border-radius: 0 0 18px 18px;
+  .page.editor .selects label {
+    max-width: 230px;
   }
-  .push {
-    padding: 0 0 16px 32px;
+  .editor .selects label:last-child {
+    max-width: 175px;
   }
-  .push .line:not(.device) {
-    padding-right: 29px;
+  .inbox,
+  .archive {
+    max-width: 860px;
   }
+  .notice,
+  .question-row {
+    padding: 0 24px 0 32px;
+    gap: 16px;
+  }
+  .question-row a,
   .notice a {
-    padding: 20px 10px 20px 32px;
+    padding-block: 20px;
+  }
+  .event {
+    top: 20px;
   }
   .notice:last-child,
   .question-row:last-child {
-    border-radius: 0 0 18px 18px;
+    border-radius: 0 0 22px 22px;
   }
-  .notice:hover,
-  .question-row:hover {
-    background: var(--bg);
+  .notice a:hover h3,
+  .question-row a:hover h3 {
+    color: var(--accent);
+  }
+  .question-page .answer-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    column-gap: 34px;
+    align-content: start;
+    align-items: start;
+  }
+  .page.question-page {
+    max-width: 1080px;
+  }
+  .question-page .answer-body > * {
+    grid-column: 1;
+  }
+  .question-page .answer-body .reply-form {
+    grid-column: 2;
+    grid-row: 1 / span 5;
+  }
+  .question-page .options {
+    margin-top: 6px;
+  }
+}
+
+@media (max-width: 370px) {
+  .selects label:last-child .dial {
+    display: none;
+  }
+  .editor .selects label:last-child select {
+    padding-left: 10px;
+  }
+  .options button {
+    display: grid;
+    grid-template-columns: 18px minmax(0, 1fr);
+    gap: 2px 10px;
+  }
+  .options span {
+    grid-column: 2;
+    margin: 0;
   }
 }
