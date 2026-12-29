@@ -10,6 +10,7 @@ If you are an agent and the user wants you to install the board, follow [skills/
 - Tickets, comments and questions can have photos, videos and other files.
 - A ticket keeps its rationale: design docs with all versions, its commits and your answers. An agent finds them later from a file or a commit.
 - A ticket can have sub-tickets, one level deep.
+- A ticket can have a start time. The board then gives it to the orchestrator chat at that time.
 - Finished tickets move to an archive.
 
 ## Requirements
@@ -35,14 +36,14 @@ Then open http://127.0.0.1:4170 on your Mac.
 
 ## Orchestrator chat
 
-The board never starts a T3 thread. It sends new work to one chat of the project, the orchestrator chat. Register it once for each project. There are two ways:
+The board sends new work to one chat of the project, the orchestrator chat. Register it once for each project. There are two ways:
 
 - Tell the main chat of the project to run `kanban orchestrator register`.
 - Choose one of the chats of the project in the web app.
 
 A second chat can take over only with `kanban orchestrator register --replace`, or if you choose it in the web app. A delegated thread cannot be the orchestrator chat.
 
-Without an orchestrator chat, tickets and comments wait on the board. They go out when a chat registers.
+Without an orchestrator chat, tickets and comments wait on the board. They go out when a chat registers. The board starts a chat itself in one case only: a ticket with a [start time](#start-later) is due and the project has no orchestrator chat.
 
 ## Other devices
 
@@ -102,17 +103,34 @@ launchctl kickstart -k gui/$(id -u)/io.github.t3-kanban
 | `t3Database` | `~/.t3/userdata/statev2.sqlite` | Path of the T3 Code database |
 | `maxUploadMB` | `4096` | Largest upload |
 | `allowChildOrchestrator` | `false` | Lets a delegated thread be the orchestrator chat, only for tests |
+| `connectionChecks` | an address of Apple and one of Google | Addresses that show whether the Mac is online. The board asks them only while a ticket with a start time is due and not late, and before it sends such a ticket. The request is a `GET` without data about you, your projects or the board. The operator of the address sees the IP address of your Mac. `[]` switches the check off, and the board then always counts as online |
 | `timing` | `{}` | Intervals in milliseconds, only for tests |
 
 ## How a ticket reaches an agent
 
 The board has five columns: Backlog, Todo, In progress, Review and Done. Backlog is for ideas. Todo means that an agent can take the ticket.
 
-When you create a ticket in Todo or move it there, the server sends its key and title to the orchestrator chat. The chat reads the ticket with `kanban show`. It then does the work itself or gives it to another agent. A ticket that an agent creates or moves causes no message.
+When you create a ticket in Todo or move it there, the server sends its key and title to the orchestrator chat. The chat reads the ticket with `kanban show`. It then does the work itself or gives it to another agent. A ticket that an agent creates or moves causes no message, except when it has a start time.
 
 The server waits 10 seconds after each new ticket or comment, but not longer than 30 seconds in total. Close tickets and comments thus arrive as one message with at most 20 entries. A ticket that leaves Todo before the send is not in the message.
 
 An agent claims a ticket with `kanban claim` before it starts. A second claim fails, also from the same chat. A ticket that goes back to Todo or Backlog is free again.
+
+## Start later
+
+A ticket in Backlog can have a start time. At that time the board moves it to Todo and tells the orchestrator chat, also if an agent set the time.
+
+```sh
+kanban create "Send the report" --start-at 2030-01-04T01:00
+kanban edit DEMO-12 --start-at none
+kanban list --scheduled
+```
+
+A move out of Backlog, a claim and the archive remove the time. The time is an instant: a later change of the time zone or of daylight saving time does not move it. A local time that occurs twice is the first one.
+
+If the Mac sleeps, the server is off or there is no connection, the ticket starts when all of them are back. The start counts only when somebody claims the ticket or moves it out of Todo. If the turn of the chat fails before that, the board sends the ticket again after 1, 5, 30 and 120 minutes, and after a usage limit not before its end. It sends a ticket at most 5 times. It does not send it again if the turn completed or if you stopped it.
+
+If the project has no orchestrator chat, or if it is archived or deleted, the board starts one chat and registers it. It tries this at most once an hour and three times in 24 hours. You get one notification if a limit is reached, if a message does not arrive, or if nobody takes the ticket in 24 hours of online time.
 
 ## Comments and questions
 
@@ -204,7 +222,9 @@ A person who can put a ticket into Todo gives instructions to an agent with full
 - The local port and the tailnet port are separate. A request from another device cannot use the rules of the local port.
 - The tailnet port accepts only the logins in `allowedLogins`. Tailscale Serve removes a forged `Tailscale-User-Login` header and sets the real one. Without a configured login the port refuses all requests.
 - Other websites in your browser cannot use the board. The server checks `Host`, `Origin` and the fetch metadata, and a change needs a custom header.
-- The `kanban` command uses the socket. The socket has no route to answer a question, to send a message to a thread, or to change a notification or a setting.
+- The `kanban` command uses the socket. The socket has no route to answer a question, to send a message to a thread, or to change a notification or a setting. The one exception is a start time: the server sends the ticket to the orchestrator chat when it is due.
+- A due ticket with a start time can start a chat with full access to your Mac, also if an agent set the time. The board starts no chat for another reason.
+- The server asks the addresses in `connectionChecks` whether the Mac is online, but only for due tickets with a start time. The request has no data of yours.
 - The server sends push requests only to the known push services of Apple, Google, Mozilla and Microsoft.
 - An uploaded file never runs script in the origin of the board. HTML, SVG and PDF files are only downloads.
 - The `kanban` command reads the git repository. The server never does. No argument reaches git as an option or through a shell.
@@ -219,11 +239,12 @@ These risks remain:
 ## Command reference
 
 ```
-kanban list [--all] [--archived] [--parent KEY] [--status S]... [--tag T]... [--limit N]
+kanban list [--all] [--archived] [--scheduled] [--parent KEY] [--status S]... [--tag T]...
+            [--limit N]
 kanban show KEY
-kanban create TITLE [--parent KEY] [--description TEXT|-] [--status S] [--tag T]...
-              [--attach FILE]... [--claim]
-kanban edit KEY [--title T] [--description TEXT|-] [--parent KEY|none]
+kanban create TITLE [--parent KEY] [--description TEXT|-] [--status S] [--start-at WHEN]
+              [--tag T]... [--attach FILE]... [--claim]
+kanban edit KEY [--title T] [--description TEXT|-] [--parent KEY|none] [--start-at WHEN|none]
 kanban claim KEY [--takeover]
 kanban move KEY STATUS [--comment TEXT|-] [--attach FILE]...
 kanban comment KEY TEXT|- [--attach FILE]...
@@ -252,7 +273,7 @@ kanban question show Q-KEY
 kanban question withdraw Q-KEY [--reason TEXT]
 ```
 
-A ticket key looks like `DEMO-12`, a question key like `Q-3` and a doc key like `D-7`. The statuses are `backlog`, `todo`, `in-progress`, `review` and `done`. A `-` as TEXT or FILE reads the standard input.
+A ticket key looks like `DEMO-12`, a question key like `Q-3` and a doc key like `D-7`. The statuses are `backlog`, `todo`, `in-progress`, `review` and `done`. A `-` as TEXT or FILE reads the standard input. WHEN is a date and time such as `2030-01-04T01:00`. Without an offset it is the local time of this Mac.
 
 The command finds the project from the T3 thread or from the current folder, also in a git worktree. `--project` selects another one by name, prefix, id or path. `kanban projects` also lists a project that is gone in T3 Code, as long as it has open tickets. You can select it, but not create tickets in it. `--json` prints the full object. `--thread` replaces the thread id from `T3CODE_THREAD_ID`.
 
@@ -295,7 +316,7 @@ git pull
 
 ## Limits
 
-- The board runs on one Mac. While the Mac sleeps, the board is offline and sends nothing.
+- The board runs on one Mac. While the Mac sleeps, the board is offline and sends nothing. A ticket whose start time passes starts after the wake.
 - The board depends on the output of the `t3` command and on the internal T3 Code database. Both can change with a T3 Code update.
 
 ## Development
