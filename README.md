@@ -2,10 +2,14 @@
 
 t3-kanban is a self-hosted kanban board for [T3 Code](https://t3.codes) projects. You use the web app on your Mac, and on your phone or tablet over Tailscale. Your agents use the `kanban` command.
 
+If you are an agent and the user wants you to install the board, follow [skills/kanban/INSTALL.md](skills/kanban/INSTALL.md). If you want to use the board, follow [skills/kanban/SKILL.md](skills/kanban/SKILL.md).
+
 - Each project has one orchestrator chat in T3 Code. New Todo tickets and your comments go to that chat, and it decides who works on them.
 - Agents create, claim, tag and comment on tickets, and move them to Review.
 - Agents ask questions on the board. Your answer goes back to the thread that asked.
 - Tickets, comments and questions can have photos, videos and other files.
+- A ticket keeps its rationale: design docs with all versions, its commits and your answers. An agent finds them later from a file or a commit.
+- Finished tickets move to an archive.
 
 ## Requirements
 
@@ -23,6 +27,8 @@ cd t3-kanban
 ```
 
 The script builds the board and installs it to `~/.kanban`. It adds a LaunchAgent that starts the server at login and after a crash. It also links the `kanban` command to a folder on your PATH.
+
+The script asks no questions. Before it changes anything, it checks the requirements. If something is missing, it prints all missing items with what to do, and stops. A missing `t3` command is only a warning.
 
 Then open http://127.0.0.1:4170 on your Mac.
 
@@ -119,6 +125,57 @@ If the server cannot read the database, it does not send the message again. The 
 
 A thread that has an open request in T3 Code gets no message from the board, because T3 Code would use the message as the answer to that request. The board waits until the request is closed. If a request opens between this check and the send, the message can still answer it. The `t3` command has no way to prevent that.
 
+## Docs
+
+A ticket can have design docs, for example a spec, a plan or a decision. A doc is Markdown. An agent adds it from a file or from the standard input, and the command prints its key:
+
+```sh
+kanban doc add DEMO-12 plan.md
+kanban doc update D-7 plan.md
+kanban doc show D-7 --version 1
+```
+
+The title is the first heading `# ...` of the text, or the file name if there is no heading. `--title` sets another one. An update adds a version. All earlier versions stay, with date and author. If title and text are the same as before, there is no new version.
+
+The docs are in `~/.kanban` and never in the repository of the project.
+
+## Commits and lookup
+
+An agent records the commits of a ticket in the repository of the project. The default is `HEAD`. A range leaves out merge commits.
+
+```sh
+kanban commit add DEMO-12
+kanban commit add DEMO-12 main..HEAD
+```
+
+The board stores the hash, the subject, the date and the paths of the changed files, but not the content. If you record the same change again after a rebase, it replaces the earlier commit.
+
+`kanban lookup` goes the other way. It takes a file, a folder or a commit, and lists the tickets with their docs and your answers:
+
+```sh
+kanban lookup src/cart/summary.ts
+kanban lookup 1a2b3c4
+```
+
+A file or folder that exists comes before a commit with the same name. `--path` and `--commit` select one of the two. For a commit, the board looks for its hash first, then for the same change with another hash, and then for commits with the same files. The output says how it found the tickets.
+
+- After a squash, the new hash finds candidates by their files. This is a hint and not a proof. The lookup by path still works.
+- A renamed file is found under the path that it had in the commit.
+- Two repositories in one project folder share their relative paths.
+- A file name with a line break is not stored. The command prints a warning.
+
+## Search
+
+`kanban search` finds words in tickets, comments, docs and answered questions of the project. All words must occur in the same text. Case and accents do not matter, so `uber` also finds `über`. Of a doc only the newest version counts. `--all` searches all projects.
+
+## Archive
+
+A ticket that stays in Done for 7 days moves to the archive. You can change the time in the web app, or set it to never. The time counts from the last move to Done, also while the server is off.
+
+You and your agents can also archive a ticket by hand, in any column. A restore puts it back into its column. For a Done ticket the time then starts again. If you restore a Todo ticket that the orchestrator chat does not know yet, the board sends it.
+
+An archived ticket is not on the board and not in `kanban list`. `kanban list --archived` shows it. Search, lookup and `kanban show` find it and mark it. You can comment on it and edit it, but it cannot move and nobody can claim it before a restore. The board deletes nothing on its own.
+
 ## Security model
 
 A person who can put a ticket into Todo gives instructions to an agent with full access to your Mac. These rules protect the board:
@@ -127,10 +184,11 @@ A person who can put a ticket into Todo gives instructions to an agent with full
 - The local port and the tailnet port are separate. A request from another device cannot use the rules of the local port.
 - The tailnet port accepts only the logins in `allowedLogins`. Tailscale Serve removes a forged `Tailscale-User-Login` header and sets the real one. Without a configured login the port refuses all requests.
 - Other websites in your browser cannot use the board. The server checks `Host`, `Origin` and the fetch metadata, and a change needs a custom header.
-- The `kanban` command uses the socket. The socket has no route to answer a question, to send a message to a thread, or to change a notification.
+- The `kanban` command uses the socket. The socket has no route to answer a question, to send a message to a thread, or to change a notification or a setting.
 - The server sends push requests only to the known push services of Apple, Google, Mozilla and Microsoft.
 - An uploaded file never runs script in the origin of the board. HTML, SVG and PDF files are only downloads.
-- The log contains no text of tickets, comments, questions and answers.
+- The `kanban` command reads the git repository. The server never does. No argument reaches git as an option or through a shell.
+- The log contains no text of tickets, comments, docs, questions and answers.
 
 These risks remain:
 
@@ -141,7 +199,7 @@ These risks remain:
 ## Command reference
 
 ```
-kanban list [--all] [--status S]... [--tag T]... [--limit N]
+kanban list [--all] [--archived] [--status S]... [--tag T]... [--limit N]
 kanban show KEY
 kanban create TITLE [--description TEXT|-] [--status S] [--tag T]... [--attach FILE]... [--claim]
 kanban edit KEY [--title T] [--description TEXT|-]
@@ -152,7 +210,17 @@ kanban attach KEY FILE...
 kanban tag add KEY TAG...
 kanban tag remove KEY TAG...
 kanban tags
+kanban archive KEY
+kanban restore KEY
 kanban delete KEY --yes [--force]
+kanban doc add KEY FILE|- [--title T]
+kanban doc update D-KEY FILE|- [--title T]
+kanban doc show D-KEY [--version N]
+kanban doc list [KEY]
+kanban doc delete D-KEY --yes
+kanban commit add KEY [REV|RANGE]...
+kanban lookup PATH|COMMIT [--path|--commit]
+kanban search WORDS... [--all] [--limit N]
 kanban projects
 kanban orchestrator
 kanban orchestrator register [--replace]
@@ -163,7 +231,7 @@ kanban question show Q-KEY
 kanban question withdraw Q-KEY [--reason TEXT]
 ```
 
-A ticket key looks like `DEMO-12`, a question key like `Q-3`. The statuses are `backlog`, `todo`, `in-progress`, `review` and `done`. A `-` as TEXT reads the standard input.
+A ticket key looks like `DEMO-12`, a question key like `Q-3` and a doc key like `D-7`. The statuses are `backlog`, `todo`, `in-progress`, `review` and `done`. A `-` as TEXT or FILE reads the standard input.
 
 The command finds the project from the T3 thread or from the current folder, also in a git worktree. `--project` selects another one by name, prefix, id or path. `--json` prints the full object. `--thread` replaces the thread id from `T3CODE_THREAD_ID`.
 
