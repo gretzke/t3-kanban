@@ -66,7 +66,23 @@ export function Sheet({ title, close, children }: { title: string; close: () => 
     el.focus({ preventScroll: true })
     return () => {
       el.close()
-      if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true })
+      if (
+        opener instanceof HTMLElement &&
+        opener !== document.body &&
+        opener.isConnected &&
+        !opener.matches(':disabled')
+      ) {
+        opener.focus({ preventScroll: true })
+        return
+      }
+      // A sent answer or a replaced sheet can remove the original opener.
+      requestAnimationFrame(() => {
+        if (document.activeElement !== document.body || document.querySelector('dialog[open]')) return
+        const target =
+          document.querySelector<HTMLElement>('.project-menu, .question-row a, .page-head button') ??
+          document.querySelector<HTMLElement>('nav a[aria-current], nav .primary')
+        target?.focus({ preventScroll: true })
+      })
     }
   }, [])
   return (
@@ -179,8 +195,24 @@ export function Dial({ status }: { status: Status }) {
   )
 }
 
+// A release over the newly opened sheet must not count as a second tap.
+let holding = false
+export function holdToMove(key: string) {
+  holding = true
+  function released(event: TouchEvent) {
+    if (event.touches?.length) return
+    holding = false
+    document.removeEventListener('touchend', released, true)
+    document.removeEventListener('touchcancel', released, true)
+  }
+  document.addEventListener('touchend', released, true)
+  document.addEventListener('touchcancel', released, true)
+  moving.value = key
+}
+
 export function MoveSheet() {
   const key = moving.value
+  const pressed = useRef(false)
   if (!key) return null
   const status = board.value?.tickets.find((t) => t.key === key)?.status ?? ticket.value?.status
   return (
@@ -189,7 +221,12 @@ export function MoveSheet() {
         <button
           class="row"
           aria-pressed={status === s}
-          onClick={() => {
+          onPointerDown={() => {
+            pressed.current = !holding
+          }}
+          onClick={(event) => {
+            if (holding || (event.detail > 0 && !pressed.current)) return
+            pressed.current = false
             moving.value = null
             if (status !== s) move(key, s)
           }}

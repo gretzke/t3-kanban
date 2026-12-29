@@ -7,6 +7,7 @@ import {
   connect,
   go,
   loadError,
+  archiveError,
   offline,
   notices,
   path,
@@ -29,7 +30,7 @@ import './style.css'
 
 function Navigation() {
   const counts = board.value?.counts
-  const count = questions.value?.filter((q) => q.status === 'open').length
+  const count = questions.value?.filter((q) => q.status === 'open').length ?? counts?.openQuestions
   const route = path.value
   const inArchive = route === '/archive' || (route.startsWith('/t/') && !!ticket.value?.archivedAt)
   return (
@@ -104,6 +105,7 @@ function Content() {
 
 function App() {
   const route = path.value
+  const error = problem.value || archiveError.value || loadError.value
   const previous = useRef(route)
   const main = useRef<HTMLElement>(null)
   useLayoutEffect(() => {
@@ -118,9 +120,9 @@ function App() {
       <main ref={main}>
         <Content />
       </main>
-      {(problem.value || loadError.value || (offline.value && (route !== '/' || !board.value))) && (
+      {(error || (offline.value && (route !== '/' || !board.value))) && (
         <div class="alert" role="alert">
-          {problem.value || loadError.value || 'Reconnecting…'}
+          {error || 'Reconnecting…'}
           {problem.value ? (
             <button aria-label="Dismiss" onClick={() => (problem.value = '')}>
               <Icon name="close" />

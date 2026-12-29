@@ -552,6 +552,9 @@ time,
   width: 100%;
   min-height: 48px;
 }
+.answer-status:empty {
+  position: absolute;
+}
 .receipt {
   display: flex;
   align-items: center;
@@ -1371,7 +1374,7 @@ dialog .answer-body .gallery {
 }
 
 @media (min-width: 850px) {
-  main:has(> .editor, > .question-page, > .ticket.fresh:not([hidden])) {
+  main:has(> .editor, > .question-page) {
     min-height: calc(100dvh - 68px);
     display: flex;
     flex-direction: column;
@@ -1382,20 +1385,6 @@ dialog .answer-body .gallery {
   }
   .page.editor {
     max-width: 760px;
-  }
-  .ticket.fresh:not([hidden]) {
-    max-width: 760px;
-    min-height: 0;
-    background: var(--paper);
-    border-radius: 24px;
-    box-shadow: 0 3px 12px #163c3410;
-  }
-  .ticket.fresh .page-head {
-    background: var(--paper);
-    margin: 0;
-    border-bottom: 1px solid var(--line);
-    border-radius: 24px 24px 0 0;
-    padding: 10px 16px;
   }
 }
 .fresh .origin {
@@ -1433,6 +1422,7 @@ dialog .answer-body .gallery {
 }
 @media (min-width: 850px) {
   .fresh .composer {
+    background: var(--paper);
     margin: 0;
     padding: 8px 32px 32px;
     border: none;
@@ -1484,6 +1474,7 @@ dialog .answer-body .gallery {
     display: block;
   }
   .fresh .content > section {
+    border-radius: 24px 24px 0 0;
     padding-bottom: 8px;
   }
   .fresh .content .project {

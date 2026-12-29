@@ -1,6 +1,8 @@
-import { useState, useEffect, useRef } from 'preact/hooks'
-import { LIMITS, type Question, type AnswerBody } from '../src/shared/types.ts'
-import { act, notices, question, questions, remove, refresh } from './state.ts'
+import { signal } from '@preact/signals'
+import { answerBody, blankAnswer, updateAnswer, type Answers, type AnswerAction } from './answers.ts'
+import { useState, useEffect, useRef, useLayoutEffect } from 'preact/hooks'
+import { LIMITS, type Question } from '../src/shared/types.ts'
+import { act, notices, question, questions, remove, refresh, ticket } from './state.ts'
 import { api } from './api.ts'
 import {
   blocked,
@@ -29,7 +31,7 @@ function Status({ item: q }: { item: Question }) {
 export function Questions() {
   const [split] = useState(() => matchMedia('(min-width: 850px)'))
   const [paneReady, setPaneReady] = useState(split.matches)
-  // Mount the preview on demand, then keep any draft when the window narrows.
+  // Mount the desktop preview only once it can be seen.
   useEffect(() => {
     if (paneReady) return
     const reveal = () => setPaneReady(true)
@@ -63,6 +65,7 @@ export function Questions() {
                 onClick={(e) => {
                   if (split.matches && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
                     e.preventDefault()
+                    if (q.status === 'open') touchQuestion(q.key)
                     setKey(q.key)
                   }
                 }}
@@ -91,8 +94,8 @@ export function Questions() {
           ))}
         </div>
         {active && paneReady && (
-          <aside class="decision-pane">
-            <Answer key={active.key} item={active} pane />
+          <aside key={active.key} class="decision-pane">
+            <Answer item={active} pane />
           </aside>
         )}
       </div>
@@ -107,56 +110,78 @@ export function Questions() {
   )
 }
 
-// Keep the submitted question in place if its live update arrives before
-// the POST resolves. The lock also covers the confirmation interval.
-export function useAnswer(close?: () => void) {
-  const [submitted, setSubmitted] = useState<Question | null>(null)
-  const [receipt, setReceipt] = useState('')
-  const [failure, setFailure] = useState<{ key: string; message: string } | null>(null)
-  const locked = useRef(false)
-  const timer = useRef<number | undefined>(undefined)
-  const mounted = useRef(true)
-  useEffect(
-    () => () => {
-      mounted.current = false
-      window.clearTimeout(timer.current)
-    },
-    [],
-  )
-  async function send(item: Question, body: AnswerBody) {
-    if (locked.current) return
-    locked.current = true
-    setFailure(null)
-    setSubmitted(item)
-    let result: Question
-    try {
-      result = await api.answer(item.key, body)
-    } catch (e) {
-      locked.current = false
-      setSubmitted(null)
-      setFailure({ key: item.key, message: (e as Error).message || 'Answer could not be sent' })
-      return
-    }
-    if (questions.value) questions.value = questions.value.map((q) => (q.key === item.key ? result : q))
-    if (question.value?.key === item.key && question.value.status === 'open') question.value = result
-    void refresh()
-    if (!mounted.current) return
-    setReceipt(result.answer?.text ?? (body.option != null ? item.options[body.option] : body.text!))
-    timer.current = window.setTimeout(() => {
-      locked.current = false
-      setSubmitted(null)
-      setReceipt('')
-      close?.()
-    }, 1050)
+// Keep drafts in memory across route changes, sheet dismissal and pane switches.
+const drafts = signal<Answers>(new Map())
+function change(key: string, action: AnswerAction) {
+  drafts.value = updateAnswer(drafts.peek(), key, action)
+}
+export function hasDraft(key: string) {
+  return drafts.value.has(key)
+}
+export function touchQuestion(key: string) {
+  change(key, { type: 'touch' })
+}
+async function submit(item: Question) {
+  const key = item.key
+  const body = answerBody(drafts.peek().get(key) ?? blankAnswer)
+  if (!body || item.status !== 'open') return
+  change(key, { type: 'send' })
+  let result: Question
+  try {
+    result = await api.answer(key, body)
+  } catch (e) {
+    change(key, { type: 'failed', message: (e as Error).message || 'Answer could not be sent' })
+    return
   }
-  return { submitted, receipt, failure, send }
+  const text = result.answer?.text ?? (body.option != null ? item.options[body.option] : body.text!)
+  change(key, { type: 'sent', text })
+  if (questions.value) questions.value = questions.value.map((q) => (q.key === key ? result : q))
+  if (question.value?.key === key) question.value = result
+  const detail = ticket.value
+  if (detail?.questions.some((q) => q.key === key))
+    ticket.value = { ...detail, questions: detail.questions.map((q) => (q.key === key ? result : q)) }
+  void refresh()
+  window.setTimeout(() => change(key, { type: 'clear' }), 1050)
+}
+
+export function useAnswer(item: Question, close?: () => void) {
+  const draft = drafts.value.get(item.key)
+  const { selected, text, sending, error, receipt } = draft ?? blankAnswer
+  const confirmed = useRef(false)
+  useLayoutEffect(() => {
+    if (confirmed.current && !receipt) close?.()
+    confirmed.current = !!receipt
+  }, [receipt])
+  const busy = sending || !!receipt
+  const closed =
+    draft && !busy && item.status !== 'open'
+      ? item.status === 'withdrawn'
+        ? 'Question withdrawn'
+        : 'Already answered'
+      : ''
+  return {
+    selected,
+    text,
+    busy,
+    error,
+    receipt,
+    closed,
+    select: (index: number | null) => change(item.key, { type: 'select', index }),
+    write: (text: string) => change(item.key, { type: 'write', text }),
+    send: () => submit(item),
+    dismiss: () => change(item.key, { type: 'clear' }),
+  }
 }
 
 export function Receipt({ text }: { text: string }) {
   return (
-    <div class="receipt" role="status">
-      <Icon name="check" size={22} />
-      <span>{text}</span>
+    <div class="answer-status" role="status">
+      {text && (
+        <div class="receipt">
+          <Icon name="check" size={22} />
+          <span>{text}</span>
+        </div>
+      )}
     </div>
   )
 }
@@ -168,6 +193,9 @@ export function choices(item: Question) {
 }
 
 export function AnswerSheet({ item, close }: { item: Question; close: () => void }) {
+  useLayoutEffect(() => {
+    if (item.status === 'open') touchQuestion(item.key)
+  }, [item.key])
   return (
     <Sheet title={item.key} close={close}>
       <Answer key={item.key} item={item} close={close} />
@@ -198,110 +226,98 @@ export function Recommended() {
 }
 
 function Answer({ item: q, close, pane }: { item: Question; close?: () => void; pane?: boolean }) {
-  const [selected, setSelected] = useState<number | null>(null)
-  const [text, setText] = useState('')
-  const { submitted, receipt, failure, send } = useAnswer(close)
-  const error = failure?.message
-  const busy = !!submitted
+  const { selected, text, busy, error, receipt, closed, select, write, send } = useAnswer(q, close)
   const open = busy || q.status === 'open'
-  if (receipt)
-    return (
-      <div class="content answer-body sent">
-        <h1>{q.question}</h1>
-        <Receipt text={receipt} />
-      </div>
-    )
   return (
-    <div class="content answer-body">
-      <div class="answer-scroll">
-        <div class="prompt">
-          <div class="line">
-            <Project id={q.projectId} />
-            {q.ticketKey && (
-              <a class="action" href={'/t/' + q.ticketKey}>
-                {q.ticketKey}
-              </a>
-            )}
-            {!pane && !close && <Thread compact url={q.thread.link} title={q.thread.title} />}
-            <span class="grow" />
-            {pane ? <Thread url={q.thread.link} title={q.thread.title} /> : <Status item={q} />}
-          </div>
-          <h1>
-            {pane ? (
-              <a href={'/q/' + q.key}>
-                {q.question} <Icon name="link" size={18} />
-              </a>
-            ) : (
-              q.question
-            )}
-          </h1>
-          <Markdown text={q.context} />
-          <Gallery files={q.media} />
-        </div>
-        <div class="reply-form">
-          <div class="options">
-            {choices(q).map(({ text: option, index: i }) => (
-              <button
-                class={option.length > 52 ? 'long' : ''}
-                disabled={!open || busy}
-                aria-pressed={(open ? selected : q.answer?.option) === i}
-                onClick={() => {
-                  setText('')
-                  setSelected(i)
-                }}
-              >
-                <i />
-                <strong>
-                  {q.recommended === i && <Recommended />}
-                  {option}
-                </strong>
-              </button>
-            ))}
-          </div>
-          {open ? (
-            <>
-              <textarea
-                aria-label="Your answer"
-                placeholder="Your answer"
-                rows={2}
-                maxLength={LIMITS.answer}
-                value={text}
-                onInput={(e) => {
-                  setSelected(null)
-                  setText(e.currentTarget.value)
-                }}
-                disabled={busy}
-              />
-            </>
-          ) : (
-            <>
-              {q.answer && (
+    <div class={'content answer-body' + (receipt ? ' sent' : '')}>
+      {receipt && <h1>{q.question}</h1>}
+      <Receipt text={receipt} />
+      {!receipt && (
+        <>
+          <div class="answer-scroll">
+            <div class="prompt">
+              <div class="line">
+                <Project id={q.projectId} />
+                {q.ticketKey && (
+                  <a class="action" href={'/t/' + q.ticketKey}>
+                    {q.ticketKey}
+                  </a>
+                )}
+                {!pane && !close && <Thread compact url={q.thread.link} title={q.thread.title} />}
+                <span class="grow" />
+                {pane ? <Thread url={q.thread.link} title={q.thread.title} /> : <Status item={q} />}
+              </div>
+              <h1>
+                {pane ? (
+                  <a href={'/q/' + q.key}>
+                    {q.question} <Icon name="link" size={18} />
+                  </a>
+                ) : (
+                  q.question
+                )}
+              </h1>
+              <Markdown text={q.context} />
+              <Gallery files={q.media} />
+            </div>
+            <div class="reply-form">
+              {closed && <p role="alert">{closed}</p>}
+              <div class="options">
+                {choices(q).map(({ text: option, index: i }) => (
+                  <button
+                    class={option.length > 52 ? 'long' : ''}
+                    disabled={!open || busy}
+                    aria-pressed={(open ? selected : q.answer?.option) === i}
+                    onClick={() => select(i)}
+                  >
+                    <i />
+                    <strong>
+                      {q.recommended === i && <Recommended />}
+                      {option}
+                    </strong>
+                  </button>
+                ))}
+              </div>
+              {open ? (
+                <textarea
+                  aria-label="Your answer"
+                  placeholder="Your answer"
+                  rows={2}
+                  maxLength={LIMITS.answer}
+                  value={text}
+                  onInput={(e) => write(e.currentTarget.value)}
+                  disabled={busy}
+                />
+              ) : (
                 <>
-                  <h2>Your answer</h2>
-                  <Markdown text={q.answer.text} />
+                  {q.answer && (
+                    <>
+                      <h2>Your answer</h2>
+                      <Markdown text={q.answer.text} />
+                    </>
+                  )}
+                  {q.withdrawReason && <p>{q.withdrawReason}</p>}
+                  <DeliveryState item={q.delivery} />
                 </>
               )}
-              {q.withdrawReason && <p>{q.withdrawReason}</p>}
-              <DeliveryState item={q.delivery} />
-            </>
-          )}
-        </div>
-      </div>
-      {open && (
-        <div class="answer-actions">
-          {error && (
-            <div class="error" role="alert">
-              {error}
+            </div>
+          </div>
+          {open && (
+            <div class="answer-actions">
+              {error && (
+                <div class="error" role="alert">
+                  {error}
+                </div>
+              )}
+              <button
+                class="primary confirm"
+                disabled={busy || (selected === null && !text.trim())}
+                onClick={() => void send()}
+              >
+                {error ? 'Retry' : 'Send answer'}
+              </button>
             </div>
           )}
-          <button
-            class="primary confirm"
-            disabled={busy || (selected === null && !text.trim())}
-            onClick={() => void send(q, selected === null ? { text } : { option: selected })}
-          >
-            {error ? 'Retry' : 'Send answer'}
-          </button>
-        </div>
+        </>
       )}
     </div>
   )

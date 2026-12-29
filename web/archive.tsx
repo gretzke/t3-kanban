@@ -9,7 +9,7 @@ import {
   changeArchive,
   loadingArchive,
   loadArchive,
-  loadError,
+  archiveError,
   projects,
   settings,
 } from './state.ts'
@@ -167,7 +167,7 @@ function More() {
   useEffect(() => {
     const observer = new IntersectionObserver(
       ([entry]) => {
-        if (entry.isIntersecting && !loadingArchive.value && !loadError.value) void loadArchive(true)
+        if (entry.isIntersecting && !loadingArchive.value && !archiveError.value) void loadArchive(true)
       },
       { rootMargin: '320px' },
     )
@@ -197,7 +197,7 @@ export function Archive() {
         {loadingArchive.value ? (
           <div class="loading">Loading…</div>
         ) : (
-          !loadError.value &&
+          !archiveError.value &&
           (data?.more ? (
             <More />
           ) : (

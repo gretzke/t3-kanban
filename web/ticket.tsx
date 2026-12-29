@@ -291,6 +291,7 @@ export function TicketForm({ item, cancel }: { item?: TicketDetail; cancel?: () 
 }
 
 function Composer({ id, hidden }: { id: string; hidden: boolean }) {
+  const composer = useRef<HTMLDivElement>(null)
   const key = 'comment:' + id
   const [data, setData] = useState(() => commentDraft(localStorage.getItem(key)))
   const { files, clear, picker, list, pending } = useFiles(data.files)
@@ -329,10 +330,15 @@ function Composer({ id, hidden }: { id: string; hidden: boolean }) {
     setFailed(!sent)
     setBusy(false)
     if (sent)
-      requestAnimationFrame(() => document.querySelector('.comment:last-of-type')?.scrollIntoView({ block: 'end' }))
+      requestAnimationFrame(() => {
+        const conversation = composer.current?.closest<HTMLElement>('.conversation')
+        if (!conversation) return
+        if (conversation.clientHeight) conversation.scrollTop = conversation.scrollHeight
+        else conversation.querySelector('.comment:last-of-type')?.scrollIntoView({ block: 'end' })
+      })
   }
   return (
-    <div class="composer">
+    <div ref={composer} class="composer">
       <fieldset disabled={busy || hidden || locked}>{list}</fieldset>
       <div class="line">
         <fieldset class="line" disabled={busy || hidden || locked}>
@@ -380,6 +386,23 @@ export function Ticket({ item: t }: { item: TicketDetail }) {
     const heading = document.getElementById('comments')
     if (!t.comments.length) document.querySelector<HTMLTextAreaElement>('.composer textarea')?.focus()
     else heading?.scrollIntoView()
+  }
+  function jump(id: string, title: string, icon: string) {
+    return (
+      <button
+        onClick={() => {
+          setMenu(false)
+          requestAnimationFrame(() => {
+            const section = document.getElementById(id)
+            if (section instanceof HTMLDetailsElement) section.open = true
+            section?.scrollIntoView()
+          })
+        }}
+      >
+        <Icon name={icon} />
+        <span>{title}</span>
+      </button>
+    )
   }
   const actions = (
     <>
@@ -433,7 +456,12 @@ export function Ticket({ item: t }: { item: TicketDetail }) {
           </button>
           {menu && (
             <Sheet title={t.key} close={() => setMenu(false)}>
-              <div class="action-menu">{actions}</div>
+              <div class="action-menu">
+                {!!t.docs.length && jump('docs', 'Docs', 'document')}
+                {!!t.commits.length && jump('commits', 'Commits', 'list')}
+                {t.questions.some((q) => q.answer) && jump('answers', 'Answers', 'reply')}
+                {actions}
+              </div>
             </Sheet>
           )}
         </PageHeader>

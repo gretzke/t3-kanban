@@ -15,6 +15,8 @@ import {
   boardProjects,
   selectProject,
   tag,
+  boardSearch,
+  lastMove,
   grouped,
   moving,
   move,
@@ -24,17 +26,21 @@ import {
   loadError,
 } from './state.ts'
 import { deliveryIssue, filter, groups, tagsOf, place, openQuestionsByTicket } from './logic.ts'
-import { Project, Sheet, Dial, Switch } from './common.tsx'
+import { Project, Sheet, Dial, Switch, holdToMove } from './common.tsx'
 import { api } from './api.ts'
-import { AnswerSheet, Recommended, choices, useAnswer, Receipt } from './inbox.tsx'
+import { AnswerSheet, Recommended, choices, useAnswer, Receipt, hasDraft, touchQuestion } from './inbox.tsx'
 import { ChatRow } from './chat.tsx'
-import { motion } from './motion.ts'
+import { motion, reducedMotion, enter } from './motion.ts'
 import { Icon } from './icons.tsx'
+
+function showProject(id: string) {
+  selectProject(id)
+  window.scrollTo(0, 0)
+}
 
 function ProjectPicker({ close }: { close: () => void }) {
   const choose = (id: string) => {
-    selectProject(id)
-    window.scrollTo(0, 0)
+    showProject(id)
     close()
   }
   return (
@@ -74,7 +80,7 @@ interface FilterProps {
 
 function Filters({ tickets, review, issues, search, setSearch }: FilterProps) {
   const [dialog, setDialog] = useState('')
-  const [searching, setSearching] = useState(false)
+  const [searching, setSearching] = useState(!!search)
   const close = () => setDialog('')
   return (
     <header class="filters">
@@ -255,27 +261,44 @@ function QuestionIndicator({ item }: { item: TicketSummary }) {
 interface CardProps {
   item: TicketSummary
   sparse: boolean
+  moved: boolean
 }
 
 // Reuse unchanged cards during a move. Project and elapsed time subscribe separately.
-function Card({ item, sparse }: CardProps) {
-  return useMemo(() => <TicketCard item={item} sparse={sparse} />, [item, sparse])
+function Card({ item, sparse, moved }: CardProps) {
+  return useMemo(() => <TicketCard item={item} sparse={sparse} moved={moved} />, [item, sparse, moved])
 }
 
-function TicketCard({ item, sparse }: CardProps) {
+function TicketCard({ item, sparse, moved }: CardProps) {
   const touch = useRef<Touch | null>(null)
   const hold = useRef<number | undefined>(undefined)
   const held = useRef(false)
   const cancelHold = () => window.clearTimeout(hold.current)
-  useEffect(() => cancelHold, [])
+  const card = useRef<HTMLElement>(null)
+  const dragging = useRef(false)
+  function finishDrag() {
+    if (dragging.current) document.body.classList.remove('dragging')
+    dragging.current = false
+  }
+  useLayoutEffect(
+    () => () => {
+      cancelHold()
+      finishDrag()
+    },
+    [],
+  )
+  useLayoutEffect(() => {
+    if (moved && card.current) enter(card.current, { transform: 'translateY(-10px)', opacity: 0.4 })
+  }, [moved])
   const cover = item.cover
   const issue = deliveryIssue(item.delivery)
   const running = item.status === 'in_progress'
   const overview = running && !project.value
   return (
     <article
+      ref={card}
       class="card"
-      onDragEnd={() => document.body.classList.remove('dragging')}
+      onDragEnd={finishDrag}
       data-key={item.key}
       draggable
       onDragStart={(e) => {
@@ -283,6 +306,7 @@ function TicketCard({ item, sparse }: CardProps) {
           e.preventDefault()
           return
         }
+        dragging.current = true
         document.body.classList.add('dragging')
         e.dataTransfer!.setData('application/x-ticket', item.key)
         e.dataTransfer!.effectAllowed = 'move'
@@ -301,7 +325,7 @@ function TicketCard({ item, sparse }: CardProps) {
         if (!touch.current || !(e.target as Element).closest('.open-card')) return
         hold.current = window.setTimeout(() => {
           held.current = true
-          moving.value = item.key
+          holdToMove(item.key)
         }, 450)
       }}
       onTouchMove={(e) => {
@@ -335,8 +359,7 @@ function TicketCard({ item, sparse }: CardProps) {
         <button
           class="card-project"
           onClick={() => {
-            selectProject(item.projectId)
-            window.scrollTo(0, 0)
+            showProject(item.projectId)
           }}
         >
           <Project id={item.projectId} />
@@ -494,8 +517,7 @@ function Column({
               <button
                 class="branch-head"
                 onClick={() => {
-                  selectProject(id)
-                  window.scrollTo(0, 0)
+                  showProject(id)
                 }}
               >
                 <Project id={id} />
@@ -507,7 +529,7 @@ function Column({
                 key={item.key}
                 class={'slot ' + (hover?.target === item.key ? (hover.after ? 'after' : 'before') : '')}
               >
-                <Card item={item} sparse={sparse} />
+                <Card item={item} sparse={sparse} moved={lastMove.value === item.key} />
               </div>
             ))}
           </div>
@@ -517,16 +539,31 @@ function Column({
 }
 
 type Reply = ReturnType<typeof useAnswer>
-function QuickReply({ item, details, reply }: { item: Question; details: () => void; reply: Reply }) {
-  const [selected, select] = useState<number | null>(null)
-  const busy = !!reply.submitted
-  const error = selected !== null && reply.failure?.key === item.key && reply.failure.message
+function QuickReply({
+  item,
+  details,
+  reply,
+  pin,
+}: {
+  item: Question
+  details: () => void
+  reply: Reply
+  pin: () => void
+}) {
+  const { selected, select, busy, error, closed } = reply
+  if (closed)
+    return (
+      <button class="quick-send" onClick={reply.dismiss}>
+        {closed}
+        <Icon name="close" />
+      </button>
+    )
   const short =
     item.options.length > 0 &&
     item.options.join('').length <= 34 &&
     item.options.length <= 3 &&
     item.options.every((o) => o.length <= 19)
-  if (reply.receipt) return <Receipt text={reply.receipt} />
+  if (reply.receipt) return null
   return (
     <>
       <div class="quick">
@@ -536,7 +573,10 @@ function QuickReply({ item, details, reply }: { item: Question; details: () => v
               key={index}
               disabled={busy}
               aria-pressed={selected === index}
-              onClick={() => select(index === selected ? null : index)}
+              onClick={() => {
+                pin()
+                select(index === selected ? null : index)
+              }}
             >
               {recommended && <Recommended />}
               {text}
@@ -562,8 +602,8 @@ function QuickReply({ item, details, reply }: { item: Question; details: () => v
           {error}
         </div>
       )}
-      {selected !== null && (
-        <button class="quick-send" disabled={busy} onClick={() => void reply.send(item, { option: selected })}>
+      {short && selected !== null && (
+        <button class="quick-send" disabled={busy} onClick={() => void reply.send()}>
           {error ? 'Retry' : 'Send answer'}
           <Icon name="send" size={17} />
         </button>
@@ -644,28 +684,39 @@ function ProjectHistory({ docs, answers }: { docs: TicketSummary[]; answers: Que
   )
 }
 
-function Decisions({ items, reply }: { items: Question[]; reply: Reply }) {
-  const [focus, setFocus] = useState('')
-  const [answer, setAnswer] = useState('')
-  const current = reply.submitted ?? items.find((item) => item.key === focus) ?? items[0]
-  const index = items.findIndex((q) => q.key === current?.key)
+function Decisions({
+  items,
+  current,
+  setFocus,
+  details,
+}: {
+  items: Question[]
+  current: Question
+  setFocus: (key: string) => void
+  details: () => void
+}) {
+  const reply = useAnswer(current)
+  const index = items.findIndex((q) => q.key === current.key)
   const deck = useRef<HTMLDivElement>(null)
   const previous = useRef<HTMLDivElement | null>(null)
+  const overlay = useRef<HTMLDivElement>(null)
   // Keep the outgoing slip visible while the next one takes its place.
   useLayoutEffect(() => {
-    const old = previous.current
+    const prior = previous.current
     const next = deck.current
     previous.current = next?.querySelector('.slip') ?? null
     if (
       !next ||
-      !old ||
-      !questions.value?.some((q) => q.key === old.dataset.question && q.status === 'answered') ||
-      matchMedia('(prefers-reduced-motion: reduce)').matches
+      !prior ||
+      !overlay.current ||
+      !questions.value?.some((q) => q.key === prior.dataset.question && q.status === 'answered') ||
+      reducedMotion()
     )
       return
+    const old = prior.cloneNode(true) as HTMLElement
     old.inert = true
     old.classList.add('leaving')
-    next.append(old)
+    overlay.current.append(old)
     const animation = old.animate(
       [
         { opacity: 1, transform: 'none' },
@@ -678,95 +729,105 @@ function Decisions({ items, reply }: { items: Question[]; reply: Reply }) {
       animation.cancel()
       old.remove()
     }
-  }, [current?.key])
-  const active = questions.value?.find((q) => q.key === answer)
+  }, [current.key])
   function turn(step: number) {
     setFocus(items[(index + step + items.length) % items.length].key)
   }
   return (
-    <>
-      {current && (
-        <section class="attention">
-          <h2>
-            <Icon name="questions" />
-            Questions {!!items.length && <span>{items.length}</span>}
-          </h2>
-          <div ref={deck} class={'deck' + (items.length > 1 ? ' stacked' : '')}>
-            <div class="slip" key={current.key} data-question={current.key}>
-              <div class="line">
-                {project.value ? (
-                  <a class="question-key" href={'/q/' + current.key}>
-                    {current.key}
-                    <Icon name="link" size={14} />
+    <section class="attention">
+      <h2>
+        <Icon name="questions" />
+        Questions {!!items.length && <span>{items.length}</span>}
+      </h2>
+      <div class="deck-stage">
+        <div ref={deck} class={'deck' + (items.length > 1 ? ' stacked' : '')}>
+          <div class="slip" key={current.key} data-question={current.key}>
+            <div class="line">
+              {project.value ? (
+                <a class="question-key" href={'/q/' + current.key}>
+                  {current.key}
+                  <Icon name="link" size={14} />
+                </a>
+              ) : (
+                <Project id={current.projectId} />
+              )}
+              {!reply.receipt && !reply.closed && current.blocking && (
+                <span class="block" role="img" aria-label="Work blocked">
+                  <Icon name="pause" size={16} />
+                  <span>Work blocked</span>
+                </span>
+              )}
+              {items.length > 1 && !reply.busy && !reply.closed && (
+                <div class="turn">
+                  <button aria-label="Previous question" onClick={() => turn(-1)}>
+                    <Icon name="prev" size={14} />
+                  </button>
+                  <a href="/q" aria-label={'Questions, ' + (index + 1) + ' of ' + items.length}>
+                    {index + 1} / {items.length}
                   </a>
-                ) : (
-                  <Project id={current.projectId} />
-                )}
-                {!reply.receipt && current.blocking && (
-                  <span class="block" role="img" aria-label="Work blocked">
-                    <Icon name="pause" size={16} />
-                    <span>Work blocked</span>
-                  </span>
-                )}
-                {items.length > 1 && !reply.submitted && (
-                  <div class="turn">
-                    <button aria-label="Previous question" onClick={() => turn(-1)}>
-                      <Icon name="prev" size={14} />
-                    </button>
-                    <a href="/q" aria-label={'Questions, ' + (index + 1) + ' of ' + items.length}>
-                      {index + 1} / {items.length}
-                    </a>
-                    <button aria-label="Next question" onClick={() => turn(1)}>
-                      <Icon name="next" size={14} />
-                    </button>
-                  </div>
-                )}
-              </div>
-              <h3 aria-live="polite">
-                <button disabled={!!reply.submitted} onClick={() => setAnswer(current.key)}>
-                  {current.question}
-                </button>
-              </h3>
-              <QuickReply reply={reply} item={current} details={() => setAnswer(current.key)} />
+                  <button aria-label="Next question" onClick={() => turn(1)}>
+                    <Icon name="next" size={14} />
+                  </button>
+                </div>
+              )}
             </div>
+            <h3 aria-live="polite">
+              <button disabled={reply.busy} onClick={details}>
+                {current.question}
+              </button>
+            </h3>
+            <Receipt text={reply.receipt} />
+            <QuickReply reply={reply} item={current} details={details} pin={() => setFocus(current.key)} />
           </div>
-          <div class="other-questions">
-            {items
-              .filter((q) => q.key !== current.key)
-              .map((q) => (
-                <button
-                  key={q.key}
-                  disabled={!!reply.submitted}
-                  onClick={() => {
-                    setFocus(q.key)
-                    requestAnimationFrame(() => {
-                      const el = deck.current
-                      if (el && el.getBoundingClientRect().top < 80) el.scrollIntoView({ block: 'center' })
-                      el?.querySelector<HTMLButtonElement>('button[aria-pressed],.answer')?.focus({
-                        preventScroll: true,
-                      })
-                    })
-                  }}
-                >
-                  <span>
-                    {!project.value && <Project id={q.projectId} />}
-                    {q.blocking && <span class="waiting">Work blocked</span>}
-                    <strong>{q.question}</strong>
-                  </span>
-                  <Icon name="down" size={17} />
-                </button>
-              ))}
-          </div>
-        </section>
-      )}
-      {active && <AnswerSheet item={active} close={() => setAnswer('')} />}
-    </>
+        </div>
+        <div ref={overlay} aria-hidden="true" />
+      </div>
+      <div class="other-questions">
+        {items
+          .filter((q) => q.key !== current.key)
+          .map((q) => (
+            <button
+              key={q.key}
+              disabled={reply.busy}
+              onClick={() => {
+                setFocus(q.key)
+                requestAnimationFrame(() => {
+                  const el = deck.current
+                  if (el && el.getBoundingClientRect().top < 80) el.scrollIntoView({ block: 'center' })
+                  el?.querySelector<HTMLButtonElement>('button[aria-pressed],.answer')?.focus({
+                    preventScroll: true,
+                  })
+                })
+              }}
+            >
+              <span>
+                {!project.value && <Project id={q.projectId} />}
+                {q.blocking && <span class="waiting">Work blocked</span>}
+                <strong>{q.question}</strong>
+              </span>
+              <Icon name="down" size={17} />
+            </button>
+          ))}
+      </div>
+    </section>
   )
 }
 
 export function Board() {
-  const reply = useAnswer()
-  const [search, setSearch] = useState('')
+  const search = boardSearch.value
+  const setSearch = (value: string) => {
+    boardSearch.value = value
+  }
+  const [focus, pin] = useState('')
+  function setFocus(key: string) {
+    touchQuestion(key)
+    pin(key)
+  }
+  const [sheet, setSheet] = useState('')
+  const moved = lastMove.value
+  useEffect(() => {
+    if (moved && lastMove.peek() === moved) lastMove.value = null
+  }, [moved])
   useEffect(() => {
     now.value = Date.now()
     const timer = window.setInterval(() => {
@@ -790,6 +851,9 @@ export function Board() {
     (q) => (!project.value || q.projectId === project.value) && (!(tag.value || query) || keys.has(q.ticketKey ?? '')),
   )
   const open = related.filter((q) => q.status === 'open').sort((a, b) => Number(b.blocking) - Number(a.blocking))
+  const pinned = related.find((q) => q.key === focus && (q.status === 'open' || hasDraft(q.key)))
+  const current = pinned ?? open[0]
+  const active = questions.value?.find((q) => q.key === sheet)
   const review = visible.filter((t) => t.status === 'review')
   const issues = [...visible, ...related].filter((t) => deliveryIssue(t.delivery))
   const statuses = new Set(visible.map((t) => t.status))
@@ -797,17 +861,17 @@ export function Board() {
   const docs = single ? visible.filter((t) => t.docCount > 0) : []
   const answers = single ? related.filter((q) => q.answer) : []
   const hasHistory = !!(docs.length || answers.length)
-  const hasDecisions = !!(open.length || reply.submitted || review.length || hasHistory)
+  const hasDecisions = !!(current || review.length || hasHistory)
   const lanes = Number(hasDecisions) + Number(statuses.has('in_progress')) + Number(hasQueue)
   // Keep the board in the same layout until the answer receipt clears.
-  const showingReceipt = reply.submitted && !open.some((q) => q.key === reply.submitted?.key)
-  const sparse = !grouped.value && !query && !tag.value && visible.length + open.length + (showingReceipt ? 1 : 0) <= 4
+  const pinnedClosed = current && current.status !== 'open'
+  const sparse = !grouped.value && !query && !tag.value && visible.length + open.length + (pinnedClosed ? 1 : 0) <= 4
   const sideReview = single || (!grouped.value && lanes < 3)
   const empty = STATUSES.filter((status) => !statuses.has(status))
   return (
     <div class={project.value ? 'board single' : 'board'}>
       <Filters tickets={all} review={review} issues={issues} search={search} setSearch={setSearch} />
-      {!visible.length && !open.length && !reply.submitted ? (
+      {!visible.length && !current ? (
         <div class="empty board-empty">
           <span class="empty-mark">
             <Icon name={tag.value || query ? 'search' : 'board'} size={32} />
@@ -841,7 +905,17 @@ export function Board() {
           data-sparse={sparse || undefined}
         >
           <div class="decisions">
-            <Decisions reply={reply} items={open} />
+            {current && (
+              <Decisions
+                items={open}
+                current={current}
+                setFocus={setFocus}
+                details={() => {
+                  setFocus(current.key)
+                  setSheet(current.key)
+                }}
+              />
+            )}
             {sideReview && !!review.length && (
               <Column status="review" tickets={review} boardTickets={visible} sparse={sparse} />
             )}
@@ -874,6 +948,7 @@ export function Board() {
           })}
         </div>
       )}
+      {active && <AnswerSheet item={active} close={() => setSheet('')} />}
       {!!visible.length && !!empty.length && (
         <div class="drop-shelf">
           {empty.map((status) => (

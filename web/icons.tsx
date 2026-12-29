@@ -15,7 +15,6 @@ const paths: Record<string, string> = {
   agent: 'M6 4h12q4 0 4 4v8q0 4-4 4H6q-4 0-4-4V8q0-4 4-4 M8 10v4m8-4v4',
   person: 'M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21q0-7 8-7t8 7',
   document: 'M6 2h8l5 5v15H5V2z M14 2v6h5 M9 12h6 M9 16h6',
-  commit: 'M2 12h5m10 0h5 M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0',
   image: 'M3 3h18v18H3z M9 8a1 1 0 1 1-2 0 1 1 0 1 1 2 0 M3 18l5-5 3 3 5-6 5 6',
   archive: 'M3 4h18v5H3z M5 9v11h14V9 M10 13h4',
   search: 'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0 M15 15l6 6',

@@ -2,7 +2,6 @@ import { signal, computed, effect } from '@preact/signals'
 import type { BoardState, Doc, ChangeEvent, Question, Notification, TicketDetail, Status } from '../src/shared/types.ts'
 import type { ArchiveQuery, TicketSummary, Settings } from '../src/shared/types.ts'
 import { api, Failure } from './api.ts'
-import { enter } from './motion.ts'
 import { prepareGallery } from './media-size.ts'
 import { resourceRequests } from './requests.ts'
 import { archivePages, currentRequest, movedBoard, routePath, shouldLoadDoc, visibleOnBoard } from './logic.ts'
@@ -18,6 +17,8 @@ export const question = signal<Question | null>(null)
 export const notices = signal<Notification[] | null>(null)
 export const project = signal('')
 export const tag = signal('')
+export const boardSearch = signal('')
+export const lastMove = signal<string | null>(null)
 export const grouped = signal(false)
 export const loadError = signal('')
 export const offline = signal(false)
@@ -57,6 +58,8 @@ export function back(fallback: string) {
 }
 
 const requests = resourceRequests((message) => (loadError.value = message))
+export const archiveError = signal('')
+const archiveRequests = resourceRequests((message) => (archiveError.value = message))
 const beginAction = currentRequest()
 
 function navigate() {
@@ -67,6 +70,8 @@ function navigate() {
   problem.value = ''
   beginAction()
   requests.clear()
+  archiveRequests.clear()
+  if (path.value !== '/' && path.value !== '/q') questions.value = null
   beginArchive()
   loadingArchive.value = false
   window.scrollTo(0, 0)
@@ -80,7 +85,7 @@ export async function loadArchive(append = false) {
   const filters = archiveQuery.value
   const previous = archived.value?.items ?? []
   loadingArchive.value = true
-  await requests.load(archivePages(api.archive, filters, previous, append, active), archived)
+  await archiveRequests.load(archivePages(api.archive, filters, previous, append, active), archived)
   if (active()) loadingArchive.value = false
 }
 
@@ -113,7 +118,8 @@ export async function refresh(change?: ChangeEvent) {
   if (route.startsWith('/d/') && shouldLoadDoc(doc.value?.ticketKey, change)) {
     work.push(requests.load(api.doc(key, new URLSearchParams(search).get('version')), doc))
   }
-  if (!questions.value || changed('questions')) work.push(requests.load(api.questions(), questions))
+  if ((route === '/' || route === '/q') && (!questions.value || changed('questions')))
+    work.push(requests.load(api.questions(), questions))
   if (route.startsWith('/q/') && (question.value?.key !== key || changed('questions', change?.questionKeys)))
     work.push(requests.load(api.question(key).then(prepareGallery), question))
   if (route === '/n' && (!notices.value || !change || change.topics.includes('notifications')))
@@ -189,14 +195,7 @@ export function move(key: string, status: Status, before?: string | null) {
       board.value = movedBoard(initial, result, before)
     }
     if (moving.value === key) moving.value = null
-    if (path.value !== '/' || matchMedia('(prefers-reduced-motion: reduce)').matches) return
-    requestAnimationFrame(() => {
-      for (const row of document.querySelectorAll<HTMLElement>(
-        '.column.' + status + ' [data-key="' + CSS.escape(key) + '"]',
-      )) {
-        enter(row, { transform: 'translateY(-10px)', opacity: 0.4 })
-      }
-    })
+    if (path.value === '/') lastMove.value = key
   })
 }
 export function remove(kind: 'tickets' | 'questions', key: string) {
