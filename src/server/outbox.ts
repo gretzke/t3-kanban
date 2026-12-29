@@ -57,7 +57,7 @@ interface MessageRow {
   waits_for_input: number
   /** It has only tickets that were started by their time. */
   is_start: number
-  /** Never cleared. From this time on the message can have arrived. */
+  /** The earliest attempt, also if the clock jumped back. Never cleared. The message can have arrived since then. */
   first_attempt_at: string | null
   attempt_at: string | null
   next_try_at: string
@@ -295,8 +295,9 @@ function checkTurns(app: App, message: MessageRow): boolean {
 function stepNow(app: App, start: StartRow): Step {
   const facts = factsOf(app, start)
   if (!facts) return 'send'
-  if (app.t3db.hasActiveTurn(facts.threadId) !== false) return 'wait'
-  return stepBeforeRepeat(facts, new Date())
+  const step = stepBeforeRepeat(facts, new Date())
+  // Another turn of the chat holds back a send, but not a decision.
+  return step === 'send' && app.t3db.hasActiveTurn(facts.threadId) !== false ? 'wait' : step
 }
 
 /**
@@ -609,7 +610,7 @@ function beginSend(app: App, id: number, threadId: string): { message: MessageRo
     const text = textOf(app, message)
     app.db.run(
       `UPDATE messages SET state = 'sending', thread_id = :thread, attempt_at = :time,
-         first_attempt_at = COALESCE(first_attempt_at, :time), attempts = attempts + 1, send_anyway = 0,
+         first_attempt_at = MIN(COALESCE(first_attempt_at, :time), :time), attempts = attempts + 1, send_anyway = 0,
          waits_for_input = 0, error = NULL, updated_at = :time
        WHERE id = :id`,
       { thread: threadId, time: now(), id },
