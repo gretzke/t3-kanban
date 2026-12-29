@@ -234,12 +234,17 @@ function Elapsed({ date }: { date: string }) {
   )
 }
 
-// Reuse unchanged cards during a move. Project and elapsed time subscribe separately.
-function Card({ item }: { item: TicketSummary }) {
-  return useMemo(() => <TicketCard item={item} />, [item])
+interface CardProps {
+  item: TicketSummary
+  sparse: boolean
 }
 
-function TicketCard({ item }: { item: TicketSummary }) {
+// Reuse unchanged cards during a move. Project and elapsed time subscribe separately.
+function Card({ item, sparse }: CardProps) {
+  return useMemo(() => <TicketCard item={item} sparse={sparse} />, [item, sparse])
+}
+
+function TicketCard({ item, sparse }: CardProps) {
   const touch = useRef<Touch | null>(null)
   const hold = useRef<number | undefined>(undefined)
   const held = useRef(false)
@@ -308,8 +313,20 @@ function TicketCard({ item }: { item: TicketSummary }) {
         }
       }}
     >
+      {sparse && !project.value && (
+        <button
+          class="card-project"
+          onClick={() => {
+            selectProject(item.projectId)
+            window.scrollTo(0, 0)
+          }}
+        >
+          <Project id={item.projectId} />
+          <Icon name="next" size={16} />
+        </button>
+      )}
       <a class="open-card" draggable={false} href={'/t/' + item.key}>
-        {item.status !== 'in_progress' && !project.value && <Project id={item.projectId} />}
+        {!sparse && !running && !project.value && <Project id={item.projectId} />}
         <h3>{item.title}</h3>
         <div class="meta">
           {issue && (
@@ -367,13 +384,14 @@ function TicketCard({ item }: { item: TicketSummary }) {
   )
 }
 
-function Jump({ parked }: { parked?: TicketSummary[] }) {
+function Jump({ tickets, running }: { tickets: TicketSummary[]; running: boolean }) {
   const [show, setShow] = useState(false)
-  if (parked)
+  if (running)
     return (
       <div class="parked">
         {(['todo', 'backlog'] as const).map((status) => {
-          const count = parked.filter((t) => t.status === status).length
+          const count = tickets.filter((t) => t.status === status).length
+          if (!count) return null
           return (
             <button key={status} onClick={() => document.querySelector('.column.' + status)?.scrollIntoView()}>
               {STATUS_LABELS[status]}
@@ -390,7 +408,7 @@ function Jump({ parked }: { parked?: TicketSummary[] }) {
       </button>
       {show && (
         <Sheet title="Jump to column" close={() => setShow(false)}>
-          {STATUSES.map((status) => (
+          {STATUSES.filter((status) => tickets.some((t) => t.status === status)).map((status) => (
             <button
               class="row"
               onClick={() => {
@@ -408,9 +426,19 @@ function Jump({ parked }: { parked?: TicketSummary[] }) {
   )
 }
 
-function Column({ status, tickets, parked }: { status: Status; tickets: TicketSummary[]; parked: TicketSummary[] }) {
+function Column({
+  status,
+  tickets,
+  boardTickets,
+  sparse = false,
+}: {
+  status: Status
+  tickets: TicketSummary[]
+  boardTickets?: TicketSummary[]
+  sparse?: boolean
+}) {
   const [hover, setHover] = useState<{ target: string; after: boolean } | null>(null)
-  const running = status === 'in_progress' && !project.value
+  const running = status === 'in_progress' && !project.value && !sparse
   const byProject = new Map<string, TicketSummary[]>()
   for (const item of tickets) {
     const id = running ? item.projectId : ''
@@ -446,7 +474,9 @@ function Column({ status, tickets, parked }: { status: Status; tickets: TicketSu
           {STATUS_LABELS[status]}
           {!!tickets.length && <span>{tickets.length}</span>}
         </h2>
-        {!grouped.value && <Jump parked={status === 'in_progress' ? parked : undefined} />}
+        {boardTickets && !sparse && !grouped.value && (
+          <Jump tickets={boardTickets} running={status === 'in_progress'} />
+        )}
       </div>
       {[...byProject]
         .sort((a, b) => b[1].length - a[1].length)
@@ -469,12 +499,11 @@ function Column({ status, tickets, parked }: { status: Status; tickets: TicketSu
                 key={item.key}
                 class={'slot ' + (hover?.target === item.key ? (hover.after ? 'after' : 'before') : '')}
               >
-                <Card item={item} />
+                <Card item={item} sparse={sparse} />
               </div>
             ))}
           </div>
         ))}
-      {!tickets.length && <div class="vacant">No tickets</div>}
     </section>
   )
 }
@@ -570,10 +599,7 @@ function TicketDocs({ item }: { item: TicketSummary }) {
   )
 }
 
-function ProjectHistory({ tickets, related }: { tickets: TicketSummary[]; related: Question[] }) {
-  const docs = tickets.filter((t) => t.docCount > 0)
-  const answers = related.filter((q) => q.answer)
-  if (!docs.length && !answers.length) return null
+function ProjectHistory({ docs, answers }: { docs: TicketSummary[]; answers: Question[] }) {
   return (
     <aside class="project-history">
       {!!docs.length && (
@@ -760,6 +786,18 @@ export function Board() {
   const open = related.filter((q) => q.status === 'open').sort((a, b) => Number(b.blocking) - Number(a.blocking))
   const review = visible.filter((t) => t.status === 'review')
   const issues = [...visible, ...related].filter((t) => deliveryIssue(t.delivery))
+  const statuses = new Set(visible.map((t) => t.status))
+  const hasQueue = statuses.has('todo') || statuses.has('backlog') || statuses.has('done')
+  const docs = single ? visible.filter((t) => t.docCount > 0) : []
+  const answers = single ? related.filter((q) => q.answer) : []
+  const hasHistory = !!(docs.length || answers.length)
+  const hasDecisions = !!(open.length || reply.submitted || review.length || hasHistory)
+  const lanes = Number(hasDecisions) + Number(statuses.has('in_progress')) + Number(hasQueue)
+  // Keep the board in the same layout until the answer receipt clears.
+  const showingReceipt = reply.submitted && !open.some((q) => q.key === reply.submitted?.key)
+  const sparse = !grouped.value && !query && !tag.value && visible.length + open.length + (showingReceipt ? 1 : 0) <= 3
+  const sideReview = single || (!grouped.value && lanes < 3)
+  const empty = STATUSES.filter((status) => !statuses.has(status))
   return (
     <div class={project.value ? 'board single' : 'board'}>
       <Filters tickets={all} review={review} issues={issues} search={search} setSearch={setSearch} />
@@ -791,24 +829,25 @@ export function Board() {
           )}
         </div>
       ) : (
-        <div class={grouped.value ? 'workspace grouped' : 'workspace'}>
+        <div
+          class={grouped.value ? 'workspace grouped' : 'workspace'}
+          data-lanes={grouped.value ? undefined : lanes}
+          data-sparse={sparse || undefined}
+        >
           <div class="decisions">
             <Decisions reply={reply} items={open} />
-            {single && (
-              <>
-                <Column status="review" tickets={review} parked={visible} />
-                <ProjectHistory tickets={visible} related={related} />
-              </>
+            {sideReview && !!review.length && (
+              <Column status="review" tickets={review} boardTickets={visible} sparse={sparse} />
             )}
+            {hasHistory && <ProjectHistory docs={docs} answers={answers} />}
           </div>
           {groups(visible, grouped.value).map((group) => {
-            const column = (status: Status) => (
-              <Column
-                parked={group.tickets}
-                status={status}
-                tickets={group.tickets.filter((t) => t.status === status)}
-              />
-            )
+            const column = (status: Status) => {
+              const tickets = group.tickets.filter((t) => t.status === status)
+              return tickets.length ? (
+                <Column key={status} boardTickets={group.tickets} status={status} tickets={tickets} sparse={sparse} />
+              ) : null
+            }
             return (
               <div key={group.label} class={group.label ? 'tag-group' : 'columns'}>
                 {group.label && (
@@ -818,7 +857,7 @@ export function Board() {
                   </h2>
                 )}
                 {column('in_progress')}
-                {!single && column('review')}
+                {!sideReview && column('review')}
                 <div class="queue">
                   {column('todo')}
                   {column('backlog')}
@@ -827,6 +866,13 @@ export function Board() {
               </div>
             )
           })}
+        </div>
+      )}
+      {!!visible.length && !!empty.length && (
+        <div class="drop-shelf">
+          {empty.map((status) => (
+            <Column key={status} status={status} tickets={[]} />
+          ))}
         </div>
       )}
     </div>
