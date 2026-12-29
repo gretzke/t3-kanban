@@ -43,7 +43,7 @@ The board sends new work to one chat of the project, the orchestrator chat. Regi
 
 A second chat can take over only with `kanban orchestrator register --replace`, or if you choose it in the web app. A delegated thread cannot be the orchestrator chat.
 
-Without an orchestrator chat, tickets and comments wait on the board. They go out when a chat registers. The board starts a chat itself in one case only: a ticket with a [start time](#start-later) is due and the project has no orchestrator chat.
+Without an orchestrator chat, tickets and comments wait on the board. They go out when a chat registers. The board starts a chat itself in one case only: a ticket with a [start time](#start-later) is due and the project has no orchestrator chat, or only an archived or deleted one.
 
 ## Other devices
 
@@ -103,7 +103,7 @@ launchctl kickstart -k gui/$(id -u)/io.github.t3-kanban
 | `t3Database` | `~/.t3/userdata/statev2.sqlite` | Path of the T3 Code database |
 | `maxUploadMB` | `4096` | Largest upload |
 | `allowChildOrchestrator` | `false` | Lets a delegated thread be the orchestrator chat, only for tests |
-| `connectionChecks` | an address of Apple and one of Google | Addresses that show whether the Mac is online. The board asks them only while a ticket with a start time is due and not late, and before it sends such a ticket. The request is a `GET` without data about you, your projects or the board. The operator of the address sees the IP address of your Mac. `[]` switches the check off, and the board then always counts as online |
+| `connectionChecks` | an address of Apple and one of Google | Addresses that show whether the Mac is online. The board asks them only while a ticket with a start time is due and not late, and before it sends such a ticket. The request is a `GET` without data about you, your projects or the board. The operator of the address sees the IP address of your Mac. An address must not contain a user name or a password. `[]` switches the check off, and the board then always counts as online |
 | `timing` | `{}` | Intervals in milliseconds, only for tests |
 
 ## How a ticket reaches an agent
@@ -128,9 +128,9 @@ kanban list --scheduled
 
 A move out of Backlog, a claim and the archive remove the time. The time is an instant: a later change of the time zone or of daylight saving time does not move it. A local time that occurs twice is the first one.
 
-If the Mac sleeps, the server is off or there is no connection, the ticket starts when all of them are back. The start counts only when somebody claims the ticket or moves it out of Todo. If the turn of the chat fails before that, the board sends the ticket again after 1, 5, 30 and 120 minutes, and after a usage limit not before its end. It sends a ticket at most 5 times. It does not send it again if the turn completed or if you stopped it.
+If the Mac sleeps, the server is off or there is no connection, the ticket starts when all of them are back. The start counts only when somebody claims the ticket or moves it out of Todo. If the turn of the chat fails before that, the board sends the ticket again after 1, 5, 30 and 120 minutes, and after a usage limit not before its end. It sends a ticket at most 5 times on its own, and each Retry sends it once more. It does not send it again if the turn completed or if you stopped it. If a turn was cancelled before it ran, the board does not send the ticket again, but you get a notification.
 
-If the project has no orchestrator chat, or if it is archived or deleted, the board starts one chat and registers it. It tries this at most once an hour and three times in 24 hours. You get one notification if a limit is reached, if a message does not arrive, or if nobody takes the ticket in 24 hours of online time.
+If the project has no orchestrator chat, or if its chat is archived or deleted, the board starts one chat and registers it. A project that is archived in T3 Code gets no chat. The board tries this at most once an hour and three times in 24 hours. You get one notification if a limit is reached, if a message does not arrive, or if nobody takes the ticket in 24 hours of online time.
 
 ## Comments and questions
 
