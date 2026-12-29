@@ -89,8 +89,12 @@ function logins(value: unknown): string[] {
 function webUrls(value: unknown): string[] {
   if (!Array.isArray(value)) fail('must be a list of URLs')
   return value.map((item) => {
-    const url = text(item)
-    return URL.canParse(url) && /^https?:$/.test(new URL(url).protocol) ? url : fail('must contain only http or https URLs')
+    const raw = text(item)
+    if (!URL.canParse(raw)) fail('must contain only http or https URLs')
+    const url = new URL(raw)
+    if (!/^https?:$/.test(url.protocol)) fail('must contain only http or https URLs')
+    if (url.username || url.password) fail('must not contain credentials')
+    return url.href
   })
 }
 
