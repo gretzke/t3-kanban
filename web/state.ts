@@ -209,14 +209,14 @@ export function connect() {
 export async function act(
   run: () => Promise<unknown>,
   done?: () => void,
-  onError?: (message: string) => void,
+  onError?: (error: Error) => void,
 ) {
   const current = beginAction()
   problem.value = ''
   try {
     await run()
   } catch (error) {
-    if (onError) onError((error as Error).message)
+    if (onError) onError(error as Error)
     else if (current()) problem.value = (error as Error).message
     return false
   }

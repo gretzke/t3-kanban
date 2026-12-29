@@ -1759,7 +1759,7 @@ dialog .answer-body .gallery {
   align-items: center;
   gap: 10px;
   white-space: nowrap;
-  flex: 1;
+  flex: 1 1 200px;
   min-width: 0;
 }
 .start-input {
@@ -1811,4 +1811,34 @@ dialog .answer-body .gallery {
   margin-left: auto;
   border-radius: 24px;
   padding-inline: 24px;
+}
+.start-prefix {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.start-update:not(:empty) {
+  margin-top: 12px;
+  font-size: 14px;
+  font-weight: 550;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: baseline;
+}
+.start-update time {
+  color: var(--accent);
+  font-weight: 580;
+  font-size: inherit;
+}
+.start-form .alert {
+  position: static;
+  transform: none;
+  margin-top: 12px;
+  max-width: 100%;
+  width: 100%;
+  justify-content: space-between;
 }

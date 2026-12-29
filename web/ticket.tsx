@@ -1,6 +1,6 @@
 import { useState, useLayoutEffect, useRef } from 'preact/hooks'
 import { LIMITS, STATUSES, STATUS_LABELS, type TicketDetail, type Status } from '../src/shared/types.ts'
-import { act, changeArchive, board, go, moving, project, projects, ticketsByKey, removeTicket } from './state.ts'
+import { act, changeArchive, board, go, moving, problem, project, projects, ticketsByKey, removeTicket } from './state.ts'
 import {
   draft,
   chooseColumn,
@@ -11,7 +11,7 @@ import {
   editBaseline,
   postIntent,
   saveEdit,
-  tagsFor,
+  createRequest,
 } from './forms.ts'
 import { api, Failure } from './api.ts'
 import { filter, tagsOf } from './logic.ts'
@@ -21,7 +21,7 @@ import { Markdown } from './markdown.ts'
 import { Project, DeliveryState, Time, Thread, PageHeader, Dial, Sheet } from './common.tsx'
 import { Gallery, useFiles } from './media.tsx'
 import { StartField, StartLabel, TicketStart } from './start.tsx'
-import { startChange } from './schedule.ts'
+import { isStartError } from './schedule.ts'
 import { Icon } from './icons.tsx'
 
 function TagEditor({
@@ -175,20 +175,23 @@ export function TicketForm({
     if (!dirty || confirm('Discard edits and uploads?')) cancel?.()
   }
 
+  function showCreateError(error: Error) {
+    if (form.current?.isConnected && isStartError(error)) setStartError(error.message)
+    else problem.value = error.message
+  }
+
   async function submit() {
     if (!canSubmit) return
-    const change = locked ? {} : startChange(data.startInput)
-    if (change.error) {
-      setStartError(change.error)
-      return
-    }
+    const badInput = !!form.current?.querySelector<HTMLInputElement>('[type=datetime-local]')?.validity.badInput
+    const intent = item ? null : createRequest(data, projectId, parent?.key, files, badInput)
+    if (intent && 'error' in intent) return setStartError(intent.error)
     setStartError('')
     setBusy(true)
     const success = await act(async () => {
-      if (item && baseline.current) {
+      if (!intent) {
         const saved = await saveEdit(
-          item.key,
-          baseline.current,
+          item!.key,
+          baseline.current!,
           data,
           files,
           (message) => !!form.current && confirm(message),
@@ -196,26 +199,14 @@ export function TicketForm({
         if (saved) cancel?.()
         return
       }
-      const { title, description, status, clientId } = data
-      const request = data.retry ?? {
-        clientId,
-        title,
-        description,
-        projectId,
-        parentKey: parent?.key,
-        status,
-        startAt: change.startAt ?? undefined,
-        tags: tagsFor(data),
-        mediaIds: files.map((f) => f.id),
-      }
-      const result = await postIntent(storage, { ...data, files }, request, api.create, (retry) =>
+      const result = await postIntent(storage, { ...data, files }, intent.request, api.create, (retry) =>
         setData({ ...data, retry }),
       )
       if (!form.current?.isConnected) return
       if (projectId) localStorage.setItem('project', projectId)
       if (project.value) project.value = projectId
       go('/t/' + result.key, true)
-    }, undefined, data.startInput ? setStartError : undefined)
+    }, undefined, data.startInput ? showCreateError : undefined)
     setBusy(false)
     setFailed(!success)
   }
@@ -293,6 +284,7 @@ export function TicketForm({
             <StartField
               value={data.startInput}
               error={startError}
+              onError={setStartError}
               onChange={(value) => {
                 setStartError('')
                 setData(chooseStart(data, value))
@@ -602,7 +594,7 @@ export function Ticket({ item: t }: { item: TicketDetail }) {
             <h1>{t.title}</h1>
             <div class="details">
               {t.lateSince && <StartLabel item={t} />}
-              {t.status === 'backlog' && !t.archivedAt && <TicketStart item={t} />}
+              <TicketStart item={t} />
               {t.tags.map((tag) => (
                 <span class="tag">{tag}</span>
               ))}

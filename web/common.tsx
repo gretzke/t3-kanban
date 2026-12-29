@@ -56,7 +56,15 @@ document.addEventListener(
   true,
 )
 
-export function Sheet({ title, close, children }: { title: string; close: () => void; children: ComponentChildren }) {
+export function Sheet({
+  title,
+  close,
+  children,
+}: {
+  title: string
+  close: (() => void) | undefined
+  children: ComponentChildren
+}) {
   const dialog = useRef<HTMLDialogElement>(null)
   useLayoutEffect(() => {
     const el = dialog.current!
@@ -90,7 +98,10 @@ export function Sheet({ title, close, children }: { title: string; close: () => 
       ref={dialog}
       tabIndex={-1}
       aria-label={title}
-      onCancel={close}
+      onCancel={(event) => {
+        if (close) close()
+        else event.preventDefault()
+      }}
       onKeyDown={(e) => {
         if (e.key !== 'Tab' || e.defaultPrevented) return
         const controls = Array.from(
@@ -107,13 +118,13 @@ export function Sheet({ title, close, children }: { title: string; close: () => 
         }
       }}
       onClick={(e) => {
-        if (e.target === e.currentTarget) close()
+        if (e.target === e.currentTarget) close?.()
       }}
     >
       <div>
         <header>
           <h2>{title}</h2>
-          <button aria-label="Close" onClick={close}>
+          <button aria-label="Close" disabled={!close} onClick={close}>
             <Icon name="close" />
           </button>
         </header>
