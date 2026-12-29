@@ -140,7 +140,13 @@ export class Board {
     let board: Board | undefined
     const home = temporaryFolder(t, async () => {
       await board?.kill()
-      previewTools(home).forEach((pid) => process.kill(pid, 'SIGKILL'))
+      for (const pid of previewTools(home)) {
+        try {
+          process.kill(pid, 'SIGKILL')
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
+        }
+      }
       const starts = board?.t3.calls('start').length ?? 0
       if (starts > 0) throw new Error('The board called t3 thread start')
     })
