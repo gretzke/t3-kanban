@@ -1,51 +1,105 @@
 import { render } from 'preact'
-import { board,connect,go,loadError,offline,path,problem,question,refresh,ticket } from './state.ts'
+import { board, connect, go, loadError, offline, path, problem, question, refresh, ticket } from './state.ts'
 import { Board } from './board.tsx'
 import { ChatPicker } from './chat.tsx'
 import { MoveSheet } from './common.tsx'
-import { Ticket,TicketForm } from './ticket.tsx'
-import { Questions,QuestionPage,Notifications } from './inbox.tsx'
+import { Ticket, TicketForm } from './ticket.tsx'
+import { Questions, QuestionPage, Notifications } from './inbox.tsx'
 import { Icon } from './icons.tsx'
 import './style.css'
 
-function Navigation(){
-  const counts=board.value?.counts
-  const route=path.value
-  return <nav>
-    <a class="brand" href="/"><img src="/icon.svg" width={32} height={32} alt=""/>Kanban</a>
-    <a href="/" aria-current={route==='/'||route.startsWith('/t/')?'page':undefined}><Icon name="board"/>Board</a>
-    <a href="/q" aria-current={route.startsWith('/q')?'page':undefined}><Icon name="questions"/>Questions<b>{counts?.openQuestions??0}</b></a>
-    <a href="/n" aria-current={route==='/n'?'page':undefined}><Icon name="bell"/>Notifications{!!counts?.unreadNotifications&&<b>{counts.unreadNotifications}</b>}</a>
-    <a href="/new" aria-label="New ticket" class="primary"><Icon name="plus" size={22}/><span>New ticket</span></a>
-  </nav>
+function Navigation() {
+  const counts = board.value?.counts
+  const route = path.value
+  return (
+    <nav>
+      <a class="brand" href="/">
+        <img src="/icon.svg" width={32} height={32} alt="" />
+        Kanban
+      </a>
+      <a href="/" aria-current={route === '/' || route.startsWith('/t/') ? 'page' : undefined}>
+        <Icon name="board" />
+        Board
+      </a>
+      <a href="/q" aria-current={route.startsWith('/q') ? 'page' : undefined}>
+        <Icon name="questions" />
+        Questions<b>{counts?.openQuestions ?? 0}</b>
+      </a>
+      <a href="/n" aria-current={route === '/n' ? 'page' : undefined}>
+        <Icon name="bell" />
+        Notifications{!!counts?.unreadNotifications && <b>{counts.unreadNotifications}</b>}
+      </a>
+      <a href="/new" aria-label="New ticket" class="primary">
+        <Icon name="plus" size={22} />
+        <span>New ticket</span>
+      </a>
+    </nav>
+  )
 }
 
-function Content(){
-  const route=path.value
-  if(!board.value)return loadError.value?null:<div class="empty">Loading…</div>
-  if(route==='/')return <Board/>
-  if(route==='/new')return <TicketForm/>
-  if(route==='/q')return <Questions/>
-  if(route==='/n')return <Notifications/>
-  if(ticket.value&&route==='/t/'+ticket.value.key)return <Ticket key={route} item={ticket.value}/>
-  if(question.value&&route==='/q/'+question.value.key)return <QuestionPage key={route} item={question.value}/>
-  return loadError.value?<div class="empty"><a class="action" href="/">Back to board</a></div>:<div class="empty">Loading…</div>
+function Content() {
+  const route = path.value
+  if (!board.value) return loadError.value ? null : <div class="empty">Loading…</div>
+  if (route === '/') return <Board />
+  if (route === '/new') return <TicketForm />
+  if (route === '/q') return <Questions />
+  if (route === '/n') return <Notifications />
+  if (ticket.value && route === '/t/' + ticket.value.key) return <Ticket key={route} item={ticket.value} />
+  if (question.value && route === '/q/' + question.value.key) return <QuestionPage key={route} item={question.value} />
+  return loadError.value ? (
+    <div class="empty">
+      <a class="action" href="/">
+        Back to board
+      </a>
+    </div>
+  ) : (
+    <div class="empty">Loading…</div>
+  )
 }
 
-function App(){
-  return <><Navigation/><main><Content/></main>
-    {(problem.value||loadError.value||offline.value)&&<div class="alert" role="alert">{problem.value||loadError.value||'Reconnecting…'}
-      {problem.value?<button aria-label="Dismiss" onClick={()=>problem.value=''}><Icon name="close"/></button>:<button onClick={()=>void refresh()}>Retry</button>}</div>}
-    <MoveSheet/><ChatPicker/></>
+function App() {
+  return (
+    <>
+      <Navigation />
+      <main>
+        <Content />
+      </main>
+      {(problem.value || loadError.value || offline.value) && (
+        <div class="alert" role="alert">
+          {problem.value || loadError.value || 'Reconnecting…'}
+          {problem.value ? (
+            <button aria-label="Dismiss" onClick={() => (problem.value = '')}>
+              <Icon name="close" />
+            </button>
+          ) : (
+            <button onClick={() => void refresh()}>Retry</button>
+          )}
+        </div>
+      )}
+      <MoveSheet />
+      <ChatPicker />
+    </>
+  )
 }
 
-document.addEventListener('click',event=>{
-  const link=(event.target as Element).closest('a')
-  if(!link||link.target||link.hasAttribute('download')||event.defaultPrevented||event.button||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return
-  if(link.origin===location.origin){
+document.addEventListener('click', (event) => {
+  const link = (event.target as Element).closest('a')
+  if (
+    !link ||
+    link.target ||
+    link.hasAttribute('download') ||
+    event.defaultPrevented ||
+    event.button ||
+    event.metaKey ||
+    event.ctrlKey ||
+    event.shiftKey ||
+    event.altKey
+  )
+    return
+  if (link.origin === location.origin) {
     event.preventDefault()
     go(link.pathname)
   }
 })
 connect()
-render(<App/>, document.getElementById('app')!)
+render(<App />, document.getElementById('app')!)

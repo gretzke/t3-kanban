@@ -1,70 +1,147 @@
 import type { ComponentChildren } from 'preact'
-import { useEffect,useRef } from 'preact/hooks'
+import { useEffect, useRef } from 'preact/hooks'
 import { STATUSES, STATUS_LABELS, type Status } from '../src/shared/types.ts'
-import { chatProject,act,board,ticket,back, moving,move,projects } from './state.ts'
+import { chatProject, act, board, ticket, back, moving, move, projects } from './state.ts'
 import { deliveryIssue } from './logic.ts'
 import { Icon } from './icons.tsx'
-import { api,type Message } from './api.ts'
+import { api, type Message } from './api.ts'
 
-export function Sheet({title,close,children}:{title:string,close:()=>void,children:ComponentChildren}){
-  const dialog=useRef<HTMLDialogElement>(null)
-  useEffect(()=>{
-    const el=dialog.current!
+export function Sheet({ title, close, children }: { title: string; close: () => void; children: ComponentChildren }) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    const el = dialog.current!
     el.showModal()
-    return ()=>el.close()
-  },[])
-  return <dialog ref={dialog} aria-label={title} onCancel={close} onClick={e=>{if(e.target===e.currentTarget)close()}}>
-    <div><header><h2>{title}</h2><button aria-label="Close" onClick={close}><Icon name="close"/></button></header>{children}</div>
-  </dialog>
+    return () => el.close()
+  }, [])
+  return (
+    <dialog
+      ref={dialog}
+      aria-label={title}
+      onCancel={close}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) close()
+      }}
+    >
+      <div>
+        <header>
+          <h2>{title}</h2>
+          <button aria-label="Close" onClick={close}>
+            <Icon name="close" />
+          </button>
+        </header>
+        {children}
+      </div>
+    </dialog>
+  )
 }
 
-export function Project({id}:{id:string}){
-  const p=projects.value.find(p=>p.id===id)
-  return <span class="project"><span class="glyph" data-color={p?.icon?.color}><Icon name={p?.icon?.name||'folder'} size={16}/></span><span>{p?.label||id}</span></span>
+export function Project({ id }: { id: string }) {
+  const p = projects.value.find((p) => p.id === id)
+  return (
+    <span class="project">
+      <span class="glyph" data-color={p?.icon?.color}>
+        <Icon name={p?.icon?.name || 'folder'} size={16} />
+      </span>
+      <span>{p?.label || id}</span>
+    </span>
+  )
 }
 
-export function PageHeader({title,to,children}:{title:string,to:string,children?:ComponentChildren}){
-  return <header class="page-head"><button type="button" aria-label="Back" onClick={()=>back(to)}><Icon name="back"/></button><h2>{title}</h2>{children}</header>
+export function PageHeader({ title, to, children }: { title: string; to: string; children?: ComponentChildren }) {
+  return (
+    <header class="page-head">
+      <button type="button" aria-label="Back" onClick={() => back(to)}>
+        <Icon name="back" />
+      </button>
+      <h2>{title}</h2>
+      {children}
+    </header>
+  )
 }
 
-export function Thread({url,title}:{url?:string|null,title?:string|null}){
-  if(!url||!/^https?:\/\//i.test(url))return null
-  return <a class="action thread" title={title||"Thread"} target="_blank" rel="noopener noreferrer" href={url}><span>{title||"Thread"}</span><Icon name="link" size={16}/></a>
+export function Thread({ url, title }: { url?: string | null; title?: string | null }) {
+  if (!url || !/^https?:\/\//i.test(url)) return null
+  return (
+    <a class="action thread" title={title || 'Thread'} target="_blank" rel="noopener noreferrer" href={url}>
+      <span>{title || 'Thread'}</span>
+      <Icon name="link" size={16} />
+    </a>
+  )
 }
 
-export function Dial({status}:{status:Status}){
-  return <i class={'dial '+status}>{status==='done'&&<Icon name="check" size={14}/>}</i>
+export function Dial({ status }: { status: Status }) {
+  return <i class={'dial ' + status}>{status === 'done' && <Icon name="check" size={14} />}</i>
 }
 
-export function MoveSheet(){
-  const key=moving.value
-  if(!key)return null
-  const status=board.value?.tickets.find(t=>t.key===key)?.status??ticket.value?.status
-  return <Sheet title={'Move '+key} close={()=>moving.value=null}>
-    {STATUSES.map(s=><button class="row" aria-pressed={status===s} onClick={()=>{moving.value=null;if(status!==s)move(key,s)}}><Dial status={s}/>{STATUS_LABELS[s]}<span class="grow"/>{status===s&&<Icon name="check"/>}</button>)}
-  </Sheet>
+export function MoveSheet() {
+  const key = moving.value
+  if (!key) return null
+  const status = board.value?.tickets.find((t) => t.key === key)?.status ?? ticket.value?.status
+  return (
+    <Sheet title={'Move ' + key} close={() => (moving.value = null)}>
+      {STATUSES.map((s) => (
+        <button
+          class="row"
+          aria-pressed={status === s}
+          onClick={() => {
+            moving.value = null
+            if (status !== s) move(key, s)
+          }}
+        >
+          <Dial status={s} />
+          {STATUS_LABELS[s]}
+          <span class="grow" />
+          {status === s && <Icon name="check" />}
+        </button>
+      ))}
+    </Sheet>
+  )
 }
 
-export function DeliveryState({item,projectId}:{item?:Message|null,projectId?:string}){
-  const issue=deliveryIssue(item)
-  if(!item)return null
-  if(!issue)return !projectId&&item.state==='sent'?<div class="delivery">Sent</div>:null
-  const unclear=item.state==='uncertain'
-  const missing=item.reason==='no_orchestrator'
-  return <div class="delivery error">
-    {issue}
-    {item.error&&<p>{item.error}</p>}
-    <div class="actions">
-      {missing&&projectId?<button onClick={()=>chatProject.value=projectId}>Choose chat</button>:<>
-        {(item.state!=='pending'||item.error)&&<button onClick={()=>{if(!unclear||confirm('The message may arrive twice. Send it again?'))void act(()=>api.delivery(item.id,'retry'))}}>{unclear?'Send again':'Retry'}</button>}
-        {unclear&&<button onClick={()=>void act(()=>api.delivery(item.id,'resolve'))}>Mark as sent</button>}
-      </>}
+export function DeliveryState({ item, projectId }: { item?: Message | null; projectId?: string }) {
+  const issue = deliveryIssue(item)
+  if (!item) return null
+  if (!issue) return !projectId && item.state === 'sent' ? <div class="delivery">Sent</div> : null
+  const unclear = item.state === 'uncertain'
+  const missing = item.reason === 'no_orchestrator'
+  return (
+    <div class="delivery error">
+      {issue}
+      {item.error && <p>{item.error}</p>}
+      <div class="actions">
+        {missing && projectId ? (
+          <button onClick={() => (chatProject.value = projectId)}>Choose chat</button>
+        ) : (
+          <>
+            {(item.state !== 'pending' || item.error) && (
+              <button
+                onClick={() => {
+                  if (!unclear || confirm('The message may arrive twice. Send it again?'))
+                    void act(() => api.delivery(item.id, 'retry'))
+                }}
+              >
+                {unclear ? 'Send again' : 'Retry'}
+              </button>
+            )}
+            {unclear && <button onClick={() => void act(() => api.delivery(item.id, 'resolve'))}>Mark as sent</button>}
+          </>
+        )}
+      </div>
     </div>
-  </div>
+  )
 }
 
-export function Time({date}:{date:string}){
-  const time=new Date(date)
-  const today=time.toDateString()===new Date().toDateString()
-  return <time dateTime={date} title={time.toLocaleString()}>{time.toLocaleString('en',{...(today?{}:{day:'numeric',month:'short'}),hour:'2-digit',minute:'2-digit',hourCycle:'h23'})}</time>
+export function Time({ date }: { date: string }) {
+  const time = new Date(date)
+  const today = time.toDateString() === new Date().toDateString()
+  return (
+    <time dateTime={date} title={time.toLocaleString()}>
+      {time.toLocaleString('en', {
+        ...(today ? {} : { day: 'numeric', month: 'short' }),
+        hour: '2-digit',
+        minute: '2-digit',
+        hourCycle: 'h23',
+      })}
+    </time>
+  )
 }

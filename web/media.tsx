@@ -1,77 +1,171 @@
-import { useRef,useState,useEffect } from 'preact/hooks'
+import { useRef, useState, useEffect } from 'preact/hooks'
 import type { Media } from '../src/shared/types.ts'
 import { api } from './api.ts'
 import { board } from './state.ts'
 import { Icon } from './icons.tsx'
 import { Sheet } from './common.tsx'
 
-export function Gallery({files}:{files:Media[]}){
-  const [full,setFull]=useState<Media|null>(null)
-  if(!files.length)return null
-  return <div class="gallery">
-    {files.map(file=><div key={file.id}>
-      {file.kind==='image'&&<button class="photo" onClick={()=>setFull(file)}><img loading="lazy" alt={file.name} src={file.previewUrl||file.url}/></button>}
-      {file.kind==='video'&&<video controls playsInline preload="metadata" poster={file.previewUrl??undefined} src={file.url}/>}
-      {file.kind==='audio'&&<audio controls preload="metadata" src={file.url}/>}
-      <a class="download" href={file.url+'?download=1'} download={file.name}><Icon name="attach" size={15}/>{file.name}</a>
-    </div>)}
-    {full&&<Sheet title={full.name} close={()=>setFull(null)}><img class="full" src={full.url} alt={full.name} onError={e=>{if(full.previewUrl&&e.currentTarget.getAttribute('src')!==full.previewUrl)e.currentTarget.src=full.previewUrl}}/></Sheet>}
-  </div>
+export function Gallery({ files }: { files: Media[] }) {
+  const [full, setFull] = useState<Media | null>(null)
+  if (!files.length) return null
+  return (
+    <div class="gallery">
+      {files.map((file) => (
+        <div key={file.id}>
+          {file.kind === 'image' && (
+            <button class="photo" onClick={() => setFull(file)}>
+              <img loading="lazy" alt={file.name} src={file.previewUrl || file.url} />
+            </button>
+          )}
+          {file.kind === 'video' && (
+            <video controls playsInline preload="metadata" poster={file.previewUrl ?? undefined} src={file.url} />
+          )}
+          {file.kind === 'audio' && <audio controls preload="metadata" src={file.url} />}
+          <a class="download" href={file.url + '?download=1'} download={file.name}>
+            <Icon name="attach" size={15} />
+            {file.name}
+          </a>
+        </div>
+      ))}
+      {full && (
+        <Sheet title={full.name} close={() => setFull(null)}>
+          <img
+            class="full"
+            src={full.url}
+            alt={full.name}
+            onError={(e) => {
+              if (full.previewUrl && e.currentTarget.getAttribute('src') !== full.previewUrl)
+                e.currentTarget.src = full.previewUrl
+            }}
+          />
+        </Sheet>
+      )}
+    </div>
+  )
 }
 
-interface Task {file:File,progress:number,error?:string,controller:AbortController}
-export function useFiles(initial:Media[]=[]){
-  const [files,setFiles]=useState(initial)
-  const [tasks,setTasks]=useState<Task[]>([])
-  function update(task:Task,changes:Partial<Task>){
-    Object.assign(task,changes)
-    setTasks(current=>[...current])
+interface Task {
+  file: File
+  progress: number
+  error?: string
+  controller: AbortController
+}
+export function useFiles(initial: Media[] = []) {
+  const [files, setFiles] = useState(initial)
+  const [tasks, setTasks] = useState<Task[]>([])
+  const active = useRef(new Set<AbortController>())
+  function update(task: Task, changes: Partial<Task>) {
+    Object.assign(task, changes)
+    setTasks((current) => [...current])
   }
-  function cancel(task:Task){
+  function cancel(task: Task) {
+    active.current.delete(task.controller)
     task.controller.abort()
-    setTasks(current=>current.filter(t=>t!==task))
+    setTasks((current) => current.filter((t) => t !== task))
   }
-  async function send(task:Task){
-    update(task,{error:'',progress:0})
-    try{
-      if(task.file.size>board.value!.maxUploadBytes)throw new Error('File exceeds '+Math.round(board.value!.maxUploadBytes/1048576)+' MB')
-      const file=await api.upload(task.file,p=>update(task,{progress:p}),task.controller.signal)
-      if(!task.controller.signal.aborted)setFiles(current=>[...current,file])
+  async function send(task: Task) {
+    update(task, { error: '', progress: 0 })
+    try {
+      if (task.file.size > board.value!.maxUploadBytes)
+        throw new Error('File exceeds ' + Math.round(board.value!.maxUploadBytes / 1048576) + ' MB')
+      const file = await api.upload(task.file, (p) => update(task, { progress: p }), task.controller.signal)
+      if (!task.controller.signal.aborted) setFiles((current) => [...current, file])
       cancel(task)
-    }catch(error){update(task,{error:(error as Error).message})}
+    } catch (error) {
+      update(task, { error: (error as Error).message })
+    }
   }
-  function add(files:FileList){
-    for(const file of files){
-      const task={file,progress:0,controller:new AbortController()}
-      setTasks(current=>[...current,task])
+  function add(files: FileList) {
+    for (const file of files) {
+      const task = { file, progress: 0, controller: new AbortController() }
+      active.current.add(task.controller)
+      setTasks((current) => [...current, task])
       void send(task)
     }
   }
-  useEffect(()=>{
-    function paste(e:ClipboardEvent){
-      if(e.clipboardData?.files.length){e.preventDefault();add(e.clipboardData.files)}
+  useEffect(() => {
+    function paste(e: ClipboardEvent) {
+      if (e.clipboardData?.files.length) {
+        e.preventDefault()
+        add(e.clipboardData.files)
+      }
     }
-    function drag(e:DragEvent){if(e.dataTransfer?.types.includes('Files'))e.preventDefault()}
-    function drop(e:DragEvent){if(e.dataTransfer?.files.length){e.preventDefault();add(e.dataTransfer.files)}}
-    document.addEventListener('paste',paste)
-    document.addEventListener('dragover',drag)
-    document.addEventListener('drop',drop)
-    return ()=>{
-      document.removeEventListener('paste',paste)
-      document.removeEventListener('dragover',drag)
-      document.removeEventListener('drop',drop)
+    function drag(e: DragEvent) {
+      if (e.dataTransfer?.types.includes('Files')) e.preventDefault()
     }
-  },[])
-  const input=useRef<HTMLInputElement>(null)
-  const picker=<><input hidden ref={input} type="file" multiple onChange={e=>{add(e.currentTarget.files!);e.currentTarget.value=''}}/>
-    <button type="button" class="attach" aria-label="Add media" onClick={()=>input.current?.click()}><Icon name="attach"/><span>Add media</span></button></>
-  const list=<div class="uploads">
-    {tasks.map(task=><div><span>{task.file.name}</span>{task.error?<><span class="error">{task.error}</span><button type="button" onClick={()=>void send(task)}>Retry</button></>:<progress max={100} value={task.progress}/>}
-      <button type="button" aria-label="Cancel upload" onClick={()=>cancel(task)}><Icon name="close"/></button></div>)}
-    {files.map(file=><div key={file.id}>
-      {file.kind==='image'&&<img src={file.previewUrl||file.url} alt=""/>}
-      <span>{file.name}</span><button type="button" aria-label={'Remove '+file.name} onClick={()=>setFiles(files.filter(f=>file!==f))}><Icon name="close"/></button>
-    </div>)}
-  </div>
-  return {files,picker,list,pending:!!tasks.length,clear:()=>setFiles([])}
+    function drop(e: DragEvent) {
+      if (e.dataTransfer?.files.length) {
+        e.preventDefault()
+        add(e.dataTransfer.files)
+      }
+    }
+    document.addEventListener('paste', paste)
+    document.addEventListener('dragover', drag)
+    document.addEventListener('drop', drop)
+    return () => {
+      for (const controller of active.current) controller.abort()
+      document.removeEventListener('paste', paste)
+      document.removeEventListener('dragover', drag)
+      document.removeEventListener('drop', drop)
+    }
+  }, [])
+  const input = useRef<HTMLInputElement>(null)
+  const picker = (
+    <>
+      <input
+        hidden
+        ref={input}
+        type="file"
+        multiple
+        onChange={(e) => {
+          add(e.currentTarget.files!)
+          e.currentTarget.value = ''
+        }}
+      />
+      <button type="button" class="attach" aria-label="Add media" onClick={() => input.current?.click()}>
+        <Icon name="attach" />
+        <span>Add media</span>
+      </button>
+    </>
+  )
+  const list = (
+    <div class="uploads">
+      {tasks.map((task) => (
+        <div>
+          <span>{task.file.name}</span>
+          {task.error ? (
+            <>
+              <span class="error">{task.error}</span>
+              <button type="button" onClick={() => void send(task)}>
+                Retry
+              </button>
+            </>
+          ) : (
+            <progress max={100} value={task.progress} />
+          )}
+          <button type="button" aria-label="Cancel upload" onClick={() => cancel(task)}>
+            <Icon name="close" />
+          </button>
+        </div>
+      ))}
+      {files.map((file) => (
+        <div key={file.id}>
+          {file.kind === 'image' && (file.previewUrl || !/^image\/hei[cf]$/.test(file.mime)) ? (
+            <img src={file.previewUrl || file.url} alt="" />
+          ) : (
+            <Icon name={file.kind === 'video' ? 'play' : 'attach'} />
+          )}
+          <span>{file.name}</span>
+          <button
+            type="button"
+            aria-label={'Remove ' + file.name}
+            onClick={() => setFiles(files.filter((f) => file !== f))}
+          >
+            <Icon name="close" />
+          </button>
+        </div>
+      ))}
+    </div>
+  )
+  return { files, picker, list, pending: !!tasks.length, clear: () => setFiles([]) }
 }
