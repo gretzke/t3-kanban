@@ -13,6 +13,7 @@ import {
   type PartQueue,
   type QueueAction,
 } from './part-queue.ts'
+import { StartLabel } from './start.tsx'
 import { draft } from './forms.ts'
 import { Icon } from './icons.tsx'
 import { deliveryIssue, parentChoices } from './logic.ts'
@@ -90,7 +91,10 @@ function PartRow({ item, archived, answerIssue }: { item: TicketSummary; archive
           history.replaceState({ ...history.state, part: item.key, top: window.scrollY }, '')
         }}
       >
-        <strong>{item.title}</strong>
+        <span class="part-title">
+          <strong>{item.title}</strong>
+          <StartLabel item={item} />
+        </span>
         {item.openQuestions > 0 && (
           <span class="waiting" role="img" aria-label="Open question">
             <Icon name="questions" size={17} />

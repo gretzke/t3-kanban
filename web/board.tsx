@@ -1,4 +1,4 @@
-import { signal, computed } from '@preact/signals'
+import { computed } from '@preact/signals'
 import { useState, useRef, useEffect, useLayoutEffect, useMemo } from 'preact/hooks'
 import {
   STATUSES,
@@ -10,6 +10,7 @@ import {
 } from '../src/shared/types.ts'
 import {
   board,
+  now,
   ticketsByKey,
   questions,
   project,
@@ -32,6 +33,7 @@ import { api } from './api.ts'
 import { AnswerSheet, Recommended, choices, useAnswer, Receipt, useQuestionView, pendingAnswer } from './inbox.tsx'
 import { ChatRow } from './chat.tsx'
 import { motion, reducedMotion, enter } from './motion.ts'
+import { StartLabel } from './start.tsx'
 import { Icon } from './icons.tsx'
 
 function showProject(id: string) {
@@ -221,7 +223,16 @@ function Filters({ tickets, review, issues, search, setSearch }: FilterProps) {
   )
 }
 
-const now = signal(Date.now())
+const scheduledParts = computed(() => {
+  const parts = new Map<string, TicketSummary[]>()
+  for (const t of board.value?.tickets ?? []) {
+    if (!t.parent || !(t.startAt || t.lateSince)) continue
+    const list = parts.get(t.parent.key) ?? []
+    list.push(t)
+    parts.set(t.parent.key, list)
+  }
+  return parts
+})
 
 function Elapsed({ date }: { date: string }) {
   const start = new Date(date)
@@ -380,6 +391,7 @@ function TicketCard({ item, sparse, moved, badge }: CardProps) {
         {!sparse && !running && !project.value && <Project id={item.projectId} />}
         <h3>{item.title}</h3>
         <div class="meta">
+          <StartLabel item={item} />
           {issue && (
             <span role="img" class={'card-issue ' + (item.delivery?.reason ? 'waiting' : 'failed')} aria-label={issue}>
               <Icon name="failed" size={15} />
@@ -402,6 +414,8 @@ function TicketCard({ item, sparse, moved, badge }: CardProps) {
               {item.commentCount}
             </span>
           )}
+          {item.progress &&
+            scheduledParts.value.get(item.key)?.map((part) => <StartLabel key={part.key} item={part} part />)}
         </div>
         {running && <Elapsed date={item.statusChangedAt} />}
         {cover && (
@@ -855,13 +869,6 @@ export function Board() {
   useEffect(() => {
     if (moved && lastMove.peek() === moved) lastMove.value = null
   }, [moved])
-  useEffect(() => {
-    now.value = Date.now()
-    const timer = window.setInterval(() => {
-      now.value = Date.now()
-    }, 60000)
-    return () => window.clearInterval(timer)
-  }, [])
   const single = !!project.value && !grouped.value
   const visibleProjects = new Set(boardProjects.value.map((p) => p.id))
   const all = filter(

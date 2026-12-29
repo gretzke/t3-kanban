@@ -378,6 +378,20 @@
 .meta > span:not(.tag) {
   gap: 3px;
 }
+.meta .start-label {
+  margin-right: 5px;
+}
+.meta .part-start {
+  flex-basis: 100%;
+}
+.part-ref {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: 5px;
+  color: var(--muted);
+  font-weight: 500;
+}
 .tag {
   color: var(--muted);
   font-weight: 500;
@@ -1303,8 +1317,11 @@ dialog:has(.tag-list) [role='switch'] {
       background: var(--active);
     }
   }
-  .branch .meta:not(:has(.has-question, .parts-count, .card-issue)),
-  .branch .meta > :not(.has-question, .parts-count, .card-issue),
+  .branch .meta:has(.start-label) {
+    flex-basis: 100%;
+  }
+  .branch .meta:not(:has(.has-question, .parts-count, .card-issue, .start-label)),
+  .branch .meta > :not(.has-question, .parts-count, .card-issue, .start-label),
   .branch .card-issue span,
   .branch .elapsed,
   .branch .cover,
