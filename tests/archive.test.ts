@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { renameSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
@@ -9,7 +10,7 @@ import { openDatabase } from '../src/server/db.ts'
 import { boardState, createTicket, moveTicket, ticketByKey } from '../src/server/tickets.ts'
 import type { ChangeEvent, LookupResult, Project, SearchHit, TicketDetail, TicketSummary } from '../src/shared/types.ts'
 import { runCli } from './cli-runner.ts'
-import { Board, CHAT, DEMO, errorOf, GARDEN, settle, temporaryFolder } from './harness.ts'
+import { Board, CHAT, DEMO, errorOf, GARDEN, settle, temporaryFolder, waitFor } from './harness.ts'
 
 const DAY = 24 * 3_600_000
 const LONG_QUIET = { quietMs: 60_000, quietMaxMs: 60_000 }
@@ -220,6 +221,174 @@ test('an archived ticket leaves a message that waits', async (t) => {
   assert.equal(board.row<{ state: string }>('SELECT state FROM messages').state, 'cancelled')
   await settle()
   assert.equal(board.t3.messages(CHAT).length, 0)
+})
+
+const change = (board: Board, key: string, action: 'archive' | 'restore') =>
+  board.web<TicketDetail>('POST', `/api/tickets/${key}/${action}`)
+const retry = (board: Board, id: number) => board.web('POST', `/api/deliveries/${id}/retry`)
+const messageStates = (board: Board) =>
+  board.row<{ states: string }>('SELECT group_concat(state ORDER BY id) AS states FROM messages').states
+const arriveLate = (board: Board) => board.t3.addMessage(CHAT, `Reference: ${board.firstRef()}`)
+
+/** A board whose first send fails and whose next try waits for a call of nextTry(). */
+async function boardAfterFailedSend(t: TestContext, titles = ['Once'], fields: object = {}) {
+  const board = await Board.create(t, { timing: { retry1Ms: 60_000, quietMs: 1000, quietMaxMs: 60_000 } })
+  await board.registerChat()
+  board.t3.behave({ send: { fail: 'before' } })
+  for (const title of titles) await board.createTicket(title, title === titles[0] ? {} : fields)
+  await board.ticketDelivery('DEMO-1', 'failed once', ({ state, error }) => state === 'pending' && error !== null)
+  board.t3.behave({})
+  const nextTry = async () => {
+    for (const threadId of [null, CHAT]) await board.web('PUT', `/api/projects/${DEMO}/orchestrator`, { threadId })
+  }
+  return { board, nextTry }
+}
+
+/** All five sends of the first message fail. */
+async function boardAfterFailedMessage(t: TestContext) {
+  const board = await Board.create(t)
+  await board.registerChat()
+  board.t3.behave({ send: { fail: 'before' } })
+  await board.createTicket('Once')
+  const { id } = await board.ticketState('DEMO-1', 'failed')
+  board.t3.behave({})
+  return { board, id }
+}
+
+for (const { arrived, archivedDuringTry, states, sends } of [
+  { arrived: true, archivedDuringTry: false, states: 'sent', sends: 1 },
+  { arrived: true, archivedDuringTry: true, states: 'sent', sends: 1 },
+  { arrived: false, archivedDuringTry: false, states: 'sent', sends: 2 },
+  { arrived: false, archivedDuringTry: true, states: 'cancelled,sent', sends: 2 },
+]) {
+  const arrival = arrived ? 'that arrived late' : 'that did not arrive'
+  const moment = archivedDuringTry ? 'after' : 'before'
+  test(`archive and restore ${moment} the next try of a message ${arrival}: the chat has one message`, async (t) => {
+    const { board, nextTry } = await boardAfterFailedSend(t)
+    if (arrived) arriveLate(board)
+    await change(board, 'DEMO-1', 'archive')
+    if (archivedDuringTry) {
+      await nextTry()
+      await waitFor('end of the try', () => messageStates(board) !== 'pending')
+    }
+    await change(board, 'DEMO-1', 'restore')
+    if (!archivedDuringTry) await nextTry()
+    await board.ticketState('DEMO-1', 'sent')
+    await board.messages(1)
+    assert.equal(messageStates(board), states)
+    assert.equal(board.t3.calls('send').length, sends)
+  })
+}
+
+test('a parent and its Todo sub-ticket share a message that arrived late: a restore sends nothing', async (t) => {
+  const { board, nextTry } = await boardAfterFailedSend(t, ['Parent', 'Part'], { parentKey: 'DEMO-1' })
+  arriveLate(board)
+  await change(board, 'DEMO-1', 'archive')
+  await change(board, 'DEMO-1', 'restore')
+  await nextTry()
+  await board.ticketState('DEMO-2', 'sent')
+  await board.messages(1)
+  assert.equal(messageStates(board), 'sent')
+})
+
+test('an archived ticket that did not arrive causes no t3 call and no notification while t3 fails', async (t) => {
+  const { board } = await boardAfterFailedSend(t)
+  const { id } = (await board.ticket('DEMO-1')).delivery!
+  await change(board, 'DEMO-1', 'archive')
+  board.t3.behave({ show: { fail: 'before' }, send: { fail: 'before' } })
+  const calls = () => [board.t3.calls('show').length, board.t3.calls('send').length]
+  const before = calls()
+  await retry(board, id)
+  await waitFor('cancelled', () => messageStates(board) === 'cancelled')
+  await settle()
+  assert.deepEqual(calls(), before)
+  assert.deepEqual(await board.notifications(), [])
+})
+
+test('of two tickets in an attempted message the archived one is not in the next try', async (t) => {
+  const { board, nextTry } = await boardAfterFailedSend(t, ['Archived', 'Stays'])
+  assert.equal(messageStates(board), 'pending')
+  await change(board, 'DEMO-1', 'archive')
+  await nextTry()
+  assert.match((await board.messages(1))[0]!, /Tickets in Todo:\n- DEMO-2 Stays\n\nRead/)
+})
+
+test('a failed message stays failed through archive and restore, and only Retry sends it', async (t) => {
+  const { board, id } = await boardAfterFailedMessage(t)
+  assert.equal((await board.notifications())[0]!.readAt, null)
+  await change(board, 'DEMO-1', 'archive')
+  assert.notEqual((await board.notifications())[0]!.readAt, null)
+  await change(board, 'DEMO-1', 'restore')
+  await settle()
+  assert.equal(messageStates(board), 'failed')
+  assert.equal(board.t3.calls('send').length, 5)
+  await retry(board, id)
+  await board.ticketState('DEMO-1', 'sent')
+  await board.messages(1)
+  assert.equal(messageStates(board), 'sent')
+})
+
+test('Retry of an archived ticket finds a failed message that arrived late', async (t) => {
+  const { board, id } = await boardAfterFailedMessage(t)
+  await change(board, 'DEMO-1', 'archive')
+  arriveLate(board)
+  await retry(board, id)
+  await waitFor('sent', () => messageStates(board) === 'sent')
+  await change(board, 'DEMO-1', 'restore')
+  await board.messages(1)
+  assert.equal(messageStates(board), 'sent')
+  assert.equal(board.t3.calls('send').length, 5)
+})
+
+test('a failed comment on an archived ticket keeps its notification', async (t) => {
+  const { board } = await boardAfterFailedMessage(t)
+  board.t3.behave({ send: { fail: 'before' } })
+  await board.move('DEMO-1', 'backlog')
+  await board.comment('DEMO-1', 'Read this')
+  await waitFor('failed', () => messageStates(board) === 'cancelled,failed')
+  await change(board, 'DEMO-1', 'archive')
+  assert.equal((await board.notifications())[0]!.readAt, null)
+})
+
+test('archive during a send that fails but arrived late: the restore sends no second message', async (t) => {
+  const board = await Board.create(t, { timing: { retry1Ms: 1500 } })
+  await board.registerChat()
+  board.t3.behave({ send: { beforeMs: 1000, fail: 'before' } })
+  await board.createTicket('Once')
+  await waitFor('send', () => board.t3.calls('send').length === 1)
+  await change(board, 'DEMO-1', 'archive')
+  await waitFor('end of the send', () => messageStates(board) !== 'sending')
+  board.t3.behave({})
+  arriveLate(board)
+  await change(board, 'DEMO-1', 'restore')
+  await board.ticketState('DEMO-1', 'sent')
+  await board.messages(1)
+  assert.equal(messageStates(board), 'sent')
+})
+
+test('archive during the third send that fails makes no notification', async (t) => {
+  const board = await Board.create(t, { timing: { retry3Ms: 60_000 } })
+  await board.registerChat()
+  board.t3.behave({ send: { beforeMs: 800, fail: 'before' } })
+  await board.createTicket('Once')
+  await waitFor('third send', () => board.t3.calls('send').length === 3)
+  await change(board, 'DEMO-1', 'archive')
+  await waitFor('end of the send', () => messageStates(board) !== 'sending')
+  assert.deepEqual(await board.notifications(), [])
+})
+
+test('without the T3 database the message of an archived ticket is uncertain, and Retry ends it', async (t) => {
+  const { board, nextTry } = await boardAfterFailedSend(t)
+  await change(board, 'DEMO-1', 'archive')
+  renameSync(board.t3.t3Database, `${board.t3.t3Database}.away`)
+  await nextTry()
+  await waitFor('uncertain', () => messageStates(board) === 'uncertain')
+  const [notification] = await board.notifications()
+  assert.equal(notification!.readAt, null)
+  await retry(board, board.row<{ id: number }>('SELECT id FROM messages').id)
+  await waitFor('cancelled', () => messageStates(board) === 'cancelled')
+  await settle()
+  assert.equal(board.t3.calls('send').length, 1)
 })
 
 test('the settings are only for the user, and a project of T3 Code that is gone stays with its archive', async (t) => {

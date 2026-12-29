@@ -150,8 +150,20 @@ function insertMessage(
 /** The ticket left Todo or the board. A message that T3 Code perhaps has keeps its items. */
 export function dropTicketItem(app: App, ticketId: number): void {
   for (const { id, state } of messagesOfTicket(app, ticketId)) {
-    if (state === 'pending' || state === 'failed') dropStaleItems(app, id)
+    if (state !== 'pending' && state !== 'failed') continue
+    dropStaleItems(app, id)
+    if (isOnlyArchived(app, id)) readDeliveryNotifications(app, id)
   }
+}
+
+/** The message only tells of archived tickets. A comment is still news. */
+function isOnlyArchived(app: App, messageId: number): boolean {
+  const { items, archived } = app.db.get<{ items: number; archived: number }>(
+    `SELECT COUNT(*) AS items, COUNT(*) FILTER (WHERE comment_id IS NULL AND archived_at IS NOT NULL) AS archived
+     FROM message_items JOIN tickets ON tickets.id = ticket_id WHERE message_id = ?`,
+    messageId,
+  )!
+  return items > 0 && items === archived
 }
 
 /** Before the delete of a ticket. The cascade would also delete the notification of the other items. */
@@ -178,14 +190,18 @@ function followRemainingItems(app: App, messageId: number): void {
 
 /**
  * The only definition of what is still worth a message. A ticket that left Todo, that a thread
- * claimed or that is archived is not. A board message without items is cancelled.
+ * claimed or that is archived is not. But an attempted message can arrive late. It keeps an archived
+ * ticket until the worker has looked for the arrival, so that a restore does not announce the ticket
+ * again. A board message without items is cancelled.
  */
-export function dropStaleItems(app: App, messageId: number): void {
+export function dropStaleItems(app: App, messageId: number, arrivalChecked = false): void {
   const stale = app.db.all<{ ticket_id: number }>(
-    `DELETE FROM message_items WHERE message_id = ? AND comment_id IS NULL
-       AND ticket_id IN (SELECT id FROM tickets WHERE status <> 'todo' OR thread_id IS NOT NULL OR archived_at IS NOT NULL)
+    `DELETE FROM message_items WHERE message_id = :message AND comment_id IS NULL
+       AND ticket_id IN (SELECT id FROM tickets WHERE status <> 'todo' OR thread_id IS NOT NULL
+         OR (archived_at IS NOT NULL
+           AND (:checked OR (SELECT first_attempt_at FROM messages WHERE id = :message) IS NULL)))
      RETURNING ticket_id`,
-    messageId,
+    { message: messageId, checked: Number(arrivalChecked) },
   )
   // These tickets lose their delivery, and a later report of the message does not have them any more.
   for (const { ticket_id: id } of stale) reportTicket(app, ticketById(app, id)!)
@@ -380,6 +396,7 @@ async function checkAndSend(
     if (arrived === null && !message.send_anyway) {
       return save(app, message, (current) => finish(app, current, 'uncertain', UNCERTAIN))
     }
+    if (!isStillNeeded(app, id)) return null
   }
 
   const shown = await showThread(app, threadId, t3)
@@ -398,10 +415,18 @@ async function checkAndSend(
   return save(app, sending.message, (current) => finish(app, current, 'sent', null))
 }
 
+/** After the check for the arrival, archived tickets leave the message. */
+function isStillNeeded(app: App, id: number): boolean {
+  return app.db.tx(() => {
+    dropStaleItems(app, id, true)
+    return messageById(app, id)?.state === 'pending'
+  })
+}
+
 /** Returns null if the message changed during the check. Then the worker looks at it again. */
 function beginSend(app: App, id: number, threadId: string): { message: MessageRow; text: string } | null {
   return app.db.tx(() => {
-    dropStaleItems(app, id)
+    dropStaleItems(app, id, true)
     const message = messageById(app, id)
     if (message?.state !== 'pending' || message.target !== threadId) return null
     if (Date.parse(message.next_try_at) > Date.now()) return null
@@ -514,6 +539,7 @@ function finish(app: App, message: MessageRow, state: 'sent' | 'failed' | 'uncer
 function notifyUser(app: App, id: number): void {
   const message = messageById(app, id)!
   if (message.state === 'cancelled') return
+  if (message.state !== 'uncertain' && isOnlyArchived(app, id)) return
   const about = { messageId: id, retries: message.retries, projectId: message.project_id, error: message.error! }
   if (message.question_number !== null) {
     const { number, question } = questionByNumber(app, message.question_number)

@@ -88,7 +88,7 @@ function restoreInTransaction(app: App, actor: Actor, ticket: TicketRow): void {
     ticket.id,
   )
   const isFree = ticket.status === 'todo' && ticket.thread_id === null
-  // The archive removed the ticket from a message that was not sent yet.
+  // The ticket is no longer in a message that was never attempted or that did not arrive.
   if (actor.type === 'human' && isFree && !wasAnnounced(app, ticket)) addTicketItem(app, ticket)
   reportMove(app, ticket)
 }
