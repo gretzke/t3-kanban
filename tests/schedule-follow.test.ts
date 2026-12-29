@@ -779,6 +779,8 @@ test('a thread that appears 48 hours after an unclear start is registered, and n
   const { ref } = world.app.db.get<{ ref: string }>("SELECT ref FROM chat_starts WHERE state = 'failed'")!
   world.advance(48 * HOUR)
   const id = world.t3.startThread(DEMO, 'Orchestrator', `Reference: ${ref}`)
+  // The turn of the first message is over before the tickets come.
+  world.t3.setTurn(id, { status: 'completed' })
   await world.run()
   assert.equal(world.chat(), id)
   assert.deepEqual([world.starts, world.sends], [1, 1])
