@@ -136,7 +136,7 @@ kanban list --parent DEMO-12
 kanban edit DEMO-13 --parent none
 ```
 
-`kanban list` shows only the tickets without a parent, with their progress. The status of the parent never changes on its own. If an agent moves a parent with open sub-tickets to Review or Done, the command names them. A sub-ticket that moves to Review sends no notification. A message to the orchestrator chat about a sub-ticket names the parent. `kanban delete` of a parent needs `--subtickets`, and it deletes the sub-tickets too.
+`kanban list` shows only the tickets without a parent, with their progress. The status of the parent never changes on its own. If an agent moves a parent with open sub-tickets to Review or Done, the command names them. A sub-ticket that moves to Review sends no notification. A Todo message or a comment about a sub-ticket names the parent in the orchestrator chat. `kanban delete` of a parent needs `--subtickets`, and it deletes the sub-tickets too.
 
 ## Docs
 
