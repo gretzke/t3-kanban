@@ -23,7 +23,7 @@ import { Board } from './board.tsx'
 import { ChatPicker } from './chat.tsx'
 import { MoveSheet } from './common.tsx'
 import { Ticket, TicketForm } from './ticket.tsx'
-import { Questions, QuestionPage, Notifications } from './inbox.tsx'
+import { Questions, QuestionPage, Notifications, useDraftCleanup, useQuestionView } from './inbox.tsx'
 import { startPush } from './push.ts'
 import { Icon } from './icons.tsx'
 import './style.css'
@@ -79,6 +79,11 @@ function Loading() {
 
 function Content() {
   const route = path.value
+  useDraftCleanup()
+  const key = route.startsWith('/q/') ? route.slice(3) : ''
+  const item = question.value?.key === key ? question.value : undefined
+  const missing = item && 'missing' in item
+  const detail = useQuestionView(key, missing ? undefined : item)
   if (!board.value) return loadError.value ? null : <Loading />
   const waitingForQuestions = (route === '/' || route === '/q') && !questions.value
   const waitingForNotices = route === '/n' && !notices.value
@@ -90,9 +95,10 @@ function Content() {
   if (route === '/n') return <Notifications />
   if (doc.value && route.startsWith('/d/')) return <DocumentPage item={doc.value} />
   if (ticket.value && route === '/t/' + ticket.value.key) return <Ticket key={route} item={ticket.value} />
-  if (question.value && route === '/q/' + question.value.key) return <QuestionPage key={route} item={question.value} />
-  return loadError.value ? (
+  if (detail) return <QuestionPage key={route} item={detail} />
+  return loadError.value || missing ? (
     <div class="empty">
+      {missing && <h2>Question not found</h2>}
       <a class="action" href="/">
         Back to board
       </a>

@@ -256,7 +256,7 @@
 }
 .turn a {
   display: grid;
-  min-width: 44px;
+  min-width: 28px;
   min-height: 44px;
   place-items: center;
   border-radius: 12px;
@@ -1204,9 +1204,6 @@ dialog:has(.tag-list) [role='switch'] {
   .turn {
     gap: 0;
   }
-  .turn a {
-    padding-inline: 8px;
-  }
   .turn button {
     width: 44px;
     height: 44px;
@@ -1343,9 +1340,6 @@ dialog:has(.tag-list) [role='switch'] {
   }
   .turn {
     margin-right: -12px;
-  }
-  .turn a {
-    padding: 0;
   }
   .work-buttons button {
     font-size: 13px;

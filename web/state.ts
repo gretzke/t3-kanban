@@ -13,7 +13,7 @@ export const boardProjects = computed(() => projects.value.filter((p) => visible
 export const doc = signal<Doc | null>(null)
 export const ticket = signal<TicketDetail | null>(null)
 export const questions = signal<Question[] | null>(null)
-export const question = signal<Question | null>(null)
+export const question = signal<Question | { key: string; missing: true } | null>(null)
 export const notices = signal<Notification[] | null>(null)
 export const project = signal('')
 export const tag = signal('')
@@ -28,7 +28,7 @@ export const settings = signal<Settings | null>(null)
 export const archiveQuery = signal<ArchiveQuery>({})
 export const archived = signal<{ items: TicketSummary[]; more: boolean } | null>(null)
 export const loadingArchive = signal(false)
-export const moving = signal<string | null>(null)
+export const moving = signal<{ key: string; held?: boolean } | null>(null)
 
 function onBoard(key: string) {
   return board.value?.tickets.some((t) => t.key === key)
@@ -36,7 +36,7 @@ function onBoard(key: string) {
 
 // A live update can archive or delete the ticket while the move sheet is open.
 effect(() => {
-  const key = moving.value
+  const key = moving.value?.key
   if (key && board.value && !onBoard(key)) moving.value = null
 })
 
@@ -71,7 +71,6 @@ function navigate() {
   beginAction()
   requests.clear()
   archiveRequests.clear()
-  if (path.value !== '/' && path.value !== '/q') questions.value = null
   beginArchive()
   loadingArchive.value = false
   window.scrollTo(0, 0)
@@ -120,8 +119,17 @@ export async function refresh(change?: ChangeEvent) {
   }
   if ((route === '/' || route === '/q') && (!questions.value || changed('questions')))
     work.push(requests.load(api.questions(), questions))
-  if (route.startsWith('/q/') && (question.value?.key !== key || changed('questions', change?.questionKeys)))
-    work.push(requests.load(api.question(key).then(prepareGallery), question))
+  if (route.startsWith('/q/') && (question.value?.key !== key || changed('questions', change?.questionKeys))) {
+    const detail = api
+      .question(key)
+      .then(prepareGallery)
+      .catch((error) => {
+        // The question page handles deletion in place, without a second Retry alert.
+        if (error instanceof Failure && error.status === 404) return { key, missing: true as const }
+        throw error
+      })
+    work.push(requests.load(detail, question))
+  }
   if (route === '/n' && (!notices.value || !change || change.topics.includes('notifications')))
     work.push(requests.load(api.notifications(), notices))
   await Promise.all(work)
@@ -188,13 +196,13 @@ export async function act(run: () => Promise<unknown>, done?: () => void) {
 export function move(key: string, status: Status, before?: string | null) {
   const initial = board.value
   if (initial && !onBoard(key)) return
-  void act(async () => {
+  return act(async () => {
     const result = await api.move(key, { status, before })
     // Never overwrite a newer board received over the event stream.
     if (initial && board.value === initial && path.value === '/') {
       board.value = movedBoard(initial, result, before)
     }
-    if (moving.value === key) moving.value = null
+    if (moving.value?.key === key) moving.value = null
     if (path.value === '/') lastMove.value = key
   })
 }

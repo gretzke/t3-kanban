@@ -182,6 +182,17 @@ test('a confirmed move uses the server position and updates project counts witho
   assert.equal(movedBoard(board, { ...moved, key: 'gone' }), board)
 })
 
+test('moving a sub-ticket changes its status without changing project counts', () => {
+  const child = { ...tickets[0], parent: { key: 'A-2', title: 'Release' }, status: 'todo' as const }
+  const initial = {
+    projects: [{ id: 'A', counts: { review: 0, todo: 1 } }],
+    tickets: [child],
+  } as BoardState
+  const moved = movedBoard(initial, { ...child, status: 'review' })
+  assert.equal(moved.tickets[0].status, 'review')
+  assert.deepEqual(moved.projects[0].counts, { review: 0, todo: 1 })
+})
+
 test('only open linked questions count and a blocking question takes priority in either order', () => {
   const open = { ticketKey: 'A-1', blocking: false, status: 'open' } as const
   const blocked = { ...open, blocking: true }

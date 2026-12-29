@@ -482,7 +482,7 @@ export function Ticket({ item: t }: { item: TicketDetail }) {
                   </button>
                 </>
               ) : (
-                <button class="status" onClick={() => (moving.value = t.key)}>
+                <button class="status" onClick={() => (moving.value = { key: t.key })}>
                   <Dial status={t.status} />
                   {STATUS_LABELS[t.status]}
                   <Icon name="down" size={16} />

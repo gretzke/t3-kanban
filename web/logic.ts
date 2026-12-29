@@ -93,7 +93,7 @@ export function movedBoard(board: BoardState, moved: TicketSummary, before?: str
     before === undefined ? t.status === moved.status && t.position > moved.position : t.key === before,
   )
   tickets.splice(index === -1 ? tickets.length : index, 0, moved)
-  if (prior.status === moved.status) return { ...board, tickets }
+  if (moved.parent || prior.status === moved.status) return { ...board, tickets }
   const projects = board.projects.map((project) => {
     if (project.id !== moved.projectId) return project
     const counts = { ...project.counts }

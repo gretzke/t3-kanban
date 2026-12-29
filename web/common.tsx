@@ -195,25 +195,42 @@ export function Dial({ status }: { status: Status }) {
   )
 }
 
-// A release over the newly opened sheet must not count as a second tap.
-let holding = false
-export function holdToMove(key: string) {
-  holding = true
-  function released(event: TouchEvent) {
-    if (event.touches?.length) return
-    holding = false
-    document.removeEventListener('touchend', released, true)
-    document.removeEventListener('touchcancel', released, true)
-  }
-  document.addEventListener('touchend', released, true)
-  document.addEventListener('touchcancel', released, true)
-  moving.value = key
+export function MoveSheet() {
+  const request = moving.value
+  return request && <MoveOptions key={request.key} id={request.key} held={request.held} />
 }
 
-export function MoveSheet() {
-  const key = moving.value
-  const pressed = useRef(false)
-  if (!key) return null
+// A release over the newly opened sheet must not count as a second tap.
+function MoveOptions({ id: key, held }: { id: string; held?: boolean }) {
+  const holding = useRef(!!held)
+  const pressed = useRef<HTMLButtonElement | null>(null)
+  useLayoutEffect(() => {
+    let reset: number | undefined
+    function release(event: TouchEvent) {
+      if (!holding.current || event.touches?.length) return
+      if (event.cancelable) event.preventDefault()
+      holding.current = false
+    }
+    function cancel() {
+      window.clearTimeout(reset)
+      pressed.current = null
+    }
+    function up() {
+      if (pressed.current) reset = window.setTimeout(cancel, 0)
+    }
+    document.addEventListener('touchend', release, { capture: true, passive: false })
+    document.addEventListener('touchcancel', release, true)
+    document.addEventListener('pointerup', up, true)
+    document.addEventListener('pointercancel', cancel, true)
+    return () => {
+      cancel()
+      document.removeEventListener('touchend', release, true)
+      document.removeEventListener('touchcancel', release, true)
+      document.removeEventListener('pointerup', up, true)
+      document.removeEventListener('pointercancel', cancel, true)
+    }
+  }, [])
+
   const status = board.value?.tickets.find((t) => t.key === key)?.status ?? ticket.value?.status
   return (
     <Sheet title={'Move ' + key} close={() => (moving.value = null)}>
@@ -221,14 +238,21 @@ export function MoveSheet() {
         <button
           class="row"
           aria-pressed={status === s}
-          onPointerDown={() => {
-            pressed.current = !holding
+          onPointerDown={(event) => {
+            pressed.current = holding.current ? null : event.currentTarget
           }}
-          onClick={(event) => {
-            if (holding || (event.detail > 0 && !pressed.current)) return
-            pressed.current = false
+          onClick={async (event) => {
+            const keyboard = event.detail === 0
+            // Chromium can dispatch a native tap after the pointerup task.
+            // The opening touch is cancelled in release().
+            const tap = event.isTrusted && 'pointerType' in event && event.pointerType === 'touch'
+            if (holding.current || (!keyboard && !tap && pressed.current !== event.currentTarget)) return
             moving.value = null
-            if (status !== s) move(key, s)
+            if (status === s || !(await move(key, s)) || !keyboard) return
+            // The original opener can disappear after the move response.
+            if (document.activeElement === document.body) {
+              document.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"] .open-card`)?.focus()
+            }
           }}
         >
           <Dial status={s} />

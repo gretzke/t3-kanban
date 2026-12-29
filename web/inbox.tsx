@@ -1,5 +1,14 @@
 import { signal } from '@preact/signals'
-import { answerBody, blankAnswer, updateAnswer, type Answers, type AnswerAction } from './answers.ts'
+import {
+  answerBody,
+  blankAnswer,
+  updateAnswer,
+  pruneAnswers,
+  questionView,
+  type QuestionView,
+  type Answers,
+  type AnswerAction,
+} from './answers.ts'
 import { useState, useEffect, useRef, useLayoutEffect } from 'preact/hooks'
 import { LIMITS, type Question } from '../src/shared/types.ts'
 import { act, notices, question, questions, remove, refresh, ticket } from './state.ts'
@@ -42,8 +51,12 @@ export function Questions() {
   const [sheet, setSheet] = useState('')
   const priority = (q: Question) => (q.status === 'open' ? (q.blocking ? 2 : 1) : 0)
   const sorted = questions.value?.slice().sort((a, b) => priority(b) - priority(a)) ?? []
-  const active = sorted.find((q) => q.key === key) ?? sorted[0]
-  const dialog = sorted.find((q) => q.key === sheet)
+  const active =
+    useQuestionView(paneReady ? key : '', paneReady ? sorted.find((q) => q.key === key) : undefined) ?? sorted[0]
+  const dialog = useQuestionView(
+    sheet,
+    sorted.find((q) => q.key === sheet),
+  )
   useEffect(() => {
     if (active && active.key !== key) setKey(active.key)
   }, [active?.key])
@@ -58,14 +71,13 @@ export function Questions() {
             <div
               class={'question-row ' + (q.blocking && q.status === 'open' ? 'urgent' : '')}
               key={q.key}
-              data-active={active === q}
+              data-active={active.key === q.key}
             >
               <a
                 href={'/q/' + q.key}
                 onClick={(e) => {
                   if (split.matches && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
                     e.preventDefault()
-                    if (q.status === 'open') touchQuestion(q.key)
                     setKey(q.key)
                   }
                 }}
@@ -115,12 +127,30 @@ const drafts = signal<Answers>(new Map())
 function change(key: string, action: AnswerAction) {
   drafts.value = updateAnswer(drafts.peek(), key, action)
 }
-export function hasDraft(key: string) {
-  return drafts.value.has(key)
+export function useDraftCleanup() {
+  const list = questions.value
+  useLayoutEffect(() => {
+    if (list) drafts.value = pruneAnswers(drafts.peek(), list)
+  }, [list])
 }
-export function touchQuestion(key: string) {
-  change(key, { type: 'touch' })
+
+export function useQuestionView(key: string, item?: Question) {
+  const previous = useRef<QuestionView | undefined>(undefined)
+  const draft = key && item?.status !== 'open' ? drafts.value.get(key) : undefined
+  const prior = previous.current
+  const view = questionView(prior?.key === key ? prior : undefined, item, draft)
+  previous.current = view
+  useLayoutEffect(() => {
+    if (view?.notice && draft && !draft.sending && !draft.receipt) change(key, { type: 'clear' })
+  }, [key, view?.notice, draft])
+  return view
 }
+
+export function pendingAnswer(key: string) {
+  const draft = drafts.value.get(key)
+  return draft?.sending || !!draft?.receipt
+}
+
 async function submit(item: Question) {
   const key = item.key
   const body = answerBody(drafts.peek().get(key) ?? blankAnswer)
@@ -144,7 +174,7 @@ async function submit(item: Question) {
   window.setTimeout(() => change(key, { type: 'clear' }), 1050)
 }
 
-export function useAnswer(item: Question, close?: () => void) {
+export function useAnswer(item: QuestionView, close?: () => void) {
   const draft = drafts.value.get(item.key)
   const { selected, text, sending, error, receipt } = draft ?? blankAnswer
   const confirmed = useRef(false)
@@ -153,24 +183,26 @@ export function useAnswer(item: Question, close?: () => void) {
     confirmed.current = !!receipt
   }, [receipt])
   const busy = sending || !!receipt
-  const closed =
-    draft && !busy && item.status !== 'open'
-      ? item.status === 'withdrawn'
-        ? 'Question withdrawn'
-        : 'Already answered'
-      : ''
   return {
     selected,
     text,
     busy,
     error,
     receipt,
-    closed,
+    closed: item.notice,
     select: (index: number | null) => change(item.key, { type: 'select', index }),
     write: (text: string) => change(item.key, { type: 'write', text }),
     send: () => submit(item),
-    dismiss: () => change(item.key, { type: 'clear' }),
   }
+}
+
+function ClosedAnswer({ notice }: { notice: NonNullable<QuestionView['notice']> }) {
+  return (
+    <div role="alert" class="closed-answer">
+      <strong>{notice.message}</strong>
+      {notice.text && <p>{notice.text}</p>}
+    </div>
+  )
 }
 
 export function Receipt({ text }: { text: string }) {
@@ -192,10 +224,7 @@ export function choices(item: Question) {
     .sort((a, b) => Number(b.recommended) - Number(a.recommended))
 }
 
-export function AnswerSheet({ item, close }: { item: Question; close: () => void }) {
-  useLayoutEffect(() => {
-    if (item.status === 'open') touchQuestion(item.key)
-  }, [item.key])
+export function AnswerSheet({ item, close }: { item: QuestionView; close: () => void }) {
   return (
     <Sheet title={item.key} close={close}>
       <Answer key={item.key} item={item} close={close} />
@@ -203,14 +232,16 @@ export function AnswerSheet({ item, close }: { item: Question; close: () => void
   )
 }
 
-export function QuestionPage({ item: q }: { item: Question }) {
+export function QuestionPage({ item: q }: { item: QuestionView }) {
   return (
     <article class="page question-page">
       <PageHeader title={q.key} to="/q">
         <Thread url={q.thread.link} title={q.thread.title} />
-        <button aria-label="Delete question" onClick={() => remove('questions', q.key)}>
-          <Icon name="trash" />
-        </button>
+        {!(q.notice && q.status === 'open') && (
+          <button aria-label="Delete question" onClick={() => remove('questions', q.key)}>
+            <Icon name="trash" />
+          </button>
+        )}
       </PageHeader>
       <Answer item={q} />
     </article>
@@ -225,9 +256,24 @@ export function Recommended() {
   )
 }
 
-function Answer({ item: q, close, pane }: { item: Question; close?: () => void; pane?: boolean }) {
+function Answer({ item: q, close, pane }: { item: QuestionView; close?: () => void; pane?: boolean }) {
   const { selected, text, busy, error, receipt, closed, select, write, send } = useAnswer(q, close)
-  const open = busy || q.status === 'open'
+  const open = !closed && (busy || q.status === 'open')
+  const actions = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const bar = actions.current
+    if (!bar || pane || close) return
+    const style = document.documentElement.style
+    const measure = () => style.setProperty('--answer-height', bar.offsetHeight + 'px')
+    const observer = new ResizeObserver(measure)
+    observer.observe(bar, { box: 'border-box' })
+    measure()
+    return () => {
+      observer.disconnect()
+      style.removeProperty('--answer-height')
+    }
+  }, [open, !!receipt])
+
   return (
     <div class={'content answer-body' + (receipt ? ' sent' : '')}>
       {receipt && <h1>{q.question}</h1>}
@@ -245,10 +291,10 @@ function Answer({ item: q, close, pane }: { item: Question; close?: () => void; 
                 )}
                 {!pane && !close && <Thread compact url={q.thread.link} title={q.thread.title} />}
                 <span class="grow" />
-                {pane ? <Thread url={q.thread.link} title={q.thread.title} /> : <Status item={q} />}
+                {pane ? <Thread url={q.thread.link} title={q.thread.title} /> : !closed && <Status item={q} />}
               </div>
               <h1>
-                {pane ? (
+                {pane && !closed ? (
                   <a href={'/q/' + q.key}>
                     {q.question} <Icon name="link" size={18} />
                   </a>
@@ -260,14 +306,14 @@ function Answer({ item: q, close, pane }: { item: Question; close?: () => void; 
               <Gallery files={q.media} />
             </div>
             <div class="reply-form">
-              {closed && <p role="alert">{closed}</p>}
+              {closed && <ClosedAnswer notice={closed} />}
               <div class="options">
                 {choices(q).map(({ text: option, index: i }) => (
                   <button
                     class={option.length > 52 ? 'long' : ''}
                     disabled={!open || busy}
                     aria-pressed={(open ? selected : q.answer?.option) === i}
-                    onClick={() => select(i)}
+                    onClick={() => select(selected === i ? null : i)}
                   >
                     <i />
                     <strong>
@@ -302,7 +348,7 @@ function Answer({ item: q, close, pane }: { item: Question; close?: () => void; 
             </div>
           </div>
           {open && (
-            <div class="answer-actions">
+            <div ref={actions} class="answer-actions">
               {error && (
                 <div class="error" role="alert">
                   {error}

@@ -1,12 +1,15 @@
 import type { TicketDetail } from '../src/shared/types.ts'
 import { useState } from 'preact/hooks'
-import { AnswerSheet } from './inbox.tsx'
+import { AnswerSheet, useQuestionView } from './inbox.tsx'
 import { dateLabel } from './common.tsx'
 import { Icon } from './icons.tsx'
 
 export function TicketQuestions({ item }: { item: TicketDetail }) {
   const [key, setKey] = useState('')
-  const active = item.questions.find((q) => q.key === key)
+  const active = useQuestionView(
+    key,
+    item.questions.find((q) => q.key === key),
+  )
   return (
     <>
       {item.questions

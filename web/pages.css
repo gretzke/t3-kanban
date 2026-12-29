@@ -552,6 +552,13 @@ time,
   width: 100%;
   min-height: 48px;
 }
+.closed-answer p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 28dvh;
+  overflow: auto;
+  user-select: text;
+}
 .answer-status:empty {
   position: absolute;
 }
@@ -1369,7 +1376,7 @@ dialog .answer-body .gallery {
     z-index: 3;
   }
   .question-page .answer-body:has(.answer-actions) {
-    padding-bottom: calc(96px + var(--bottom) + var(--keyboard, 0px));
+    padding-bottom: calc(var(--answer-height, 70px) + 26px + var(--keyboard, 0px));
   }
 }
 

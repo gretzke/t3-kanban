@@ -1,4 +1,4 @@
-import type { AnswerBody } from '../src/shared/types.ts'
+import type { AnswerBody, Question } from '../src/shared/types.ts'
 
 export const blankAnswer = {
   selected: null as number | null,
@@ -9,7 +9,6 @@ export const blankAnswer = {
 }
 export type Answers = ReadonlyMap<string, typeof blankAnswer>
 export type AnswerAction =
-  | { type: 'touch' }
   | { type: 'select'; index: number | null }
   | { type: 'write'; text: string }
   | { type: 'send' }
@@ -30,15 +29,13 @@ export function updateAnswer(answers: Answers, key: string, action: AnswerAction
   if (prior.receipt && action.type !== 'clear') return answers
   const next = new Map(answers)
   switch (action.type) {
-    case 'touch':
-      if (answers.has(key)) return answers
-      next.set(key, blankAnswer)
-      break
     case 'select':
-      next.set(key, { ...blankAnswer, selected: action.index })
+      if (action.index === null && !prior.text) next.delete(key)
+      else next.set(key, { ...blankAnswer, selected: action.index, text: prior.text })
       break
     case 'write':
-      next.set(key, { ...blankAnswer, text: action.text })
+      if (action.text) next.set(key, { ...blankAnswer, text: action.text })
+      else next.delete(key)
       break
     case 'send':
       if (!answerBody(prior)) return answers
@@ -57,4 +54,38 @@ export function updateAnswer(answers: Answers, key: string, action: AnswerAction
       break
   }
   return next
+}
+
+// A list refresh retires drafts that no longer have an open question.
+// In-flight requests and receipts finish on their own schedule.
+export function pruneAnswers(answers: Answers, list: Pick<Question, 'key' | 'status'>[]): Answers {
+  if (!answers.size) return answers
+  const open = new Set(list.filter((q) => q.status === 'open').map((q) => q.key))
+  const next = new Map(answers)
+  for (const [key, draft] of answers) {
+    if (!open.has(key) && !draft.sending && !draft.receipt) next.delete(key)
+  }
+  return next.size === answers.size ? answers : next
+}
+
+export type QuestionView = Question & { notice?: { message: string; text: string } }
+
+// Only a view which was showing this open question gets a closure notice.
+// Keep its text local so closing the view also discards the notice.
+export function questionView(
+  prior: QuestionView | undefined,
+  current: Question | undefined,
+  draft?: typeof blankAnswer,
+): QuestionView | undefined {
+  if (!prior || current?.status === 'open') return current
+  if (draft?.sending) return prior
+  if (draft?.receipt) return current ?? { ...prior, status: 'answered' }
+  if (prior.notice) return prior
+  if (prior.status !== 'open') return current
+  const message = !current
+    ? 'Question deleted'
+    : current.status === 'withdrawn'
+      ? 'Question withdrawn'
+      : 'Already answered'
+  return { ...(current ?? prior), notice: { message, text: draft?.text ?? '' } }
 }

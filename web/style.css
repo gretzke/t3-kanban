@@ -589,7 +589,10 @@ button:disabled:not(.primary) {
   body:has(.editor, .ticket, .question-page) {
     --nav: 0px;
   }
-  body:has(.editor, .question-page .answer-actions) .alert {
+  body:has(.editor) .alert {
     bottom: calc(80px + var(--bottom) + var(--keyboard, 0px));
+  }
+  body:has(.question-page .answer-actions) .alert {
+    bottom: calc(var(--answer-height, 70px) + 10px + var(--keyboard, 0px));
   }
 }

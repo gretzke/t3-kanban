@@ -26,9 +26,9 @@ import {
   loadError,
 } from './state.ts'
 import { deliveryIssue, filter, groups, tagsOf, place, openQuestionsByTicket } from './logic.ts'
-import { Project, Sheet, Dial, Switch, holdToMove } from './common.tsx'
+import { Project, Sheet, Dial, Switch } from './common.tsx'
 import { api } from './api.ts'
-import { AnswerSheet, Recommended, choices, useAnswer, Receipt, hasDraft, touchQuestion } from './inbox.tsx'
+import { AnswerSheet, Recommended, choices, useAnswer, Receipt, useQuestionView, pendingAnswer } from './inbox.tsx'
 import { ChatRow } from './chat.tsx'
 import { motion, reducedMotion, enter } from './motion.ts'
 import { Icon } from './icons.tsx'
@@ -325,7 +325,7 @@ function TicketCard({ item, sparse, moved }: CardProps) {
         if (!touch.current || !(e.target as Element).closest('.open-card')) return
         hold.current = window.setTimeout(() => {
           held.current = true
-          holdToMove(item.key)
+          moving.value = { key: item.key, held: true }
         }, 450)
       }}
       onTouchMove={(e) => {
@@ -351,7 +351,7 @@ function TicketCard({ item, sparse, moved }: CardProps) {
         touch.current = null
         if (a && a.clientX - b.clientX > 65 && Math.abs(a.clientY - b.clientY) < 35) {
           e.preventDefault()
-          moving.value = item.key
+          moving.value = { key: item.key }
         }
       }}
     >
@@ -408,7 +408,7 @@ function TicketCard({ item, sparse, moved }: CardProps) {
           </div>
         )}
       </a>
-      <button class="move" aria-label={'Move ' + item.key} onClick={() => (moving.value = item.key)}>
+      <button class="move" aria-label={'Move ' + item.key} onClick={() => (moving.value = { key: item.key })}>
         <Icon name="move" size={17} />
       </button>
     </article>
@@ -544,19 +544,28 @@ function QuickReply({
   details,
   reply,
   pin,
+  dismiss,
 }: {
   item: Question
   details: () => void
   reply: Reply
   pin: () => void
+  dismiss: () => void
 }) {
   const { selected, select, busy, error, closed } = reply
   if (closed)
     return (
-      <button class="quick-send" onClick={reply.dismiss}>
-        {closed}
-        <Icon name="close" />
-      </button>
+      <>
+        {closed.text && (
+          <div class="closed-answer">
+            <p>{closed.text}</p>
+          </div>
+        )}
+        <button class="quick-send" onClick={dismiss}>
+          {closed.message}
+          <Icon name="close" />
+        </button>
+      </>
     )
   const short =
     item.options.length > 0 &&
@@ -772,12 +781,18 @@ function Decisions({
               )}
             </div>
             <h3 aria-live="polite">
-              <button disabled={reply.busy} onClick={details}>
+              <button disabled={reply.busy || !!reply.closed} onClick={details}>
                 {current.question}
               </button>
             </h3>
             <Receipt text={reply.receipt} />
-            <QuickReply reply={reply} item={current} details={details} pin={() => setFocus(current.key)} />
+            <QuickReply
+              reply={reply}
+              item={current}
+              details={details}
+              pin={() => setFocus(current.key)}
+              dismiss={() => setFocus('')}
+            />
           </div>
         </div>
         <div ref={overlay} aria-hidden="true" />
@@ -818,11 +833,7 @@ export function Board() {
   const setSearch = (value: string) => {
     boardSearch.value = value
   }
-  const [focus, pin] = useState('')
-  function setFocus(key: string) {
-    touchQuestion(key)
-    pin(key)
-  }
+  const [focus, setFocus] = useState('')
   const [sheet, setSheet] = useState('')
   const moved = lastMove.value
   useEffect(() => {
@@ -851,9 +862,16 @@ export function Board() {
     (q) => (!project.value || q.projectId === project.value) && (!(tag.value || query) || keys.has(q.ticketKey ?? '')),
   )
   const open = related.filter((q) => q.status === 'open').sort((a, b) => Number(b.blocking) - Number(a.blocking))
-  const pinned = related.find((q) => q.key === focus && (q.status === 'open' || hasDraft(q.key)))
-  const current = pinned ?? open[0]
-  const active = questions.value?.find((q) => q.key === sheet)
+  const view = useQuestionView(
+    focus,
+    questions.value?.find((q) => q.key === focus),
+  )
+  const pinned = view && (view.notice || open.includes(view) || pendingAnswer(view.key))
+  const current = pinned ? view : open[0]
+  const active = useQuestionView(
+    sheet,
+    questions.value?.find((q) => q.key === sheet),
+  )
   const review = visible.filter((t) => t.status === 'review')
   const issues = [...visible, ...related].filter((t) => deliveryIssue(t.delivery))
   const statuses = new Set(visible.map((t) => t.status))
@@ -948,7 +966,15 @@ export function Board() {
           })}
         </div>
       )}
-      {active && <AnswerSheet item={active} close={() => setSheet('')} />}
+      {active && (
+        <AnswerSheet
+          item={active}
+          close={() => {
+            if (active.notice) setFocus('')
+            setSheet('')
+          }}
+        />
+      )}
       {!!visible.length && !!empty.length && (
         <div class="drop-shelf">
           {empty.map((status) => (

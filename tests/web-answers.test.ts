@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { answerBody, blankAnswer, updateAnswer, type Answers } from '../web/answers.ts'
+import type { Question } from '../src/shared/types.ts'
+import { answerBody, blankAnswer, updateAnswer, pruneAnswers, questionView, type Answers } from '../web/answers.ts'
 
 test('drafts stay separate by question, and switching input replaces only that question’s choice', () => {
   let state: Answers = new Map()
@@ -11,15 +12,20 @@ test('drafts stay separate by question, and switching input replaces only that q
   assert.deepEqual(answerBody(state.get('A')!), { text: 'Today' })
   assert.deepEqual(answerBody(state.get('B')!), { text: 'Later' })
   state = updateAnswer(state, 'A', { type: 'select', index: 1 })
-  assert.equal(state.get('A')!.text, '')
-  assert.equal(updateAnswer(state, 'A', { type: 'touch' }), state)
+  assert.deepEqual(answerBody(state.get('A')!), { option: 1 })
+  assert.equal(state.get('A')!.text, 'Today')
+  state = updateAnswer(state, 'A', { type: 'select', index: null })
+  assert.deepEqual(answerBody(state.get('A')!), { text: 'Today' })
 })
 
-test('touching, deselecting, and empty text cannot send', () => {
+test('deselecting and empty text cannot send', () => {
   let state: Answers = new Map()
-  for (const action of [{ type: 'touch' }, { type: 'select', index: null }, { type: 'write', text: '  ' }] as const) {
+  for (const action of [
+    { type: 'select', index: null },
+    { type: 'write', text: '  ' },
+  ] as const) {
     state = updateAnswer(state, 'A', action)
-    assert.equal(answerBody(state.get('A')!), null)
+    assert.equal(answerBody(state.get('A') ?? blankAnswer), null)
     assert.equal(updateAnswer(state, 'A', { type: 'send' }), state)
   }
 })
@@ -46,4 +52,52 @@ test('a failed answer keeps input for retry, and duplicate sends cannot interrup
     state = updateAnswer(state, 'A', { type: 'clear' })
     assert.equal(state.size, 0)
   }
+})
+
+test('closing a question keeps its notice and typed text only in the open view', () => {
+  const prior = { key: 'A', status: 'open' } as Question
+  const draft = { ...blankAnswer, text: 'Save this' }
+  for (const [status, message] of [
+    ['withdrawn', 'Question withdrawn'],
+    ['answered', 'Already answered'],
+    [undefined, 'Question deleted'],
+  ] as const) {
+    const current = status && { ...prior, status }
+    const view = questionView(prior, current, draft)
+    assert.deepEqual(view?.notice, { message, text: draft.text })
+    assert.equal(questionView(view, current), view)
+    assert.equal(questionView(undefined, current)?.notice, undefined)
+    assert.equal(questionView(prior, current, { ...draft, sending: true }), prior)
+    assert.equal(questionView(prior, current, { ...draft, receipt: 'Sent' })?.notice, undefined)
+  }
+})
+
+test('viewing a question creates no draft, and empty edits leave no entries', () => {
+  const q = { key: 'A', status: 'open' } as Question
+  assert.equal(questionView(undefined, q), q)
+  let state = updateAnswer(new Map(), q.key, { type: 'select', index: 0 })
+  state = updateAnswer(state, q.key, { type: 'select', index: null })
+  assert.equal(state.size, 0)
+  state = updateAnswer(state, q.key, { type: 'write', text: '' })
+  assert.equal(state.size, 0)
+})
+
+test('refresh prunes closed and missing drafts but never a request, receipt or open draft', () => {
+  const draft = { ...blankAnswer, text: 'Save this' }
+  const state: Answers = new Map([
+    ['open', draft],
+    ['withdrawn', draft],
+    ['answered', draft],
+    ['deleted', draft],
+    ['pending', { ...draft, sending: true }],
+    ['sent', { ...blankAnswer, receipt: 'Yes' }],
+  ])
+  const result = pruneAnswers(state, [
+    { key: 'open', status: 'open' },
+    { key: 'answered', status: 'answered' },
+    { key: 'withdrawn', status: 'withdrawn' },
+    { key: 'pending', status: 'answered' },
+  ])
+  assert.deepEqual([...result.keys()], ['open', 'pending', 'sent'])
+  assert.equal(state.size, 6)
 })
