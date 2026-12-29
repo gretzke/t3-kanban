@@ -518,3 +518,40 @@ body:has(.page) .mast {
     font-size: 13px;
   }
 }
+
+.chat-icon {
+  display: none;
+}
+@media (max-width: 849px) {
+  .mast {
+    height: 0;
+    padding: 0;
+  }
+  .mast .brand {
+    display: none;
+  }
+  body:has(.board) .brand {
+    display: flex;
+    position: absolute;
+    top: calc(var(--top) + 8px);
+    left: max(16px, env(safe-area-inset-left));
+    font-size: 14px;
+    gap: 6px;
+  }
+  .brand img {
+    width: 24px;
+    height: 24px;
+  }
+}
+@media (max-width: 370px) {
+  body:has(.board) .brand {
+    left: 12px;
+    font-size: 13px;
+    gap: 4px;
+  }
+}
+@media (min-width: 760px) and (max-width: 849px) {
+  body:has(.board) .brand {
+    top: calc(var(--top) + 6px);
+  }
+}

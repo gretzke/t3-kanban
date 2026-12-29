@@ -1,9 +1,17 @@
-import { useState, useRef } from 'preact/hooks'
-import { STATUSES, STATUS_LABELS, type Question, type TicketSummary, type Status } from '../src/shared/types.ts'
+import { useState, useRef, useEffect, useLayoutEffect } from 'preact/hooks'
+import {
+  STATUSES,
+  STATUS_LABELS,
+  type Question,
+  type DocSummary,
+  type TicketSummary,
+  type Status,
+} from '../src/shared/types.ts'
 import { board, questions, project, boardProjects, selectProject, tag, grouped, moving, move } from './state.ts'
 import { deliveryIssue, filter, groups, tagsOf, place } from './logic.ts'
 import { Project, Sheet, Dial } from './common.tsx'
-import { AnswerSheet } from './inbox.tsx'
+import { api } from './api.ts'
+import { AnswerSheet, choices, sendAnswer } from './inbox.tsx'
 import { ChatRow } from './chat.tsx'
 import { Icon } from './icons.tsx'
 
@@ -42,7 +50,7 @@ function ProjectPicker({ close }: { close: () => void }) {
 
 interface FilterProps {
   tickets: TicketSummary[]
-  review: number
+  review: TicketSummary[]
   issues: (TicketSummary | Question)[]
   search: string
   setSearch: (q: string) => void
@@ -54,130 +62,157 @@ function Filters({ tickets, review, issues, search, setSearch }: FilterProps) {
   const close = () => setDialog('')
   return (
     <header class="filters">
-      <button aria-label="Choose project" class="project-menu" onClick={() => setDialog('Projects')}>
-        {project.value ? <Project id={project.value} /> : 'All projects'}
-        <Icon name="down" />
-      </button>
-      <div class="grow" />
-      {!!review && (
-        <button
-          class="review-shortcut"
-          onClick={() => document.querySelector('.column.review:has(.card)')?.scrollIntoView()}
-        >
-          <Icon name="review" size={18} />
-          Review {review}
+      <div class="filter-controls">
+        <button aria-label="Choose project" class="project-menu" onClick={() => setDialog('Projects')}>
+          {project.value ? <Project id={project.value} /> : 'All projects'}
+          <Icon name="down" />
         </button>
-      )}
-      {!!issues.length && (
-        <button
-          class="issues"
-          aria-label={'Delivery issues, ' + issues.length}
-          onClick={() => setDialog('Delivery issues')}
-        >
-          <Icon name="failed" size={18} />
-          <span>
-            Delivery<span class="wide"> issues</span>
-          </span>
-          {issues.length}
-        </button>
-      )}
-      <div class="tools">
-        <button
-          aria-label="Search"
-          aria-pressed={searching}
-          onClick={() => {
-            setSearching(!searching)
-            setSearch('')
-          }}
-        >
-          <Icon name="search" />
-        </button>
-        <button
-          aria-label="Filter"
-          class="filter"
-          aria-pressed={!!tag.value || grouped.value}
-          onClick={() => setDialog('Filter')}
-        >
-          <Icon name="filter" />
-          <span>Filter</span>
-        </button>
-      </div>
-      {(tag.value || grouped.value) && (
-        <button
-          class="reset"
-          onClick={() => {
-            tag.value = ''
-            grouped.value = false
-          }}
-        >
-          <span>{tag.value || 'By tag'}</span>
-          <Icon name="close" size={16} />
-        </button>
-      )}
-      {searching && (
-        <input
-          autoFocus
-          type="search"
-          aria-label="Search tickets"
-          placeholder="Search tickets"
-          value={search}
-          onInput={(e) => setSearch(e.currentTarget.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') {
-              setSearch('')
-              setSearching(false)
-            }
-          }}
-        />
-      )}
-      {dialog === 'Delivery issues' && (
-        <Sheet title={dialog} close={close}>
-          {issues.map((item) => (
-            <a key={item.key} class="issue-link" href={('question' in item ? '/q/' : '/t/') + item.key}>
-              <div class="line">
-                <Project id={item.projectId} />
-                <span class="grow" />
-                <span class="failed">{deliveryIssue(item.delivery)}</span>
-              </div>
-              <h3>{'question' in item ? item.question : item.title}</h3>
-            </a>
-          ))}
-        </Sheet>
-      )}
-      {dialog === 'Projects' && <ProjectPicker close={close} />}
-      {dialog === 'Filter' && (
-        <Sheet title={dialog} close={close}>
+        <div class="grow" />
+        <div class="tools">
           <button
-            class="row"
-            role="switch"
-            aria-checked={grouped.value}
-            onClick={() => (grouped.value = !grouped.value)}
+            aria-label="Search"
+            aria-pressed={searching}
+            onClick={() => {
+              setSearching(!searching)
+              setSearch('')
+            }}
           >
-            Group by tag
-            <span class="grow" />
-            <i class="switch" />
+            <Icon name="search" />
           </button>
-          <div class="tag-list">
-            {['', ...tagsOf(tickets)].map((name) => (
-              <button
-                aria-pressed={name === tag.value}
-                class="row"
-                onClick={() => {
-                  tag.value = name
-                  window.scrollTo(0, 0)
-                  close()
-                }}
-              >
-                <Icon name="tag" size={16} />
-                {name || 'All tags'}
-                <span class="grow" />
-                {name === tag.value && <Icon name="check" />}
-              </button>
+          <button
+            aria-label="Filter"
+            class="filter"
+            aria-pressed={!!tag.value || grouped.value}
+            onClick={() => setDialog('Filter')}
+          >
+            <Icon name="filter" />
+            <span>Filter</span>
+          </button>
+        </div>
+        {(tag.value || grouped.value) && (
+          <button
+            class="reset"
+            onClick={() => {
+              tag.value = ''
+              grouped.value = false
+            }}
+          >
+            <span>{tag.value || 'By tag'}</span>
+            <Icon name="close" size={16} />
+          </button>
+        )}
+        {searching && (
+          <input
+            autoFocus
+            type="search"
+            aria-label="Search tickets"
+            placeholder="Search tickets"
+            value={search}
+            onInput={(e) => setSearch(e.currentTarget.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                setSearch('')
+                setSearching(false)
+              }
+            }}
+          />
+        )}
+        {dialog === 'Review' && (
+          <Sheet title="Review" close={close}>
+            {review.map((t) => (
+              <a key={t.key} class="issue-link" href={'/t/' + t.key}>
+                <Project id={t.projectId} />
+                <h3>{t.title}</h3>
+              </a>
             ))}
-          </div>
-        </Sheet>
+          </Sheet>
+        )}
+        {dialog === 'Delivery issues' && (
+          <Sheet title={dialog} close={close}>
+            {issues.map((item) => (
+              <a key={item.key} class="issue-link" href={('question' in item ? '/q/' : '/t/') + item.key}>
+                <div class="line">
+                  <Project id={item.projectId} />
+                  <span class="grow" />
+                  <span class="failed">{deliveryIssue(item.delivery)}</span>
+                </div>
+                <h3>{'question' in item ? item.question : item.title}</h3>
+              </a>
+            ))}
+          </Sheet>
+        )}
+        {dialog === 'Projects' && <ProjectPicker close={close} />}
+        {dialog === 'Filter' && (
+          <Sheet title={dialog} close={close}>
+            <button
+              class="row"
+              role="switch"
+              aria-checked={grouped.value}
+              onClick={() => (grouped.value = !grouped.value)}
+            >
+              Group by tag
+              <span class="grow" />
+              <i class="switch" />
+            </button>
+            <div class="tag-list">
+              {['', ...tagsOf(tickets)].map((name) => (
+                <button
+                  aria-pressed={name === tag.value}
+                  class="row"
+                  onClick={() => {
+                    tag.value = name
+                    window.scrollTo(0, 0)
+                    close()
+                  }}
+                >
+                  <Icon name="tag" size={16} />
+                  {name || 'All tags'}
+                  <span class="grow" />
+                  {name === tag.value && <Icon name="check" />}
+                </button>
+              ))}
+            </div>
+          </Sheet>
+        )}
+      </div>
+      {(!!review.length || !!issues.length) && (
+        <div class="work-buttons">
+          {' '}
+          {!!review.length && (
+            <button class="review-shortcut" onClick={() => setDialog('Review')}>
+              <Icon name="review" size={18} />
+              Review <b>{review.length}</b>
+              <Icon name="next" size={14} />
+            </button>
+          )}
+          {!!issues.length && (
+            <button
+              class="issues"
+              aria-label={'Delivery issues, ' + issues.length}
+              onClick={() => setDialog('Delivery issues')}
+            >
+              <Icon name="failed" size={18} />
+              <span>
+                Delivery<span class="wide"> issues</span>
+              </span>
+              <b>{issues.length}</b>
+              <Icon name="next" size={14} />
+            </button>
+          )}
+        </div>
       )}
     </header>
+  )
+}
+
+function RunningSince({ date }: { date: string }) {
+  const start = new Date(date)
+  return (
+    <time class="since" dateTime={date} title={start.toLocaleString()}>
+      {start.toDateString() === new Date().toDateString()
+        ? 'Since ' + start.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
+        : 'Since ' + start.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}
+    </time>
   )
 }
 
@@ -222,6 +257,7 @@ function Card({ item }: { item: TicketSummary }) {
               {issue}
             </span>
           )}
+          {item.status === 'in_progress' && <RunningSince date={item.statusChangedAt} />}
           <span>{item.key}</span>
           {item.tags.map((name) => (
             <span class="tag">{name}</span>
@@ -267,12 +303,22 @@ function Card({ item }: { item: TicketSummary }) {
   )
 }
 
-function Jump({ backlog }: { backlog: number }) {
+function Jump({ parked }: { parked?: TicketSummary[] }) {
   const [show, setShow] = useState(false)
   return (
     <>
       <button class="jump" aria-label="Jump to column" onClick={() => setShow(true)}>
-        {!!backlog && <span>Backlog {backlog}</span>}
+        {parked &&
+          (['todo', 'backlog'] as const).map((s) => {
+            const count = parked.filter((t) => t.status === s).length
+            return (
+              count > 0 && (
+                <span>
+                  {STATUS_LABELS[s]} {count}
+                </span>
+              )
+            )
+          })}
         <Icon name="list" size={18} />
       </button>
       {show && (
@@ -295,7 +341,7 @@ function Jump({ backlog }: { backlog: number }) {
   )
 }
 
-function Column({ status, tickets, backlog }: { status: Status; tickets: TicketSummary[]; backlog: number }) {
+function Column({ status, tickets, parked }: { status: Status; tickets: TicketSummary[]; parked: TicketSummary[] }) {
   const [hover, setHover] = useState<{ target: string; after: boolean } | null>(null)
   const running = status === 'in_progress' && !project.value
   const byProject = new Map<string, TicketSummary[]>()
@@ -333,7 +379,7 @@ function Column({ status, tickets, backlog }: { status: Status; tickets: TicketS
           {STATUS_LABELS[status]}
           {!!tickets.length && <span>{tickets.length}</span>}
         </h2>
-        {!grouped.value && <Jump backlog={status === 'in_progress' ? backlog : 0} />}
+        {!grouped.value && <Jump parked={status === 'in_progress' ? parked : undefined} />}
       </div>
       {[...byProject]
         .sort((a, b) => b[1].length - a[1].length)
@@ -349,6 +395,7 @@ function Column({ status, tickets, backlog }: { status: Status; tickets: TicketS
               >
                 <Project id={id} />
                 <Icon name="next" size={14} />
+                {items.length === 1 && <RunningSince date={items[0].statusChangedAt} />}
               </button>
             )}
             {items.map((item) => (
@@ -366,11 +413,171 @@ function Column({ status, tickets, backlog }: { status: Status; tickets: TicketS
   )
 }
 
+function QuickReply({ item, details }: { item: Question; details: () => void }) {
+  const [selected, select] = useState<number | null>(null)
+  const [busy, setBusy] = useState(false)
+  const short =
+    item.options.length > 0 &&
+    item.options.join('').length <= 34 &&
+    item.options.length <= 3 &&
+    item.options.every((o) => o.length <= 19)
+  async function send() {
+    if (selected === null || busy) return
+    setBusy(true)
+    await sendAnswer(item.key, { option: selected })
+    setBusy(false)
+  }
+  return (
+    <>
+      <div class="quick">
+        {short &&
+          choices(item).map(({ index, text, recommended }) => (
+            <button
+              key={index}
+              disabled={busy}
+              aria-label={text + (recommended ? ', recommended' : '')}
+              aria-pressed={selected === index}
+              onClick={() => select(index === selected ? null : index)}
+            >
+              {recommended && <Icon name="star" size={14} />}
+              {text}
+            </button>
+          ))}
+        <button
+          class="answer"
+          disabled={busy}
+          aria-label={short ? 'Context and other answers' : undefined}
+          onClick={details}
+        >
+          {short ? (
+            <Icon name="more" />
+          ) : (
+            <>
+              Answer <Icon name="reply" size={16} />
+            </>
+          )}
+        </button>
+      </div>
+      {selected !== null && (
+        <button class="quick-send" disabled={busy} onClick={() => void send()}>
+          Send answer
+          <Icon name="send" size={17} />
+        </button>
+      )}
+    </>
+  )
+}
+
+function TicketDocs({ item }: { item: TicketSummary }) {
+  const [docs, setDocs] = useState<DocSummary[]>([])
+  useEffect(() => {
+    let active = true
+    void api.ticket(item.key).then(
+      (t) => {
+        if (active) setDocs(t.docs)
+      },
+      () => {
+        if (active) setDocs([])
+      },
+    )
+    return () => {
+      active = false
+    }
+  }, [item.key, item.updatedAt, item.docCount])
+  if (!docs.length)
+    return (
+      <a class="reference" href={'/t/' + item.key}>
+        <Icon name="document" size={17} />
+        {item.title}
+      </a>
+    )
+  return (
+    <>
+      {docs.map((doc) => (
+        <a key={doc.key} class="reference doc-link" href={'/d/' + doc.key}>
+          <Icon name="document" size={17} />
+          {doc.title}
+        </a>
+      ))}
+    </>
+  )
+}
+
+function ProjectHistory({ tickets, related }: { tickets: TicketSummary[]; related: Question[] }) {
+  const docs = tickets.filter((t) => t.docCount > 0)
+  const answers = related.filter((q) => q.answer)
+  if (!docs.length && !answers.length) return null
+  return (
+    <aside class="project-history">
+      {!!docs.length && (
+        <section>
+          <h2>
+            <Icon name="document" />
+            Docs
+          </h2>
+          {docs.slice(0, 4).map((t) => (
+            <TicketDocs key={t.key} item={t} />
+          ))}
+          {docs.slice(4).map((t) => (
+            <a class="reference" href={'/t/' + t.key}>
+              {t.title}
+            </a>
+          ))}
+        </section>
+      )}
+      {!!answers.length && (
+        <section>
+          <h2>
+            <Icon name="reply" />
+            Answers
+          </h2>
+          {answers.slice(0, 3).map((q) => (
+            <a class="response" href={'/q/' + q.key}>
+              <strong>{q.question}</strong>
+              <span>{q.answer!.text}</span>
+            </a>
+          ))}
+        </section>
+      )}
+    </aside>
+  )
+}
+
 function Decisions({ items }: { items: Question[] }) {
   const [focus, setFocus] = useState('')
   const [answer, setAnswer] = useState('')
   const current = items.find((item) => item.key === focus) ?? items[0]
   const index = items.indexOf(current)
+  const deck = useRef<HTMLDivElement>(null)
+  const previous = useRef<HTMLDivElement | null>(null)
+  // Keep the outgoing slip visible while the next one takes its place.
+  useLayoutEffect(() => {
+    const old = previous.current
+    const next = deck.current
+    previous.current = next?.querySelector('.slip') ?? null
+    if (
+      !next ||
+      !old ||
+      !questions.value?.some((q) => q.key === old.dataset.question && q.status === 'answered') ||
+      matchMedia('(prefers-reduced-motion: reduce)').matches
+    )
+      return
+    old.inert = true
+    old.classList.add('leaving')
+    next.append(old)
+    const animation = old.animate(
+      [
+        { opacity: 1, transform: 'none' },
+        { opacity: 0, transform: 'translate(18px,-26px) rotate(3deg)' },
+      ],
+      { duration: 225, easing: 'ease-out' },
+    )
+    animation.onfinish = () => old.remove()
+    return () => {
+      animation.cancel()
+      old.remove()
+    }
+  }, [current?.key])
   const active = questions.value?.find((q) => q.key === answer)
   function turn(step: number) {
     setFocus(items[(index + step + items.length) % items.length].key)
@@ -383,40 +590,43 @@ function Decisions({ items }: { items: Question[] }) {
             <Icon name="questions" />
             Questions <span>{items.length}</span>
           </h2>
-          <div class={'deck' + (items.length > 1 ? ' stacked' : '')}>
-            <div class="slip">
+          <div ref={deck} class={'deck' + (items.length > 1 ? ' stacked' : '')}>
+            <div class="slip" key={current.key} data-question={current.key}>
               <div class="line">
-                <Project id={current.projectId} />
+                {project.value ? (
+                  <a class="question-key" href={'/q/' + current.key}>
+                    {current.key}
+                    <Icon name="link" size={14} />
+                  </a>
+                ) : (
+                  <Project id={current.projectId} />
+                )}
                 {current.blocking && (
                   <span class="block">
                     <Icon name="pause" size={16} />
-                    Work blocked
+                    <span>
+                      <span class="work">Work </span>blocked
+                    </span>
                   </span>
                 )}
-              </div>
-              <h3 aria-live="polite" key={current.key}>
-                <button onClick={() => setAnswer(current.key)}>{current.question}</button>
-              </h3>
-              <div class="line">
-                <button class="answer" onClick={() => setAnswer(current.key)}>
-                  Answer
-                  <Icon name="reply" size={16} />
-                </button>
-                <span class="grow" />
                 {items.length > 1 && (
                   <div class="turn">
                     <button aria-label="Previous question" onClick={() => turn(-1)}>
-                      <Icon name="prev" size={16} />
+                      <Icon name="prev" size={14} />
                     </button>
                     <span>
                       {index + 1} / {items.length}
                     </span>
                     <button aria-label="Next question" onClick={() => turn(1)}>
-                      <Icon name="next" size={16} />
+                      <Icon name="next" size={14} />
                     </button>
                   </div>
                 )}
               </div>
+              <h3 aria-live="polite">
+                <button onClick={() => setAnswer(current.key)}>{current.question}</button>
+              </h3>
+              <QuickReply item={current} details={() => setAnswer(current.key)} />
             </div>
           </div>
           <div class="other-questions">
@@ -425,7 +635,7 @@ function Decisions({ items }: { items: Question[] }) {
               .map((q) => (
                 <button key={q.key} onClick={() => setAnswer(q.key)}>
                   <span>
-                    <Project id={q.projectId} />
+                    {!project.value && <Project id={q.projectId} />}
                     {q.blocking && <span class="waiting">Work blocked</span>}
                     <strong>{q.question}</strong>
                   </span>
@@ -462,7 +672,7 @@ export function Board() {
     <div class={project.value ? 'board single' : 'board'}>
       <Filters
         tickets={all}
-        review={visible.filter((t) => t.status === 'review').length}
+        review={visible.filter((t) => t.status === 'review')}
         issues={issues}
         search={search}
         setSearch={setSearch}
@@ -474,11 +684,17 @@ export function Board() {
         </div>
       ) : (
         <div class={grouped.value ? 'workspace grouped' : 'workspace'}>
-          <Decisions items={open} />
+          <div class="decisions">
+            <Decisions items={open} />
+            {!!project.value && !grouped.value && <ProjectHistory tickets={visible} related={related} />}
+          </div>
           {groups(visible, grouped.value).map((group) => {
-            const backlog = group.tickets.filter((t) => t.status === 'backlog').length
             const column = (status: Status) => (
-              <Column backlog={backlog} status={status} tickets={group.tickets.filter((t) => t.status === status)} />
+              <Column
+                parked={group.tickets}
+                status={status}
+                tickets={group.tickets.filter((t) => t.status === status)}
+              />
             )
             return (
               <div key={group.label} class={group.label ? 'tag-group' : 'columns'}>

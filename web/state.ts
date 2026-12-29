@@ -111,8 +111,7 @@ export async function refresh(change?: ChangeEvent) {
   if (route.startsWith('/d/') && shouldLoadDoc(doc.value?.ticketKey, change)) {
     work.push(requests.load(api.doc(key, new URLSearchParams(search).get('version')), doc))
   }
-  if ((route === '/' || route === '/q') && (!questions.value || changed('questions')))
-    work.push(requests.load(api.questions(), questions))
+  if (!questions.value || changed('questions')) work.push(requests.load(api.questions(), questions))
   if (route.startsWith('/q/') && (question.value?.key !== key || changed('questions', change?.questionKeys)))
     work.push(requests.load(api.question(key), question))
   if (route === '/n' && (!notices.value || !change || change.topics.includes('notifications')))
@@ -185,7 +184,20 @@ export function move(key: string, status: Status, before?: string | null) {
     () => {
       moving.value = null
     },
-  )
+  ).then((ok) => {
+    if (!ok || matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    requestAnimationFrame(() => {
+      for (const row of document.querySelectorAll('.column.' + status + ' [data-key="' + CSS.escape(key) + '"]')) {
+        row.animate(
+          [
+            { transform: 'translateY(-8px)', opacity: 0.45 },
+            { transform: 'none', opacity: 1 },
+          ],
+          { duration: 240, easing: 'ease-out' },
+        )
+      }
+    })
+  })
 }
 export function remove(kind: 'tickets' | 'questions', key: string) {
   if (!confirm('Delete ' + key + '?')) return

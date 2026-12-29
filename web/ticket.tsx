@@ -13,9 +13,9 @@ import {
 } from './forms.ts'
 import { api } from './api.ts'
 import { filter, tagsOf } from './logic.ts'
-import { References, TicketIndex } from './references.tsx'
+import { History, References, TicketIndex, TicketQuestions } from './references.tsx'
 import { Markdown } from './markdown.ts'
-import { Project, DeliveryState, Time, Thread, PageHeader, Dial } from './common.tsx'
+import { Project, DeliveryState, Time, Thread, PageHeader, Dial, Sheet } from './common.tsx'
 import { Gallery, useFiles } from './media.tsx'
 import { Icon } from './icons.tsx'
 
@@ -196,6 +196,7 @@ export function TicketForm({ item, cancel }: { item?: TicketDetail; cancel?: () 
           {!item && (
             <div class="selects">
               <label>
+                {projectId && <Project id={projectId} />}
                 <select
                   aria-label="Project"
                   value={projectId}
@@ -367,27 +368,59 @@ function Composer({ id, hidden }: { id: string; hidden: boolean }) {
 
 export function Ticket({ item: t }: { item: TicketDetail }) {
   const [editing, setEditing] = useState(false)
+  const [menu, setMenu] = useState(false)
+  const actions = (
+    <>
+      <button
+        aria-label="Edit ticket"
+        onClick={() => {
+          setMenu(false)
+          setEditing(true)
+          window.scrollTo(0, 0)
+        }}
+      >
+        <Icon name="edit" />
+        <span>Edit ticket</span>
+      </button>
+      {!t.archivedAt && (
+        <button
+          aria-label="Archive ticket"
+          onClick={() => {
+            setMenu(false)
+            void changeArchive(t.key, 'archive')
+          }}
+        >
+          <Icon name="archive" />
+          <span>Archive ticket</span>
+        </button>
+      )}
+      <button
+        aria-label="Delete ticket"
+        onClick={() => {
+          setMenu(false)
+          remove('tickets', t.key)
+        }}
+      >
+        <Icon name="trash" />
+        <span>Delete ticket</span>
+      </button>
+    </>
+  )
   return (
     <>
       {editing && <TicketForm item={t} cancel={() => setEditing(false)} />}
       <article hidden={editing} class="page ticket">
         <PageHeader title={t.key} to={t.archivedAt ? '/archive' : '/'}>
           <Thread url={t.thread?.link} title={t.thread?.title} />
-          <button aria-label="Edit ticket" onClick={() => setEditing(true)}>
-            <Icon name="edit" />
+          <div class="ticket-actions">{actions}</div>
+          <button aria-label="Ticket actions" class="ticket-menu" onClick={() => setMenu(true)}>
+            <Icon name="more" />
           </button>
-          {!t.archivedAt && (
-            <button
-              aria-label="Archive ticket"
-              title="Archive ticket"
-              onClick={() => void changeArchive(t.key, 'archive')}
-            >
-              <Icon name="archive" />
-            </button>
+          {menu && (
+            <Sheet title={t.key} close={() => setMenu(false)}>
+              <div class="action-menu">{actions}</div>
+            </Sheet>
           )}
-          <button aria-label="Delete ticket" onClick={() => remove('tickets', t.key)}>
-            <Icon name="trash" />
-          </button>
         </PageHeader>
         <div class="content">
           <section>
@@ -418,30 +451,34 @@ export function Ticket({ item: t }: { item: TicketDetail }) {
                 <span class="tag">{tag}</span>
               ))}
             </div>
+            <TicketQuestions item={t} />
             <DeliveryState item={t.delivery} projectId={t.projectId} />
-            <TicketIndex item={t} />
             <Markdown text={t.description} />
             <Gallery files={t.media} />
+            <TicketIndex item={t} />
             <References item={t} />
           </section>
-          <section class="conversation">
-            <h2 id="comments">Comments{!!t.comments.length && <span>{t.comments.length}</span>}</h2>
-            {t.comments.map((c) => (
-              <section class={'comment ' + c.author} key={c.id}>
-                <div class="line">
-                  <span class="author">
-                    <Icon name={c.author === 'human' ? 'person' : 'agent'} size={16} />
-                  </span>
-                  <strong>{c.author === 'human' ? 'You' : 'Agent'}</strong>
-                  <Time date={c.createdAt} />
-                </div>
-                <Markdown text={c.body} />
-                <Gallery files={c.media} />
-                <DeliveryState item={c.delivery} projectId={t.projectId} />
-              </section>
-            ))}
-            <Composer id={t.key} hidden={editing} />
-          </section>
+          <div class="discussion">
+            <section class="conversation">
+              <h2 id="comments">Comments{!!t.comments.length && <span>{t.comments.length}</span>}</h2>
+              {t.comments.map((c) => (
+                <section class={'comment ' + c.author} key={c.id}>
+                  <div class="line">
+                    <span class="author">
+                      <Icon name={c.author === 'human' ? 'person' : 'agent'} size={16} />
+                    </span>
+                    <strong>{c.author === 'human' ? 'You' : 'Agent'}</strong>
+                    <Time date={c.createdAt} />
+                  </div>
+                  <Markdown text={c.body} />
+                  <Gallery files={c.media} />
+                  <DeliveryState item={c.delivery} projectId={t.projectId} />
+                </section>
+              ))}
+              <Composer id={t.key} hidden={editing} />
+            </section>
+            <History item={t} />
+          </div>
         </div>
       </article>
     </>

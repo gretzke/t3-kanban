@@ -189,7 +189,11 @@ function ask(actor: Actor, projectId: string, question: string, options: string[
 function age(key: string, hours: number): void {
   const { id } = ticketByKey(app, key)
   const time = new Date(Date.now() - hours * HOUR).toISOString()
-  app.db.run('UPDATE tickets SET created_at = :time, updated_at = :time WHERE id = :id', { time, id })
+  app.db.run(
+    `UPDATE tickets SET created_at = :time, updated_at = :time, status_changed_at = :time,
+     claimed_at = CASE WHEN claimed_at IS NOT NULL THEN :time END WHERE id = :id`,
+    { time, id },
+  )
 }
 
 function finish(): void {
@@ -293,6 +297,7 @@ If neither channel crosses zero, fade the seam over two milliseconds. Never shif
   age(loop, 3)
   const peaks = todo(id, 'Cache waveform peaks on import', 'sent', { tags: ['audio', 'import'] })
   claimTicket(app, agent(id + '-chat-2'), peaks, false)
+  age(peaks, 17 / 60)
   setDelivery(comment(peaks, HUMAN, 'Check memory use with a two-hour recording.').delivery, 'failed', GONE)
   todo(id, 'Export selection as FLAC', 'sent', { tags: ['export'] })
   todo(id, 'Keep markers when trimming a clip', 'uncertain', { tags: ['editor'] })
@@ -318,6 +323,7 @@ async function seedTides() {
   const waiting = ticket(id, 'Refresh tide tables overnight', { status: 'todo', tags: ['sync'] })
   comment(waiting, HUMAN, 'Skip the refresh on a metered connection.')
   const chart = ticket(id, 'Plot tomorrow’s tide across midnight', { tags: ['charts', 'mobile'], claim: true }, chat)
+  age(chart, 1.5)
   const source = ask(chat, id, 'Keep stations with gaps in the feed?', ['Keep', 'Hide'], { ticketKey: chart })
   setDelivery(
     answerQuestion(app, HUMAN, source, { text: 'Keep them and break the line at each gap.' }).delivery,
@@ -360,6 +366,7 @@ async function seedKiln() {
     { tags: ['charts'], claim: true, mediaIds: [await upload(join(REPO, 'scripts/demo/firing.jpg'))] },
     chat,
   )
+  age(curve, 2.25)
   comment(curve, chat, 'The new view aligns the first heating ramp in each firing.')
   const retired = ask(chat, id, 'Does the old probe report Fahrenheit?', ['Yes', 'No'], { ticketKey: curve })
   await withdrawQuestion(app, chat, retired, 'The export includes the unit in the header.')
@@ -378,7 +385,8 @@ async function seedRoutes() {
   await setOrchestrator(app, HUMAN, id, id + '-chat-1')
   fake.removeThread(id + '-chat-1')
   todo(id, 'Rebuild offline map tiles', 'failed', { tags: ['map'] })
-  ticket(id, 'Avoid gravel on commuter routes', { tags: ['routing'], claim: true }, agent(id + '-chat-2'))
+  const route = ticket(id, 'Avoid gravel on commuter routes', { tags: ['routing'], claim: true }, agent(id + '-chat-2'))
+  age(route, 47 / 60)
   ticket(id, 'Mark water stops along a route', { tags: ['map'] })
   ticket(id, 'Fix elevation gain on round trips', { status: 'done', tags: ['routing'] })
 }

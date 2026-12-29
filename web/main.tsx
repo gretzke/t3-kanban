@@ -1,5 +1,18 @@
 import { render } from 'preact'
-import { doc, board, connect, go, loadError, offline, path, problem, question, reconnect, ticket } from './state.ts'
+import {
+  doc,
+  board,
+  connect,
+  go,
+  loadError,
+  offline,
+  path,
+  problem,
+  question,
+  questions,
+  reconnect,
+  ticket,
+} from './state.ts'
 import { DocumentPage } from './document.tsx'
 import { Archive } from './archive.tsx'
 import { Board } from './board.tsx'
@@ -13,6 +26,7 @@ import './style.css'
 
 function Navigation() {
   const counts = board.value?.counts
+  const count = questions.value?.filter((q) => q.status === 'open').length
   const route = path.value
   const inArchive = route === '/archive' || (route.startsWith('/t/') && !!ticket.value?.archivedAt)
   return (
@@ -33,7 +47,7 @@ function Navigation() {
         </a>
         <a href="/q" aria-current={route.startsWith('/q') ? 'page' : undefined}>
           <Icon name="questions" />
-          Questions{!!counts?.openQuestions && <b>{counts.openQuestions}</b>}
+          Questions{!!count && <b>{count}</b>}
         </a>
         <a href="/n" aria-current={route === '/n' ? 'page' : undefined}>
           <Icon name="bell" />

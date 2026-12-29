@@ -75,6 +75,21 @@ function Filters() {
           onInput={(e) => setValues({ ...values, q: e.currentTarget.value })}
         />
       </label>
+      <div class="archive-projects">
+        <button class="row" aria-pressed={!values.projectId} onClick={() => setValues({ ...values, projectId: '' })}>
+          <Icon name="board" size={18} />
+          All projects
+        </button>
+        {projects.value.map((p) => (
+          <button
+            class="row"
+            aria-pressed={p.id === values.projectId}
+            onClick={() => setValues({ ...values, projectId: p.id })}
+          >
+            <Project id={p.id} />
+          </button>
+        ))}
+      </div>
       <select
         aria-label="Project"
         value={values.projectId ?? ''}
@@ -168,24 +183,26 @@ export function Archive() {
         <ArchiveSetting />
       </header>
       <Filters />
-      {data?.items.map((item) => (
-        <Entry key={item.key} item={item} />
-      ))}
-      {loadingArchive.value ? (
-        <div class="loading">Loading…</div>
-      ) : (
-        !loadError.value &&
-        (data?.more ? (
-          <More />
+      <div class="archive-rows">
+        {data?.items.map((item) => (
+          <Entry key={item.key} item={item} />
+        ))}
+        {loadingArchive.value ? (
+          <div class="loading">Loading…</div>
         ) : (
-          !data?.items.length && (
-            <div class="empty">
-              <Icon name="archive" size={32} />
-              {Object.values(archiveQuery.value).some(Boolean) ? 'No matching tickets' : 'No archived tickets'}
-            </div>
-          )
-        ))
-      )}
+          !loadError.value &&
+          (data?.more ? (
+            <More />
+          ) : (
+            !data?.items.length && (
+              <div class="empty">
+                <Icon name="archive" size={32} />
+                {Object.values(archiveQuery.value).some(Boolean) ? 'No matching tickets' : 'No archived tickets'}
+              </div>
+            )
+          ))
+        )}
+      </div>
     </article>
   )
 }

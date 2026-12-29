@@ -76,15 +76,30 @@ export function PageHeader({ title, to, children }: { title: string; to: string;
 export function Thread({ url, title }: { url?: string | null; title?: string | null }) {
   if (!url || !/^https?:\/\//i.test(url)) return null
   return (
-    <a class="action thread" title={title || 'Thread'} target="_blank" rel="noopener noreferrer" href={url}>
+    <a
+      class="action thread"
+      aria-label={title || 'Thread'}
+      title={title || 'Thread'}
+      target="_blank"
+      rel="noopener noreferrer"
+      href={url}
+    >
       <span>{title || 'Thread'}</span>
       <Icon name="link" size={16} />
+      <span class="chat-icon">
+        <Icon name="comment" size={19} />
+      </span>
     </a>
   )
 }
 
 export function Dial({ status }: { status: Status }) {
-  return <i class={'dial ' + status}>{status === 'done' && <Icon name="check" size={14} />}</i>
+  return (
+    <i class={'dial ' + status}>
+      {status === 'review' && <Icon name="review" size={19} />}
+      {status === 'done' && <Icon name="check" size={14} />}
+    </i>
+  )
 }
 
 export function MoveSheet() {

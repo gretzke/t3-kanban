@@ -1,17 +1,42 @@
 import type { TicketDetail } from '../src/shared/types.ts'
 import { useState } from 'preact/hooks'
+import { AnswerSheet } from './inbox.tsx'
 import { dateLabel } from './common.tsx'
 import { Icon } from './icons.tsx'
 
+export function TicketQuestions({ item }: { item: TicketDetail }) {
+  const [key, setKey] = useState('')
+  const active = item.questions.find((q) => q.key === key)
+  return (
+    <>
+      {item.questions
+        .filter((q) => q.status === 'open')
+        .map((q) => (
+          <div class="ticket-question" key={q.key}>
+            <a href={'/q/' + q.key}>
+              <Icon name="questions" />
+              <span>
+                {q.blocking && <small>Work blocked</small>}
+                {q.question}
+              </span>
+            </a>
+            <button class="answer" onClick={() => setKey(q.key)}>
+              Answer
+            </button>
+          </div>
+        ))}
+      {active && <AnswerSheet item={active} close={() => setKey('')} />}
+    </>
+  )
+}
+
 export function References({ item }: { item: TicketDetail }) {
   const [allDocs, setAllDocs] = useState(false)
-  const [allAnswers, setAllAnswers] = useState(false)
-  const { docs, commits, questions } = item
-  const answers = questions.filter((q) => q.answer)
+  const { docs, questions } = item
   return (
     <div class="references">
       {questions
-        .filter((q) => !q.answer)
+        .filter((q) => q.status === 'withdrawn')
         .map((q) => (
           <a key={q.key} class="question-link" href={'/q/' + q.key}>
             <Icon name="questions" />
@@ -36,6 +61,17 @@ export function References({ item }: { item: TicketDetail }) {
           )}
         </section>
       )}
+    </div>
+  )
+}
+
+export function History({ item }: { item: TicketDetail }) {
+  const [allAnswers, setAllAnswers] = useState(false)
+  const { commits, questions } = item
+  const answers = questions.filter((q) => q.answer)
+  if (!answers.length && !commits.length) return null
+  return (
+    <div class="references history">
       {!!commits.length && (
         <details id="commits" open={commits.length <= 3}>
           <summary>

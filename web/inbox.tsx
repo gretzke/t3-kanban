@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'preact/hooks'
-import { LIMITS, type Question } from '../src/shared/types.ts'
+import { useState, useEffect } from 'preact/hooks'
+import { LIMITS, type Question, type AnswerBody } from '../src/shared/types.ts'
 import { act, notices, question, questions, remove } from './state.ts'
 import { api } from './api.ts'
 import { blocked, busy, canPush, loadPush, needsHomeScreen, ownHash, push, removeDevice, turnOff, turnOn } from './push.ts'
@@ -16,50 +16,106 @@ function Status({ item: q }: { item: Question }) {
 }
 
 export function Questions() {
+  const [split] = useState(() => matchMedia('(min-width: 850px)'))
+  const [paneReady, setPaneReady] = useState(split.matches)
+  // Mount the preview on demand, then keep any draft when the window narrows.
+  useEffect(() => {
+    if (paneReady) return
+    const reveal = () => setPaneReady(true)
+    split.addEventListener('change', reveal)
+    return () => split.removeEventListener('change', reveal)
+  }, [paneReady])
   const [key, setKey] = useState('')
-  const active = questions.value?.find((q) => q.key === key)
+  const [sheet, setSheet] = useState('')
+  const priority = (q: Question) => (q.status === 'open' ? (q.blocking ? 2 : 1) : 0)
+  const sorted = questions.value?.slice().sort((a, b) => priority(b) - priority(a)) ?? []
+  const active = sorted.find((q) => q.key === key) ?? sorted[0]
+  const dialog = sorted.find((q) => q.key === sheet)
+  useEffect(() => {
+    if (active && active.key !== key) setKey(active.key)
+  }, [active?.key])
   return (
     <article class="page inbox question-list">
       <header>
         <h1>Questions</h1>
       </header>
-      {questions.value
-        ?.slice()
-        .sort((a, b) => Number(b.blocking && b.status === 'open') - Number(a.blocking && a.status === 'open'))
-        .map((q) => (
-          <div class={'question-row ' + (q.blocking && q.status === 'open' ? 'urgent' : '')} key={q.key}>
-            <a href={'/q/' + q.key}>
-              <div class="line">
-                <Project id={q.projectId} />
-                {q.key}
-                <span class="grow" />
-                <Status item={q} />
-              </div>
-              <h3>{q.question}</h3>
-              {q.answer && (
-                <div class="given">
-                  <Icon name="reply" size={15} />
-                  {q.answer.text}
+      <div class="question-browser">
+        <div class="question-rows">
+          {sorted.map((q) => (
+            <div
+              class={'question-row ' + (q.blocking && q.status === 'open' ? 'urgent' : '')}
+              key={q.key}
+              data-active={active === q}
+            >
+              <a
+                href={'/q/' + q.key}
+                onClick={(e) => {
+                  if (split.matches && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                    e.preventDefault()
+                    setKey(q.key)
+                  }
+                }}
+              >
+                <div class="line">
+                  <Project id={q.projectId} />
+                  {q.key}
+                  <span class="grow" />
+                  <Status item={q} />
                 </div>
+                <h3>{q.question}</h3>
+                {q.answer && (
+                  <div class="given">
+                    <Icon name="reply" size={15} />
+                    {q.answer.text}
+                  </div>
+                )}
+              </a>
+              {q.status === 'open' && (
+                <button class="answer" onClick={() => setSheet(q.key)}>
+                  Answer
+                  <Icon name="reply" size={16} />
+                </button>
               )}
-            </a>
-            {q.status === 'open' && (
-              <button class="answer" onClick={() => setKey(q.key)}>
-                Answer
-                <Icon name="reply" size={16} />
-              </button>
-            )}
-          </div>
-        ))}
+            </div>
+          ))}
+        </div>
+        {active && paneReady && (
+          <aside class="decision-pane">
+            <div class="line">
+              <a class="action" href={'/q/' + active.key}>
+                {active.key}
+                <Icon name="link" size={16} />
+              </a>
+              <span class="grow" />
+              <Thread url={active.thread.link} title={active.thread.title} />
+            </div>
+            <Answer key={active.key} item={active} />
+          </aside>
+        )}
+      </div>
       {questions.value?.length === 0 && (
         <div class="empty">
           <Icon name="questions" size={36} />
           No questions
         </div>
       )}
-      {active && <AnswerSheet item={active} close={() => setKey('')} />}
+      {dialog && <AnswerSheet item={dialog} close={() => setSheet('')} />}
     </article>
   )
+}
+
+export function sendAnswer(key: string, body: AnswerBody) {
+  return act(async () => {
+    const result = await api.answer(key, body)
+    if (questions.value) questions.value = questions.value.map((item) => (item.key === key ? result : item))
+    if (question.value?.key === key && question.value.status === 'open') question.value = result
+  })
+}
+
+export function choices(item: Question) {
+  return item.options
+    .map((text, index) => ({ text, index, recommended: item.recommended === index }))
+    .sort((a, b) => Number(b.recommended) - Number(a.recommended))
 }
 
 export function AnswerSheet({ item, close }: { item: Question; close: () => void }) {
@@ -93,11 +149,7 @@ function Answer({ item: q, close }: { item: Question; close?: () => void }) {
   async function answer() {
     if (busy || (selected === null && !text.trim())) return
     setBusy(true)
-    const sent = await act(async () => {
-      const result = await api.answer(q.key, selected === null ? { text } : { option: selected })
-      if (questions.value) questions.value = questions.value.map((item) => (item.key === q.key ? result : item))
-      if (question.value?.key === q.key && question.value.status === 'open') question.value = result
-    })
+    const sent = await sendAnswer(q.key, selected === null ? { text } : { option: selected })
     setBusy(false)
     setRetry(!sent)
     if (sent) close?.()
@@ -119,7 +171,7 @@ function Answer({ item: q, close }: { item: Question; close?: () => void }) {
       <Gallery files={q.media} />
       <div class="reply-form">
         <div class="options">
-          {q.options.map((option, i) => (
+          {choices(q).map(({ text: option, index: i }) => (
             <button
               disabled={!open || busy}
               aria-pressed={(open ? selected : q.answer?.option) === i}
@@ -231,49 +283,75 @@ function Push() {
 }
 
 export function Notifications() {
+  const items = notices.value ?? []
+  const unread = items.filter((n) => !n.readAt)
+  const read = items.filter((n) => n.readAt)
   return (
     <article class="page inbox notifications">
       <header>
         <h1>Notifications</h1>
         {!!notices.value?.length && (
           <div class="actions">
-            <button onClick={() => void act(() => api.read())}>Mark all as read</button>
+            {!!unread.length && (
+              <button aria-label="Mark all as read" onClick={() => void act(() => api.read())}>
+                <span class="wide">Mark all as read</span>
+                <span class="compact">Read all</span>
+              </button>
+            )}
             <button
+              aria-label="Clear all notifications"
+              title="Clear all notifications"
               onClick={() => {
                 if (confirm('Clear all notifications?')) void act(() => api.clear())
               }}
             >
-              Clear all
+              <span class="wide">Clear all</span>
+              <span class="compact">
+                <Icon name="trash" size={17} />
+              </span>
             </button>
           </div>
         )}
       </header>
       <Push />
-      {notices.value?.map((n) => (
-        <div class={'notice ' + (!n.readAt ? 'unread' : '')} key={n.id}>
-          <a
-            href={n.questionKey ? '/q/' + n.questionKey : '/t/' + n.ticketKey}
-            onClick={() => {
-              if (!n.readAt) void act(() => api.read(n.id))
-            }}
-          >
-            <span class={'event ' + n.kind}>
-              <Icon name={n.kind === 'review' ? 'review' : n.kind === 'question' ? 'questions' : 'failed'} />
-            </span>
-            <div class="line">
-              <Project id={n.projectId} />
-              <span class="kind">{n.questionKey || n.ticketKey}</span>
-              <span class="grow" />
-              <Time date={n.createdAt} />
-            </div>
-            <h3>{n.title.replace((n.questionKey || n.ticketKey) + ' ', '')}</h3>
-            {n.kind !== 'question' && <div class={n.kind === 'review' ? '' : 'failed'}>{n.body}</div>}
-          </a>
-          <button aria-label="Delete notification" onClick={() => void act(() => api.clear(n.id))}>
-            <Icon name="close" size={17} />
-          </button>
-        </div>
-      ))}
+      <div class="streams">
+        {[unread, read].map(
+          (list, i) =>
+            list.length > 0 && (
+              <section class="stream">
+                <h2>
+                  {i === 0 ? 'Unread' : 'Read'}
+                  <span>{list.length}</span>
+                </h2>
+                {list.map((n) => (
+                  <div class={'notice ' + (!n.readAt ? 'unread' : '')} key={n.id}>
+                    <a
+                      href={n.questionKey ? '/q/' + n.questionKey : '/t/' + n.ticketKey}
+                      onClick={() => {
+                        if (!n.readAt) void act(() => api.read(n.id))
+                      }}
+                    >
+                      <span class={'event ' + n.kind}>
+                        <Icon name={n.kind === 'review' ? 'review' : n.kind === 'question' ? 'questions' : 'failed'} />
+                      </span>
+                      <div class="line">
+                        <Project id={n.projectId} />
+                        <span class="kind">{n.questionKey || n.ticketKey}</span>
+                        <span class="grow" />
+                        <Time date={n.createdAt} />
+                      </div>
+                      <h3>{n.title.replace((n.questionKey || n.ticketKey) + ' ', '')}</h3>
+                      {n.kind !== 'question' && <div class={n.kind === 'review' ? '' : 'failed'}>{n.body}</div>}
+                    </a>
+                    <button aria-label="Delete notification" onClick={() => void act(() => api.clear(n.id))}>
+                      <Icon name="close" size={17} />
+                    </button>
+                  </div>
+                ))}
+              </section>
+            ),
+        )}
+      </div>
       {notices.value?.length === 0 && (
         <div class="empty">
           <Icon name="bell" size={36} />
