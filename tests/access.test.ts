@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { connect } from 'node:net'
 import { join } from 'node:path'
 import { after, before, test, type TestContext } from 'node:test'
+import type { App } from '../src/server/app.ts'
+import { agentRoutes } from '../src/server/routes-agent.ts'
 import { Board } from './harness.ts'
 
 const PUBLIC_HOST = 'my-mac.example.ts.net:8443'
@@ -179,18 +181,26 @@ test('duplicate Host and Origin headers are refused', async () => {
   assert.equal((await onLocal('GET /api/state', [])).status, 400)
 })
 
-test('the web ports have no agent routes and the socket has no web routes', async () => {
-  const change = [localHost(), localOrigin(), ...CHANGE]
-  for (const line of ['GET /agent/projects', 'GET /agent/tickets?all=1', 'POST /agent/tickets', 'POST /agent/media']) {
-    assert.equal((await onLocal(line, change, '{}')).status, 404, line)
+test('no agent route answers on a web port', async () => {
+  // The routes use the board only when a request comes.
+  const routes = agentRoutes({} as App)
+  assert.ok(routes.length > 15)
+  for (const { method, segments } of routes) {
+    const line = `${method} ${segments.map((segment) => (segment.startsWith(':') ? 'DEMO-1' : segment)).join('/')}`
+    const local = await onLocal(line, [localHost(), localOrigin(), ...CHANGE], '{}')
+    assert.equal(local.status, 404, `local ${line}`)
+    const headers = [`Host: ${PUBLIC_HOST}`, LOGIN, `Origin: ${PUBLIC_ORIGIN}`, ...CHANGE]
+    assert.equal((await onTailnet(line, headers, '{}')).status, 404, `tailnet ${line}`)
   }
-  assert.equal((await onTailnet('GET /agent/projects', [`Host: ${PUBLIC_HOST}`, LOGIN])).status, 404)
+})
 
+test('the socket has no web routes and no route for a control of the user', async () => {
   const socket = { path: join(board.home, 'run/agent.sock') }
   for (const line of [
     'POST /api/questions/Q-1/answer',
     'POST /agent/questions/Q-1/answer',
-    'POST /agent/tickets/DEMO-1/start',
+    'PUT /api/projects/project-demo/orchestrator',
+    'PUT /agent/projects/project-demo/orchestrator',
     'POST /agent/deliveries/1/retry',
     'POST /agent/deliveries/1/resolve',
     'POST /agent/notifications/read',

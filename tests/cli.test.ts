@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import type { Question, TicketDetail } from '../src/shared/types.ts'
+import { COMMANDS } from '../src/cli/commands.ts'
+import type { Project, Question, TicketDetail } from '../src/shared/types.ts'
 import { runCli, type CliResult } from './cli-runner.ts'
 import { Board, DEMO, temporaryFolder } from './harness.ts'
 
@@ -55,20 +56,62 @@ test('the life of a ticket in text', async (t) => {
   assert.equal(board.t3.calls('send').length, 0)
 })
 
-test('the same objects as JSON, with paths of the media', async (t) => {
+test('each command prints its object with --json', async (t) => {
   const { board, json } = await cliBoard(t)
   const file = join(board.home, 'log.txt')
   writeFileSync(file, 'content')
-  const created = await json<TicketDetail>(['create', 'A', '--status', 'in-progress', '--claim', '--attach', file])
+  const created = await json<TicketDetail>(['create', 'A', '--status', 'in-progress', '--attach', file])
+  const { key } = created
   assert.equal(created.status, 'in_progress')
-  assert.equal(created.thread!.id, THREAD)
   assert.equal(readFileSync(created.media[0]!.path!, 'utf8'), 'content')
-  const shown = await json<TicketDetail>(['show', created.key])
-  assert.deepEqual(shown.media, created.media)
-  assert.deepEqual((await json<TicketDetail[]>(['list'])).map(({ key }) => key), [created.key])
-  assert.deepEqual(await json(['tags']), [])
-  assert.equal((await json<{ created: string[] }>(['tag', 'add', created.key, 'x'])).created[0], 'x')
-  assert.deepEqual(await json(['delete', created.key, '--yes']), { deleted: created.key })
+
+  const checks: [string[], (output: any) => unknown, unknown][] = [
+    [['claim', key], (ticket) => ticket.thread.id, THREAD],
+    [['show', key], (ticket) => ticket.media, created.media],
+    [['list'], (tickets) => tickets.map((ticket: TicketDetail) => ticket.key), [key]],
+    [['edit', key, '--title', 'B'], (ticket) => ticket.title, 'B'],
+    [['comment', key, 'Note'], (comment) => [comment.author, comment.body, comment.delivery], ['agent', 'Note', null]],
+    [['attach', key, ...Array(20).fill(file)], (ticket) => ticket.media.length, 21],
+    [['tag', 'add', key, 'x'], (result) => [result.created, result.ticket.tags], [['x'], ['x']]],
+    [['tags'], (tags) => tags, [{ name: 'x', tickets: 1 }]],
+    [['tag', 'remove', key, 'x'], (ticket) => ticket.tags, []],
+    [['projects'], (projects) => projects.map((project: Project) => project.prefix), ['DEMO', 'GP']],
+    [['orchestrator'], (info) => [info.orchestrator, info.isThisThread], [null, false]],
+    [['orchestrator', 'register'], (info) => [info.orchestrator.id, info.isThisThread], [THREAD, true]],
+    [['question', 'ask', 'Ok?', '--option', 'Yes', '--option', 'No'], (question) => question.key, 'Q-1'],
+    [['question', 'list'], (questions) => questions.map((question: Question) => question.status), ['open']],
+    [['question', 'show', 'Q-1'], (question) => question.options, ['Yes', 'No']],
+    [['question', 'withdraw', 'Q-1'], (question) => question.status, 'withdrawn'],
+    [['move', key, 'review'], (ticket) => ticket.status, 'review'],
+    [['delete', key, '--yes'], (output) => output, { deleted: key }],
+  ]
+  for (const [args, select, expected] of checks) {
+    assert.deepEqual(select(await json(args)), expected, args.join(' '))
+  }
+  const nameOf = ([first, second]: string[]) => (COMMANDS[`${first} ${second}`] ? `${first} ${second}` : first!)
+  const tested = ['create', ...checks.map(([args]) => nameOf(args))]
+  assert.deepEqual(tested.sort(), Object.keys(COMMANDS).sort())
+})
+
+test('the orchestrator chat: show, register, replace', async (t) => {
+  const { board, run, text } = await cliBoard(t)
+  const link = `https://app.example.com/threads/${THREAD}`
+  assert.equal(
+    await text(['orchestrator']),
+    'Demo has no orchestrator chat. Register this chat with: kanban orchestrator register',
+  )
+  const registered = `Orchestrator chat of Demo: Uses the command  ${link}  (this chat)`
+  assert.equal(await text(['orchestrator', 'register']), registered)
+  assert.equal(await text(['orchestrator']), registered)
+  board.t3.addThread({ id: 'second', projectId: DEMO, title: 'Second' })
+  const second = (...args: string[]) => runCli(board.home, ['orchestrator', 'register', ...args], { thread: 'second' })
+  const refused = await second()
+  assert.equal(refused.code, 3)
+  assert.match(refused.stderr, /^Error: Demo already has an orchestrator chat: .* Use --replace only if/)
+  assert.equal((await second('--replace')).code, 0)
+  assert.equal(await text(['orchestrator']), 'Orchestrator chat of Demo: Second  https://app.example.com/threads/second')
+  assert.equal((await run(['orchestrator', 'remove'])).code, 2)
+  assert.match(await text(['orchestrator', '--help']), /kanban orchestrator\n {2}kanban orchestrator register \[--replace\]\n/)
 })
 
 test('questions: ask, list, show, withdraw, and no way to answer', async (t) => {

@@ -209,7 +209,7 @@ test('media belong to one owner and disappear with it', async (t) => {
   assert.equal(readFileSync(seenByAgent.media[0]!.path!, 'utf8'), 'a')
   assert.equal((await board.ticket(key)).media[0]!.path, undefined)
 
-  await board.web('DELETE', `/api/tickets/${key}`)
+  await board.web('DELETE', `/api/tickets/${key}?force=1`)
   await waitFor('cleanup', () => mediaFolders(board).length === 0)
   assert.equal((await get(board, photo.url)).status, 404)
 })

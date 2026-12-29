@@ -8,7 +8,7 @@ import { DatabaseSync } from 'node:sqlite'
 import type { TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
-import type { BoardState, Media, Notification, Question, TicketDetail } from '../src/shared/types.ts'
+import type { BoardState, Delivery, DeliveryState, Media, Notification, Question, TicketDetail } from '../src/shared/types.ts'
 import { FakeT3, type FakeProject } from './fake-t3-store.ts'
 
 export const REPO = fileURLToPath(new URL('..', import.meta.url))
@@ -285,6 +285,21 @@ export class Board {
     const messages = this.t3.messages(threadId)
     if (messages.length !== count) throw new Error(`${messages.length} messages instead of ${count}`)
     return messages
+  }
+
+  /** The delivery of the message that has the ticket itself. */
+  async ticketDelivery(key: string, what: string, matches: (delivery: Delivery) => boolean): Promise<Delivery> {
+    const ticket = await this.ticketWhere(key, what, ({ delivery }) => delivery !== null && matches(delivery))
+    return ticket.delivery!
+  }
+
+  ticketState(key: string, state: DeliveryState): Promise<Delivery> {
+    return this.ticketDelivery(key, state, (delivery) => delivery.state === state)
+  }
+
+  /** The reference in the text of the first message. */
+  firstRef(): string {
+    return this.row<{ ref: string }>('SELECT ref FROM messages ORDER BY id').ref
   }
 
   row<T>(query: string): T {
