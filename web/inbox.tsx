@@ -1,7 +1,8 @@
-import { useState } from 'preact/hooks'
+import { useEffect, useState } from 'preact/hooks'
 import { LIMITS, type Question } from '../src/shared/types.ts'
 import { act, notices, question, questions, remove } from './state.ts'
 import { api } from './api.ts'
+import { blocked, busy, canPush, loadPush, needsHomeScreen, ownHash, push, removeDevice, turnOff, turnOn } from './push.ts'
 import { Icon } from './icons.tsx'
 import { Gallery } from './media.tsx'
 import { deliveryIssue } from './logic.ts'
@@ -135,6 +136,54 @@ export function QuestionPage({ item: q }: { item: Question }) {
   )
 }
 
+function Push() {
+  const { available, subscriptions = [] } = push.value ?? {}
+  const own = subscriptions.find((device) => device.endpointHash === ownHash.value)
+  const others = subscriptions.filter((device) => device !== own)
+  // Each change of a device also loads the notifications again.
+  useEffect(() => void loadPush(), [notices.value])
+  return (
+    <div class="push">
+      {needsHomeScreen && <p>Add to Home Screen to turn on push</p>}
+      {available && canPush.value && (
+        <div class="line">
+          <button
+            class="row"
+            role="switch"
+            aria-checked={!!own}
+            disabled={busy.value || (blocked.value && !own)}
+            onClick={() => void (own ? turnOff(own.id) : turnOn())}
+          >
+            Push
+            <span class="grow" />
+            {blocked.value && !own ? 'Blocked in the system settings' : <i class="switch" />}
+          </button>
+          {own && (
+            <button class="action" disabled={busy.value} onClick={() => void act(() => api.testPush(own.id))}>
+              Send test
+            </button>
+          )}
+        </div>
+      )}
+      {others.map((device) => (
+        <div class="line device" key={device.id}>
+          {device.label}
+          {device.lastError && <span class="error">{device.lastError}</span>}
+          <span class="grow" />
+          <button
+            aria-label={'Remove ' + device.label}
+            onClick={() => {
+              if (confirm('Remove ' + device.label + '?')) void act(() => removeDevice(device.id))
+            }}
+          >
+            <Icon name="close" size={17} />
+          </button>
+        </div>
+      ))}
+    </div>
+  )
+}
+
 export function Notifications() {
   return (
     <article class="page inbox">
@@ -153,6 +202,7 @@ export function Notifications() {
           </div>
         )}
       </header>
+      <Push />
       {notices.value?.map((n) => (
         <div class={'notice ' + (!n.readAt ? 'unread' : '')} key={n.id}>
           <a

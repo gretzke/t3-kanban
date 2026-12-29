@@ -5,6 +5,7 @@ import { ChatPicker } from './chat.tsx'
 import { MoveSheet } from './common.tsx'
 import { Ticket, TicketForm } from './ticket.tsx'
 import { Questions, QuestionPage, Notifications } from './inbox.tsx'
+import { startPush } from './push.ts'
 import { Icon } from './icons.tsx'
 import './style.css'
 
@@ -102,4 +103,5 @@ document.addEventListener('click', (event) => {
   }
 })
 connect()
+void startPush()
 render(<App />, document.getElementById('app')!)

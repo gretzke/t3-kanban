@@ -416,6 +416,17 @@ time,
   gap: 8px;
   font-weight: 550;
 }
+.push {
+  padding: 0 8px;
+}
+.push p {
+  padding: 0 10px 14px;
+  color: var(--muted);
+}
+.push .device {
+  padding-left: 10px;
+  font-size: 14px;
+}
 .notice {
   padding: 0;
   display: flex;
@@ -463,6 +474,9 @@ time,
   .composer {
     padding: 14px 20px;
     border-radius: 0 0 18px 18px;
+  }
+  .push {
+    padding: 0 22px 8px;
   }
   .notice a {
     padding: 20px 10px 20px 32px;

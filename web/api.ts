@@ -11,6 +11,9 @@ import type {
   MoveTicketBody,
   AnswerBody,
   ApiError,
+  PushDevice,
+  PushState,
+  SubscribeBody,
 } from '../src/shared/types.ts'
 
 export class Failure extends Error {
@@ -39,6 +42,10 @@ export const api = {
   notifications: () => request<Notification[]>('notifications'),
   read: (id?: number) => request('notifications/read', 'POST', id ? { ids: [id] } : { all: true }),
   clear: (id?: number) => request('notifications' + (id ? '/' + id : ''), 'DELETE'),
+  push: () => request<PushState>('push'),
+  subscribe: (body: SubscribeBody) => request<PushDevice>('push/subscriptions', 'POST', body),
+  unsubscribe: (id: number) => request('push/subscriptions/' + id, 'DELETE'),
+  testPush: (id: number) => request('push/subscriptions/' + id + '/test', 'POST', {}),
   create: (body: CreateTicketBody) => request<TicketDetail>('tickets', 'POST', body),
   edit: (key: string, body: EditTicketBody) => request<TicketDetail>('tickets/' + key, 'PATCH', body),
   tags: (key: string, tags: string[]) => request<TicketDetail>('tickets/' + key + '/tags', 'PUT', { tags }),
