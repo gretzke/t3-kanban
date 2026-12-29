@@ -57,6 +57,26 @@ The server listens only on 127.0.0.1. Tailscale Serve makes it available in your
 
 The app from the Mac App Store has no `tailscale` command on the PATH. In that case use `/Applications/Tailscale.app/Contents/MacOS/Tailscale`. Do not use Tailscale Funnel. The board refuses its requests.
 
+## Push notifications
+
+The board can send a push to your devices for each new question, each ticket that moves to Review and each failed delivery. Turn on "Push" on the notifications screen of each device. A tap on the push opens the question or the ticket.
+
+An iPhone or iPad needs iOS 16.4 or newer and the web app on the home screen:
+
+1. Open the `publicUrl` in Safari.
+2. Tap Share, then "Add to Home Screen". Keep "Open as Web App" on.
+3. Open Kanban from the home screen.
+4. Open the notifications screen, turn on "Push" and allow notifications.
+5. Tap "Send test".
+
+From iOS 18.4, a tap opens the correct page. An older version can open the start page. If you remove the icon from the home screen, push is off for that device.
+
+Each push goes through the push service of the browser, for example the one of Apple, Google or Mozilla. The server encrypts the text for your device, so the push service cannot read it. The push service sees the address of the device, the time, the size and the public key of the board. A push arrives without Tailscale, but the page opens only in your tailnet.
+
+The lock screen can show the text of a push. It has the key, the name of the project, and the start of the question or of the ticket title. It never has the context of a question, an answer or an error text.
+
+The private key for push is in `~/.kanban/push-key.json`. If you delete this file, the server makes a new key at the next start. You must then turn on push again on each device. If the file is damaged, push is off, and the log names the file.
+
 ## Config
 
 The config file is `~/.kanban/config.json`. A change takes effect after a restart:
@@ -108,6 +128,7 @@ A person who can put a ticket into Todo gives instructions to an agent with full
 - The tailnet port accepts only the logins in `allowedLogins`. Tailscale Serve removes a forged `Tailscale-User-Login` header and sets the real one. Without a configured login the port refuses all requests.
 - Other websites in your browser cannot use the board. The server checks `Host`, `Origin` and the fetch metadata, and a change needs a custom header.
 - The `kanban` command uses the socket. The socket has no route to answer a question, to send a message to a thread, or to change a notification.
+- The server sends push requests only to the known push services of Apple, Google, Mozilla and Microsoft.
 - An uploaded file never runs script in the origin of the board. HTML, SVG and PDF files are only downloads.
 - The log contains no text of tickets, comments, questions and answers.
 
@@ -166,7 +187,7 @@ ln -s ~/.kanban/app/skills/kanban ~/.codex/skills/kanban
 
 ## Data and backups
 
-The server stores the config, the database `kanban.db`, the original files in `media` and the logs in `~/.kanban`. An update that changes the database first saves a copy in `backups`. The newest 5 copies stay. There is no other backup, so include the folder in the backup of your Mac.
+The server stores the config, the database `kanban.db`, the push key, the original files in `media` and the logs in `~/.kanban`. An update that changes the database first saves a copy in `backups`. The newest 5 copies stay. There is no other backup, so include the folder in the backup of your Mac.
 
 Your browser stores drafts of new tickets and comments on the device where you write them.
 
