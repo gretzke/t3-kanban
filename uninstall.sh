@@ -8,7 +8,15 @@ AGENTS_FOLDER="${KANBAN_LAUNCH_AGENTS_DIR:-$HOME/Library/LaunchAgents}"
 SERVICE="gui/$(id -u)/$LABEL"
 
 if [ -z "${KANBAN_SKIP_LAUNCHCTL:-}" ] && launchctl print "$SERVICE" >/dev/null 2>&1; then
-  launchctl bootout "$SERVICE" || true
+  launchctl bootout "$SERVICE" 2>/dev/null || true
+  deadline=$(($(date +%s) + 20))
+  while launchctl print "$SERVICE" >/dev/null 2>&1; do
+    if [ "$(date +%s)" -ge "$deadline" ]; then
+      echo "Error: The kanban server does not stop. Nothing was removed." >&2
+      exit 1
+    fi
+    sleep 0.2
+  done
 fi
 rm -f "${AGENTS_FOLDER:?}/${LABEL:?}.plist"
 

@@ -110,6 +110,16 @@ create_folders() {
   mkdir -p "$BIN_FOLDER" "$AGENTS_FOLDER"
 }
 
+# An update that was interrupted can leave a file only as .old.
+restore_missing_files() {
+  local path
+  for path in "${REPLACED[@]}"; do
+    if [ ! -e "$path" ] && [ -e "$path.old" ]; then
+      mv "$path.old" "$path"
+    fi
+  done
+}
+
 runs_kanban() {
   env -i "$1" -e 'require("node:sqlite")' >/dev/null 2>&1
 }
@@ -126,7 +136,7 @@ stage_runtime() {
   # The node of Homebrew needs its libraries, so a copy does not run.
   for candidate in /opt/homebrew/bin/node /usr/local/bin/node "$source"; do
     if [ -x "$candidate" ] && runs_kanban "$candidate"; then
-      printf '#!/bin/sh\nexec "%s" "$@"\n' "$candidate" >"$HOME_FOLDER/runtime.new/node"
+      printf '#!/bin/sh\nexec %s "$@"\n' "$(shell_quote "$candidate")" >"$HOME_FOLDER/runtime.new/node"
       return
     fi
   done
@@ -161,10 +171,7 @@ stop_service() {
   launchctl bootout "$SERVICE" 2>/dev/null || true
   local deadline=$(($(date +%s) + 20))
   while launchctl print "$SERVICE" >/dev/null 2>&1; do
-    if [ "$(date +%s)" -ge "$deadline" ]; then
-      echo "The running kanban server does not stop." >&2
-      return 1
-    fi
+    [ "$(date +%s)" -lt "$deadline" ] || return 1
     sleep 0.2
   done
 }
@@ -172,7 +179,6 @@ stop_service() {
 replace_old_version() {
   local path
   for path in "${REPLACED[@]}"; do
-    # Without the current version, .old is the only copy that an interrupted update left behind.
     if [ -e "$path" ]; then
       rm -rf "${path:?}.old"
       mv "$path" "$path.old"
@@ -208,11 +214,15 @@ restore_old_version() {
   fi
 }
 
+shell_quote() {
+  printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+}
+
 stage_command() {
   cat >"$HOME_FOLDER/bin/kanban.new" <<TEXT
 #!/bin/sh
-export KANBAN_HOME="$HOME_FOLDER"
-exec "$HOME_FOLDER/runtime/node" $NODE_FLAG "$HOME_FOLDER/app/dist/cli.mjs" "\$@"
+export KANBAN_HOME=$(shell_quote "$HOME_FOLDER")
+exec "\$KANBAN_HOME/runtime/node" $NODE_FLAG "\$KANBAN_HOME/app/dist/cli.mjs" "\$@"
 TEXT
   chmod 755 "$HOME_FOLDER/bin/kanban.new"
 }
@@ -318,6 +328,7 @@ npm ci
 npm run build
 
 create_folders
+restore_missing_files
 stage_runtime
 stage_app
 stage_command
@@ -332,12 +343,12 @@ SETTINGS="$(stage_config)"
 } <<<"$SETTINGS" || true
 check_config
 
-if [ -e "$HOME_FOLDER/app" ] || [ -e "$HOME_FOLDER/app.old" ]; then
+if [ -e "$HOME_FOLDER/app" ]; then
   HAS_OLD_VERSION=1
 fi
+stop_service || stop_with "The running kanban server does not stop. The installed version did not change."
 trap restore_old_version EXIT
 IS_REPLACING=1
-stop_service
 replace_old_version
 start_service
 IS_REPLACING=""

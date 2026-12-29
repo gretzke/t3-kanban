@@ -21,6 +21,9 @@ const TAILSCALE_STATUS = {
   User: { 1: { LoginName: 'you@example.com' } },
 }
 
+/** A service that is loaded and never stops. */
+const STUCK_LAUNCHCTL = '#!/bin/sh\nexit 0\n'
+
 /** Runs the installed server without launchd. The process id stands for the loaded service. */
 const FAKE_LAUNCHCTL = `#!/bin/sh
 pid_file="$KANBAN_HOME/run/fake-launchctl.pid"
@@ -53,7 +56,7 @@ function setUp(t: TestContext, extra: NodeJS.ProcessEnv = { KANBAN_SKIP_LAUNCHCT
   writeFileSync(join(tools, 'launchctl'), FAKE_LAUNCHCTL)
   for (const tool of ['tailscale', 'launchctl']) chmodSync(join(tools, tool), 0o755)
 
-  const home = join(folder, 'home')
+  const home = join(folder, "it's home")
   const bin = join(folder, 'bin')
   const agents = join(folder, 'agents')
   const env = {
@@ -66,7 +69,7 @@ function setUp(t: TestContext, extra: NodeJS.ProcessEnv = { KANBAN_SKIP_LAUNCHCT
   }
   const run = (script: string, ...args: string[]) =>
     spawnSync('/bin/bash', [join(repo, script), ...args], { env, encoding: 'utf8' })
-  return { folder, repo, home, bin, agents, run }
+  return { folder, repo, tools, home, bin, agents, run }
 }
 
 const readConfig = (home: string) => JSON.parse(readFileSync(join(home, 'config.json'), 'utf8'))
@@ -162,6 +165,44 @@ test('a new version that does not start is replaced by the old one', async (t) =
   } finally {
     assert.equal(run('uninstall.sh').status, 0)
   }
+})
+
+test('a server that does not stop: the update and the uninstall change nothing', (t) => {
+  const { tools, home, agents, run } = setUp(t, {})
+  writeFileSync(join(tools, 'launchctl'), STUCK_LAUNCHCTL)
+  mkdirSync(join(home, 'app'), { recursive: true })
+  mkdirSync(agents)
+  const plist = join(agents, 'io.github.t3-kanban.plist')
+  writeFileSync(join(home, 'app/installed'), 'old version')
+  writeFileSync(join(home, 'config.json'), '{"localPort":4175}')
+  writeFileSync(plist, 'old plist')
+  const isUnchanged = () => {
+    assert.equal(readFileSync(join(home, 'app/installed'), 'utf8'), 'old version')
+    assert.equal(readFileSync(join(home, 'config.json'), 'utf8'), '{"localPort":4175}')
+    assert.equal(readFileSync(plist, 'utf8'), 'old plist')
+    assert.ok(!readdirSync(home).some((name) => name.endsWith('.old')))
+  }
+  const update = run('install.sh')
+  assert.equal(update.status, 1)
+  assert.match(update.stderr, /The running kanban server does not stop\. The installed version did not change\.\n$/)
+  isUnchanged()
+  const removal = run('uninstall.sh')
+  assert.equal(removal.status, 1)
+  assert.match(removal.stderr, /The kanban server does not stop\. Nothing was removed\.\n$/)
+  isUnchanged()
+})
+
+test('an install after an interrupted update keeps the settings', (t) => {
+  const { home, run } = setUp(t)
+  mkdirSync(join(home, 'app.old'), { recursive: true })
+  writeFileSync(join(home, 'app.old/installed'), 'old version')
+  writeFileSync(join(home, 'config.json.old'), '{"localPort":4175,"own":1}')
+  const result = run('install.sh')
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(readConfig(home).localPort, 4175)
+  assert.equal(readConfig(home).own, 1)
+  assert.ok(!existsSync(join(home, 'app/installed')))
+  assert.ok(!readdirSync(home).some((name) => /\.(new|old)$/.test(name)))
 })
 
 test('a foreign kanban file stops the installation before any change', (t) => {
