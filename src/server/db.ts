@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { backup, DatabaseSync, type SQLInputValue, type StatementSync } from 'node:sqlite'
 import type { ChangeEvent, Topic } from '../shared/types.ts'
 import { StartupError } from './errors.ts'
+import { hasWords } from './search.ts'
 
 const KEPT_BACKUPS = 5
 
@@ -216,6 +217,7 @@ export const MIGRATIONS = [
 export async function openDatabase(home: string, migrations: string[] = MIGRATIONS): Promise<Db> {
   const sql = new DatabaseSync(join(home, 'kanban.db'))
   sql.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON')
+  sql.function('has_words', { deterministic: true }, hasWords)
   const version = (sql.prepare('PRAGMA user_version').get() as { user_version: number }).user_version
   if (version > migrations.length) {
     sql.close()

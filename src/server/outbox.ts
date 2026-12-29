@@ -75,6 +75,17 @@ export function addTicketItem(app: App, ticket: { id: number; project_id: string
   if (!isTold) addItem(app, ticket, null)
 }
 
+/** The chat has a message, or perhaps has one, that the ticket is in Todo since its last move. */
+export function wasAnnounced(app: App, ticket: { id: number; status_changed_at: string }): boolean {
+  const item = app.db.get(
+    `SELECT 1 FROM message_items JOIN messages ON messages.id = message_id
+     WHERE ticket_id = ? AND comment_id IS NULL AND state IN ('sending', 'sent', 'uncertain') AND attempt_at >= ?`,
+    ticket.id,
+    ticket.status_changed_at,
+  )
+  return item !== undefined
+}
+
 export function addCommentItem(app: App, ticket: { id: number; project_id: string }, commentId: number): void {
   addItem(app, ticket, commentId)
 }
@@ -135,7 +146,7 @@ function insertMessage(
   )
 }
 
-/** The ticket left Todo. A message that T3 Code perhaps has keeps its items. */
+/** The ticket left Todo or the board. A message that T3 Code perhaps has keeps its items. */
 export function dropTicketItem(app: App, ticketId: number): void {
   for (const { id, state } of messagesOfTicket(app, ticketId)) {
     if (state === 'pending' || state === 'failed') dropStaleItems(app, id)
@@ -165,13 +176,13 @@ function followRemainingItems(app: App, messageId: number): void {
 }
 
 /**
- * The only definition of what is still worth a message. A ticket that left Todo or that a thread
- * claimed is not. A board message without items is cancelled.
+ * The only definition of what is still worth a message. A ticket that left Todo, that a thread
+ * claimed or that is archived is not. A board message without items is cancelled.
  */
 export function dropStaleItems(app: App, messageId: number): void {
   app.db.run(
     `DELETE FROM message_items WHERE message_id = ? AND comment_id IS NULL
-       AND ticket_id IN (SELECT id FROM tickets WHERE status <> 'todo' OR thread_id IS NOT NULL)`,
+       AND ticket_id IN (SELECT id FROM tickets WHERE status <> 'todo' OR thread_id IS NOT NULL OR archived_at IS NOT NULL)`,
     messageId,
   )
   followRemainingItems(app, messageId)

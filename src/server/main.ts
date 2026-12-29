@@ -2,6 +2,7 @@ import { chmodSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { App } from './app.ts'
+import { archiveDue } from './archive.ts'
 import { defaultHome, kanbanHome, loadConfig } from './config.ts'
 import { openDatabase } from './db.ts'
 import { messageOf, StartupError } from './errors.ts'
@@ -21,6 +22,7 @@ import { T3Db } from './t3-db.ts'
 
 const MAX_SOCKET_PATH_BYTES = 100
 const PROJECTS_INTERVAL_MS = 60_000
+const ARCHIVE_INTERVAL_MS = 600_000
 const SWEEP_INTERVAL_MS = 3_600_000
 const PUSH_INTERVAL_MS = 30_000
 const STOP_TIMEOUT_MS = 5000
@@ -82,6 +84,7 @@ async function main(): Promise<void> {
       push.pump()
     })
   }
+  archiveDue(app, new Date())
   outbox.recover()
   outbox.pump()
   push.tick()
@@ -90,6 +93,7 @@ async function main(): Promise<void> {
   sweep()
   const timers = [
     setInterval(() => refreshProjects(app), PROJECTS_INTERVAL_MS),
+    setInterval(() => archiveDue(app, new Date()), ARCHIVE_INTERVAL_MS),
     setInterval(sweep, SWEEP_INTERVAL_MS),
     setInterval(push.tick, PUSH_INTERVAL_MS),
   ]

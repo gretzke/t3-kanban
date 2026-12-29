@@ -8,7 +8,9 @@ import { AppError, badRequest, messageOf, StartupError } from './errors.ts'
 import type { Fields } from './input.ts'
 import type { Log } from './log.ts'
 
-const MAX_JSON_BYTES = 1024 * 1024
+const MB = 1024 * 1024
+/** For the routes that take a doc or commits. */
+export const LARGE_JSON_BYTES = 3 * MB
 
 export interface Call {
   req: IncomingMessage
@@ -26,10 +28,11 @@ export interface Route {
   method: string
   segments: string[]
   handle: (call: Call) => Reply | Promise<Reply>
+  maxJsonBytes: number
 }
 
-export function route(method: string, path: string, handle: Route['handle']): Route {
-  return { method, segments: path.split('/'), handle }
+export function route(method: string, path: string, handle: Route['handle'], maxJsonBytes = MB): Route {
+  return { method, segments: path.split('/'), handle, maxJsonBytes }
 }
 
 export const ok = (body: unknown): Reply => ({ status: 200, body })
@@ -182,7 +185,7 @@ async function respond(
   const match = matches.find((candidate) => candidate.method === method)
   if (match) {
     const params = segments.filter((_, index) => match.segments[index]?.startsWith(':')).map(decodeSegment)
-    const reply = await match.handle({ req, res, params, query, body: () => readJson(req) })
+    const reply = await match.handle({ req, res, params, query, body: () => readJson(req, match.maxJsonBytes) })
     if (reply) sendJson(res, reply.status, reply.body)
     return
   }
@@ -206,12 +209,12 @@ function decodeSegment(segment: string): string {
   }
 }
 
-async function readJson(req: IncomingMessage): Promise<Fields> {
+async function readJson(req: IncomingMessage, maxBytes: number): Promise<Fields> {
   const chunks: Buffer[] = []
   let size = 0
   for await (const chunk of req as AsyncIterable<Buffer>) {
     size += chunk.length
-    if (size > MAX_JSON_BYTES) throw new AppError('too_large', 'The request is larger than 1 MB')
+    if (size > maxBytes) throw new AppError('too_large', `The request is larger than ${maxBytes / MB} MB`)
     chunks.push(chunk)
   }
   if (size === 0) return {}

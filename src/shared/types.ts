@@ -22,6 +22,17 @@ export const LIMITS = {
   mediaPerRequest: 20,
   minOptions: 2,
   maxOptions: 4,
+  docTitle: 200,
+  docBody: 500_000,
+  commitsPerRequest: 200,
+  /** Of all commits in the request together. */
+  filesPerRequest: 5000,
+  commitSubject: 500,
+  commitPath: 1000,
+  lookupFiles: 2000,
+  /** Tickets in one answer of GET /api/archive. Fewer mean that it is the last page. */
+  archivePage: 50,
+  archiveDays: 3650,
 } as const
 
 export type Author = 'human' | 'agent'
@@ -48,11 +59,15 @@ export interface Project {
   label: string
   root: string
   icon: ProjectIcon | null
-  /** Archived or deleted in T3 Code, but it still has open tickets. */
+  /**
+   * Archived or deleted in T3 Code, but it still has tickets. The board shows it only if one of them is
+   * not Done and not archived. The archive always shows it.
+   */
   hidden: boolean
   /** The chat that gets new Todo tickets and comments of the user. */
   orchestrator: ThreadRef | null
   lastUsedAt: string | null
+  /** Without archived tickets. */
   counts: Record<Status, number>
 }
 
@@ -109,6 +124,7 @@ export interface TicketSummary {
   /** First image or video of the ticket. */
   cover: Media | null
   openQuestions: number
+  docCount: number
   /** The thread that claimed the ticket. */
   thread: ThreadRef | null
   /**
@@ -119,6 +135,8 @@ export interface TicketSummary {
   createdAt: string
   updatedAt: string
   statusChangedAt: string
+  /** Set for a ticket in the archive. Its status stays. A move or a claim gives a conflict. */
+  archivedAt: string | null
 }
 
 export interface Comment {
@@ -170,6 +188,48 @@ export interface TicketDetail extends TicketSummary {
   comments: Comment[]
   /** Newest first. */
   questions: Question[]
+  /** Oldest first. */
+  docs: DocSummary[]
+  /** Newest first. */
+  commits: Commit[]
+}
+
+/** The newest version of a doc. */
+export interface DocSummary {
+  /** For example D-3. */
+  key: string
+  ticketKey: string
+  title: string
+  /** Number of the newest version, from 1. */
+  version: number
+  author: Author
+  createdAt: string
+  /** Time of the newest version. */
+  updatedAt: string
+}
+
+export interface DocVersion {
+  version: number
+  title: string
+  author: Author
+  threadId: string | null
+  createdAt: string
+}
+
+/** GET /api/docs/:key?version=N. The title, the author and the body are those of shownVersion. */
+export interface Doc extends DocSummary {
+  /** Markdown. */
+  body: string
+  shownVersion: number
+  /** Newest first. */
+  versions: DocVersion[]
+}
+
+export interface Commit {
+  hash: string
+  subject: string
+  committedAt: string
+  fileCount: number
 }
 
 export type NotificationKind = 'question' | 'review' | 'delivery_failed'
@@ -195,10 +255,29 @@ export interface Counts {
 /** GET /api/state */
 export interface BoardState {
   projects: Project[]
-  /** All tickets, but only the 30 newest Done tickets per project. */
+  /** All tickets that are not archived. */
   tickets: TicketSummary[]
   counts: Counts
   maxUploadBytes: number
+}
+
+/** GET and PUT /api/settings */
+export interface Settings {
+  /** Days in Done until a ticket goes to the archive, from 1 to 3650. Null means never. */
+  archiveDoneDays: number | null
+}
+
+/**
+ * GET /api/archive gives TicketSummary[], the newest archived first. All filters are optional.
+ * It gives LIMITS.archivePage tickets, and "before" gives the ones after that ticket.
+ */
+export interface ArchiveQuery {
+  projectId?: string
+  tag?: string
+  /** All words must occur in the ticket, its comments, docs and answered questions together. */
+  q?: string
+  /** Key of the last ticket of the page before. It must still be in the archive. */
+  before?: string
 }
 
 /** GET /api/projects/:id/threads. The newest 50 threads that can become the orchestrator chat. */
@@ -379,4 +458,79 @@ export interface OrchestratorInfo {
   orchestrator: ThreadRef | null
   /** The calling thread is the orchestrator chat. */
   isThisThread: boolean
+}
+
+/** POST /agent/tickets/:key/docs */
+export interface CreateDocBody {
+  title: string
+  body: string
+}
+
+/** PUT /agent/docs/:key */
+export interface UpdateDocBody {
+  title?: string
+  body?: string
+}
+
+export interface UpdateDocResult {
+  doc: Doc
+  /** False if the title and the body were the same, so that there is no new version. */
+  changed: boolean
+}
+
+export interface NewCommit {
+  hash: string
+  patchId: string | null
+  subject: string
+  committedAt: string
+  files: string[]
+}
+
+/** POST /agent/tickets/:key/commits */
+export interface AddCommitsBody {
+  commits: NewCommit[]
+}
+
+export interface AddCommitsResult {
+  added: number
+  /** Took the place of a commit with the same patch id, for example after a rebase. */
+  replaced: number
+  known: number
+}
+
+/** POST /agent/lookup. The path is relative to the top folder of the repo. Empty means the whole repo. */
+export type LookupBody = { path: string } | { hash: string; patchId: string | null; files: string[] }
+
+/** How the tickets were found: by the hash, by the same patch id, or by the changed files. */
+export type LookupMatch = 'commit' | 'patch' | 'path'
+
+export interface LookupTicket {
+  key: string
+  title: string
+  status: Status
+  archived: boolean
+  /** Only the matching ones, newest first. */
+  commits: Commit[]
+  docs: DocSummary[]
+  /** Only answered ones. */
+  questions: Question[]
+}
+
+export interface LookupResult {
+  match: LookupMatch
+  tickets: LookupTicket[]
+}
+
+export interface SearchHit {
+  kind: 'ticket' | 'comment' | 'doc' | 'question'
+  /** For example DEMO-12, D-3 or Q-4. A comment has the key of its ticket. */
+  key: string
+  ticketKey: string | null
+  /** A comment has the title of its ticket. */
+  title: string
+  /** The text around the first word, on one line. */
+  snippet: string
+  at: string
+  /** The ticket is in the archive. */
+  archived: boolean
 }

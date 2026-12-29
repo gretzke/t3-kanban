@@ -1,10 +1,20 @@
 import { LIMITS, type SubscribeBody } from '../shared/types.ts'
 import { HUMAN, type App } from './app.ts'
+import {
+  archiveTicket,
+  getSettings,
+  listArchive,
+  restoreTicket,
+  setSettings,
+  settingsFields,
+} from './archive.ts'
+import { deleteDoc, getDoc } from './docs.ts'
 import { badRequest, notFound } from './errors.ts'
 import type { Events } from './events.ts'
 import { created, noContent, ok, route, type Call, type Route } from './http.ts'
 import {
   clientIdField,
+  docVersion,
   lineField,
   listField,
   mediaIdsField,
@@ -99,6 +109,27 @@ export function humanRoutes(app: App, events: Events, push: Push): Route[] {
     route('POST', '/api/tickets/:key/media', async ({ params, body }) =>
       ok(attachMedia(app, HUMAN, params[0]!, mediaIdsField(await body()))),
     ),
+
+    route('POST', '/api/tickets/:key/archive', ({ params }) => ok(archiveTicket(app, HUMAN, params[0]!))),
+    route('POST', '/api/tickets/:key/restore', ({ params }) => ok(restoreTicket(app, HUMAN, params[0]!))),
+    route('GET', '/api/archive', ({ query }) =>
+      ok(
+        listArchive(app, {
+          projectId: query.get('projectId') || null,
+          tags: query.getAll('tag').filter((tag) => tag !== ''),
+          text: query.get('q') ?? '',
+          before: query.get('before') || null,
+        }),
+      ),
+    ),
+    route('GET', '/api/settings', () => ok(getSettings(app))),
+    route('PUT', '/api/settings', async ({ body }) => ok(setSettings(app, HUMAN, settingsFields(await body())))),
+
+    route('GET', '/api/docs/:key', ({ params, query }) => ok(getDoc(app, params[0]!, docVersion(query)))),
+    route('DELETE', '/api/docs/:key', ({ params }) => {
+      deleteDoc(app, HUMAN, params[0]!)
+      return noContent()
+    }),
 
     route('GET', '/api/projects/:id/threads', async ({ params }) => ok(await projectThreads(app, params[0]!))),
     route('PUT', '/api/projects/:id/orchestrator', async ({ params, body }) =>

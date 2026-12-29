@@ -8,7 +8,9 @@ import type {
   TicketSummary,
 } from '../shared/types.ts'
 import { requireThread, type Actor, type App } from './app.ts'
+import { commitsOfTicket } from './commits.ts'
 import { now } from './db.ts'
+import { docsOfTicket } from './docs.ts'
 import { badRequest, conflict, notFound } from './errors.ts'
 import { statusLabel } from './input.ts'
 import { assignMedia, mediaOf, removeFilesAfterCommit, toMedia, type MediaRow } from './media.ts'
@@ -26,7 +28,6 @@ import { listProjects, projectById, threadRef } from './projects.ts'
 import { questionsOfTicket } from './questions.ts'
 import { deleteUnusedTags, insertTags, normalizeTag, tagsOfTicket } from './tags.ts'
 
-const DONE_PER_PROJECT = 30
 const MIN_GAP = 1e-6
 
 export interface TicketRow {
@@ -43,9 +44,14 @@ export interface TicketRow {
   created_at: string
   updated_at: string
   status_changed_at: string
+  archived_at: string | null
 }
 
-const SELECT_TICKET = `SELECT t.*, p.prefix || '-' || t.number AS key FROM tickets t JOIN projects p ON p.id = t.project_id`
+export const SELECT_TICKET = `SELECT t.*, p.prefix || '-' || t.number AS key FROM tickets t JOIN projects p ON p.id = t.project_id`
+
+/** All tags of the JSON list :tags. */
+export const HAS_TAGS = `(SELECT COUNT(*) FROM ticket_tags JOIN tags ON tags.id = tag_id
+  WHERE ticket_id = t.id AND name IN (SELECT value FROM json_each(:tags))) = json_array_length(:tags)`
 
 export function ticketById(app: App, id: number): TicketRow | undefined {
   return app.db.get<TicketRow>(`${SELECT_TICKET} WHERE t.id = ?`, id)
@@ -67,9 +73,10 @@ export function ticketByKey(app: App, key: string): TicketRow {
 export function ticketSummary(app: App, actor: Actor, row: TicketRow): TicketSummary {
   const media = mediaOf(app, 'ticket_id', row.id)
   const cover = media.find((item) => /^(image|video)\//.test(item.mime))
-  const counts = app.db.get<{ comments: number; questions: number }>(
+  const counts = app.db.get<{ comments: number; questions: number; docs: number }>(
     `SELECT (SELECT COUNT(*) FROM comments WHERE ticket_id = :id) AS comments,
-       (SELECT COUNT(*) FROM questions WHERE ticket_id = :id AND status = 'open') AS questions`,
+       (SELECT COUNT(*) FROM questions WHERE ticket_id = :id AND status = 'open') AS questions,
+       (SELECT COUNT(*) FROM docs WHERE ticket_id = :id) AS docs`,
     { id: row.id },
   )!
   return {
@@ -84,11 +91,13 @@ export function ticketSummary(app: App, actor: Actor, row: TicketRow): TicketSum
     mediaCount: media.length,
     cover: cover ? toMedia(app, cover, actor) : null,
     openQuestions: counts.questions,
+    docCount: counts.docs,
     thread: row.thread_id === null ? null : threadRef(app, row.thread_id),
     delivery: deliveryOfTicket(app, row.id, row.status === 'todo'),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     statusChangedAt: row.status_changed_at,
+    archivedAt: row.archived_at,
   }
 }
 
@@ -102,6 +111,8 @@ export function ticketDetail(app: App, actor: Actor, id: number): TicketDetail {
       .all<CommentRow>('SELECT * FROM comments WHERE ticket_id = ? ORDER BY id', id)
       .map((comment) => toComment(app, actor, comment)),
     questions: questionsOfTicket(app, actor, id),
+    docs: docsOfTicket(app, id),
+    commits: commitsOfTicket(app, id),
   }
 }
 
@@ -110,20 +121,10 @@ export function getTicket(app: App, actor: Actor, key: string): TicketDetail {
 }
 
 export function boardState(app: App, actor: Actor): BoardState {
-  const projects = listProjects(app)
-  const visible = new Set(projects.map((project) => project.id))
-  const rows = app.db.all<TicketRow>(
-    `SELECT * FROM (
-       SELECT t.*, p.prefix || '-' || t.number AS key,
-         ROW_NUMBER() OVER (PARTITION BY t.project_id, t.status ORDER BY t.status_changed_at DESC, t.id DESC) AS age
-       FROM tickets t JOIN projects p ON p.id = t.project_id)
-     WHERE status <> 'done' OR age <= ?
-     ORDER BY status, position`,
-    DONE_PER_PROJECT,
-  )
+  const rows = app.db.all<TicketRow>(`${SELECT_TICKET} WHERE t.archived_at IS NULL ORDER BY t.status, t.position`)
   return {
-    projects,
-    tickets: rows.filter((row) => visible.has(row.project_id)).map((row) => ticketSummary(app, actor, row)),
+    projects: listProjects(app),
+    tickets: rows.map((row) => ticketSummary(app, actor, row)),
     counts: boardCounts(app),
     maxUploadBytes: app.config.maxUploadMB * 1024 * 1024,
   }
@@ -132,14 +133,13 @@ export function boardState(app: App, actor: Actor): BoardState {
 export function listTickets(
   app: App,
   actor: Actor,
-  filter: { projectId: string | null; statuses: Status[]; tags: string[]; limit: number },
+  filter: { projectId: string | null; statuses: Status[]; tags: string[]; archived: boolean; limit: number },
 ): TicketSummary[] {
   const rows = app.db.all<TicketRow>(
     `${SELECT_TICKET}
      WHERE (:project IS NULL OR t.project_id = :project)
        AND t.status IN (SELECT value FROM json_each(:statuses))
-       AND (SELECT COUNT(*) FROM ticket_tags JOIN tags ON tags.id = tag_id
-         WHERE ticket_id = t.id AND name IN (SELECT value FROM json_each(:tags))) = json_array_length(:tags)
+       AND (t.archived_at IS NOT NULL) = :archived AND ${HAS_TAGS}
      ORDER BY CASE t.status WHEN 'backlog' THEN 0 WHEN 'todo' THEN 1 WHEN 'in_progress' THEN 2
        WHEN 'review' THEN 3 ELSE 4 END, t.position
      LIMIT :limit`,
@@ -147,6 +147,7 @@ export function listTickets(
       project: filter.projectId,
       statuses: JSON.stringify(filter.statuses),
       tags: JSON.stringify([...new Set(filter.tags.map(normalizeTag))]),
+      archived: filter.archived ? 1 : 0,
       limit: filter.limit,
     },
   )
@@ -244,14 +245,14 @@ export function touchTicket(app: App, ticket: Pick<TicketRow, 'id' | 'key'>): vo
   app.db.changed('tickets', ticket.key)
 }
 
-function reportMove(app: App, ticket: TicketRow): void {
+export function reportMove(app: App, ticket: TicketRow): void {
   app.db.changed('tickets', ticket.key)
   // The ticket counts of the project changed.
   app.db.changed('projects')
 }
 
 /** Todo and Backlog are queues, so a ticket joins at the end. In the other columns the newest is on top. */
-function defaultPosition(app: App, status: Status): number {
+export function defaultPosition(app: App, status: Status): number {
   const atEnd = status === 'todo' || status === 'backlog'
   const edge = app.db.get<{ position: number | null }>(
     `SELECT ${atEnd ? 'MAX' : 'MIN'}(position) AS position FROM tickets WHERE status = ?`,
@@ -264,7 +265,7 @@ function defaultPosition(app: App, status: Status): number {
 /** The place directly before another ticket, or the end of the column for null. */
 function positionBefore(app: App, status: Status, before: string | null, movedId: number): number {
   const neighbor = before === null ? null : ticketByKey(app, before)
-  if (neighbor && neighbor.status !== status) {
+  if (neighbor && (neighbor.status !== status || neighbor.archived_at !== null)) {
     throw conflict(`${neighbor.key} is no longer in ${statusLabel(status)}. Load the board again.`)
   }
   if (neighbor?.id === movedId) return neighbor.position
@@ -301,6 +302,7 @@ export interface Move {
 export function moveTicket(app: App, actor: Actor, key: string, move: Move): TicketDetail {
   return app.db.tx(() => {
     const ticket = ticketByKey(app, key)
+    checkNotArchived(ticket)
     if (actor.type === 'agent' && move.status === 'in_progress') throw badRequest(`Use kanban claim ${ticket.key}.`)
     const isNewStatus = ticket.status !== move.status
     if (move.before !== undefined) {
@@ -313,6 +315,10 @@ export function moveTicket(app: App, actor: Actor, key: string, move: Move): Tic
     if (isNewStatus && actor.type === 'agent' && move.status === 'review') notifyReview(app, ticketById(app, ticket.id)!)
     return ticketDetail(app, actor, ticket.id)
   })
+}
+
+function checkNotArchived(ticket: TicketRow): void {
+  if (ticket.archived_at !== null) throw conflict(`${ticket.key} is archived. Restore it first.`)
 }
 
 function setStatus(app: App, ticket: TicketRow, status: Status, position: number): void {
@@ -338,6 +344,7 @@ function setStatus(app: App, ticket: TicketRow, status: Status, position: number
 export function claimTicket(app: App, actor: Actor, key: string, takeover: boolean): TicketDetail {
   return app.db.tx(() => {
     const ticket = ticketByKey(app, key)
+    checkNotArchived(ticket)
     claimInTransaction(app, actor, ticket, takeover)
     return ticketDetail(app, actor, ticket.id)
   })

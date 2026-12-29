@@ -105,11 +105,11 @@ export function projectById(app: App, id: string): ProjectRow {
   return project
 }
 
-/** Not archived or deleted in T3 Code, or with tickets that are not Done. */
+/** Not archived or deleted in T3 Code, or with tickets, also archived ones. */
 export function listProjects(app: App): Project[] {
   const rows = app.db.all<ProjectRow>(
     `SELECT * FROM projects WHERE hidden = 0
-       OR EXISTS (SELECT 1 FROM tickets WHERE project_id = projects.id AND status <> 'done')
+       OR EXISTS (SELECT 1 FROM tickets WHERE project_id = projects.id)
      ORDER BY title COLLATE NOCASE, prefix`,
   )
   const counts = ticketCounts(app)
@@ -119,7 +119,7 @@ export function listProjects(app: App): Project[] {
 function ticketCounts(app: App): Map<string, Record<Status, number>> {
   const counts = new Map<string, Record<Status, number>>()
   const rows = app.db.all<{ project_id: string; status: Status; count: number }>(
-    'SELECT project_id, status, COUNT(*) AS count FROM tickets GROUP BY project_id, status',
+    'SELECT project_id, status, COUNT(*) AS count FROM tickets WHERE archived_at IS NULL GROUP BY project_id, status',
   )
   for (const row of rows) {
     const project = counts.get(row.project_id) ?? noTickets()

@@ -42,6 +42,13 @@ export function lineField(fields: Fields, name: string, max: number): string {
   return value
 }
 
+/** On one line and not longer than max. */
+export function cutToLine(value: string, max: number): string {
+  const line = value.replace(/[\p{Cc}\u2028\u2029]+/gu, ' ').trim()
+  // The cut can leave half of a character at the end.
+  return line.length <= max ? line : line.slice(0, max).replace(/[\uD800-\uDBFF]$/, '').trimEnd()
+}
+
 export function listField(fields: Fields, name: string, max: number): string[] {
   const value = fields[name] ?? []
   if (!Array.isArray(value) || !value.every((item) => typeof item === 'string')) {
@@ -71,6 +78,17 @@ export function optionalIndex(fields: Fields, name: string): number | undefined 
   return value
 }
 
+/** A whole number in the query of a request. */
+export function numberParameter(query: URLSearchParams, name: string, max: number): number | undefined {
+  const value = query.get(name)
+  if (value === null) return undefined
+  const number = Number(value)
+  if (!Number.isInteger(number) || number < 1 || number > max) {
+    throw badRequest(`The ${name} must be a whole number from 1 to ${max}`)
+  }
+  return number
+}
+
 export function statusValue(value: unknown): Status {
   const status = STATUSES.find((known) => known === value)
   if (!status) throw badRequest(`The status must be one of ${STATUSES.join(', ')}`)
@@ -91,6 +109,23 @@ export function ticketChanges(fields: Fields): { title?: string; description?: s
   const changes: { title?: string; description?: string } = {}
   if (fields.title !== undefined) changes.title = lineField(fields, 'title', LIMITS.title)
   if (fields.description !== undefined) changes.description = textField(fields, 'description', LIMITS.description)
+  return changes
+}
+
+export function docVersion(query: URLSearchParams): number | undefined {
+  return numberParameter(query, 'version', Number.MAX_SAFE_INTEGER)
+}
+
+export function docText(fields: Fields): string {
+  const body = textField(fields, 'body', LIMITS.docBody)
+  if (body.trim() === '') throw badRequest('"body" must not be empty')
+  return body
+}
+
+export function docChanges(fields: Fields): { title?: string; body?: string } {
+  const changes: { title?: string; body?: string } = {}
+  if (fields.title !== undefined) changes.title = lineField(fields, 'title', LIMITS.docTitle)
+  if (fields.body !== undefined) changes.body = docText(fields)
   return changes
 }
 

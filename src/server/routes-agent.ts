@@ -1,13 +1,20 @@
 import type { IncomingMessage } from 'node:http'
 import { LIMITS, STATUSES, type Status } from '../shared/types.ts'
 import type { Actor, App } from './app.ts'
+import { archiveTicket, restoreTicket } from './archive.ts'
+import { addCommits, commitsField } from './commits.ts'
+import { addDoc, deleteDoc, docsOfProject, docsOfTicket, getDoc, updateDoc } from './docs.ts'
 import { badRequest, messageOf } from './errors.ts'
-import { created, noContent, ok, route, type Route } from './http.ts'
+import { created, LARGE_JSON_BYTES, noContent, ok, route, type Route } from './http.ts'
 import {
   booleanField,
+  docChanges,
+  docText,
+  docVersion,
   lineField,
   listField,
   mediaIdsField,
+  numberParameter,
   optionalIndex,
   optionalText,
   questionStatus,
@@ -15,10 +22,12 @@ import {
   statusValue,
   ticketChanges,
 } from './input.ts'
+import { lookUp, lookupTarget } from './lookup.ts'
 import { uploadMedia } from './media.ts'
 import { orchestratorInfo, registerOrchestrator } from './orchestrator.ts'
 import { agentContext, findProject, listProjects, showThread, threadRef, type ProjectHints } from './projects.ts'
 import { askQuestion, getQuestion, listQuestions, withdrawQuestion } from './questions.ts'
+import { search } from './search.ts'
 import { isThreadId } from './t3-cli.ts'
 import { addTags, removeTag, tagsOfProject } from './tags.ts'
 import {
@@ -31,14 +40,17 @@ import {
   getTicket,
   listTickets,
   moveTicket,
+  ticketByKey,
 } from './tickets.ts'
 
 const DEFAULT_LIMIT = 200
 const MAX_LIMIT = 1000
+const DEFAULT_HITS = 20
+const MAX_HITS = 100
 
 /**
  * The routes of the Unix socket. An agent can never answer a question, send a message to a
- * thread, retry one or change a notification. Such a route must not be added here.
+ * thread, retry one, change a notification or see the settings. Such a route must not be added here.
  */
 export function agentRoutes(app: App): Route[] {
   return [
@@ -65,7 +77,8 @@ export function agentRoutes(app: App): Route[] {
           projectId: project?.id ?? null,
           statuses: statusFilter(query),
           tags: query.getAll('tag'),
-          limit: limitOf(query),
+          archived: query.get('archived') === '1',
+          limit: numberParameter(query, 'limit', MAX_LIMIT) ?? DEFAULT_LIMIT,
         }),
       )
     }),
@@ -130,6 +143,63 @@ export function agentRoutes(app: App): Route[] {
     route('DELETE', '/agent/tickets/:key/tags/:tag', ({ req, params }) =>
       ok(removeTag(app, actorOf(req), params[0]!, params[1]!)),
     ),
+
+    route('POST', '/agent/tickets/:key/archive', ({ req, params }) =>
+      ok(archiveTicket(app, actorOf(req), params[0]!)),
+    ),
+    route('POST', '/agent/tickets/:key/restore', ({ req, params }) =>
+      ok(restoreTicket(app, actorOf(req), params[0]!)),
+    ),
+
+    route(
+      'POST',
+      '/agent/tickets/:key/docs',
+      async ({ req, params, body }) => {
+        const fields = await body()
+        const content = { title: lineField(fields, 'title', LIMITS.docTitle), body: docText(fields) }
+        return created(addDoc(app, actorOf(req), params[0]!, content))
+      },
+      LARGE_JSON_BYTES,
+    ),
+    route('GET', '/agent/docs', async ({ req, query }) => {
+      const ticketKey = query.get('ticket')
+      if (ticketKey !== null) return ok(docsOfTicket(app, ticketByKey(app, ticketKey).id))
+      const project = await findProject(app, projectHints(req))
+      return ok(docsOfProject(app, project.id))
+    }),
+    route('GET', '/agent/docs/:key', ({ params, query }) => ok(getDoc(app, params[0]!, docVersion(query)))),
+    route(
+      'PUT',
+      '/agent/docs/:key',
+      async ({ req, params, body }) => ok(updateDoc(app, actorOf(req), params[0]!, docChanges(await body()))),
+      LARGE_JSON_BYTES,
+    ),
+    route('DELETE', '/agent/docs/:key', ({ req, params }) => {
+      deleteDoc(app, actorOf(req), params[0]!)
+      return noContent()
+    }),
+
+    route(
+      'POST',
+      '/agent/tickets/:key/commits',
+      async ({ req, params, body }) => ok(addCommits(app, actorOf(req), params[0]!, commitsField(await body()))),
+      LARGE_JSON_BYTES,
+    ),
+    route(
+      'POST',
+      '/agent/lookup',
+      async ({ req, body }) => {
+        const target = lookupTarget(await body())
+        const project = await findProject(app, projectHints(req))
+        return ok(lookUp(app, actorOf(req), project.id, target))
+      },
+      LARGE_JSON_BYTES,
+    ),
+    route('GET', '/agent/search', async ({ req, query }) => {
+      const project = query.get('all') === '1' ? null : await findProject(app, projectHints(req))
+      const limit = numberParameter(query, 'limit', MAX_HITS) ?? DEFAULT_HITS
+      return ok(search(app, query.get('q') ?? '', { projectId: project?.id ?? null, limit }))
+    }),
 
     route('POST', '/agent/media', async ({ req }) => created(await uploadMedia(app, actorOf(req), req))),
 
@@ -200,17 +270,8 @@ function pathList(value: unknown): string[] {
 
 function statusFilter(query: URLSearchParams): Status[] {
   const statuses = query.getAll('status').map(statusValue)
-  return statuses.length > 0 ? statuses : STATUSES.filter((status) => status !== 'done')
-}
-
-function limitOf(query: URLSearchParams): number {
-  const value = query.get('limit')
-  if (value === null) return DEFAULT_LIMIT
-  const limit = Number(value)
-  if (!Number.isInteger(limit) || limit < 1 || limit > MAX_LIMIT) {
-    throw badRequest(`The limit must be a whole number from 1 to ${MAX_LIMIT}`)
-  }
-  return limit
+  if (statuses.length > 0) return statuses
+  return STATUSES.filter((status) => status !== 'done' || query.get('archived') === '1')
 }
 
 /** The board links to the thread. The answer to the agent does not wait for that. */
