@@ -16,11 +16,11 @@ import { boardCounts, notifyReview } from './notifications.ts'
 import {
   addCommentItem,
   addTicketItem,
-  changeableMessagesOf,
   deliveryOfComment,
   deliveryOfTicket,
-  dropStaleItems,
+  dropTicketItem,
   hasUndeliveredNews,
+  removeTicketItems,
 } from './outbox.ts'
 import { listProjects, projectById, threadRef } from './projects.ts'
 import { questionsOfTicket } from './questions.ts'
@@ -85,7 +85,7 @@ export function ticketSummary(app: App, actor: Actor, row: TicketRow): TicketSum
     cover: cover ? toMedia(app, cover, actor) : null,
     openQuestions: counts.questions,
     thread: row.thread_id === null ? null : threadRef(app, row.thread_id),
-    delivery: row.status === 'todo' ? deliveryOfTicket(app, row.id) : null,
+    delivery: deliveryOfTicket(app, row.id, row.status === 'todo'),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     statusChangedAt: row.status_changed_at,
@@ -330,7 +330,7 @@ function setStatus(app: App, ticket: TicketRow, status: Status, position: number
       // The ticket is free again. The orchestrator chat decides who works on it.
       app.db.run('UPDATE tickets SET thread_id = NULL, claimed_at = NULL WHERE id = ?', ticket.id)
     }
-    if (ticket.status === 'todo') for (const id of changeableMessagesOf(app, ticket.id)) dropStaleItems(app, id)
+    if (ticket.status === 'todo') dropTicketItem(app, ticket.id)
   }
   reportMove(app, ticket)
 }
@@ -362,14 +362,14 @@ function checkClaim(app: App, ticket: TicketRow, threadId: string, takeover: boo
         'If you made that claim, continue. If another subagent made it, choose another ticket.',
     )
   }
+  if (ticket.status === 'review' || ticket.status === 'done') {
+    throw conflict(`${ticket.key} is in ${statusLabel(ticket.status)}. Move it to todo first.`)
+  }
   if (ticket.thread_id !== null && !takeover) {
     throw conflict(
       `${ticket.key} is claimed by another thread: ${threadRef(app, ticket.thread_id).link ?? ticket.thread_id}. ` +
         'Choose another ticket, or use --takeover if you replace that thread.',
     )
-  }
-  if (ticket.status === 'review' || ticket.status === 'done') {
-    throw conflict(`${ticket.key} is in ${statusLabel(ticket.status)}. Move it to todo first.`)
   }
 }
 
@@ -386,9 +386,8 @@ export function deleteTicket(app: App, actor: Actor, key: string, force: boolean
       'SELECT id FROM media WHERE ticket_id = :id OR comment_id IN (SELECT id FROM comments WHERE ticket_id = :id)',
       { id: ticket.id },
     )
-    const messages = changeableMessagesOf(app, ticket.id)
+    removeTicketItems(app, ticket.id)
     app.db.run('DELETE FROM tickets WHERE id = ?', ticket.id)
-    for (const id of messages) dropStaleItems(app, id)
     deleteUnusedTags(app)
     removeFilesAfterCommit(
       app,

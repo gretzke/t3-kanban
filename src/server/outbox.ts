@@ -6,7 +6,7 @@ import { now } from './db.ts'
 import { conflict, messageOf, notFound } from './errors.ts'
 import { mediaOf, mediaPath } from './media.ts'
 import { answerMessage, boardMessage } from './messages.ts'
-import { notifyNotDelivered, readDeliveryNotifications } from './notifications.ts'
+import { moveDeliveryNotifications, notifyNotDelivered, readDeliveryNotifications } from './notifications.ts'
 import { projectLabel, showThread } from './projects.ts'
 import { answerOf, questionByNumber } from './questions.ts'
 import type { T3Calls } from './t3-cli.ts'
@@ -135,15 +135,33 @@ function insertMessage(
   )
 }
 
-/** The messages that can lose their item of this ticket. */
-export function changeableMessagesOf(app: App, ticketId: number): number[] {
-  return app.db
-    .all<{ id: number }>(
-      `SELECT DISTINCT messages.id FROM messages JOIN message_items ON message_id = messages.id
-       WHERE ticket_id = ? AND state IN ('pending', 'failed')`,
-      ticketId,
-    )
-    .map(({ id }) => id)
+/** The ticket left Todo. A message that T3 Code perhaps has keeps its items. */
+export function dropTicketItem(app: App, ticketId: number): void {
+  for (const { id, state } of messagesOfTicket(app, ticketId)) {
+    if (state === 'pending' || state === 'failed') dropStaleItems(app, id)
+  }
+}
+
+/** Before the delete of a ticket. The cascade would also delete the notification of the other items. */
+export function removeTicketItems(app: App, ticketId: number): void {
+  const messages = messagesOfTicket(app, ticketId)
+  app.db.run('DELETE FROM message_items WHERE ticket_id = ?', ticketId)
+  for (const { id, state } of messages) {
+    if (state === 'pending' || state === 'failed') dropStaleItems(app, id)
+    else followRemainingItems(app, id)
+  }
+}
+
+function messagesOfTicket(app: App, ticketId: number): Pick<MessageRow, 'id' | 'state'>[] {
+  return app.db.all<Pick<MessageRow, 'id' | 'state'>>(
+    'SELECT id, state FROM messages WHERE id IN (SELECT message_id FROM message_items WHERE ticket_id = ?)',
+    ticketId,
+  )
+}
+
+function followRemainingItems(app: App, messageId: number): void {
+  const first = itemsOf(app, messageId)[0]
+  if (first) moveDeliveryNotifications(app, messageId, first)
 }
 
 /**
@@ -156,12 +174,14 @@ export function dropStaleItems(app: App, messageId: number): void {
        AND ticket_id IN (SELECT id FROM tickets WHERE status <> 'todo' OR thread_id IS NOT NULL)`,
     messageId,
   )
-  app.db.run(
+  followRemainingItems(app, messageId)
+  const cancelled = app.db.run(
     `UPDATE messages SET state = 'cancelled', error = NULL, waits_for_input = 0, updated_at = ?
      WHERE id = ? AND kind = 'board' AND NOT EXISTS (SELECT 1 FROM message_items WHERE message_id = messages.id)`,
     now(),
     messageId,
   )
+  if (cancelled > 0) readDeliveryNotifications(app, messageId)
 }
 
 /** A new orchestrator chat gets the waiting messages without a further wait. */
@@ -175,12 +195,14 @@ export function makeBoardMessagesDue(app: App, projectId: string): void {
 
 /* What the board shows. */
 
-export function deliveryOfTicket(app: App, ticketId: number): Delivery | null {
-  return deliveryWhere(
+/** Outside of Todo only an uncertain message counts, because the user has to decide about it. */
+export function deliveryOfTicket(app: App, ticketId: number, isInTodo: boolean): Delivery | null {
+  const delivery = deliveryWhere(
     app,
     'm.id = (SELECT MAX(message_id) FROM message_items WHERE ticket_id = ? AND comment_id IS NULL)',
     ticketId,
   )
+  return isInTodo || delivery?.state === 'uncertain' ? delivery : null
 }
 
 export function deliveryOfComment(app: App, commentId: number): Delivery | null {

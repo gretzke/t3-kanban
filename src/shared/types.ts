@@ -111,7 +111,10 @@ export interface TicketSummary {
   openQuestions: number
   /** The thread that claimed the ticket. */
   thread: ThreadRef | null
-  /** The newest message that told the orchestrator chat about the ticket. Only while the ticket is in Todo. */
+  /**
+   * The newest message that tells the orchestrator chat about the ticket. In the other columns than Todo
+   * it is null, except while it is uncertain.
+   */
   delivery: Delivery | null
   createdAt: string
   updatedAt: string

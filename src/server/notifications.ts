@@ -79,12 +79,32 @@ export function notifyNotDelivered(
   })
 }
 
-/** The message arrived after all. */
+/** The message arrived after all, or nothing is left to send. */
 export function readDeliveryNotifications(app: App, messageId: number): void {
   const changed = app.db.run(
     'UPDATE notifications SET read_at = ? WHERE dedupe_key GLOB ? AND read_at IS NULL',
     now(),
     `delivery:${messageId}:*`,
+  )
+  if (changed > 0) app.db.changed('notifications')
+}
+
+/** A notification about a ticket that is no longer in the message changes to a ticket that is. */
+export function moveDeliveryNotifications(
+  app: App,
+  messageId: number,
+  ticket: { ticket_id: number; key: string; title: string },
+): void {
+  const changed = app.db.run(
+    `UPDATE notifications SET ticket_id = :ticket, title = :title
+     WHERE dedupe_key GLOB :keys
+       AND ticket_id NOT IN (SELECT ticket_id FROM message_items WHERE message_id = :message)`,
+    {
+      ticket: ticket.ticket_id,
+      title: `${ticket.key} ${ticket.title}`,
+      keys: `delivery:${messageId}:*`,
+      message: messageId,
+    },
   )
   if (changed > 0) app.db.changed('notifications')
 }

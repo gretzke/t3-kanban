@@ -61,7 +61,9 @@ test('claim rules: no thread id, Review without a thread, takeover', async (t) =
   assert.equal((await board.ticket(key)).thread!.id, 'agent-2')
 
   await board.move(key, 'review')
-  assert.equal((await claim(board, 'agent-1', key, { takeover: true })).status, 409)
+  for (const takeover of [false, true]) {
+    assert.match(errorOf(await claim(board, 'agent-1', key, { takeover })).message, /Move it to todo first\.$/)
+  }
   assert.equal((await claim(board, 'agent-2', key)).status, 200)
 })
 
