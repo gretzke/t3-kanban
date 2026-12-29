@@ -307,3 +307,69 @@ test('a wrong config stops the installation and keeps the installed version', (t
   assert.equal(readFileSync(join(home, 'app/installed'), 'utf8'), 'old version')
   assert.equal(run('install.sh', '--nope').status, 1)
 })
+
+/** A node that is too old, with the npm next to it. */
+const OLD_NODE = '#!/bin/sh\ncase "$1" in --version) echo v20.1.0 ;; *) exit 1 ;; esac\n'
+
+test('all missing requirements show together, and nothing changes', (t) => {
+  const { folder, repo, tools, home, bin, run } = setUp(t)
+  mkdirSync(bin)
+  writeFileSync(join(bin, 'kanban'), 'foreign')
+  const closed = join(folder, 'closed')
+  mkdirSync(closed, { mode: 0o500 })
+  const install = (env: NodeJS.ProcessEnv) =>
+    spawnSync('/bin/bash', [join(repo, 'install.sh')], {
+      env: { ...process.env, HOME: folder, KANBAN_BIN_DIR: bin, KANBAN_LAUNCH_AGENTS_DIR: closed, ...env },
+      encoding: 'utf8',
+    })
+  const missing = install({ KANBAN_HOME: home, PATH: '/usr/bin:/bin' })
+  assert.equal(missing.status, 1)
+  assert.match(missing.stderr, /^Warning: The t3 command is not in .*\/\.t3\/bin\/t3\./)
+  const problems = missing.stderr.split('\n').filter((line) => line.startsWith('- '))
+  assert.equal(problems.length, 4, missing.stderr)
+  assert.match(problems[0]!, /^- Node\.js 22\.18 or newer: node is not on the PATH\. Install it from/)
+  assert.match(problems[1]!, /^- npm: it is not on the PATH/)
+  assert.match(problems[2]!, /^- Write access to .*closed: you cannot write to .*closed\. Make it your folder/)
+  assert.match(problems[3]!, /^- The kanban command: .* does not belong to this installation/)
+
+  writeFileSync(join(tools, 'node'), OLD_NODE)
+  chmodSync(join(tools, 'node'), 0o755)
+  const old = install({ KANBAN_HOME: 'relative', PATH: `${tools}:/usr/bin:/bin` })
+  assert.equal(old.status, 1)
+  assert.match(old.stderr, /\n- Node\.js 22\.18 or newer: this is v20\.1\.0\. Install it/)
+  assert.match(old.stderr, /\n- KANBAN_HOME: set it to an absolute path\. It is relative\.\n/)
+  assert.ok(!existsSync(home))
+  assert.ok(!existsSync(join(repo, 'node_modules')))
+  assert.equal(run('install.sh').status, 1)
+})
+
+test('install without an input, from another folder, with a space in the home folder', (t) => {
+  const { folder, repo, tools, bin } = setUp(t)
+  const userHome = join(folder, 'my home')
+  mkdirSync(join(userHome, '.t3/bin'), { recursive: true })
+  writeFileSync(join(userHome, '.t3/bin/t3'), '#!/bin/sh\n', { mode: 0o755 })
+  const cache = execFileSync('npm', ['config', 'get', 'cache'], { encoding: 'utf8' }).trim()
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    PATH: `${tools}:${process.env.PATH}`,
+    HOME: userHome,
+    npm_config_cache: cache,
+    KANBAN_SKIP_LAUNCHCTL: '1',
+  }
+  delete env.KANBAN_HOME
+  // The default could be a real folder of this Mac.
+  env.KANBAN_BIN_DIR = join(userHome, 'my bin')
+  const result = spawnSync('/bin/bash', [join(repo, 'install.sh')], {
+    env,
+    cwd: '/',
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  assert.equal(result.status, 0, result.stderr)
+  assert.doesNotMatch(result.stderr, /Warning: The t3 command/)
+  assert.ok(!existsSync(bin))
+  assert.ok(existsSync(join(userHome, 'Library/LaunchAgents/io.github.t3-kanban.plist')))
+  const command = join(userHome, 'my bin/kanban')
+  assert.equal(readlinkSync(command), join(userHome, '.kanban/bin/kanban'))
+  assert.match(spawnSync(command, ['--help'], { encoding: 'utf8' }).stdout, /kanban lookup PATH/)
+})

@@ -11,6 +11,7 @@ SKIP_LAUNCHCTL="${KANBAN_SKIP_LAUNCHCTL:-}"
 NODE_FLAG="--disable-warning=ExperimentalWarning"
 SERVICE="gui/$(id -u)/$LABEL"
 LOGINS=()
+PROBLEMS=()
 # What an update replaces. The new version waits next to it as .new, and the old one stays as .old until
 # the new server answers.
 REPLACED=("$HOME_FOLDER/app" "$HOME_FOLDER/runtime" "$HOME_FOLDER/bin/kanban" "$HOME_FOLDER/config.json" "$PLIST")
@@ -24,7 +25,7 @@ usage() {
   cat <<'TEXT'
 Usage: ./install.sh [--allow-login LOGIN]...
 
-Builds the board, installs it to ~/.kanban and starts it at each login.
+Builds the board, installs it to ~/.kanban and starts it at each login. It asks no questions.
 Run it again to update the installation. The data and the config stay.
 
   --allow-login LOGIN  Allow this Tailscale login to use the board from other devices
@@ -58,12 +59,65 @@ read_arguments() {
   done
 }
 
-check_system() {
-  [ "$(uname)" = "Darwin" ] || stop_with "This script works only on macOS."
-  [[ "$HOME_FOLDER" == /* ]] || stop_with "KANBAN_HOME must be an absolute path."
-  command -v node >/dev/null || stop_with "Node.js 22.18 or newer is necessary."
-  node -e 'const [a, b] = process.versions.node.split(".").map(Number); process.exit(a > 22 || (a === 22 && b >= 18) ? 0 : 1)' ||
-    stop_with "Node.js 22.18 or newer is necessary. This is $(node --version)."
+missing() {
+  PROBLEMS+=("$1")
+}
+
+# Finds all problems before the first change, so that one more run is enough.
+check_requirements() {
+  [ "$(uname)" = "Darwin" ] || missing "macOS: this script works only on a Mac."
+  check_node
+  if [[ "$HOME_FOLDER" == /* ]]; then
+    check_write_access "$HOME_FOLDER" "Set KANBAN_HOME to another folder."
+  else
+    missing "KANBAN_HOME: set it to an absolute path. It is $HOME_FOLDER."
+  fi
+  check_write_access "$BIN_FOLDER" "Set KANBAN_BIN_DIR to another folder on your PATH."
+  check_write_access "$AGENTS_FOLDER" "Make it your folder: sudo chown $(id -un) \"$AGENTS_FOLDER\""
+  check_write_access "$REPO" "Clone the repository into a folder of your user."
+  check_bin_link
+  check_t3
+  [ ${#PROBLEMS[@]} -gt 0 ] || return 0
+  {
+    echo "Error: The installation cannot start. Nothing was changed. Correct this and run the script again:"
+    printf -- '- %s\n' "${PROBLEMS[@]}"
+  } >&2
+  exit 1
+}
+
+check_node() {
+  local how="Install it from https://nodejs.org or with: brew install node"
+  if ! command -v node >/dev/null; then
+    missing "Node.js 22.18 or newer: node is not on the PATH. $how"
+  elif ! node -e 'const [a, b] = process.versions.node.split(".").map(Number); process.exit(a > 22 || (a === 22 && b >= 18) ? 0 : 1)' 2>/dev/null; then
+    missing "Node.js 22.18 or newer: this is $(node --version 2>/dev/null || echo unknown). $how"
+  fi
+  command -v npm >/dev/null || missing "npm: it is not on the PATH. It comes with Node.js. $how"
+}
+
+# Looks at the folder, or at the nearest parent that exists.
+check_write_access() {
+  local folder="$1"
+  while [ ! -e "$folder" ] && [ "$folder" != / ]; do
+    folder="$(dirname "$folder")"
+  done
+  if [ ! -d "$folder" ]; then
+    missing "Write access to $1: $folder is not a folder. $2"
+  elif [ ! -w "$folder" ] || [ ! -x "$folder" ]; then
+    missing "Write access to $1: you cannot write to $folder. $2"
+  fi
+}
+
+# The board also starts without T3 Code, so this is only a warning.
+check_t3() {
+  local command=""
+  if [ -f "$HOME_FOLDER/config.json" ] && command -v node >/dev/null; then
+    command="$(node -p 'JSON.parse(fs.readFileSync(process.argv[1], "utf8")).t3Command ?? ""' "$HOME_FOLDER/config.json" 2>/dev/null || true)"
+  fi
+  command="${command:-~/.t3/bin/t3}"
+  case "$command" in "~/"*) command="$HOME/${command#"~/"}" ;; esac
+  [ -x "$command" ] ||
+    echo "Warning: The t3 command is not in $command. Install T3 Code, or set \"t3Command\" in $HOME_FOLDER/config.json after the installation. Without it the board sends no messages." >&2
 }
 
 # Agents run without the interactive setup of the shell, so only the PATH of a login shell counts.
@@ -88,7 +142,7 @@ check_bin_link() {
   local link="$BIN_FOLDER/kanban"
   if [ -e "$link" ] || [ -L "$link" ]; then
     [ "$(readlink "$link" || true)" = "$HOME_FOLDER/bin/kanban" ] ||
-      stop_with "$link exists and does not belong to this installation. Remove it, or set KANBAN_BIN_DIR."
+      missing "The kanban command: $link exists and does not belong to this installation. Remove it, or set KANBAN_BIN_DIR."
   fi
 }
 
@@ -333,9 +387,8 @@ print_next_steps() {
 }
 
 read_arguments "$@"
-check_system
 choose_bin_folder
-check_bin_link
+check_requirements
 find_tailscale
 
 cd "$REPO"
