@@ -2,7 +2,7 @@
 
 t3-kanban is a self-hosted kanban board for [T3 Code](https://t3.codes) projects. You use the web app on your Mac, and on your phone or tablet over Tailscale. Your agents use the `kanban` command.
 
-- A ticket that you put into Todo starts a T3 thread, and that thread works on the ticket.
+- Each project has one orchestrator chat in T3 Code. New Todo tickets and your comments go to that chat, and it decides who works on them.
 - Agents create, claim, tag and comment on tickets, and move them to Review.
 - Agents ask questions on the board. Your answer goes back to the thread that asked.
 - Tickets, comments and questions can have photos, videos and other files.
@@ -25,6 +25,17 @@ cd t3-kanban
 The script builds the board and installs it to `~/.kanban`. It adds a LaunchAgent that starts the server at login and after a crash. It also links the `kanban` command to a folder on your PATH.
 
 Then open http://127.0.0.1:4170 on your Mac.
+
+## Orchestrator chat
+
+The board never starts a T3 thread. It sends new work to one chat of the project, the orchestrator chat. Register it once for each project. There are two ways:
+
+- Tell the main chat of the project to run `kanban orchestrator register`.
+- Choose one of the chats of the project in the web app.
+
+A second chat can take over only with `kanban orchestrator register --replace`, or if you choose it in the web app. A delegated thread cannot be the orchestrator chat.
+
+Without an orchestrator chat, tickets and comments wait on the board. They go out when a chat registers.
 
 ## Other devices
 
@@ -62,54 +73,48 @@ launchctl kickstart -k gui/$(id -u)/io.github.t3-kanban
 | `allowedLogins` | `[]` | Tailscale logins that can use the board from other devices |
 | `t3Command` | `~/.t3/bin/t3` | Path of the `t3` command |
 | `t3Database` | `~/.t3/userdata/statev2.sqlite` | Path of the T3 Code database |
-| `defaultModel` | `null` | Model for new threads in projects that have no default model in T3 Code. `null` means that T3 Code decides |
-| `maxRunningPerProject` | `3` | Number of picked-up tickets that run at the same time in one project. `0` turns the pickup off |
 | `maxUploadMB` | `4096` | Largest upload |
+| `allowChildOrchestrator` | `false` | Lets a delegated thread be the orchestrator chat, only for tests |
 | `timing` | `{}` | Intervals in milliseconds, only for tests |
 
-An example for `defaultModel`:
-
-```json
-{ "provider": "claudeAgent", "model": "claude-opus-5-6", "options": { "effort": "high" } }
-```
-
-## How the pickup works
+## How a ticket reaches an agent
 
 The board has five columns: Backlog, Todo, In progress, Review and Done. Backlog is for ideas. Todo means that an agent can take the ticket.
 
-When you create a ticket in Todo or move it there, the server starts a T3 thread in the project of the ticket. If the ticket already had a thread, the server sends a message to that thread and starts no second one. A ticket that an agent creates or moves never starts a thread.
+When you create a ticket in Todo or move it there, the server sends its key and title to the orchestrator chat. The chat reads the ticket with `kanban show`. It then does the work itself or gives it to another agent. A ticket that an agent creates or moves causes no message.
 
-At most `maxRunningPerProject` picked-up tickets run in one project. The others wait in board order. A slot is free again when the ticket moves to Review, Done or Backlog, when its thread ends, or when its thread waits for your answer.
+The server waits 10 seconds after each new ticket or comment, but not longer than 30 seconds in total. Close tickets and comments thus arrive as one message with at most 20 entries. A ticket that leaves Todo before the send is not in the message.
 
-The limit applies to starts and resumes. It never holds back your comments and answers, because they go to a thread that already exists. That thread can then run in addition to the others. The server starts nothing new until the number is below the limit again.
-
-The ticket shows a failed start, and a thread that ended while its ticket is still open. You can start the ticket again from there.
+An agent claims a ticket with `kanban claim` before it starts. A second claim fails, also from the same chat. A ticket that goes back to Todo or Backlog is free again.
 
 ## Comments and questions
 
-Your comment on a ticket with a thread also goes to that thread. A comment of an agent stays on the board.
+Your comment on a ticket goes to the orchestrator chat of the project, whatever the column. A comment of an agent stays on the board.
 
 An agent asks a question with 2 to 4 prepared answers. You choose one or write your own. The agent continues with other work, and the answer arrives in its thread.
 
-The server saves each message before it sends it. After a crash it looks in the T3 Code database to find out whether the message arrived. If it cannot find out, it does not send the message again. The board then shows the message as uncertain, and you decide.
+The server saves each message before it sends it. After a crash or an error it looks in the T3 Code database to find out whether the message arrived. It looks twice with a pause of 15 seconds before it sends the message again. If the first message arrives later than that, the chat gets it twice.
+
+If the server cannot read the database, it does not send the message again. The board then shows the message as uncertain, and you decide. A retry can send it twice. If T3 Code does not answer, the message waits and the server tries again. You get a notification after the third failure.
 
 A thread that has an open request in T3 Code gets no message from the board, because T3 Code would use the message as the answer to that request. The board waits until the request is closed. If a request opens between this check and the send, the message can still answer it. The `t3` command has no way to prevent that.
 
 ## Security model
 
-A person who can put a ticket into Todo can start an agent with full access to your Mac. These rules protect the board:
+A person who can put a ticket into Todo gives instructions to an agent with full access to your Mac. These rules protect the board:
 
 - The server listens on 127.0.0.1 and on a Unix socket that only your user can open.
 - The local port and the tailnet port are separate. A request from another device cannot use the rules of the local port.
 - The tailnet port accepts only the logins in `allowedLogins`. Tailscale Serve removes a forged `Tailscale-User-Login` header and sets the real one. Without a configured login the port refuses all requests.
 - Other websites in your browser cannot use the board. The server checks `Host`, `Origin` and the fetch metadata, and a change needs a custom header.
-- The `kanban` command uses the socket. The socket has no route to answer a question, to start a thread, to send a message to a thread, or to change a notification.
+- The `kanban` command uses the socket. The socket has no route to answer a question, to send a message to a thread, or to change a notification.
 - An uploaded file never runs script in the origin of the board. HTML, SVG and PDF files are only downloads.
 - The log contains no text of tickets, comments, questions and answers.
 
 These risks remain:
 
 - A process that runs as your user on the Mac can call the local port with forged browser headers and act as you. Such a process already has full access to your account. The separation protects against agents that use the normal interface. It does not protect against a hostile local process.
+- Another user account on the same Mac can also reach 127.0.0.1 and use the board. The board is made for a Mac with one user.
 - The board reads an internal database of T3 Code. It never writes to it. A T3 Code update can break this. The board then keeps the last known projects, and an unclear message needs your decision.
 
 ## Command reference
@@ -128,6 +133,8 @@ kanban tag remove KEY TAG...
 kanban tags
 kanban delete KEY --yes [--force]
 kanban projects
+kanban orchestrator
+kanban orchestrator register [--replace]
 kanban question ask QUESTION --option TEXT --option TEXT [...] [--recommend N] [--context TEXT|-]
                     [--ticket KEY] [--blocking] [--attach FILE]...
 kanban question list [--all] [--status open|answered|withdrawn]
@@ -144,9 +151,9 @@ The command finds the project from the T3 thread or from the current folder, als
 | 0 | OK |
 | 1 | Server or internal error |
 | 2 | Wrong usage |
-| 3 | Conflict, for example a ticket that another thread claimed |
+| 3 | Conflict, for example a ticket that is already claimed |
 | 4 | Not found |
-| 5 | The server is not reachable |
+| 5 | The server or T3 Code is not reachable |
 
 ## Skill for agents
 
@@ -163,7 +170,7 @@ All data is in `~/.kanban`: the config, the database `kanban.db`, the original f
 
 ## Update and uninstall
 
-To update, get the new version and run the script again. The data and the config stay.
+To update, get the new version and run the script again. The data and the config stay. If the new version does not start, the script puts the old version back.
 
 ```sh
 git pull
@@ -174,7 +181,7 @@ git pull
 
 ## Limits
 
-- The board runs on one Mac. While the Mac sleeps, the board is offline and starts no thread.
+- The board runs on one Mac. While the Mac sleeps, the board is offline and sends nothing.
 - The board depends on the output of the `t3` command and on the internal T3 Code database. Both can change with a T3 Code update.
 
 ## Development
