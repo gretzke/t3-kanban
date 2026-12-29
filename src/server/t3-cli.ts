@@ -7,6 +7,7 @@ import { messageOf } from './errors.ts'
 const MAX_PROCESSES = 3
 const MAX_OUTPUT_BYTES = 4 * 1024 * 1024
 const KILL_DELAY_MS = 3000
+const CLOSE_DELAY_MS = 3000
 const OLD_PROCESS_CHECK_MS = 1000
 const PASSED_VARIABLES = ['HOME', 'USER', 'LOGNAME', 'TMPDIR', 'LANG']
 
@@ -159,6 +160,10 @@ export class T3Cli {
     if (this.#running === 0) this.#onIdle()
   }
 
+  /**
+   * It ends with `close`, when all output is read. A child of t3 can keep the output open after the end
+   * of t3, so after `exit` the call waits only a short time for that.
+   */
   #spawn(args: string[], input: string): Promise<T3Result<string>> {
     return new Promise((resolve) => {
       const child = spawn(this.#config.t3Command, ['thread', ...args], { shell: false, env: childEnvironment() })
@@ -167,6 +172,7 @@ export class T3Cli {
       let errorOutput = ''
       let timedOut = false
       let killTimer: NodeJS.Timeout | undefined
+      let exitTimer: NodeJS.Timeout | undefined
       const kill = () => {
         child.kill('SIGTERM')
         killTimer = setTimeout(() => child.kill('SIGKILL'), KILL_DELAY_MS)
@@ -178,7 +184,18 @@ export class T3Cli {
       const finish = (result: T3Result<string>) => {
         clearTimeout(timer)
         clearTimeout(killTimer)
+        clearTimeout(exitTimer)
         resolve(result)
+      }
+      const end = (exitCode: number | null) => {
+        child.stdout.destroy()
+        child.stderr.destroy()
+        if (exitCode === 0 && size <= MAX_OUTPUT_BYTES) {
+          finish({ ok: true, data: Buffer.concat(output).toString('utf8') })
+          return
+        }
+        const fallback = timedOut ? `t3 thread ${args[0]} took too long` : `t3 thread ${args[0]} ended with ${exitCode}`
+        finish({ ok: false, error: lastPart(errorOutput) || fallback })
       }
 
       child.stdout.on('data', (chunk: Buffer) => {
@@ -191,14 +208,10 @@ export class T3Cli {
       child.stdin.on('error', () => {})
       child.stdin.end(input)
       child.on('error', (error) => finish({ ok: false, error: messageOf(error) }))
-      child.on('close', (exitCode) => {
-        if (exitCode === 0 && size <= MAX_OUTPUT_BYTES) {
-          finish({ ok: true, data: Buffer.concat(output).toString('utf8') })
-          return
-        }
-        const fallback = timedOut ? `t3 thread ${args[0]} took too long` : `t3 thread ${args[0]} ended with ${exitCode}`
-        finish({ ok: false, error: lastPart(errorOutput) || fallback })
+      child.on('exit', (exitCode) => {
+        exitTimer = setTimeout(() => end(exitCode), CLOSE_DELAY_MS)
       })
+      child.on('close', end)
     })
   }
 }
