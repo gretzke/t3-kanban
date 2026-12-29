@@ -1194,6 +1194,25 @@ test('a Retry does not send a ticket whose turn completed in the meantime', asyn
   assert.equal(world.ticket(key).delivery!.state, 'sent')
 })
 
+test('a completed turn is decided although another turn of the chat runs', async (t) => {
+  const world = await ScheduleApp.open(t)
+  world.t3.allowStart()
+  world.registerChat()
+  const key = world.scheduled('Decided')
+  await failedTurn(world)
+  await unclearRepeat(world)
+  world.endTurn('completed')
+  world.t3.addTurn(CHAT, { status: 'running' })
+  retryDelivery(world.app, HUMAN, world.ticket(key).delivery!.id)
+  await world.run(MINUTE)
+  assert.equal(world.app.db.get<{ decided: number }>('SELECT decided FROM starts')!.decided, 1)
+  // T3 Code forgets the turns, and the decision stays.
+  world.t3.endThread(CHAT, 'archived_at')
+  world.t3.removeTurns(CHAT)
+  await world.runMinutes(3)
+  assert.deepEqual([world.starts, world.sends], [0, 2])
+})
+
 test('a repeated ticket that is archived and restored is not announced again', async (t) => {
   const world = await ScheduleApp.open(t)
   world.registerChat()
@@ -1287,6 +1306,24 @@ test('the clock jumps back before the send: the server still follows the ticket'
   assert.equal(world.sends, 2)
 })
 
+test('the clock jumps back before a Retry: the server finds the turn of the message', async (t) => {
+  const world = await ScheduleApp.open(t)
+  // The fake T3 Code has the real clock, so the first attempt is after it and the Retry before it.
+  world.advance(250 * HOUR)
+  world.registerChat()
+  const key = world.scheduled('Retried')
+  world.t3.behave({ send: { fail: 'before' } })
+  await world.run(MINUTE)
+  world.t3.behave({})
+  world.advance(-260 * HOUR)
+  retryDelivery(world.app, HUMAN, world.ticket(key).delivery!.id)
+  await world.deliver()
+  assert.equal(world.ticket(key).delivery!.state, 'sent')
+  world.endTurn('failed')
+  await world.run(MINUTE)
+  assert.equal(world.sends, 3)
+})
+
 test('after a jump back a new start does not count the messages of the last one', async (t) => {
   const world = await ScheduleApp.open(t)
   world.registerChat()
@@ -1369,6 +1406,21 @@ async function afterFailedStart(t: TestContext) {
   const { ref } = world.app.db.get<{ ref: string }>("SELECT ref FROM chat_starts WHERE state = 'failed'")!
   return { world, ref }
 }
+
+test('the thread of a failed try appears while the board lists the threads: no second start', async (t) => {
+  const { world, ref } = await afterFailedStart(t)
+  world.t3.behave({ list: { beforeMs: 500 } })
+  const lists = world.t3.calls('list').length
+  world.advance(HOUR + MINUTE)
+  const check = world.schedule.check(new Date())
+  await until('the list', () => world.t3.calls('list').length > lists)
+  const id = world.t3.startThread(DEMO, 'Orchestrator', `Reference: ${ref}`)
+  await check
+  assert.equal(world.starts, 1)
+  await world.run(MINUTE)
+  assert.equal(world.chat(), id)
+  assert.equal(world.starts, 1)
+})
 
 test('after 30 days the board does not look for the thread of a failed try any more', async (t) => {
   const { world, ref } = await afterFailedStart(t)
