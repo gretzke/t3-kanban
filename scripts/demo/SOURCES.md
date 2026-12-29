@@ -1,0 +1,1 @@
+The images are screenshots of original HTML screens for Sideband, Tidal Atlas and Kiln Log. The video animates the playhead in the Sideband editor. The filename `photo.jpg` is also used by the image preview test. There are no photographs or third-party assets.
