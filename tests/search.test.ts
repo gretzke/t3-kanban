@@ -50,6 +50,22 @@ test('search finds words in tickets, comments, docs and answered questions', asy
   }
 })
 
+test('the snippet is at the right place in a long text', async (t) => {
+  const board = await Board.create(t)
+  // The search form of each text is longer or shorter than the text, over several blocks.
+  const texts = ['plain ', 'ﬁ… ', 'a\u0301\u0302 ', '😀', 'x😀 é한']
+  for (const text of texts) {
+    const description = `${text.repeat(5000).slice(0, 9_999)}. Needle here ${text.repeat(100)}`
+    await board.createTicket('Hay', { status: 'backlog', description: description.toWellFormed() })
+  }
+  const hits = await board.agent<SearchHit[]>('agent-1', 'GET', '/agent/search?q=needle')
+  assert.equal(hits.length, texts.length)
+  for (const { snippet } of hits) {
+    const before = snippet.indexOf('Needle')
+    assert.ok(before > 30 && before <= 62, `${before}: ${snippet}`)
+  }
+})
+
 test('a snippet shows the text around the first word on one line', async (t) => {
   const board = await Board.create(t)
   const description = `${'ä\u0301 ﬁ 😀\n'.repeat(100)}the Needle is here\n${'after '.repeat(100)}`

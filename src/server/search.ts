@@ -4,6 +4,7 @@ import { badRequest } from './errors.ts'
 
 const SNIPPET_LENGTH = 160
 const SNIPPET_BEFORE = 60
+const BLOCK_LENGTH = 1000
 
 /**
  * All texts that a search looks at, one row for each hit. A doc has only its newest version, and an
@@ -38,7 +39,12 @@ interface HitRow {
 
 /** So that "Uber" finds "über". */
 function fold(text: string): string {
-  return text.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
+  return withoutMarks(text).toLowerCase()
+}
+
+/** Only the parts that are not ASCII need the slow steps. */
+function withoutMarks(text: string): string {
+  return text.replace(/[^\x00-\x7f]+/g, (part) => part.normalize('NFKD').replace(/\p{M}+/gu, ''))
 }
 
 export function wordsOf(query: string): string[] {
@@ -82,9 +88,7 @@ function keyOf(row: HitRow): string {
 
 /** The text around the first word that occurs in it, else its start. */
 function snippetOf(text: string, words: string[]): string {
-  const folded = fold(text)
-  const found = words.map((word) => folded.indexOf(word)).find((index) => index >= 0) ?? 0
-  const start = Math.max(0, originalIndex(text, found) - SNIPPET_BEFORE)
+  const start = Math.max(0, positionOf(text, words) - SNIPPET_BEFORE)
   const end = start + SNIPPET_LENGTH
   const line = text
     .slice(start, end)
@@ -95,14 +99,39 @@ function snippetOf(text: string, words: string[]): string {
   return `${start > 0 ? '…' : ''}${line}${end < text.length ? '…' : ''}`
 }
 
-/** A folded text can be shorter or longer than its original. */
-function originalIndex(text: string, foldedIndex: number): number {
-  let index = 0
-  let foldedLength = 0
-  for (const character of text) {
-    foldedLength += character < '\x80' ? 1 : fold(character).length
-    if (foldedLength > foldedIndex) break
-    index += character.length
+/** The search form of a text can be shorter or longer, so its parts lead back to the place in the text. */
+function positionOf(text: string, words: string[]): number {
+  const blocks = blocksOf(text)
+  const plainBlocks = blocks.map(withoutMarks)
+  const folded = plainBlocks.join('').toLowerCase()
+  let rest = words.map((word) => folded.indexOf(word)).find((index) => index >= 0) ?? 0
+  let position = 0
+  for (const [index, block] of blocks.entries()) {
+    const length = plainBlocks[index]!.length
+    if (length > rest) return position + positionInBlock(block, rest)
+    rest -= length
+    position += block.length
   }
-  return index
+  return position
+}
+
+function positionInBlock(block: string, foldedIndex: number): number {
+  let position = 0
+  let length = 0
+  for (const character of block) {
+    length += withoutMarks(character).length
+    if (length > foldedIndex) break
+    position += character.length
+  }
+  return position
+}
+
+/** A block has one more unit if it would end between the two halves of a character. */
+function blocksOf(text: string): string[] {
+  const blocks: string[] = []
+  for (let start = 0; start < text.length; start += blocks.at(-1)!.length) {
+    const end = start + BLOCK_LENGTH
+    blocks.push(text.slice(start, /[\uD800-\uDBFF]/.test(text.charAt(end - 1)) ? end + 1 : end))
+  }
+  return blocks
 }
