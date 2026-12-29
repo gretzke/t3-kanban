@@ -126,25 +126,34 @@ export function tagsFor(data: Pick<Draft, 'tags' | 'tagInput'>) {
 }
 
 type Fields = Pick<TicketDetail, 'title' | 'description' | 'tags'>
+interface EditBaseline extends Fields {
+  uncertainText?: EditTicketBody
+  uncertainTags?: Set<string>
+}
 
-export function textChanges(base: Fields, local: Fields, live: Fields) {
+export function textChanges(base: EditBaseline, local: Fields, live: Fields) {
   const patch: EditTicketBody = {}
   const conflicts: string[] = []
   for (const field of ['title', 'description'] as const) {
-    if (local[field] === base[field] || local[field] === live[field]) continue
+    const attempted = base.uncertainText?.[field]
+    if (local[field] === live[field] || (attempted === undefined && local[field] === base[field])) continue
     patch[field] = local[field]
-    if (live[field] !== base[field]) conflicts.push(field)
+    if (live[field] !== base[field] && live[field] !== attempted) conflicts.push(field)
   }
   return { patch, conflicts }
 }
 
-export function mergeTags(base: string[], local: string[], live: string[]) {
-  // Compare local input in the server's spelling, even after a partial save.
-  const normalized = (tag: string) => tag.trim().replace(/^#/, '').trim().toLowerCase().replace(/\s+/g, '-')
-  const before = new Set(base.map(normalized))
-  const after = new Set(local.map(normalized))
-  const retained = live.filter((t) => !before.has(t) || after.has(t))
-  const added = local.filter((t) => !before.has(normalized(t)) && !live.includes(normalized(t)))
+// Compare local input in the server's spelling, even after a partial save.
+function normalizedTag(tag: string) {
+  return tag.trim().replace(/^#/, '').trim().toLowerCase().replace(/\s+/g, '-')
+}
+
+export function mergeTags(base: string[], local: string[], live: string[], uncertain?: Set<string>) {
+  const before = new Set(base.map(normalizedTag))
+  const after = new Set(local.map(normalizedTag))
+  const changed = (name: string) => uncertain?.has(name) || before.has(name) !== after.has(name)
+  const retained = live.filter((t) => !changed(t) || after.has(t))
+  const added = local.filter((t) => changed(normalizedTag(t)) && !live.includes(normalizedTag(t)))
   return [...retained, ...added]
 }
 
@@ -153,7 +162,7 @@ export function missingFiles(files: Media[], attached: Media[]) {
   return files.map((f) => f.id).filter((id) => !existing.has(id))
 }
 
-export function editBaseline(item: Fields): Fields {
+export function editBaseline(item: Fields): EditBaseline {
   return { title: item.title, description: item.description, tags: item.tags }
 }
 
@@ -161,7 +170,7 @@ export function editBaseline(item: Fields): Fields {
 // distinguish a reverted edit from a field the user never touched.
 export async function saveEdit(
   key: string,
-  base: Fields,
+  base: EditBaseline,
   data: Draft,
   files: Media[],
   confirmChange: (message: string) => boolean,
@@ -171,13 +180,39 @@ export async function saveEdit(
   const { patch, conflicts } = textChanges(base, data, live)
   if (conflicts.length && !confirmChange('Overwrite the newer ' + conflicts.join(' and ') + ' on ' + key + '?'))
     return false
-  if (Object.keys(patch).length) live = await client.edit(key, patch)
+  if (Object.keys(patch).length) {
+    try {
+      live = await client.edit(key, patch)
+    } catch (error) {
+      if (needsExactRetry(error)) {
+        // The next read can show either side of this write, even if the user reverts it.
+        if (patch.title !== undefined) base.title = live.title
+        if (patch.description !== undefined) base.description = live.description
+        base.uncertainText = patch
+      }
+      throw error
+    }
+  }
+  delete base.uncertainText
   base.title = data.title
   base.description = data.description
 
   const local = tagsFor(data)
-  const tags = mergeTags(base.tags, local, live.tags)
-  if (tags.join('\n') !== live.tags.join('\n')) live = await client.tags(key, tags)
+  const tags = mergeTags(base.tags, local, live.tags, base.uncertainTags)
+  if (tags.join('\n') !== live.tags.join('\n')) {
+    const previous = new Set(live.tags)
+    try {
+      live = await client.tags(key, tags)
+    } catch (error) {
+      if (needsExactRetry(error)) {
+        // Reconcile just the memberships this PUT could have changed.
+        const attempted = new Set(tags.map(normalizedTag))
+        base.uncertainTags = new Set([...previous, ...attempted].filter((t) => previous.has(t) !== attempted.has(t)))
+      }
+      throw error
+    }
+  }
+  delete base.uncertainTags
   base.tags = local
 
   const mediaIds = missingFiles(files, live.media)

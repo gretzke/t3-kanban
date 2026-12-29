@@ -87,11 +87,13 @@ test('confirm only differing concurrent edits to the same field', () => {
   assert.deepEqual(textChanges(original, { ...local, description: 'Local' }, live).conflicts, ['title', 'description'])
 })
 
+const never = async (): Promise<never> => assert.fail('unexpected write')
+const unusedWrites = { edit: never, tags: never, attach: never }
+
 test('declining a conflict does not save other steps', async () => {
   const base = editBaseline(original)
   const live = { ...original, title: 'Remote' } as TicketDetail
-  const never = async (): Promise<never> => assert.fail('unexpected write')
-  const client = { ticket: async () => live, edit: never, tags: never, attach: never }
+  const client = { ticket: async () => live, ...unusedWrites }
   const local = { ...draft('A', null), ...original, title: 'My title', tags: ['new'] }
   assert.equal(await saveEdit('A-1', base, local, [], () => false, client), false)
   assert.deepEqual(base, original)
@@ -139,4 +141,53 @@ test('a partial save advances each baseline and skips files already attached', a
     'attach video',
     'edit Old',
   ])
+})
+
+test('reverting a lost PATCH compares against the live write and still detects a third value', async () => {
+  const base = editBaseline(original)
+  const data = { ...draft('A', null), ...original, title: 'Attempt', description: 'Edited' }
+  let live = { ...original, media: [] } as unknown as TicketDetail
+  const client = {
+    ...unusedWrites,
+    ticket: async () => live,
+    edit: async (_: string, patch: { title?: string; description?: string }) => {
+      live = { ...live, ...patch }
+      if (live.title === 'Attempt') throw new TypeError('reply lost')
+      return live
+    },
+  }
+  const save = () => saveEdit('A-1', base, data, [], () => assert.fail('own change'), client)
+  await assert.rejects(save(), /reply lost/)
+  data.title = original.title
+  data.description = 'Another edit'
+  assert.deepEqual(textChanges(base, data, { ...live, title: 'Another tab' }).conflicts, ['title'])
+  await save()
+  assert.equal(live.title, original.title)
+  assert.equal(live.description, data.description)
+  assert.equal(base.uncertainText, undefined)
+})
+
+test('reverting a lost tag PUT restores only the touched memberships', async () => {
+  const base = editBaseline(original)
+  let live = { ...original, tags: ['red', 'blue', 'remote'], media: [] } as unknown as TicketDetail
+  const data = { ...draft('A', null), ...original, tags: ['blue', '#New Tag'] }
+  const client = {
+    ...unusedWrites,
+    ticket: async () => live,
+    tags: async (_: string, tags: string[]) => {
+      if (tags.includes('#New Tag')) {
+        live = { ...live, tags: ['blue', 'new-tag', 'remote'] }
+        throw new Failure(502)
+      }
+      live = { ...live, tags }
+      return live
+    },
+  }
+  const save = () => saveEdit('A-1', base, data, [], () => assert.fail('no conflict'), client)
+  await assert.rejects(save(), Failure)
+  live.tags = ['new-tag', 'remote', 'other']
+  data.tags = original.tags
+  await save()
+  assert.deepEqual(live.tags, ['remote', 'other', 'red'])
+  assert.equal(base.uncertainTags, undefined)
 })

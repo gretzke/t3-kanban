@@ -109,6 +109,8 @@ export function TicketForm({ item, cancel }: { item?: TicketDetail; cancel?: () 
   function cancelEdit() {
     const base = baseline.current!
     const dirty =
+      base.uncertainText ||
+      base.uncertainTags ||
       data.title !== base.title ||
       data.description !== base.description ||
       data.tagInput ||
