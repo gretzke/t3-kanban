@@ -1,0 +1,174 @@
+import type {
+  CreateTicketBody,
+  CreateCommentBody,
+  Media,
+  Project,
+  EditTicketBody,
+  TicketDetail,
+} from '../src/shared/types.ts'
+import { api, Failure } from './api.ts'
+import { STATUSES } from '../src/shared/types.ts'
+
+export interface Draft extends Omit<Required<CreateTicketBody>, 'mediaIds'> {
+  files: Media[]
+  tagInput: string
+  retry?: CreateTicketBody
+}
+
+export function draft(projectId: string, saved: string | null): Draft {
+  if (saved) {
+    try {
+      const value = JSON.parse(saved)
+      if (
+        typeof value.title === 'string' &&
+        typeof value.description === 'string' &&
+        typeof value.projectId === 'string' &&
+        typeof value.clientId === 'string' &&
+        STATUSES.includes(value.status) &&
+        Array.isArray(value.tags) &&
+        Array.isArray(value.files)
+      )
+        return { ...value, files: recentFiles(value.files), tagInput: value.tagInput ?? '' }
+    } catch {
+      /* Ignore incomplete storage. */
+    }
+  }
+  return {
+    projectId,
+    title: '',
+    description: '',
+    tags: [],
+    tagInput: '',
+    status: 'todo',
+    clientId: crypto.randomUUID(),
+    files: [],
+  }
+}
+
+export function availableProject(id: string, projects: Pick<Project, 'hidden' | 'id'>[]) {
+  return projects.some((p) => p.id === id && !p.hidden) ? id : ''
+}
+
+export function recentFiles(files: Media[], now = Date.now()) {
+  return files.filter((file) => Date.parse(file.createdAt) > now - 24 * 60 * 60 * 1000)
+}
+
+export function sameIntent(saved: string | null, clientId: string) {
+  try {
+    return saved !== null && JSON.parse(saved)?.clientId === clientId
+  } catch {
+    return false
+  }
+}
+
+export function clearIntent(key: string, clientId: string) {
+  if (sameIntent(localStorage.getItem(key), clientId)) localStorage.removeItem(key)
+}
+
+export function needsExactRetry(error: unknown) {
+  return !(error instanceof Failure && error.status >= 400 && error.status < 500)
+}
+
+// Store the exact request before sending. A reload can interrupt the response just like a lost connection.
+export async function postIntent<T extends CreateTicketBody | CreateCommentBody, R>(
+  key: string,
+  draft: { clientId: string; files: Media[] },
+  request: T,
+  send: (request: T) => Promise<R>,
+  setRetry: (request: T | undefined) => void,
+) {
+  localStorage.setItem(key, JSON.stringify({ ...draft, retry: request }))
+  setRetry(request)
+  try {
+    const result = await send(request)
+    clearIntent(key, request.clientId)
+    return result
+  } catch (error) {
+    if (!needsExactRetry(error)) {
+      if (sameIntent(localStorage.getItem(key), request.clientId)) {
+        localStorage.setItem(key, JSON.stringify({ ...draft, retry: undefined }))
+      }
+      setRetry(undefined)
+    }
+    throw error
+  }
+}
+
+export function commentDraft(saved: string | null) {
+  if (saved) {
+    try {
+      const data = JSON.parse(saved)
+      const retry: CreateCommentBody | undefined = data.retry
+      if (typeof data.clientId === 'string' && Array.isArray(data.files))
+        return {
+          clientId: data.clientId as string,
+          body: String(retry?.body ?? data.body ?? ''),
+          files: recentFiles(data.files),
+          retry,
+        }
+    } catch {
+      /* Ignore incomplete storage. */
+    }
+  }
+  return { clientId: crypto.randomUUID() as string, body: '', files: [] as Media[], retry: undefined }
+}
+
+export function tagsFor(data: Pick<Draft, 'tags' | 'tagInput'>) {
+  return [...new Set([...data.tags, data.tagInput.trim()].filter(Boolean))]
+}
+
+type Fields = Pick<TicketDetail, 'title' | 'description' | 'tags'>
+
+export function textChanges(base: Fields, local: Fields, live: Fields) {
+  const patch: EditTicketBody = {}
+  const conflicts: string[] = []
+  for (const field of ['title', 'description'] as const) {
+    if (local[field] === base[field] || local[field] === live[field]) continue
+    patch[field] = local[field]
+    if (live[field] !== base[field]) conflicts.push(field)
+  }
+  return { patch, conflicts }
+}
+
+export function mergeTags(base: string[], local: string[], live: string[]) {
+  const removed = new Set(base.filter((t) => !local.includes(t)))
+  const added = local.filter((t) => !base.includes(t))
+  return [...new Set([...live.filter((t) => !removed.has(t)), ...added])]
+}
+
+export function missingFiles(files: Media[], attached: Media[]) {
+  const existing = new Set(attached.map((f) => f.id))
+  return files.map((f) => f.id).filter((id) => !existing.has(id))
+}
+
+export function editBaseline(item: Fields): Fields {
+  return { title: item.title, description: item.description, tags: item.tags }
+}
+
+// Advance only the local fields that each completed request covered. A retry can then
+// distinguish a reverted edit from a field the user never touched.
+export async function saveEdit(
+  key: string,
+  base: Fields,
+  data: Draft,
+  files: Media[],
+  confirmChange: (message: string) => boolean,
+  client: Pick<typeof api, 'ticket' | 'edit' | 'tags' | 'attach'> = api,
+) {
+  let live = await client.ticket(key)
+  const { patch, conflicts } = textChanges(base, data, live)
+  if (conflicts.length && !confirmChange('Overwrite the newer ' + conflicts.join(' and ') + ' on ' + key + '?'))
+    return false
+  if (Object.keys(patch).length) live = await client.edit(key, patch)
+  base.title = data.title
+  base.description = data.description
+
+  const local = tagsFor(data)
+  const tags = mergeTags(base.tags, local, live.tags)
+  if (tags.join('\n') !== live.tags.join('\n')) live = await client.tags(key, tags)
+  base.tags = local
+
+  const mediaIds = missingFiles(files, live.media)
+  if (mediaIds.length) await client.attach(key, mediaIds)
+  return true
+}

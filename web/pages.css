@@ -21,7 +21,7 @@
   font-size: 17px;
 }
 .page .content,
-.page.editor fieldset {
+.page.editor .fields {
   padding: 14px 18px 26px;
 }
 .ticket .content {
@@ -66,7 +66,7 @@
   font-weight: 500;
 }
 @media (max-width: 849px) {
-  .ticket {
+  .ticket:not([hidden]) {
     display: flex;
     flex-direction: column;
   }
@@ -228,6 +228,9 @@ time,
   background: var(--paper);
   border-top: 1px solid var(--line);
   padding: 10px;
+}
+.composer fieldset.line {
+  flex: 1;
 }
 .composer .attach span {
   display: none;
@@ -447,7 +450,7 @@ time,
     border-radius: 18px 18px 0 0;
   }
   .page .content,
-  .page.editor fieldset,
+  .page.editor .fields,
   .inbox header,
   .question-row {
     padding: 24px 32px;

@@ -85,6 +85,7 @@ export function useFiles(initial: Media[] = []) {
   }
   useEffect(() => {
     function paste(e: ClipboardEvent) {
+      if (!input.current || input.current.matches(':disabled') || e.clipboardData?.getData('text/plain')) return
       if (e.clipboardData?.files.length) {
         e.preventDefault()
         add(e.clipboardData.files)
@@ -96,7 +97,7 @@ export function useFiles(initial: Media[] = []) {
     function drop(e: DragEvent) {
       if (e.dataTransfer?.files.length) {
         e.preventDefault()
-        add(e.dataTransfer.files)
+        if (input.current && !input.current.matches(':disabled')) add(e.dataTransfer.files)
       }
     }
     document.addEventListener('paste', paste)

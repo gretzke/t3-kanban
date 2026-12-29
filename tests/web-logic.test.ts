@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { draft, filter, groups, place, deliveryIssue, currentRequest, routePath } from '../web/logic.ts'
+import { draft } from '../web/forms.ts'
+import { filter, groups, place, deliveryIssue, currentRequest, routePath } from '../web/logic.ts'
 import type { TicketSummary } from '../src/shared/types.ts'
 
 const tickets = [['A-1', 'red'], ['B-1', 'red', 'green'], ['A-2'], ['B-2', 'green']].map(
@@ -10,7 +11,7 @@ const tickets = [['A-1', 'red'], ['B-1', 'red', 'green'], ['A-2'], ['B-2', 'gree
 test('draft keeps one intent and restores edits and uploaded files', () => {
   const first = draft('A', null)
   assert.equal(first.status, 'todo')
-  const saved = { ...first, tags: ['red'], title: 'Fix', files: [{ id: 'one' }] }
+  const saved = { ...first, tags: ['red'], title: 'Fix', files: [{ id: 'one', createdAt: new Date().toISOString() }] }
   assert.deepEqual(draft('B', JSON.stringify(saved)), saved)
   assert.notEqual(draft('A', null).clientId, first.clientId)
   assert.equal(draft('A', '{').title, '')

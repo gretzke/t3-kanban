@@ -1,0 +1,119 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import type { Media, TicketDetail } from '../src/shared/types.ts'
+import { Failure } from '../web/api.ts'
+import {
+  availableProject,
+  commentDraft,
+  draft,
+  editBaseline,
+  mergeTags,
+  needsExactRetry,
+  sameIntent,
+  saveEdit,
+  textChanges,
+} from '../web/forms.ts'
+
+const original = { title: 'Old', description: 'Original text', tags: ['red', 'blue'] }
+
+test('ambiguous submissions lock the exact request, rejected ones stay editable', () => {
+  assert.equal(needsExactRetry(new TypeError('Network interruption')), true)
+  for (const status of [500, 502, 503]) assert.equal(needsExactRetry(new Failure(status)), true)
+  for (const status of [400, 403, 409, 413]) assert.equal(needsExactRetry(new Failure(status)), false)
+  const data = { ...draft('A', null), ...original }
+  const { clientId, title, projectId } = data
+  const retry = { clientId, title, projectId, mediaIds: ['photo'] }
+  const saved = JSON.stringify({ ...data, retry })
+  assert.deepEqual(draft('B', saved).retry, retry)
+  const comment = { clientId, body: 'My comment', mediaIds: ['clip'] }
+  assert.deepEqual(commentDraft(JSON.stringify({ clientId, files: [], retry: comment })).retry, comment)
+  assert.equal(sameIntent(saved, clientId), true)
+  assert.equal(sameIntent(saved, draft('B', null).clientId), false)
+  assert.equal(sameIntent(null, clientId), false)
+})
+
+test('an unavailable project requires an explicit choice', () => {
+  const projects = [
+    { id: 'one', hidden: false },
+    { id: 'two', hidden: true },
+  ]
+  assert.equal(availableProject('one', projects), 'one')
+  assert.equal(availableProject('two', projects), '')
+  assert.equal(availableProject('gone', projects), '')
+})
+
+test('restoring an upload at the 24-hour boundary keeps only unexpired files', (t) => {
+  const now = Date.now()
+  t.mock.timers.enable({ apis: ['Date'], now })
+  const files = [0, 1, 24, 25].map((h) => ({ id: String(h), createdAt: new Date(now - h * 3600000).toISOString() }))
+  const saved = JSON.stringify({ ...draft('A', null), files })
+  assert.deepEqual(draft('A', saved).files, files.slice(0, 2))
+  assert.deepEqual(commentDraft(saved).files, files.slice(0, 2))
+})
+
+test('merge tag changes without losing additions or resurrecting removals from the server', () => {
+  assert.deepEqual(mergeTags(['a', 'b'], ['b', 'c'], ['a', 'd']), ['d', 'c'])
+  assert.deepEqual(mergeTags(['a'], ['a', 'b'], ['a', 'b']), ['a', 'b'])
+})
+
+test('confirm only differing concurrent edits to the same field', () => {
+  const local = { ...original, title: 'Mine' }
+  const live = { ...original, title: 'Theirs', description: 'Their description' }
+  assert.deepEqual(textChanges(original, local, live), { patch: { title: 'Mine' }, conflicts: ['title'] })
+  assert.deepEqual(textChanges(original, local, local), { patch: {}, conflicts: [] })
+  assert.deepEqual(textChanges(original, { ...local, description: 'Local' }, live).conflicts, ['title', 'description'])
+})
+
+test('declining a conflict does not save other steps', async () => {
+  const base = editBaseline(original)
+  const live = { ...original, title: 'Remote' } as TicketDetail
+  const never = async (): Promise<never> => assert.fail('unexpected write')
+  const client = { ticket: async () => live, edit: never, tags: never, attach: never }
+  const local = { ...draft('A', null), ...original, title: 'My title', tags: ['new'] }
+  assert.equal(await saveEdit('A-1', base, local, [], () => false, client), false)
+  assert.deepEqual(base, original)
+})
+
+test('a partial save advances each baseline and skips files already attached', async () => {
+  const base = editBaseline(original)
+  const files = [{ id: 'photo' }, { id: 'video' }] as Media[]
+  const live = { ...original, tags: ['red', 'blue', 'remote'], media: [files[0]] } as TicketDetail
+  const calls: string[] = []
+  let rejectTags = true
+  const client = {
+    ticket: async () => live,
+    edit: async (_: string, patch: { title?: string }) => {
+      calls.push('edit ' + patch.title)
+      Object.assign(live, patch)
+      return live
+    },
+    tags: async (_: string, tags: string[]) => {
+      calls.push('tags ' + tags.join(','))
+      if (rejectTags) throw new Error('tags failed')
+      live.tags = tags
+      return live
+    },
+    attach: async (_: string, ids: string[]) => {
+      calls.push('attach ' + ids.join(','))
+      live.media = files
+      throw new Error('reply lost')
+    },
+  }
+  const data = { ...draft('A', null), ...original, title: 'Updated', tags: ['red', 'local'] }
+  const save = () => saveEdit('A-1', base, data, files, () => assert.fail('no conflict'), client)
+  await assert.rejects(save(), /tags failed/)
+  assert.equal(base.title, 'Updated')
+  assert.deepEqual(base.tags, original.tags)
+  rejectTags = false
+  await assert.rejects(save(), /reply lost/)
+  assert.deepEqual(base.tags, data.tags)
+  data.title = 'Old'
+  await save()
+  assert.deepEqual(calls, [
+    'edit Updated',
+    'tags red,remote,local',
+    'tags red,remote,local',
+    'attach video',
+    'edit Old',
+  ])
+})
