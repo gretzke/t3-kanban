@@ -13,7 +13,7 @@ import {
 } from './forms.ts'
 import { api } from './api.ts'
 import { filter, tagsOf } from './logic.ts'
-import { History, References, TicketIndex, TicketQuestions } from './references.tsx'
+import { History, References, TicketQuestions } from './references.tsx'
 import { Markdown } from './markdown.ts'
 import { Project, DeliveryState, Time, Thread, PageHeader, Dial, Sheet } from './common.tsx'
 import { Gallery, useFiles } from './media.tsx'
@@ -369,6 +369,18 @@ function Composer({ id, hidden }: { id: string; hidden: boolean }) {
 export function Ticket({ item: t }: { item: TicketDetail }) {
   const [editing, setEditing] = useState(false)
   const [menu, setMenu] = useState(false)
+  const fresh =
+    !t.description &&
+    !t.media.length &&
+    !t.comments.length &&
+    !t.docs.length &&
+    !t.commits.length &&
+    !t.questions.length
+  function jumpToComments() {
+    const heading = document.getElementById('comments')
+    if (!t.comments.length) document.querySelector<HTMLTextAreaElement>('.composer textarea')?.focus()
+    else heading?.scrollIntoView()
+  }
   const actions = (
     <>
       <button
@@ -409,9 +421,12 @@ export function Ticket({ item: t }: { item: TicketDetail }) {
   return (
     <>
       {editing && <TicketForm item={t} cancel={() => setEditing(false)} />}
-      <article hidden={editing} class="page ticket">
+      <article hidden={editing} class={'page ticket' + (fresh ? ' fresh' : '')}>
         <PageHeader title={t.key} to={t.archivedAt ? '/archive' : '/'}>
           <Thread url={t.thread?.link} title={t.thread?.title} />
+          <button class="ticket-menu" aria-label="Jump to comments" onClick={jumpToComments}>
+            <Icon name="comment" size={19} />
+          </button>
           <div class="ticket-actions">{actions}</div>
           <button aria-label="Ticket actions" class="ticket-menu" onClick={() => setMenu(true)}>
             <Icon name="more" />
@@ -455,8 +470,32 @@ export function Ticket({ item: t }: { item: TicketDetail }) {
             <DeliveryState item={t.delivery} projectId={t.projectId} />
             <Markdown text={t.description} />
             <Gallery files={t.media} />
-            <TicketIndex item={t} />
             <References item={t} />
+            {fresh && (
+              <>
+                {!t.archivedAt && (
+                  <button
+                    class="add-description"
+                    onClick={() => {
+                      setEditing(true)
+                      requestAnimationFrame(() =>
+                        document.querySelector<HTMLTextAreaElement>('.editor [aria-label="Description"]')?.focus(),
+                      )
+                    }}
+                  >
+                    <Icon name="plus" size={17} />
+                    Add description
+                  </button>
+                )}
+                <div class="origin">
+                  <span class="author">
+                    <Icon name={t.createdBy === 'human' ? 'person' : 'agent'} size={17} />
+                  </span>
+                  {t.createdBy === 'human' ? 'You created this ticket' : 'Agent created this ticket'}
+                  <Time date={t.createdAt} />
+                </div>
+              </>
+            )}
           </section>
           <div class="discussion">
             <section class="conversation">

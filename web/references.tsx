@@ -105,28 +105,3 @@ export function History({ item }: { item: TicketDetail }) {
     </div>
   )
 }
-
-export function TicketIndex({ item }: { item: TicketDetail }) {
-  const sections = [
-    { label: 'Docs', count: item.docs.length },
-    { label: 'Commits', count: item.commits.length },
-    { label: 'Answers', count: item.questions.filter((q) => q.answer).length },
-    { label: 'Comments', count: item.comments.length },
-  ].filter((s) => s.count)
-  if (sections.length < 2) return null
-  function jump(id: string) {
-    const target = document.getElementById(id)
-    if (target instanceof HTMLDetailsElement) target.open = true
-    target?.scrollIntoView()
-  }
-  return (
-    <div class="ticket-index">
-      {sections.map((s) => (
-        <button onClick={() => jump(s.label.toLowerCase())}>
-          {s.label}
-          <span>{s.count}</span>
-        </button>
-      ))}
-    </div>
-  )
-}

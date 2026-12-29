@@ -1,5 +1,5 @@
 // Fills a data folder with invented demo data and a fake T3 Code.
-import { createReadStream, existsSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { createReadStream, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import type { IncomingMessage } from 'node:http'
 import { basename, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -393,6 +393,43 @@ async function seedRoutes() {
 
 function seedLibrary() {
   ticket('leaf', 'Scan the index of a field guide', { tags: ['import'] })
+  const chat = chatOf('leaf')
+  const cart = ticket(
+    'leaf',
+    'Keep the cart still while guide prices load',
+    { status: 'done', tags: ['checkout'] },
+    chat,
+  )
+  const doc = addDoc(app, chat, cart, { title: 'Price display', body: 'Reserve a row for each guide.' })
+  updateDoc(app, chat, doc.key, { body: 'Keep a fixed space for the total, including gift cards.' })
+  updateDoc(app, chat, doc.key, {
+    title: 'Price display in the cart',
+    body: readFileSync(join(REPO, 'scripts/demo/price-display.md'), 'utf8'),
+  })
+  addCommits(app, chat, cart, [
+    {
+      hash: '1049fa22a80383e7b2104660b72ae2ac04da19ab',
+      patchId: null,
+      subject: 'Reserve the height of the price row',
+      files: ['cart/summary.css'],
+      committedAt: new Date(Date.now() - 12 * 24 * HOUR).toISOString(),
+    },
+  ])
+  comment(cart, chat, 'The total stays in place on a narrow phone.')
+  const discount = ask(chat, 'leaf', 'Where should the discount show?', ['Below the total', 'In each row'], {
+    ticketKey: cart,
+  })
+  setDelivery(answerQuestion(app, HUMAN, discount, { option: 0 }).delivery, 'sent')
+  const parked = ticket('leaf', 'Read plant names aloud', { tags: ['ideas'] })
+  for (const key of [cart, parked]) {
+    age(key, 14 * 24)
+    archiveTicket(app, HUMAN, key)
+    app.db.run(
+      'UPDATE tickets SET archived_at = ? WHERE id = ?',
+      new Date(Date.now() - 11 * 24 * HOUR).toISOString(),
+      ticketByKey(app, key).id,
+    )
+  }
   const history = [
     ['tidal', 'Correct spring tide dates', 'charts'],
     ['kiln', 'Restore the last firing after a power cut', 'journal'],
@@ -401,19 +438,33 @@ function seedLibrary() {
     ['switchpath', 'Deduplicate tracks from GPX imports', 'import'],
     ['sideband', 'Normalize mono voice notes', 'audio'],
   ]
+  // Enough older imports to exercise the archive cursor.
+  for (const format of ['WAV', 'FLAC', 'AIFF', 'MP3', 'AAC', 'Opus', 'Vorbis', 'ALAC']) {
+    for (const task of [
+      'Read artwork',
+      'Read cue points',
+      'Validate duration',
+      'Detect silence',
+      'Check channel order',
+      'Keep track titles',
+      'Read sample rate',
+    ]) {
+      history.unshift(['sideband', task + ' on ' + format + ' import', 'import'])
+    }
+  }
   for (const [i, [id, title, tag]] of history.entries()) {
     const key = ticket(id, title, { status: 'done', tags: [tag] }, chatOf(id))
-    age(key, (16 - i) * 24)
+    age(key, (history.length + 10 - i) * 24)
     archiveTicket(app, HUMAN, key)
     app.db.run(
       'UPDATE tickets SET archived_at = ? WHERE id = ?',
-      new Date(Date.now() - (10 - i) * 24 * HOUR).toISOString(),
+      new Date(Date.now() - (history.length + 4 - i) * 24 * HOUR).toISOString(),
       ticketByKey(app, key).id,
     )
   }
 }
 
-// Optional scroll fixture. The default demo contains only hand-written tickets.
+// Optional scroll fixture for the active board.
 function seedMany(count: number) {
   const formats = ['WAV', 'FLAC', 'AIFF', 'MP3', 'AAC', 'Opus', 'Vorbis', 'ALAC']
   const actions = [

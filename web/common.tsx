@@ -86,9 +86,6 @@ export function Thread({ url, title }: { url?: string | null; title?: string | n
     >
       <span>{title || 'Thread'}</span>
       <Icon name="link" size={16} />
-      <span class="chat-icon">
-        <Icon name="comment" size={19} />
-      </span>
     </a>
   )
 }

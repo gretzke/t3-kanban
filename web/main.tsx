@@ -6,6 +6,7 @@ import {
   go,
   loadError,
   offline,
+  notices,
   path,
   problem,
   question,
@@ -66,9 +67,20 @@ function Navigation() {
   )
 }
 
+function Loading() {
+  return (
+    <div class="loading-page" role="status" aria-label="Loading">
+      <img src="/icon.svg" width={36} height={36} alt="" />
+    </div>
+  )
+}
+
 function Content() {
   const route = path.value
-  if (!board.value) return loadError.value ? null : <div class="empty">Loading…</div>
+  if (!board.value) return loadError.value ? null : <Loading />
+  const waitingForQuestions = (route === '/' || route === '/q') && !questions.value
+  const waitingForNotices = route === '/n' && !notices.value
+  if (!loadError.value && (waitingForQuestions || waitingForNotices)) return <Loading />
   if (route === '/') return <Board />
   if (route === '/archive') return <Archive />
   if (route === '/new') return <TicketForm />
@@ -84,7 +96,7 @@ function Content() {
       </a>
     </div>
   ) : (
-    <div class="empty">Loading…</div>
+    <Loading />
   )
 }
 
@@ -134,6 +146,17 @@ document.addEventListener('click', (event) => {
     else go(url)
   }
 })
+// Safari pans the visual viewport when the keyboard covers a fixed action bar.
+const viewport = window.visualViewport
+if (viewport) {
+  const inset = () => {
+    const bottom = Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop)
+    document.documentElement.style.setProperty('--keyboard', viewport.scale === 1 ? bottom + 'px' : '0px')
+  }
+  viewport.addEventListener('resize', inset)
+  viewport.addEventListener('scroll', inset)
+  inset()
+}
 connect()
 void startPush()
 render(<App />, document.getElementById('app')!)

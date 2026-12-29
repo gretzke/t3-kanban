@@ -2,7 +2,18 @@ import { useState, useEffect } from 'preact/hooks'
 import { LIMITS, type Question, type AnswerBody } from '../src/shared/types.ts'
 import { act, notices, question, questions, remove } from './state.ts'
 import { api } from './api.ts'
-import { blocked, busy, canPush, loadPush, needsHomeScreen, ownHash, push, removeDevice, turnOff, turnOn } from './push.ts'
+import {
+  blocked,
+  busy,
+  canPush,
+  loadPush,
+  needsHomeScreen,
+  ownHash,
+  push,
+  removeDevice,
+  turnOff,
+  turnOn,
+} from './push.ts'
 import { Icon } from './icons.tsx'
 import { Gallery } from './media.tsx'
 import { deliveryIssue } from './logic.ts'
@@ -173,6 +184,7 @@ function Answer({ item: q, close }: { item: Question; close?: () => void }) {
         <div class="options">
           {choices(q).map(({ text: option, index: i }) => (
             <button
+              class={option.length > 52 ? 'long' : ''}
               disabled={!open || busy}
               aria-pressed={(open ? selected : q.answer?.option) === i}
               onClick={() => {
@@ -231,21 +243,38 @@ function Answer({ item: q, close }: { item: Question; close?: () => void }) {
 }
 
 function Push() {
+  const [testing, setTesting] = useState(false)
   const { available, subscriptions = [] } = push.value ?? {}
   const own = subscriptions.find((device) => device.endpointHash === ownHash.value)
   const others = subscriptions.filter((device) => device !== own)
   // Each change of a device also loads the notifications again.
   useEffect(() => void loadPush(), [notices.value])
   return (
-    <div class="push">
-      {needsHomeScreen && <p>Add to Home Screen to turn on push</p>}
+    <section class="push" aria-label="Push notifications">
+      {needsHomeScreen && (
+        <div class="line">
+          <Icon name="bell" size={18} />
+          <strong>Push</strong>
+          <span class="grow" />
+          <span class="hint">Add to Home Screen to turn on push</span>
+        </div>
+      )}
       {available && canPush.value && (
         <div class="line">
-          Push
+          <Icon name="bell" size={18} />
+          <strong>Push</strong>
           <span class="grow" />
           {own && (
-            <button class="action" disabled={busy.value} onClick={() => void act(() => api.testPush(own.endpointHash))}>
-              Send test
+            <button
+              class="action"
+              disabled={busy.value || testing}
+              onClick={async () => {
+                setTesting(true)
+                await act(() => api.testPush(own.endpointHash))
+                setTesting(false)
+              }}
+            >
+              {testing ? 'Sending…' : 'Send test'}
             </button>
           )}
           {blocked.value && !own ? (
@@ -263,11 +292,14 @@ function Push() {
           )}
         </div>
       )}
+      {own?.lastError && <div class="error">{own.lastError}</div>}
       {others.map((device) => (
         <div class="line device" key={device.endpointHash}>
-          {device.label}
-          {device.lastError && <span class="error">{device.lastError}</span>}
-          <span class="grow" />
+          <Icon name="device" size={18} />
+          <div class="grow">
+            {device.label}
+            {device.lastError && <div class="error">{device.lastError}</div>}
+          </div>
           <button
             aria-label={'Remove ' + device.label}
             onClick={() => {
@@ -278,7 +310,7 @@ function Push() {
           </button>
         </div>
       ))}
-    </div>
+    </section>
   )
 }
 

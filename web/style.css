@@ -519,9 +519,6 @@ body:has(.page) .mast {
   }
 }
 
-.chat-icon {
-  display: none;
-}
 @media (max-width: 849px) {
   .mast {
     height: 0;
@@ -535,8 +532,10 @@ body:has(.page) .mast {
     position: absolute;
     top: calc(var(--top) + 8px);
     left: max(16px, env(safe-area-inset-left));
-    font-size: 14px;
+    font-size: 13px;
     gap: 6px;
+    font-weight: 620;
+    color: var(--muted);
   }
   .brand img {
     width: 24px;
@@ -553,5 +552,46 @@ body:has(.page) .mast {
 @media (min-width: 760px) and (max-width: 849px) {
   body:has(.board) .brand {
     top: calc(var(--top) + 6px);
+  }
+}
+
+.loading-page {
+  display: grid;
+  place-items: center;
+  min-height: 60dvh;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .loading-page {
+    animation: appear 0.18s ease-out 0.12s backwards;
+  }
+  @keyframes appear {
+    from {
+      opacity: 0;
+    }
+  }
+}
+h1,
+h2,
+h3 {
+  text-wrap: pretty;
+}
+button:disabled:not(.primary) {
+  opacity: 0.65;
+}
+:where(button:enabled, a):active {
+  filter: brightness(0.91);
+}
+@media (max-width: 849px) {
+  html {
+    scroll-padding-top: calc(64px + var(--top));
+  }
+  body:has(.editor, .ticket, .question-page) nav {
+    display: none;
+  }
+  body:has(.editor, .ticket, .question-page) {
+    --nav: 0px;
+  }
+  body:has(.editor) .alert {
+    bottom: calc(80px + var(--bottom) + var(--keyboard, 0px));
   }
 }

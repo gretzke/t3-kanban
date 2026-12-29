@@ -1,3 +1,4 @@
+import { signal } from '@preact/signals'
 import { useState, useRef, useEffect, useLayoutEffect } from 'preact/hooks'
 import {
   STATUSES,
@@ -177,7 +178,6 @@ function Filters({ tickets, review, issues, search, setSearch }: FilterProps) {
       </div>
       {(!!review.length || !!issues.length) && (
         <div class="work-buttons">
-          {' '}
           {!!review.length && (
             <button class="review-shortcut" onClick={() => setDialog('Review')}>
               <Icon name="review" size={18} />
@@ -205,19 +205,32 @@ function Filters({ tickets, review, issues, search, setSearch }: FilterProps) {
   )
 }
 
-function RunningSince({ date }: { date: string }) {
+const now = signal(Date.now())
+
+function Elapsed({ date }: { date: string }) {
   const start = new Date(date)
+  const minutes = Math.max(0, Math.floor((now.value - start.getTime()) / 60000))
+  const duration =
+    minutes === 0
+      ? '<1 min'
+      : minutes < 60
+        ? minutes + ' min'
+        : minutes < 1440
+          ? Math.floor(minutes / 60) + ' h'
+          : Math.floor(minutes / 1440) + ' d'
   return (
-    <time class="since" dateTime={date} title={start.toLocaleString()}>
-      {start.toDateString() === new Date().toDateString()
-        ? 'Since ' + start.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
-        : 'Since ' + start.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}
+    <time class="elapsed" dateTime={date} title={start.toLocaleString()}>
+      {duration}
     </time>
   )
 }
 
 function Card({ item }: { item: TicketSummary }) {
   const touch = useRef<Touch | null>(null)
+  const hold = useRef<number | undefined>(undefined)
+  const held = useRef(false)
+  const cancelHold = () => window.clearTimeout(hold.current)
+  useEffect(() => cancelHold, [])
   const cover = item.cover
   const issue = deliveryIssue(item.delivery)
   return (
@@ -235,9 +248,41 @@ function Card({ item }: { item: TicketSummary }) {
         e.dataTransfer!.setData('application/x-ticket', item.key)
         e.dataTransfer!.effectAllowed = 'move'
       }}
-      onTouchCancel={() => (touch.current = null)}
-      onTouchStart={(e) => (touch.current = e.touches[0])}
+      onContextMenu={(e) => {
+        if (touch.current || held.current) e.preventDefault()
+      }}
+      onTouchCancel={() => {
+        cancelHold()
+        touch.current = null
+      }}
+      onTouchStart={(e) => {
+        cancelHold()
+        held.current = false
+        touch.current = e.touches.length === 1 ? e.touches[0] : null
+        if (!touch.current || !(e.target as Element).closest('.open-card')) return
+        hold.current = window.setTimeout(() => {
+          held.current = true
+          moving.value = item.key
+        }, 450)
+      }}
+      onTouchMove={(e) => {
+        const start = touch.current
+        const point = e.touches[0]
+        if (
+          !start ||
+          e.touches.length !== 1 ||
+          Math.hypot(point.clientX - start.clientX, point.clientY - start.clientY) > 9
+        )
+          cancelHold()
+      }}
       onTouchEnd={(e) => {
+        cancelHold()
+        if (held.current) {
+          e.preventDefault()
+          touch.current = null
+          held.current = false
+          return
+        }
         const a = touch.current,
           b = e.changedTouches[0]
         touch.current = null
@@ -257,7 +302,7 @@ function Card({ item }: { item: TicketSummary }) {
               {issue}
             </span>
           )}
-          {item.status === 'in_progress' && <RunningSince date={item.statusChangedAt} />}
+          {item.status === 'in_progress' && <Elapsed date={item.statusChangedAt} />}
           <span>{item.key}</span>
           {item.tags.map((name) => (
             <span class="tag">{name}</span>
@@ -305,20 +350,23 @@ function Card({ item }: { item: TicketSummary }) {
 
 function Jump({ parked }: { parked?: TicketSummary[] }) {
   const [show, setShow] = useState(false)
+  if (parked)
+    return (
+      <div class="parked">
+        {(['todo', 'backlog'] as const).map((status) => {
+          const count = parked.filter((t) => t.status === status).length
+          return (
+            <button key={status} onClick={() => document.querySelector('.column.' + status)?.scrollIntoView()}>
+              {STATUS_LABELS[status]}
+              {!!count && <span>{count}</span>}
+            </button>
+          )
+        })}
+      </div>
+    )
   return (
     <>
       <button class="jump" aria-label="Jump to column" onClick={() => setShow(true)}>
-        {parked &&
-          (['todo', 'backlog'] as const).map((s) => {
-            const count = parked.filter((t) => t.status === s).length
-            return (
-              count > 0 && (
-                <span>
-                  {STATUS_LABELS[s]} {count}
-                </span>
-              )
-            )
-          })}
         <Icon name="list" size={18} />
       </button>
       {show && (
@@ -395,7 +443,6 @@ function Column({ status, tickets, parked }: { status: Status; tickets: TicketSu
               >
                 <Project id={id} />
                 <Icon name="next" size={14} />
-                {items.length === 1 && <RunningSince date={items[0].statusChangedAt} />}
               </button>
             )}
             {items.map((item) => (
@@ -633,13 +680,25 @@ function Decisions({ items }: { items: Question[] }) {
             {items
               .filter((q) => q !== current)
               .map((q) => (
-                <button key={q.key} onClick={() => setAnswer(q.key)}>
+                <button
+                  key={q.key}
+                  onClick={() => {
+                    setFocus(q.key)
+                    requestAnimationFrame(() => {
+                      const el = deck.current
+                      if (el && el.getBoundingClientRect().top < 80) el.scrollIntoView({ block: 'center' })
+                      el?.querySelector<HTMLButtonElement>('button[aria-pressed],.answer')?.focus({
+                        preventScroll: true,
+                      })
+                    })
+                  }}
+                >
                   <span>
                     {!project.value && <Project id={q.projectId} />}
                     {q.blocking && <span class="waiting">Work blocked</span>}
                     <strong>{q.question}</strong>
                   </span>
-                  <Icon name="reply" size={17} />
+                  <Icon name="up" size={17} />
                 </button>
               ))}
           </div>
@@ -652,6 +711,14 @@ function Decisions({ items }: { items: Question[] }) {
 
 export function Board() {
   const [search, setSearch] = useState('')
+  useEffect(() => {
+    now.value = Date.now()
+    const timer = window.setInterval(() => {
+      now.value = Date.now()
+    }, 60000)
+    return () => window.clearInterval(timer)
+  }, [])
+  const single = !!project.value && !grouped.value
   const visibleProjects = new Set(boardProjects.value.map((p) => p.id))
   const all = filter(
     board.value!.tickets.filter((t) => visibleProjects.has(t.projectId)),
@@ -667,26 +734,48 @@ export function Board() {
     (q) => (!project.value || q.projectId === project.value) && (!(tag.value || query) || keys.has(q.ticketKey ?? '')),
   )
   const open = related.filter((q) => q.status === 'open').sort((a, b) => Number(b.blocking) - Number(a.blocking))
+  const review = visible.filter((t) => t.status === 'review')
   const issues = [...visible, ...related].filter((t) => deliveryIssue(t.delivery))
   return (
     <div class={project.value ? 'board single' : 'board'}>
-      <Filters
-        tickets={all}
-        review={visible.filter((t) => t.status === 'review')}
-        issues={issues}
-        search={search}
-        setSearch={setSearch}
-      />
+      <Filters tickets={all} review={review} issues={issues} search={search} setSearch={setSearch} />
       {!visible.length && !open.length ? (
-        <div class="empty">
-          <Icon name="board" size={36} />
-          {!visibleProjects.size ? 'No projects' : tag.value || query ? 'No matching tickets' : 'No tickets'}
+        <div class="empty board-empty">
+          <span class="empty-mark">
+            <Icon name={tag.value || query ? 'search' : 'board'} size={32} />
+          </span>
+          <h2>
+            {!visibleProjects.size ? 'No projects' : tag.value || query ? 'No matching tickets' : 'No tickets yet'}
+          </h2>
+          {tag.value || query ? (
+            <button
+              class="action"
+              onClick={() => {
+                tag.value = ''
+                setSearch('')
+              }}
+            >
+              Clear filters
+            </button>
+          ) : (
+            !!visibleProjects.size && (
+              <a class="primary" href="/new">
+                <Icon name="plus" size={18} />
+                New ticket
+              </a>
+            )
+          )}
         </div>
       ) : (
         <div class={grouped.value ? 'workspace grouped' : 'workspace'}>
           <div class="decisions">
             <Decisions items={open} />
-            {!!project.value && !grouped.value && <ProjectHistory tickets={visible} related={related} />}
+            {single && (
+              <>
+                <Column status="review" tickets={review} parked={visible} />
+                <ProjectHistory tickets={visible} related={related} />
+              </>
+            )}
           </div>
           {groups(visible, grouped.value).map((group) => {
             const column = (status: Status) => (
@@ -705,7 +794,7 @@ export function Board() {
                   </h2>
                 )}
                 {column('in_progress')}
-                {column('review')}
+                {!single && column('review')}
                 <div class="queue">
                   {column('todo')}
                   {column('backlog')}
