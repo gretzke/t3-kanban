@@ -131,9 +131,13 @@ export function textChanges(base: Fields, local: Fields, live: Fields) {
 }
 
 export function mergeTags(base: string[], local: string[], live: string[]) {
-  const removed = new Set(base.filter((t) => !local.includes(t)))
-  const added = local.filter((t) => !base.includes(t))
-  return [...new Set([...live.filter((t) => !removed.has(t)), ...added])]
+  // Compare local input in the server's spelling, even after a partial save.
+  const normalized = (tag: string) => tag.trim().replace(/^#/, '').trim().toLowerCase().replace(/\s+/g, '-')
+  const before = new Set(base.map(normalized))
+  const after = new Set(local.map(normalized))
+  const retained = live.filter((t) => !before.has(t) || after.has(t))
+  const added = local.filter((t) => !before.has(normalized(t)) && !live.includes(normalized(t)))
+  return [...retained, ...added]
 }
 
 export function missingFiles(files: Media[], attached: Media[]) {

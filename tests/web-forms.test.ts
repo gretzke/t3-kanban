@@ -9,6 +9,7 @@ import {
   editBaseline,
   mergeTags,
   needsExactRetry,
+  recentFiles,
   sameIntent,
   saveEdit,
   textChanges,
@@ -42,10 +43,10 @@ test('an unavailable project requires an explicit choice', () => {
   assert.equal(availableProject('gone', projects), '')
 })
 
-test('restoring an upload at the 24-hour boundary keeps only unexpired files', (t) => {
+test('restoring an upload at the 24-hour boundary keeps only unexpired files', () => {
   const now = Date.now()
-  t.mock.timers.enable({ apis: ['Date'], now })
   const files = [0, 1, 24, 25].map((h) => ({ id: String(h), createdAt: new Date(now - h * 3600000).toISOString() }))
+  assert.deepEqual(recentFiles(files as Media[], now), files.slice(0, 2))
   const saved = JSON.stringify({ ...draft('A', null), files })
   assert.deepEqual(draft('A', saved).files, files.slice(0, 2))
   assert.deepEqual(commentDraft(saved).files, files.slice(0, 2))
@@ -54,6 +55,8 @@ test('restoring an upload at the 24-hour boundary keeps only unexpired files', (
 test('merge tag changes without losing additions or resurrecting removals from the server', () => {
   assert.deepEqual(mergeTags(['a', 'b'], ['b', 'c'], ['a', 'd']), ['d', 'c'])
   assert.deepEqual(mergeTags(['a'], ['a', 'b'], ['a', 'b']), ['a', 'b'])
+  assert.deepEqual(mergeTags(['#New Tag'], [], ['new-tag', 'remote']), ['remote'])
+  assert.deepEqual(mergeTags([], ['#New Tag'], ['new-tag']), ['new-tag'])
 })
 
 test('confirm only differing concurrent edits to the same field', () => {

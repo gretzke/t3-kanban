@@ -97,7 +97,7 @@ export function TicketForm({ item, cancel }: { item?: TicketDetail; cancel?: () 
   const [failed, setFailed] = useState(false)
   const projectId = item ? item.projectId : availableProject(data.projectId, available)
   const locked = !!data.retry
-  const canSubmit = !!(projectId && data.title.trim()) && !pending && !busy
+  const canSubmit = (locked || !!(projectId && data.title.trim())) && !pending && !busy
 
   useLayoutEffect(() => {
     if (item || data.retry) return
@@ -147,7 +147,7 @@ export function TicketForm({ item, cancel }: { item?: TicketDetail; cancel?: () 
         setData({ ...data, retry }),
       )
       if (!form.current?.isConnected) return
-      localStorage.setItem('project', projectId)
+      if (projectId) localStorage.setItem('project', projectId)
       if (project.value) project.value = projectId
       lane.value = status
       go('/t/' + result.key, true)
@@ -324,7 +324,7 @@ function Composer({ id, hidden }: { id: string; hidden: boolean }) {
           </button>
         )}
         <button class="primary" aria-label="Send comment" disabled={!canSend} onClick={() => void send()}>
-          {failed || locked ? 'Retry' : <Icon name="send" />}
+          {!busy && (failed || locked) ? 'Retry' : <Icon name="send" />}
         </button>
       </div>
     </div>
