@@ -1,10 +1,10 @@
 import type { ComponentChildren } from 'preact'
 import { useEffect,useRef } from 'preact/hooks'
-import { STATUSES, STATUS_LABELS, type TicketSummary, type Delivery, type Status } from '../src/shared/types.ts'
-import { act,board,ticket,back, moving,move,projects } from './state.ts'
-import { activity,threadLabels } from './logic.ts'
+import { STATUSES, STATUS_LABELS, type Status } from '../src/shared/types.ts'
+import { chatProject,act,board,ticket,back, moving,move,projects } from './state.ts'
+import { deliveryIssue } from './logic.ts'
 import { Icon } from './icons.tsx'
-import { api } from './api.ts'
+import { api,type Message } from './api.ts'
 
 export function Sheet({title,close,children}:{title:string,close:()=>void,children:ComponentChildren}){
   const dialog=useRef<HTMLDialogElement>(null)
@@ -27,16 +27,9 @@ export function PageHeader({title,to,children}:{title:string,to:string,children?
   return <header class="page-head"><button type="button" aria-label="Back" onClick={()=>back(to)}><Icon name="back"/></button><h2>{title}</h2>{children}</header>
 }
 
-export function Thread({url}:{url?:string|null}){
+export function Thread({url,title}:{url?:string|null,title?:string|null}){
   if(!url||!/^https?:\/\//i.test(url))return null
-  return <a class="action" target="_blank" rel="noopener noreferrer" href={url}>Thread<Icon name="link" size={16}/></a>
-}
-
-export function Activity({ticket}:{ticket:TicketSummary}){
-  const state=activity(ticket)
-  if(!state)return null
-  const symbol={running:'running',failed:'failed',ended:'ended',needs_input:'pause',waiting_answer:'questions',starting:'play',queued:'clock'}[state]
-  return <span class={'activity '+state}><Icon name={symbol} size={16}/>{threadLabels[state]}</span>
+  return <a class="action thread" title={title||"Thread"} target="_blank" rel="noopener noreferrer" href={url}><span>{title||"Thread"}</span><Icon name="link" size={16}/></a>
 }
 
 export function Dial({status}:{status:Status}){
@@ -52,15 +45,21 @@ export function MoveSheet(){
   </Sheet>
 }
 
-export function DeliveryState({item}:{item?:Delivery|null}){
+export function DeliveryState({item,projectId}:{item?:Message|null,projectId?:string}){
+  const issue=deliveryIssue(item)
   if(!item)return null
-  const issue=item.state==='failed'||item.state==='uncertain'||item.state==='pending'&&item.error
-  return <div class={issue?'delivery error':'delivery'}>
-    {{pending:'Pending',sending:'Sending',sent:'Sent',uncertain:'Delivery unknown',failed:'Delivery failed',cancelled:'Cancelled'}[item.state]}
-    {issue&&<><p>{item.error}</p><div class="actions">
-      <button onClick={()=>{if(item.state!=='uncertain'||confirm('The message may have arrived. Send it again?'))void act(()=>api.delivery(item.id,'retry'))}}>Retry</button>
-      {item.state==='uncertain'&&<button onClick={()=>void act(()=>api.delivery(item.id,'resolve'))}>Mark as sent</button>}
-    </div></>}
+  if(!issue)return !projectId&&item.state==='sent'?<div class="delivery">Sent</div>:null
+  const unclear=item.state==='uncertain'
+  const missing=item.reason==='no_orchestrator'
+  return <div class="delivery error">
+    {issue}
+    {item.error&&<p>{item.error}</p>}
+    <div class="actions">
+      {missing&&projectId?<button onClick={()=>chatProject.value=projectId}>Choose chat</button>:<>
+        {(item.state!=='pending'||item.error)&&<button onClick={()=>{if(!unclear||confirm('The message may arrive twice. Send it again?'))void act(()=>api.delivery(item.id,'retry'))}}>{unclear?'Send again':'Retry'}</button>}
+        {unclear&&<button onClick={()=>void act(()=>api.delivery(item.id,'resolve'))}>Mark as sent</button>}
+      </>}
+    </div>
   </div>
 }
 

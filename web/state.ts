@@ -16,6 +16,7 @@ export const lane=signal<Status>('in_progress')
 export const loadError=signal('')
 export const offline=signal(false)
 export const problem=signal('')
+export const chatProject=signal<string|null>(null)
 export const moving=signal<string|null>(null)
 
 export function selectProject(id:string){
@@ -36,6 +37,7 @@ export function back(fallback:string){
 }
 
 function navigate(){
+  chatProject.value=null
   path.value=location.pathname
   moving.value=null
   problem.value=''
@@ -55,7 +57,7 @@ export async function refresh(change?:ChangeEvent){
     work.push(get.then(data=>{if(latest.get(dest)===get)dest.value=data}))
   }
   load(api.state(),board)
-  if(route.startsWith('/t/') && (ticket.value?.key!==key||changed('tickets',change?.ticketKeys)||changed('questions')))load(api.ticket(key),ticket)
+  if(route.startsWith('/t/') && (ticket.value?.key!==key||changed('tickets',change?.ticketKeys)||changed('questions')||change?.topics.includes('projects')))load(api.ticket(key),ticket)
   if(route==='/q' && (!questions.value||changed('questions')))load(api.questions(),questions)
   if(route.startsWith('/q/') && (question.value?.key!==key||changed('questions',change?.questionKeys)))load(api.question(key),question)
   if(route==='/n' && (!notices.value||!change||change.topics.includes('notifications')))load(api.notifications(),notices)
@@ -63,7 +65,13 @@ export async function refresh(change?:ChangeEvent){
     await Promise.all(work)
     if(route===path.value)loadError.value=''
   }catch(error){
-    if(route===path.value)loadError.value=(error as Error).message
+    if(route===path.value){
+      if(error instanceof Failure&&error.status===404){
+        if(route.startsWith('/t/'))ticket.value=null
+        if(route.startsWith('/q/'))question.value=null
+      }
+      loadError.value=(error as Error).message
+    }
   }
 }
 

@@ -30,14 +30,13 @@
 .cover svg{position:relative}
 .tag{font-size:12px;color:var(--muted);font-weight:500;line-height:20px;padding:1px 7px;border-radius:6px;background:var(--bg)}
 .meta{color:var(--muted);gap:6px;font-size:13px;margin-top:10px;flex-wrap:wrap}
-.meta .activity{margin-right:4px}
 .identity>span:last-child{margin-left:auto}
 .identity .glyph{background:color-mix(in srgb,currentColor 11%,transparent);width:25px;height:25px;border-radius:7px}
 .identity .project{font-weight:550}
 @media(min-width:1121px) and (max-width:1300px){.identity .project{font-size:12px}.identity .glyph{width:20px;height:20px}}
 .counts{flex:none}
 .row:has(.counts){display:grid;grid-template-columns:1fr auto 20px;gap:4px}
-.row:has(.counts) .grow{display:none}
+
 @media(max-width:415px){.row .counts{gap:6px}.row .counts span{gap:2px}.row:has(.counts){padding-inline:3px}}
 .single .identity .project{display:none}
 .single .identity>span:last-child{margin-left:0}
@@ -59,8 +58,10 @@
 @media(min-width:850px){
  .board:has(.tag-group) .no-groups{display:none}
  .tag-group .vacant{visibility:hidden}
+ .board:not(:has(.group)) .column h2{position:sticky;top:148px;background:var(--bg);z-index:1}
+ .column:has(.card){min-height:100px}
 }
-.meta>span:not(.activity){gap:4px}
+.meta>span{gap:4px}
 .meta:not(:has(> :not(.grow))){display:none}
 .move{position:absolute;right:3px;top:3px;color:var(--muted)}
 .vacant{text-align:center;color:var(--muted);padding:30px 0;font-size:14px}
@@ -93,3 +94,15 @@
  .open-card{padding:12px}
  .column h2{font-size:14px;gap:5px}
 }
+.chat-row{display:flex;align-items:center;justify-content:space-between;margin:0 10px 6px;padding-left:22px;border-bottom:1px solid var(--line);font-size:14px;color:var(--muted);gap:10px}
+.chat-row button{color:var(--accent);flex:none}
+.thread-choice span{flex:1}
+.thread-choice time{flex:none}
+.thread{min-width:0;max-width:45%;overflow:hidden}
+.chat-row .thread{max-width:68%}
+.thread span{text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+.blocked{color:var(--amber);font-size:14px;white-space:nowrap}
+.filters .blocked{padding:0 5px}
+.filters .project-menu{min-width:0}
+.filters .filter{flex:none}
+@media(max-width:480px){.filters:has(.blocked) .project-menu{font-size:18px}.filters:has(.blocked) .reset{max-width:20vw}}

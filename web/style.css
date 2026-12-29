@@ -29,17 +29,15 @@ h1{font-size:25px}h2{font-size:18px}h3{font-size:16px;font-weight:600}
 .line,.actions,.details,header{display:flex;align-items:center;gap:10px}
 .actions,.details{flex-wrap:wrap}
 .actions button,.action{font-size:14px;color:var(--accent);padding:0 6px}
-.project,.glyph,.activity,.line,.meta,.meta>span,.identity,.dial{display:flex;align-items:center}
+.project,.glyph,.line,.meta,.meta>span,.identity,.dial{display:flex;align-items:center}
 .project{gap:7px;min-width:0;font-weight:550;color:var(--text);font-size:14px}
 .project>span:last-child,.reset span,.project-menu .project>span:last-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .glyph{color:var(--accent);flex:none;justify-content:center}
-[data-color=green],.running{color:var(--green)}
+[data-color=green],.open-question{color:var(--green)}
 [data-color=blue]{color:var(--blue)}
-[data-color=orange],.needs_input,.waiting_answer{color:var(--amber)}
+[data-color=orange],.waiting{color:var(--amber)}
 [data-color=cyan]{color:var(--cyan)}
 .failed,.error{color:var(--bad)}
-.starting{color:var(--blue)}
-.activity{gap:5px;font-weight:550;font-size:13px}
 nav{display:flex;align-items:center;position:fixed;inset:auto 0 0;z-index:5;height:var(--nav);padding:0 max(12px,env(safe-area-inset-right)) var(--bottom) max(6px,env(safe-area-inset-left));background:var(--paper);border-top:1px solid var(--line);justify-content:space-around}
 nav a{position:relative;font-size:11px;gap:3px;flex-direction:column;color:var(--muted);flex:1}
 nav a.brand,nav .primary span{display:none}

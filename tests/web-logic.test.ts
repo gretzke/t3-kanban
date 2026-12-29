@@ -1,0 +1,40 @@
+import assert from 'node:assert/strict'
+import {test} from 'node:test'
+import {draft,filter,groups,place,deliveryIssue} from '../web/logic.ts'
+import type {TicketSummary} from '../src/shared/types.ts'
+
+const tickets=[['A-1','red'],['B-1','red','green'],['A-2'],['B-2','green']].map(([key,...tags])=>({key,tags,projectId:key[0]} as TicketSummary))
+
+test('draft keeps one intent and restores edits and uploaded files',()=>{
+ const first=draft('A',null)
+ assert.equal(first.status,'todo')
+ const saved={...first,tags:['red'],title:'Fix',files:[{id:'one'}]}
+ assert.deepEqual(draft('B',JSON.stringify(saved)),saved)
+ assert.notEqual(draft('A',null).clientId,first.clientId)
+ assert.equal(draft('A','{').title,'')
+})
+
+test('filters intersect and groups include tickets in each tag and untagged',()=>{
+ assert.deepEqual(filter(tickets,'B','red'),[tickets[1]])
+ assert.deepEqual(filter(tickets,'','red'),tickets.slice(0,2))
+ assert.deepEqual(groups(tickets,true).map(g=>g.tickets.map(t=>t.key)),[['B-1','B-2'],['A-1','B-1'],['A-2']])
+ assert.deepEqual(groups(tickets,false)[0].tickets,tickets)
+})
+
+test('drop finds the next visible key after removing the dragged ticket',()=>{
+ assert.equal(place(tickets,'A-1','B-1',true),'A-2')
+ assert.equal(place(tickets,'A-2','B-1',true),'B-2')
+ assert.equal(place(tickets,'B-2','A-1',false),'A-1')
+ assert.equal(place(tickets,'A-1','B-2',true),null)
+ assert.equal(place([],'A-1','',false),null)
+})
+
+test('normal delivery stays quiet and blocked or unclear messages stay visible',()=>{
+ const pending={id:1,state:'pending',error:null} as const
+ assert.equal(deliveryIssue(pending),null)
+ assert.equal(deliveryIssue({...pending,state:'sent'}),null)
+ assert.equal(deliveryIssue({...pending,reason:'no_orchestrator'}),'No orchestrator')
+ assert.equal(deliveryIssue({...pending,reason:'thread_input'}),'Waiting for input in T3')
+ assert.equal(deliveryIssue({...pending,state:'uncertain'}),'Delivery unknown')
+ assert.equal(deliveryIssue({...pending,error:'Offline'}),'Not delivered')
+})

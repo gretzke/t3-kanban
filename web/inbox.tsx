@@ -10,7 +10,7 @@ import { Project,DeliveryState,Time,Thread,PageHeader } from './common.tsx'
 function Status({item:q}:{item:Question}){
   if(q.delivery?.error||q.delivery?.state==='uncertain'||q.delivery?.state==='failed')return <span class="failed">Delivery issue</span>
   if(q.status!=='open')return <span>{q.status==='answered'?'Answered':'Withdrawn'}</span>
-  return q.blocking?<span class="waiting_answer">Work blocked</span>:<span class="running">Open</span>
+  return q.blocking?<span class="waiting">Work blocked</span>:<span class="open-question">Open</span>
 }
 
 export function Questions(){

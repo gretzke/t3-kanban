@@ -1,23 +1,38 @@
 import { useState,useRef } from 'preact/hooks'
 import { STATUSES, STATUS_LABELS, type TicketSummary, type Status } from '../src/shared/types.ts'
-import { board,project,projects,selectProject,tag,grouped,lane,moving,move } from './state.ts'
-import { filter,groups,tagsOf,place } from './logic.ts'
-import { Project,Activity,Sheet,Dial } from './common.tsx'
+import { board,chatProject,project,projects,selectProject,tag,grouped,lane,moving,move } from './state.ts'
+import { deliveryIssue,filter,groups,tagsOf,place } from './logic.ts'
+import { Project,Sheet,Dial } from './common.tsx'
+import { ChatRow } from './chat.tsx'
+import { delivery } from './api.ts'
 import { Icon } from './icons.tsx'
 
+function ProjectPicker({close}:{close:()=>void}){
+  const choose=(id:string)=>{selectProject(id);window.scrollTo(0,0);close()}
+  return <Sheet title="Projects" close={close}>
+    <button class="row" aria-pressed={!project.value} onClick={()=>choose('')}>All projects<span class="grow"/>{!project.value&&<Icon name="check"/>}</button>
+    {projects.value.map(p=><div key={p.id}><button class="row" aria-pressed={p.id===project.value} onClick={()=>choose(p.id)}>
+      <Project id={p.id}/>
+      <span class="counts">{STATUSES.map(status=><span aria-label={STATUS_LABELS[status]+' '+p.counts[status]}><Dial status={status}/>{p.counts[status]}</span>)}</span>
+      {p.id===project.value&&<Icon name="check"/>}
+    </button><ChatRow item={p} close={close}/></div>)}
+  </Sheet>
+}
+
 function Filters({tickets}:{tickets:TicketSummary[]}){
+  const waiting=tickets.filter(t=>delivery(t)?.reason==='no_orchestrator')
   const [dialog,open]=useState('')
   const close=()=>open('')
   return <header class="filters">
     <button aria-label="Choose project" class="project-menu" onClick={()=>open('Projects')}>{project.value?<Project id={project.value}/>:'All projects'}<Icon name="down"/></button>
     <div class="grow"/>
+    {!!waiting.length&&<button class="blocked" onClick={()=>{if(waiting.every(t=>t.projectId===waiting[0].projectId))chatProject.value=waiting[0].projectId;else open('Projects')}}><Icon name="failed" size={17}/>{waiting.length} waiting</button>}
     {(tag.value||grouped.value)&&<button class="reset" onClick={()=>{tag.value='';grouped.value=false}}><span>{tag.value||'By tag'}</span><Icon name="close" size={16}/></button>}
     <button aria-label="Filter" class="filter" onClick={()=>open('Filter')}><Icon name="filter"/><span>Filter</span></button>
-    {dialog==='Projects'&&<Sheet title={dialog} close={close}>{['',...projects.value.map(p=>p.id)].map(id=>
-      <button class="row" aria-pressed={id===project.value} onClick={()=>{selectProject(id);close()}}>{id?<Project id={id}/>:'All projects'}<span class="grow"/>{id&&<span class="counts">{STATUSES.map(status=><span><Dial status={status}/>{projects.value.find(p=>p.id===id)!.counts[status]}</span>)}</span>}{id===project.value&&<Icon name="check"/>}</button>)}</Sheet>}
+    {dialog==='Projects'&&<ProjectPicker close={close}/>} 
     {dialog==='Filter'&&<Sheet title={dialog} close={close}>
       <button class="row" role="switch" aria-checked={grouped.value} onClick={()=>grouped.value=!grouped.value}>Group by tag<span class="grow"/><i class="switch"/></button>
-      {['',...tagsOf(tickets)].map(name=><button aria-pressed={name===tag.value} class="row" onClick={()=>{tag.value=name;close()}}><Icon name="tag" size={16}/>{name||'All tags'}<span class="grow"/>{name===tag.value&&<Icon name="check"/>}</button>)}
+      {['',...tagsOf(tickets)].map(name=><button aria-pressed={name===tag.value} class="row" onClick={()=>{tag.value=name;window.scrollTo(0,0);close()}}><Icon name="tag" size={16}/>{name||'All tags'}<span class="grow"/>{name===tag.value&&<Icon name="check"/>}</button>)}
     </Sheet>}
   </header>
 }
@@ -25,6 +40,7 @@ function Filters({tickets}:{tickets:TicketSummary[]}){
 function Card({item}:{item:TicketSummary}){
   const touch=useRef<Touch|null>(null)
   const cover=item.cover
+  const issue=deliveryIssue(delivery(item))
   return <article class="card" data-key={item.key} draggable onDragStart={e=>{
     e.dataTransfer!.setData('application/x-ticket',item.key)
     e.dataTransfer!.effectAllowed='move'
@@ -35,10 +51,10 @@ function Card({item}:{item:TicketSummary}){
     <a class="open-card" draggable={false} href={'/t/'+item.key}>
       <div class="identity"><Project id={item.projectId}/><span>{item.key}</span></div>
       <h3>{item.title}</h3>
-      {cover && <div class="cover">{(cover.previewUrl||cover.kind==='image')&&<img loading="lazy" decoding="async" src={cover.previewUrl||cover.url} alt={cover.name}/>}
+      {cover && <div class="cover">{(cover.previewUrl||cover.kind==='image')&&<img draggable={false} loading="lazy" decoding="async" src={cover.previewUrl||cover.url} alt={cover.name}/>}
         {cover.kind==='video'&&<Icon name="play"/>}</div>}
-      <div class="meta"><Activity ticket={item}/>{item.tags.map(name=><span class="tag">{name}</span>)}<span class="grow"/>
-        {!!item.openQuestions&&<span class="waiting_answer"><Icon name="questions" size={16}/>{item.openQuestions}</span>}
+      <div class="meta">{issue&&<span class="failed"><Icon name="failed" size={16}/>{issue}</span>}{item.tags.map(name=><span class="tag">{name}</span>)}<span class="grow"/>
+        {!!item.openQuestions&&<span class="waiting"><Icon name="questions" size={16}/>{item.openQuestions}</span>}
         {!!item.commentCount&&<span><Icon name="comment" size={15}/>{item.commentCount}</span>}
       </div>
     </a>

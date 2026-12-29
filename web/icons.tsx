@@ -15,10 +15,8 @@ const paths:Record<string,string>={
   'cooking-pot':'M2 10h20M4 10l2 10h12l2-10M4 7l14-4M9 3l1 2',
   'cloud-sun':'M11 9a4 4 0 1 1 6 5 M15 2v1m6 1-1 1m3 5h-1M7 5l1 1M6 20a4 4 0 0 1 0-8 5 5 0 0 1 9 2 3 3 0 1 1 0 6Z',
   folder:'M2 5h8l2 3h10v12H2Z',
-  running:'M2 12h5l3-8 4 16 3-8h5',failed:'M12 7v6m0 4h.1M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0',
-  ended:'M8 8h8v8H8z M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0',
-  clock:'M12 6v6l4 2 M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0',
-  play:'M6 4v16l13-8Z',pause:'M8 5v14m8-14v14'
+  failed:'M12 7v6m0 4h.1M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0',
+  play:'M6 4v16l13-8Z'
 }
 export function Icon({name,size=20}:{name:string,size?:number}){
   return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d={Object.hasOwn(paths,name)?paths[name]:paths.folder}/></svg>
