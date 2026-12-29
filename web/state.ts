@@ -16,6 +16,7 @@ import {
   visibleOnBoard,
 } from './logic.ts'
 
+export const now = signal(Date.now())
 export const path = signal(routePath(location.pathname, location.search))
 export const board = signal<BoardState | null>(null)
 export const ticketsByKey = computed(() => new Map(board.value?.tickets.map((t) => [t.key, t])))
@@ -191,9 +192,13 @@ export function reconnect() {
 }
 
 export function connect() {
+  window.setInterval(() => (now.value = Date.now()), 60000)
   window.addEventListener('popstate', navigate)
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) reconnect()
+    if (!document.hidden) {
+      now.value = Date.now()
+      reconnect()
+    }
   })
   window.addEventListener('pageshow', (event) => {
     if (event.persisted) reconnect()
@@ -201,13 +206,18 @@ export function connect() {
   reconnect()
 }
 
-export async function act(run: () => Promise<unknown>, done?: () => void) {
+export async function act(
+  run: () => Promise<unknown>,
+  done?: () => void,
+  onError?: (message: string) => void,
+) {
   const current = beginAction()
   problem.value = ''
   try {
     await run()
   } catch (error) {
-    if (current()) problem.value = (error as Error).message
+    if (onError) onError((error as Error).message)
+    else if (current()) problem.value = (error as Error).message
     return false
   }
   done?.()

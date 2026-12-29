@@ -3,6 +3,8 @@ import { LIMITS, STATUSES, STATUS_LABELS, type TicketDetail, type Status } from 
 import { act, changeArchive, board, go, moving, project, projects, ticketsByKey, removeTicket } from './state.ts'
 import {
   draft,
+  chooseColumn,
+  chooseStart,
   availableProject,
   clearIntent,
   commentDraft,
@@ -18,6 +20,8 @@ import { History, References, TicketQuestions } from './references.tsx'
 import { Markdown } from './markdown.ts'
 import { Project, DeliveryState, Time, Thread, PageHeader, Dial, Sheet } from './common.tsx'
 import { Gallery, useFiles } from './media.tsx'
+import { StartField, StartLabel, TicketStart } from './start.tsx'
+import { startChange } from './schedule.ts'
 import { Icon } from './icons.tsx'
 
 function TagEditor({
@@ -132,6 +136,7 @@ export function TicketForm({
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
   const projectId = item?.projectId ?? parent?.projectId ?? availableProject(data.projectId, available)
+  const [startError, setStartError] = useState('')
   const locked = !!data.retry
   const canSubmit = (locked || !!(projectId && data.title.trim())) && !pending && !busy
 
@@ -172,6 +177,12 @@ export function TicketForm({
 
   async function submit() {
     if (!canSubmit) return
+    const change = locked ? {} : startChange(data.startInput)
+    if (change.error) {
+      setStartError(change.error)
+      return
+    }
+    setStartError('')
     setBusy(true)
     const success = await act(async () => {
       if (item && baseline.current) {
@@ -193,6 +204,7 @@ export function TicketForm({
         projectId,
         parentKey: parent?.key,
         status,
+        startAt: change.startAt ?? undefined,
         tags: tagsFor(data),
         mediaIds: files.map((f) => f.id),
       }
@@ -203,7 +215,7 @@ export function TicketForm({
       if (projectId) localStorage.setItem('project', projectId)
       if (project.value) project.value = projectId
       go('/t/' + result.key, true)
-    })
+    }, undefined, data.startInput ? setStartError : undefined)
     setBusy(false)
     setFailed(!success)
   }
@@ -264,7 +276,10 @@ export function TicketForm({
                 <select
                   aria-label="Column"
                   value={data.status}
-                  onChange={(e) => setData({ ...data, status: e.currentTarget.value as Status })}
+                  onChange={(e) => {
+                    setStartError('')
+                    setData(chooseColumn(data, e.currentTarget.value as Status))
+                  }}
                 >
                   {STATUSES.map((s) => (
                     <option value={s}>{STATUS_LABELS[s]}</option>
@@ -273,6 +288,16 @@ export function TicketForm({
                 <Icon name="down" size={16} />
               </label>
             </div>
+          )}
+          {!item && (
+            <StartField
+              value={data.startInput}
+              error={startError}
+              onChange={(value) => {
+                setStartError('')
+                setData(chooseStart(data, value))
+              }}
+            />
           )}
           <textarea
             ref={titleField}
@@ -576,6 +601,8 @@ export function Ticket({ item: t }: { item: TicketDetail }) {
             {t.parent && <ParentLink parent={t.parent} />}
             <h1>{t.title}</h1>
             <div class="details">
+              {t.lateSince && <StartLabel item={t} />}
+              {t.status === 'backlog' && !t.archivedAt && <TicketStart item={t} />}
               {t.tags.map((tag) => (
                 <span class="tag">{tag}</span>
               ))}

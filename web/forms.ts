@@ -11,6 +11,7 @@ import { STATUSES } from '../src/shared/types.ts'
 import { normalizedTag } from '../src/shared/tags.ts'
 
 export interface Draft extends Omit<Required<CreateTicketBody>, 'mediaIds' | 'parentKey' | 'startAt'> {
+  startInput: string
   files: Media[]
   tagInput: string
   retry?: CreateTicketBody
@@ -31,6 +32,7 @@ export function draft(projectId: string, saved: string | null): Draft {
       )
         return {
           ...value,
+          startInput: value.status === 'backlog' && typeof value.startInput === 'string' ? value.startInput : '',
           clientId: value.retry?.clientId ?? crypto.randomUUID(),
           files: recentFiles(value.files),
           tagInput: value.tagInput ?? '',
@@ -46,9 +48,18 @@ export function draft(projectId: string, saved: string | null): Draft {
     tags: [],
     tagInput: '',
     status: 'todo',
+    startInput: '',
     clientId: crypto.randomUUID(),
     files: [],
   }
+}
+
+export function chooseColumn(data: Draft, status: Draft['status']): Draft {
+  return { ...data, status, startInput: status === 'backlog' ? data.startInput : '' }
+}
+
+export function chooseStart(data: Draft, startInput: string): Draft {
+  return { ...data, startInput, status: startInput ? 'backlog' : data.status }
 }
 
 export function availableProject(id: string, projects: Pick<Project, 'hidden' | 'id'>[]) {

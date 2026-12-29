@@ -1707,3 +1707,108 @@ dialog .answer-body .gallery {
 .fresh-actions .add-description {
   margin-top: 8px;
 }
+
+.start-label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13px;
+  font-weight: 580;
+  min-width: 0;
+}
+.start-label:not(.failed) {
+  color: var(--accent);
+}
+.start-label time {
+  color: inherit;
+  font: inherit;
+  text-wrap: balance;
+}
+.start-label.failed time {
+  margin-left: 4px;
+  font-weight: 500;
+}
+.part-title {
+  flex: 1;
+  min-width: 0;
+}
+.ticket-start {
+  padding: 0 12px;
+  background: var(--bg);
+  color: var(--accent);
+  border-radius: 22px;
+  font-size: 14px;
+}
+.details .start-label {
+  font-size: 14px;
+}
+.start-field {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  font-size: 14px;
+  font-weight: 550;
+  color: var(--muted);
+}
+.editor .start-field {
+  max-width: 413px;
+  margin-top: 8px;
+}
+.start-field label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  white-space: nowrap;
+  flex: 1;
+  min-width: 0;
+}
+.start-input {
+  position: relative;
+  min-width: 0;
+  flex: 1;
+}
+.start-input input {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px;
+  border-radius: 10px;
+  background: var(--bg);
+  font-size: 16px;
+  font-weight: 500;
+  color: var(--text);
+}
+/* An empty WebKit control shows an example date that looks like a saved value. */
+.start-input span {
+  display: none;
+  pointer-events: none;
+}
+.start-input input:valid:not(:focus) + span {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  position: absolute;
+  inset: 0;
+  padding: 0 12px;
+  background: var(--bg);
+  border-radius: 10px;
+  font-weight: 500;
+}
+.start-input input:focus {
+  outline: 3px solid var(--accent);
+  outline-offset: 1px;
+}
+.start-field .error {
+  flex-basis: 100%;
+  margin-top: 6px;
+}
+.ticket dialog:has(.start-form) h2 {
+  margin: 0;
+}
+.start-form {
+  padding-top: 5px;
+}
+.start-form .primary {
+  margin-left: auto;
+  border-radius: 24px;
+  padding-inline: 24px;
+}

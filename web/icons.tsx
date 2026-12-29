@@ -43,6 +43,7 @@ const paths: Record<string, string> = {
   'cooking-pot': 'M2 10h20M4 10l2 10h12l2-10M4 7l14-4M9 3l1 2',
   'cloud-sun': 'M11 9a4 4 0 1 1 6 5 M15 2v1m6 1-1 1m3 5h-1M7 5l1 1M6 20a4 4 0 0 1 0-8 5 5 0 0 1 9 2 3 3 0 1 1 0 6Z',
   folder: 'M2 5h8l2 3h10v12H2Z',
+  clock: 'M12 6v6l4 2M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0',
   failed: 'M12 7v6m0 4h.1M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0',
   play: 'M6 4v16l13-8Z',
 }
