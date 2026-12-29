@@ -12,6 +12,7 @@ NODE_FLAG="--disable-warning=ExperimentalWarning"
 SERVICE="gui/$(id -u)/$LABEL"
 LOGINS=()
 PROBLEMS=()
+DATA_FOLDERS=(backups bin logs media previews run)
 # What an update replaces. The new version waits next to it as .new, and the old one stays as .old until
 # the new server answers.
 REPLACED=("$HOME_FOLDER/app" "$HOME_FOLDER/runtime" "$HOME_FOLDER/bin/kanban" "$HOME_FOLDER/config.json" "$PLIST")
@@ -67,15 +68,18 @@ missing() {
 check_requirements() {
   [ "$(uname)" = "Darwin" ] || missing "macOS: this script works only on a Mac."
   check_node
-  if [[ "$HOME_FOLDER" == /* ]]; then
+  if is_absolute KANBAN_HOME "$HOME_FOLDER"; then
     check_write_access "$HOME_FOLDER" "Set KANBAN_HOME to another folder."
-  else
-    missing "KANBAN_HOME: set it to an absolute path. It is $HOME_FOLDER."
+    check_subfolders
   fi
-  check_write_access "$BIN_FOLDER" "Set KANBAN_BIN_DIR to another folder on your PATH."
-  check_write_access "$AGENTS_FOLDER" "Make it your folder: sudo chown $(id -un) \"$AGENTS_FOLDER\""
+  if is_absolute KANBAN_BIN_DIR "$BIN_FOLDER"; then
+    check_write_access "$BIN_FOLDER" "Set KANBAN_BIN_DIR to another folder on your PATH."
+    check_bin_link
+  fi
+  if is_absolute KANBAN_LAUNCH_AGENTS_DIR "$AGENTS_FOLDER"; then
+    check_write_access "$AGENTS_FOLDER" "Make it your folder: sudo chown $(id -un) \"$AGENTS_FOLDER\""
+  fi
   check_write_access "$REPO" "Clone the repository into a folder of your user."
-  check_bin_link
   check_t3
   [ ${#PROBLEMS[@]} -gt 0 ] || return 0
   {
@@ -95,10 +99,25 @@ check_node() {
   command -v npm >/dev/null || missing "npm: it is not on the PATH. It comes with Node.js. $how"
 }
 
-# Looks at the folder, or at the nearest parent that exists.
+# The script changes its folder, so a relative path would name two different folders.
+is_absolute() {
+  [[ "$2" != /* ]] || return 0
+  missing "$1: set it to an absolute path. It is $2."
+  return 1
+}
+
+check_subfolders() {
+  local name
+  [ -d "$HOME_FOLDER" ] || return 0
+  for name in app runtime "${DATA_FOLDERS[@]}"; do
+    check_write_access "$HOME_FOLDER/$name" "Move it to another place."
+  done
+}
+
+# Looks at the folder, or at the nearest parent that exists. A broken link exists too.
 check_write_access() {
   local folder="$1"
-  while [ ! -e "$folder" ] && [ "$folder" != / ]; do
+  while [ ! -e "$folder" ] && [ ! -L "$folder" ] && [ "$folder" != / ]; do
     folder="$(dirname "$folder")"
   done
   if [ ! -d "$folder" ]; then
@@ -115,7 +134,7 @@ check_t3() {
     command="$(node -p 'JSON.parse(fs.readFileSync(process.argv[1], "utf8")).t3Command ?? ""' "$HOME_FOLDER/config.json" 2>/dev/null || true)"
   fi
   command="${command:-~/.t3/bin/t3}"
-  case "$command" in "~/"*) command="$HOME/${command#"~/"}" ;; esac
+  case "$command" in \~/*) command="$HOME/${command#\~/}" ;; esac
   [ -x "$command" ] ||
     echo "Warning: The t3 command is not in $command. Install T3 Code, or set \"t3Command\" in $HOME_FOLDER/config.json after the installation. Without it the board sends no messages." >&2
 }
@@ -161,7 +180,7 @@ create_folders() {
   mkdir -p "$HOME_FOLDER"
   chmod 700 "$HOME_FOLDER"
   local folder
-  for folder in backups bin logs media previews run; do
+  for folder in "${DATA_FOLDERS[@]}"; do
     mkdir -p "$HOME_FOLDER/$folder"
     chmod 700 "$HOME_FOLDER/$folder"
   done

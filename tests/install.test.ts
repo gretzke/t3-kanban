@@ -329,8 +329,8 @@ test('all missing requirements show together, and nothing changes', (t) => {
   assert.equal(problems.length, 4, missing.stderr)
   assert.match(problems[0]!, /^- Node\.js 22\.18 or newer: node is not on the PATH\. Install it from/)
   assert.match(problems[1]!, /^- npm: it is not on the PATH/)
-  assert.match(problems[2]!, /^- Write access to .*closed: you cannot write to .*closed\. Make it your folder/)
-  assert.match(problems[3]!, /^- The kanban command: .* does not belong to this installation/)
+  assert.match(problems[2]!, /^- The kanban command: .* does not belong to this installation/)
+  assert.match(problems[3]!, /^- Write access to .*closed: you cannot write to .*closed\. Make it your folder/)
 
   writeFileSync(join(tools, 'node'), OLD_NODE)
   chmodSync(join(tools, 'node'), 0o755)
@@ -341,6 +341,34 @@ test('all missing requirements show together, and nothing changes', (t) => {
   assert.ok(!existsSync(home))
   assert.ok(!existsSync(join(repo, 'node_modules')))
   assert.equal(run('install.sh').status, 1)
+})
+
+test('relative folders and files with the name of a needed folder stop both scripts before any change', (t) => {
+  const folders = { KANBAN_HOME: 'a', KANBAN_BIN_DIR: 'b', KANBAN_LAUNCH_AGENTS_DIR: 'c' }
+  const relative = setUp(t, { ...folders, KANBAN_SKIP_LAUNCHCTL: '1' })
+  const refused = relative.run('install.sh')
+  assert.equal(refused.status, 1)
+  for (const [name, value] of Object.entries(folders)) {
+    assert.ok(refused.stderr.includes(`\n- ${name}: set it to an absolute path. It is ${value}.\n`), refused.stderr)
+  }
+  for (const [name, value] of Object.entries(folders)) {
+    const { home, run } = setUp(t, { [name]: value, KANBAN_SKIP_LAUNCHCTL: '1' })
+    installOldVersion(home)
+    const removal = run('uninstall.sh')
+    assert.equal(removal.status, 1, name)
+    assert.match(removal.stderr, /must be absolute paths\. Nothing was removed\. This one is relative: [abc]\n$/)
+    checkOldVersion(home)
+  }
+
+  const { home, repo, run } = setUp(t)
+  mkdirSync(home)
+  const names = ['app', 'runtime', 'backups', 'bin', 'logs', 'media', 'previews', 'run']
+  for (const name of names) writeFileSync(join(home, name), 'x')
+  const blocked = run('install.sh')
+  assert.equal(blocked.status, 1)
+  for (const name of names) assert.ok(blocked.stderr.includes(`/${name} is not a folder. Move it to another place.\n`), name)
+  assert.deepEqual(readdirSync(home).sort(), names.sort())
+  assert.ok(!existsSync(join(repo, 'node_modules')))
 })
 
 test('install without an input, from another folder, with a space in the home folder', (t) => {
