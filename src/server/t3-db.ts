@@ -1,8 +1,10 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { messageOf } from './errors.ts'
 import type { Log } from './log.ts'
+import { isThreadId } from './t3-cli.ts'
 
 const LOG_INTERVAL_MS = 3_600_000
+const CLOCK_TOLERANCE_MS = 5000
 
 export const ACTIVE_STATUSES = ['queued', 'preparing', 'starting', 'running', 'waiting']
 
@@ -19,6 +21,8 @@ export interface T3Project {
 export interface Turn {
   status: string
   endedAt: string | null
+  /** False if it ended in the queue. */
+  hasStarted: boolean
   /** The user stopped it. */
   isStopped: boolean
   /** T3 Code plans to continue it after a usage limit. */
@@ -30,9 +34,15 @@ export interface Turn {
 interface RunRow {
   id: string
   status: string
+  started_at: string | null
   completed_at: string | null
   continued: string | null
   message_id: string | null
+}
+
+/** From when to look for the effect of a call that started at this time. */
+export function searchStart(startedAt: string): string {
+  return new Date(Date.parse(startedAt) - CLOCK_TOLERANCE_MS).toISOString()
 }
 
 /** Read-only view of the internal database of T3 Code. Null means that the database cannot be read. */
@@ -78,7 +88,8 @@ export class T3Db {
   /** The turn of the message with the reference. */
   turnOf(threadId: string, ref: string, since: string): Turn | 'none' | null {
     const runs = this.#read<RunRow>(
-      `SELECT run_id AS id, status, completed_at, json_extract(payload_json, '$.restartContinuationOfRunId') AS continued,
+      `SELECT run_id AS id, status, completed_at, json_extract(payload_json, '$.startedAt') AS started_at,
+         json_extract(payload_json, '$.restartContinuationOfRunId') AS continued,
          json_extract(payload_json, '$.userMessageId') AS message_id
        FROM orchestration_v2_projection_runs
        WHERE thread_id = :thread AND ordinal >= (
@@ -110,6 +121,7 @@ export class T3Db {
     return {
       status: last.status,
       endedAt: last.completed_at,
+      hasStarted: last.started_at !== null,
       isStopped: details.stopped === 1,
       willResume: details.resumes === 1,
       resetAt: details.reset_at,
@@ -137,7 +149,8 @@ export class T3Db {
       { project: projectId, since, ref },
     )
     if (!rows) return undefined
-    return rows[0] ? { id: rows[0].id, isLive: rows[0].live === 1 } : null
+    const [thread] = rows
+    return thread && isThreadId(thread.id) ? { id: thread.id, isLive: thread.live === 1 } : null
   }
 
   #read<T>(query: string, ...values: SQLInputValue[] | [Record<string, SQLInputValue>]): T[] | null {

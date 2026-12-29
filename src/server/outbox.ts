@@ -1,11 +1,10 @@
-import { randomBytes } from 'node:crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { Delivery, DeliveryReason, DeliveryState } from '../shared/types.ts'
 import { requireHuman, type Actor, type App } from './app.ts'
 import { now } from './db.ts'
 import { conflict, messageOf, notFound } from './errors.ts'
 import { mediaOf, mediaPath } from './media.ts'
-import { answerMessage, boardMessage, type TicketStart } from './messages.ts'
+import { answerMessage, boardMessage, newReference, type TicketStart } from './messages.ts'
 import {
   closeDeliveryNotifications,
   moveDeliveryNotifications,
@@ -14,18 +13,10 @@ import {
 } from './notifications.ts'
 import { projectById, projectLabel, showThread } from './projects.ts'
 import { answerOf, questionByNumber } from './questions.ts'
-import { stepOf, type StartFacts } from './schedule.ts'
-import {
-  areSendsUsed,
-  countSend,
-  decideStart,
-  isStarted,
-  makeLate,
-  MAX_SENDS,
-  startsOfMessage,
-  type StartRow,
-} from './starts.ts'
+import { MAX_SENDS, stepBeforeRepeat, type StartFacts, type Step } from './start-step.ts'
+import { applyStep, countSend, makeLate, sendsOfStart, startsOfMessage, type StartRow } from './starts.ts'
 import type { T3Calls } from './t3-cli.ts'
+import { searchStart } from './t3-db.ts'
 import { parentOf, reportTicket, ticketById } from './tickets.ts'
 
 /*
@@ -37,7 +28,6 @@ import { parentOf, reportTicket, ticketById } from './tickets.ts'
 const MAX_ITEMS = 20
 const MAX_ATTEMPTS = 5
 const FAILURES_BEFORE_NOTIFICATION = 3
-const CLOCK_TOLERANCE_MS = 5000
 const UNCERTAIN = 'The T3 Code database cannot be read, so it is not known whether the message arrived'
 const NOT_ARRIVED = 'The message did not arrive in the thread'
 const OFFLINE = 'This Mac has no internet connection. The board sends the message when it is back.'
@@ -94,7 +84,7 @@ export function addTicketItem(app: App, ticket: { id: number; project_id: string
      WHERE ticket_id = ? AND comment_id IS NULL AND ${IS_LIVE}`,
     ticket.id,
   )
-  if (!isTold) addItem(app, ticket, null, Number(isStarted(app, ticket.id)))
+  if (!isTold) addItem(app, ticket, null, sendsOfStart(app, ticket.id))
 }
 
 /** The user first has to decide about the last message, or its send still runs. */
@@ -119,17 +109,17 @@ export function wasAnnounced(app: App, ticket: { id: number; status_changed_at: 
 }
 
 export function addCommentItem(app: App, ticket: { id: number; project_id: string }, commentId: number): void {
-  addItem(app, ticket, commentId, 0)
+  addItem(app, ticket, commentId)
 }
 
 function addItem(
   app: App,
   ticket: { id: number; project_id: string },
   commentId: number | null,
-  isStart: number,
+  sends?: number,
 ): void {
-  const messageId =
-    openMessage(app, ticket.project_id, isStart) ?? insertMessage(app, 'board', ticket.project_id, null, isStart)
+  const open = sends === undefined ? openMessage(app, ticket.project_id) : openStartMessage(app, ticket, sends)
+  const messageId = open ?? insertMessage(app, 'board', ticket.project_id, null, sends === undefined ? 0 : 1)
   app.db.run(
     'INSERT INTO message_items (message_id, ticket_id, comment_id) VALUES (?, ?, ?)',
     messageId,
@@ -140,15 +130,32 @@ function addItem(
 }
 
 /** The newest message that has never been sent and has space for one more item. */
-function openMessage(app: App, projectId: string, isStart: number): number | undefined {
+function openMessage(app: App, projectId: string): number | undefined {
   return app.db.get<{ id: number }>(
     `SELECT id FROM messages
-     WHERE kind = 'board' AND project_id = ? AND is_start = ? AND state = 'pending' AND first_attempt_at IS NULL
+     WHERE kind = 'board' AND project_id = ? AND is_start = 0 AND state = 'pending' AND first_attempt_at IS NULL
        AND (SELECT COUNT(*) FROM message_items WHERE message_id = messages.id) < ?
      ORDER BY id DESC LIMIT 1`,
     projectId,
-    isStart,
     MAX_ITEMS,
+  )?.id
+}
+
+/**
+ * Tickets with a different number of sends never share a message, because a repeat can wait long, and only
+ * the last send can fail for good. The message is newer than all others of the ticket.
+ */
+function openStartMessage(app: App, ticket: { id: number; project_id: string }, sends: number): number | undefined {
+  return app.db.get<{ id: number }>(
+    `SELECT id FROM messages
+     WHERE project_id = :project AND is_start = 1 AND state = 'pending' AND first_attempt_at IS NULL
+       AND id > (SELECT COALESCE(MAX(message_id), 0) FROM message_items
+         WHERE ticket_id = :ticket AND comment_id IS NULL)
+       AND (SELECT COUNT(*) FROM message_items WHERE message_id = messages.id) < :max
+       AND NOT EXISTS (SELECT 1 FROM message_items JOIN starts USING (ticket_id)
+         WHERE message_id = messages.id AND sends <> :sends)
+     ORDER BY id DESC LIMIT 1`,
+    { project: ticket.project_id, ticket: ticket.id, sends, max: MAX_ITEMS },
   )?.id
 }
 
@@ -180,7 +187,7 @@ function insertMessage(
     projectId,
     questionNumber,
     isStart,
-    `kb-${randomBytes(6).toString('hex')}`,
+    newReference(),
     time,
     time,
     time,
@@ -264,23 +271,38 @@ export function dropStaleItems(app: App, messageId: number, arrivalChecked = fal
   }
 }
 
-/** Started tickets whose message needs no send any more: their chat had its turn, or no send is left. */
-function dropEndedStarts(app: App, message: MessageRow): void {
-  if (!message.is_start) return
-  const ended = app.db.all<{ ticket_id: number }>(
-    `DELETE FROM message_items WHERE message_id = :message AND ticket_id IN (
-       SELECT ticket_id FROM starts WHERE NOT :retry AND (decided = 1 OR sends >= :max)) RETURNING ticket_id`,
-    { message: message.id, retry: Number(isRetryOfUser(message)), max: MAX_SENDS },
-  )
-  for (const { ticket_id: id } of ended) {
-    if (areSendsUsed(app, id)) makeLate(app, id)
-    reportTicket(app, ticketById(app, id)!)
+/**
+ * The last look at the turns that got the messages before. Tickets that need no message any more leave this one.
+ * Returns whether all others can go out now.
+ */
+function checkTurns(app: App, message: MessageRow): boolean {
+  let isReady = true
+  for (const start of startsOfMessage(app, message.id)) {
+    const step = stepNow(app, start)
+    applyStep(app, start.ticket_id, step)
+    if (step === 'wait') isReady = false
   }
+  const ended = app.db.all<{ ticket_id: number }>(
+    `DELETE FROM message_items WHERE message_id = ? AND ticket_id IN (SELECT ticket_id FROM starts WHERE decided = 1)
+     RETURNING ticket_id`,
+    message.id,
+  )
+  for (const { ticket_id: id } of ended) reportTicket(app, ticketById(app, id)!)
+  dropStaleItems(app, message.id)
+  return isReady
+}
+
+function stepNow(app: App, start: StartRow): Step {
+  const facts = factsOf(app, start)
+  if (!facts) return 'send'
+  if (app.t3db.hasActiveTurn(facts.threadId) !== false) return 'wait'
+  return stepBeforeRepeat(facts, new Date())
 }
 
 /**
  * A ticket that was archived and restored since the last send is an ordinary one. Its message did not
- * arrive, so it moves to an ordinary message. The caller has looked for the arrival and dropped stale items.
+ * arrive, so it moves to an ordinary message, except if an earlier one told the chat of the ticket. The caller
+ * has looked for the arrival and dropped stale items.
  */
 function moveRestoredTickets(app: App, message: MessageRow): void {
   if (!message.is_start) return
@@ -291,7 +313,7 @@ function moveRestoredTickets(app: App, message: MessageRow): void {
   )
   for (const { ticket_id: id } of restored) {
     const ticket = ticketById(app, id)!
-    addTicketItem(app, ticket)
+    if (!wasAnnounced(app, ticket)) addTicketItem(app, ticket)
     reportTicket(app, ticket)
   }
 }
@@ -301,18 +323,21 @@ function isRetryOfUser(message: MessageRow): boolean {
   return message.retries > 0 && message.attempts === 0
 }
 
-/** A message with started tickets waits for its first or next send. */
-export function hasWaitingStarts(app: App, projectId: string): boolean {
+/**
+ * Drops the started tickets that need no message any more. Returns whether a message with others waits
+ * for its first or next send.
+ */
+export function refreshWaitingStarts(app: App, projectId: string): boolean {
   return app.db.tx(() => {
-    const waiting = app.db.all<MessageRow>(
+    const messages = app.db.all<MessageRow>(
       `${SELECT_MESSAGE} WHERE m.project_id = ? AND m.is_start = 1 AND m.state = 'pending'`,
       projectId,
     )
-    for (const message of waiting) {
-      dropEndedStarts(app, message)
-      dropStaleItems(app, message.id)
-    }
-    return waiting.some(({ id }) => messageById(app, id)!.state === 'pending' && startsOfMessage(app, id).length > 0)
+    const waiting = messages.filter((message) => {
+      const isReady = checkTurns(app, message) || isRetryOfUser(message)
+      return isReady && messageById(app, message.id)!.state === 'pending' && startsOfMessage(app, message.id).length > 0
+    })
+    return waiting.length > 0
   })
 }
 
@@ -340,10 +365,10 @@ function lastArrival(app: App, start: StartRow): (MessageRow & { thread_id: stri
   return app.db.get(
     `SELECT *, COUNT(*) OVER () AS count FROM messages
      WHERE id IN (SELECT message_id FROM message_items WHERE ticket_id = ? AND comment_id IS NULL)
-       AND is_start = 1 AND state = 'sent' AND attempt_at >= ?
+       AND id > ? AND state = 'sent'
      ORDER BY id DESC LIMIT 1`,
     start.ticket_id,
-    start.due_at,
+    start.last_message_id,
   )
 }
 
@@ -356,7 +381,7 @@ export function factsOf(app: App, start: StartRow): (StartFacts & { threadId: st
     sends: start.sends,
     arrivals: message.count,
     sentAt: message.attempt_at!,
-    turn: app.t3db.turnOf(message.thread_id, message.ref, searchStart(message)),
+    turn: app.t3db.turnOf(message.thread_id, message.ref, searchStart(message.first_attempt_at!)),
     chat: app.t3db.chatState(message.thread_id),
   }
 }
@@ -501,16 +526,16 @@ export function createOutboxWorker(app: App): OutboxWorker {
 }
 
 /**
- * All waiting answers, and the oldest open board message of each project if the project has a chat. Messages
- * with started tickets have their own order, because they can wait long.
+ * All waiting answers, all messages with started tickets, because one can wait long and holds back no other,
+ * and the oldest open one of the other board messages of each project. Only if the project has a chat.
  */
 function nextMessages(app: App): MessageRow[] {
   return app.db
     .all<MessageRow>(
       `${SELECT_MESSAGE}
-       WHERE m.state = 'pending' AND (m.kind = 'answer' OR m.id = (
+       WHERE m.state = 'pending' AND (m.kind = 'answer' OR m.is_start = 1 OR m.id = (
          SELECT MIN(id) FROM messages
-         WHERE kind = 'board' AND project_id = m.project_id AND is_start = m.is_start
+         WHERE kind = 'board' AND project_id = m.project_id AND is_start = 0
            AND state IN ('pending', 'sending')))
        ORDER BY m.id`,
     )
@@ -608,26 +633,15 @@ function isStartReady(app: App, message: MessageRow): boolean {
     holdBack(app, message, problem)
     return false
   }
-  const steps = startsOfMessage(app, message.id).map((start) => ({ start, step: stepBeforeRepeat(app, start) }))
-  if (steps.some(({ step }) => step === 'wait')) {
+  const isReady = checkTurns(app, message)
+  if (messageById(app, message.id)!.state !== 'pending') return false
+  if (!isReady) {
     holdBack(app, message, null)
     return false
   }
-  for (const { start, step } of steps) if (step === 'decided') decideStart(app, start.ticket_id)
-  dropEndedStarts(app, message)
   moveRestoredTickets(app, message)
   dropStaleItems(app, message.id)
   return messageById(app, message.id)!.state === 'pending'
-}
-
-/** The turn that got the last message can have changed since the decision to send again. */
-function stepBeforeRepeat(app: App, start: StartRow): 'send' | 'wait' | 'decided' {
-  const facts = start.sends === 0 ? null : factsOf(app, start)
-  if (!facts) return 'send'
-  if (app.t3db.hasActiveTurn(facts.threadId) !== false) return 'wait'
-  // The limit has its own check, because the user can order one more send.
-  const step = stepOf({ ...facts, sends: 0 }, new Date())
-  return step === 'late' ? 'send' : step
 }
 
 async function recoverSend(app: App, message: MessageRow): Promise<void> {
@@ -657,11 +671,7 @@ function isLastSend(app: App, message: MessageRow): boolean {
 }
 
 function hasArrived(app: App, message: MessageRow): boolean | null {
-  return app.t3db.hasUserMessage(message.thread_id!, message.ref, searchStart(message))
-}
-
-function searchStart(message: MessageRow): string {
-  return new Date(Date.parse(message.first_attempt_at!) - CLOCK_TOLERANCE_MS).toISOString()
+  return app.t3db.hasUserMessage(message.thread_id!, message.ref, searchStart(message.first_attempt_at!))
 }
 
 /** Saves a result, unless the message was deleted or changed its state in the meantime. */
@@ -677,7 +687,8 @@ function save(app: App, message: MessageRow, write: (current: MessageRow) => voi
 function giveUpAfterError(app: App, id: number): void {
   app.db.tx(() => {
     const message = messageById(app, id)
-    if (message?.state === 'pending' || message?.state === 'sending') postpone(app, message, INTERNAL_ERROR)
+    if (message?.state === 'sending' && isLastSend(app, message)) finish(app, message, 'failed', INTERNAL_ERROR)
+    else if (message?.state === 'pending' || message?.state === 'sending') postpone(app, message, INTERNAL_ERROR)
   })
 }
 

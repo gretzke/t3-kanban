@@ -1,19 +1,20 @@
 import type { App } from './app.ts'
 import { now } from './db.ts'
 import { notifyNotStarted, readStartNotification } from './notifications.ts'
+import type { Step } from './start-step.ts'
 
 /**
  * The tickets that were started by their time and that nobody took yet. A row disappears when the
  * ticket leaves Todo, or when it is claimed, archived or deleted.
  */
 
-/** The most messages for one start, whatever their result. Only the user can add one. */
-export const MAX_SENDS = 5
 const LATE_AFTER_MS = 24 * 3_600_000
 
 export interface StartRow {
   ticket_id: number
   due_at: string
+  /** The newest message about the ticket before this start. The clock can jump back, so times do not tell it. */
+  last_message_id: number
   /** Messages about this start, counted when the send begins. */
   sends: number
   /** Time since the start in which the Mac was awake and online. */
@@ -29,11 +30,17 @@ const SELECT_START = `SELECT s.*, p.prefix || '-' || t.number AS key, t.project_
   FROM starts s JOIN tickets t ON t.id = s.ticket_id JOIN projects p ON p.id = t.project_id`
 
 export function insertStart(app: App, ticketId: number, dueAt: string): void {
-  app.db.run('INSERT INTO starts (ticket_id, due_at) VALUES (?, ?)', ticketId, dueAt)
+  app.db.run(
+    `INSERT INTO starts (ticket_id, due_at, last_message_id)
+     VALUES (:ticket, :due,
+       (SELECT COALESCE(MAX(message_id), 0) FROM message_items WHERE ticket_id = :ticket AND comment_id IS NULL))`,
+    { ticket: ticketId, due: dueAt },
+  )
 }
 
-export function isStarted(app: App, ticketId: number): boolean {
-  return app.db.get('SELECT 1 FROM starts WHERE ticket_id = ?', ticketId) !== undefined
+/** Undefined for an ordinary ticket. */
+export function sendsOfStart(app: App, ticketId: number): number | undefined {
+  return app.db.get<{ sends: number }>('SELECT sends FROM starts WHERE ticket_id = ?', ticketId)?.sends
 }
 
 export function endStart(app: App, ticketId: number): void {
@@ -64,14 +71,12 @@ export function countSend(app: App, messageId: number): void {
   )
 }
 
-/** False for a start that is decided, because it needs none. */
-export function areSendsUsed(app: App, ticketId: number): boolean {
-  const start = app.db.get('SELECT 1 FROM starts WHERE ticket_id = ? AND decided = 0 AND sends >= ?', ticketId, MAX_SENDS)
-  return start !== undefined
-}
-
-export function decideStart(app: App, ticketId: number): void {
-  app.db.run('UPDATE starts SET decided = 1 WHERE ticket_id = ?', ticketId)
+/** Saves the end of the messages for a start, and that it is late. */
+export function applyStep(app: App, ticketId: number, step: Step): void {
+  if (step === 'decided' || step === 'decided-and-late') {
+    app.db.run('UPDATE starts SET decided = 1 WHERE ticket_id = ?', ticketId)
+  }
+  if (step === 'late' || step === 'decided-and-late') makeLate(app, ticketId)
 }
 
 export function hasStartsInTime(app: App): boolean {

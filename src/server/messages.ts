@@ -1,7 +1,13 @@
+import { randomBytes } from 'node:crypto'
 import { localTime } from '../shared/time.ts'
 import type { TicketRef } from '../shared/types.ts'
 
 /** All texts that go to a thread, and the command in them. */
+
+/** The last line of a message has it, so that the T3 Code database can tell whether the message arrived. */
+export function newReference(): string {
+  return `kb-${randomBytes(6).toString('hex')}`
+}
 
 export interface BoardNews {
   tickets: { key: string; title: string; parent: TicketRef | null; start?: TicketStart | null }[]

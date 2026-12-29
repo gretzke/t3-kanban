@@ -228,6 +228,7 @@ export const MIGRATIONS = [
   CREATE TABLE starts (
     ticket_id INTEGER PRIMARY KEY REFERENCES tickets(id) ON DELETE CASCADE,
     due_at TEXT NOT NULL,
+    last_message_id INTEGER NOT NULL DEFAULT 0,
     sends INTEGER NOT NULL DEFAULT 0,
     online_ms INTEGER NOT NULL DEFAULT 0,
     decided INTEGER NOT NULL DEFAULT 0,

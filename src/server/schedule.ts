@@ -1,20 +1,19 @@
 import type { App } from './app.ts'
 import { ensureChat } from './chat.ts'
 import { messageOf } from './errors.ts'
-import { addTicketItem, factsOf, hasWaitingStarts, lastMessageState } from './outbox.ts'
+import { addTicketItem, factsOf, lastMessageState, refreshWaitingStarts } from './outbox.ts'
 import { projectById } from './projects.ts'
+import { stepOf } from './start-step.ts'
 import {
   addOnlineTime,
-  decideStart,
+  applyStep,
   hasStartsInTime,
   makeLate,
   makeProjectLate,
-  MAX_SENDS,
   projectsWithStarts,
   startsOfProject,
   type StartRow,
 } from './starts.ts'
-import { ACTIVE_STATUSES, type Turn } from './t3-db.ts'
 import { reportTicket, SELECT_TICKET, startTicket, type TicketRow } from './tickets.ts'
 
 /*
@@ -22,13 +21,9 @@ import { reportTicket, SELECT_TICKET, startTicket, type TicketRow } from './tick
  * Then the server follows it until somebody claims it or moves it.
  */
 
-const MINUTE_MS = 60_000
-/** After the failed turn number 1, 2, 3 and 4. */
-const PAUSES_MS = [1, 5, 30, 120].map((minutes) => minutes * MINUTE_MS)
-const RESET_DELAY_MS = 5 * MINUTE_MS
-const SAMPLE_MS = MINUTE_MS
+const SAMPLE_MS = 60_000
 /** A longer gap between two samples means that the Mac was asleep. */
-const MAX_SAMPLE_GAP_MS = 3 * MINUTE_MS
+const MAX_SAMPLE_GAP_MS = 3 * SAMPLE_MS
 
 export interface Schedule {
   /** Never rejects. */
@@ -71,7 +66,7 @@ export function createSchedule(app: App): Schedule {
       for (const id of projects) {
         if (isStopped) return
         await guarded(app, id, async () => {
-          if (hasWaitingStarts(app, id)) await ensureChat(app, id, time)
+          if (refreshWaitingStarts(app, id)) await ensureChat(app, id)
         })
       }
     } finally {
@@ -133,41 +128,6 @@ export function startDue(app: App, time: Date): void {
   }
 }
 
-/** What is known about the last message of a started ticket that arrived. */
-export interface StartFacts {
-  /** All sends of this start. */
-  sends: number
-  /** The messages that arrived, so also the number of the turn. */
-  arrivals: number
-  sentAt: string
-  /** 'none' if the chat has no such turn. Null if the T3 database cannot be read. */
-  turn: Turn | 'none' | null
-  chat: 'live' | 'gone' | null
-}
-
-/** What to do about a started ticket that nobody took. The first condition that is true counts. */
-export function stepOf(facts: StartFacts, time: Date): 'wait' | 'decided' | 'send' | 'late' {
-  const { turn, chat, sends, arrivals } = facts
-  if (turn === null) return 'wait'
-  if (turn === 'none') {
-    if (chat !== 'gone') return 'wait'
-  } else {
-    if (turn.status === 'completed' || turn.status === 'rolled_back' || turn.status === 'cancelled') return 'decided'
-    if (ACTIVE_STATUSES.includes(turn.status)) return 'wait'
-    if (turn.status !== 'failed' && turn.status !== 'interrupted') return 'wait'
-    if (turn.isStopped) return 'decided'
-    if (turn.willResume) return 'wait'
-  }
-  if (sends >= MAX_SENDS) return 'late'
-  const { endedAt, resetAt } = turn === 'none' ? { endedAt: null, resetAt: null } : turn
-  const pause = PAUSES_MS[Math.min(arrivals, PAUSES_MS.length) - 1]!
-  const next = Math.max(
-    Date.parse(endedAt ?? facts.sentAt) + pause,
-    resetAt === null ? 0 : Date.parse(resetAt) + RESET_DELAY_MS,
-  )
-  return time.getTime() >= next ? 'send' : 'wait'
-}
-
 function followProject(app: App, projectId: string, time: Date): void {
   app.db.tx(() => {
     if (projectById(app, projectId).hidden) makeProjectLate(app, projectId)
@@ -181,8 +141,7 @@ function followStart(app: App, start: StartRow, time: Date): void {
   const facts = state === 'sent' ? factsOf(app, start) : null
   if (!facts) return
   const step = stepOf(facts, time)
-  if (step === 'decided') decideStart(app, start.ticket_id)
-  if (step === 'late') makeLate(app, start.ticket_id)
+  applyStep(app, start.ticket_id, step)
   if (step === 'send') {
     addTicketItem(app, { id: start.ticket_id, project_id: start.project_id })
     // The change event also wakes the outbox.
