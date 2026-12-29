@@ -97,21 +97,32 @@ export function readDeliveryNotifications(app: App, messageId: number): void {
   if (changed > 0) app.db.changed('notifications')
 }
 
-/** A notification about a ticket that is no longer in the message changes to a ticket that is. */
+/** Only archived tickets are left in the message. After a restore the same message can cause a new notification. */
+export function closeDeliveryNotifications(app: App, messageId: number): void {
+  const changed = app.db.run(
+    `UPDATE notifications SET read_at = COALESCE(read_at, ?), dedupe_key = 'archived:' || id WHERE dedupe_key GLOB ?`,
+    now(),
+    `delivery:${messageId}:*`,
+  )
+  if (changed > 0) app.db.changed('notifications')
+}
+
+/** A notification about a ticket that is no longer news in the message changes to the given ticket. */
 export function moveDeliveryNotifications(
   app: App,
   messageId: number,
   ticket: { ticket_id: number; key: string; title: string },
+  news: { ticket_id: number }[],
 ): void {
   const changed = app.db.run(
     `UPDATE notifications SET ticket_id = :ticket, title = :title
      WHERE dedupe_key GLOB :keys
-       AND ticket_id NOT IN (SELECT ticket_id FROM message_items WHERE message_id = :message)`,
+       AND ticket_id NOT IN (SELECT value FROM json_each(:news))`,
     {
       ticket: ticket.ticket_id,
       title: `${ticket.key} ${ticket.title}`,
       keys: `delivery:${messageId}:*`,
-      message: messageId,
+      news: JSON.stringify(news.map(({ ticket_id: id }) => id)),
     },
   )
   if (changed > 0) app.db.changed('notifications')

@@ -6,7 +6,12 @@ import { now } from './db.ts'
 import { conflict, messageOf, notFound } from './errors.ts'
 import { mediaOf, mediaPath } from './media.ts'
 import { answerMessage, boardMessage } from './messages.ts'
-import { moveDeliveryNotifications, notifyNotDelivered, readDeliveryNotifications } from './notifications.ts'
+import {
+  closeDeliveryNotifications,
+  moveDeliveryNotifications,
+  notifyNotDelivered,
+  readDeliveryNotifications,
+} from './notifications.ts'
 import { projectLabel, showThread } from './projects.ts'
 import { answerOf, questionByNumber } from './questions.ts'
 import type { T3Calls } from './t3-cli.ts'
@@ -150,20 +155,8 @@ function insertMessage(
 /** The ticket left Todo or the board. A message that T3 Code perhaps has keeps its items. */
 export function dropTicketItem(app: App, ticketId: number): void {
   for (const { id, state } of messagesOfTicket(app, ticketId)) {
-    if (state !== 'pending' && state !== 'failed') continue
-    dropStaleItems(app, id)
-    if (isOnlyArchived(app, id)) readDeliveryNotifications(app, id)
+    if (state === 'pending' || state === 'failed') dropStaleItems(app, id)
   }
-}
-
-/** The message only tells of archived tickets. A comment is still news. */
-function isOnlyArchived(app: App, messageId: number): boolean {
-  const { items, archived } = app.db.get<{ items: number; archived: number }>(
-    `SELECT COUNT(*) AS items, COUNT(*) FILTER (WHERE comment_id IS NULL AND archived_at IS NOT NULL) AS archived
-     FROM message_items JOIN tickets ON tickets.id = ticket_id WHERE message_id = ?`,
-    messageId,
-  )!
-  return items > 0 && items === archived
 }
 
 /** Before the delete of a ticket. The cascade would also delete the notification of the other items. */
@@ -184,8 +177,24 @@ function messagesOfTicket(app: App, ticketId: number): Pick<MessageRow, 'id' | '
 }
 
 function followRemainingItems(app: App, messageId: number): void {
-  const first = itemsOf(app, messageId)[0]
-  if (first) moveDeliveryNotifications(app, messageId, first)
+  const items = itemsOf(app, messageId)
+  const subject = subjectOf(items)
+  if (subject) moveDeliveryNotifications(app, messageId, subject, items.filter(isNews))
+}
+
+/** A comment is news also on an archived ticket. */
+function isNews(item: ItemRow): boolean {
+  return item.comment_id !== null || item.archived_at === null
+}
+
+/** The item that a notification about the message names. */
+function subjectOf(items: ItemRow[]): ItemRow | undefined {
+  return items.find(isNews) ?? items[0]
+}
+
+function isOnlyArchived(app: App, messageId: number): boolean {
+  const items = itemsOf(app, messageId)
+  return items.length > 0 && !items.some(isNews)
 }
 
 /**
@@ -213,6 +222,7 @@ export function dropStaleItems(app: App, messageId: number, arrivalChecked = fal
     messageId,
   )
   if (cancelled > 0) readDeliveryNotifications(app, messageId)
+  else if (isOnlyArchived(app, messageId)) closeDeliveryNotifications(app, messageId)
 }
 
 /** A new orchestrator chat gets the waiting messages without a further wait. */
@@ -511,7 +521,7 @@ function postpone(app: App, message: MessageRow, error: string): void {
     message.id,
   )
   dropStaleItems(app, message.id)
-  if (failures === FAILURES_BEFORE_NOTIFICATION) notifyUser(app, message.id)
+  if (failures >= FAILURES_BEFORE_NOTIFICATION) notifyUser(app, message.id)
   reportChange(app, message)
   app.log('info', 'message.pending', { id: message.id, kind: message.kind, error })
 }
@@ -535,7 +545,7 @@ function finish(app: App, message: MessageRow, state: 'sent' | 'failed' | 'uncer
   })
 }
 
-/** Once per message, and again after a retry of the user. */
+/** Once per message, and again after a retry of the user or after the archive closed the notification. */
 function notifyUser(app: App, id: number): void {
   const message = messageById(app, id)!
   if (message.state === 'cancelled') return
@@ -546,7 +556,7 @@ function notifyUser(app: App, id: number): void {
     notifyNotDelivered(app, { ...about, questionNumber: number, title: `Q-${number} ${question}` })
     return
   }
-  const ticket = itemsOf(app, id)[0]
+  const ticket = subjectOf(itemsOf(app, id))
   if (ticket) notifyNotDelivered(app, { ...about, ticketId: ticket.ticket_id, title: `${ticket.key} ${ticket.title}` })
 }
 
@@ -563,11 +573,12 @@ interface ItemRow {
   parent_title: string | null
   comment_id: number | null
   body: string | null
+  archived_at: string | null
 }
 
 function itemsOf(app: App, messageId: number): ItemRow[] {
   return app.db.all<ItemRow>(
-    `SELECT i.ticket_id, i.comment_id, p.prefix || '-' || t.number AS key, t.title,
+    `SELECT i.ticket_id, i.comment_id, p.prefix || '-' || t.number AS key, t.title, t.archived_at,
        p.prefix || '-' || parent.number AS parent_key, parent.title AS parent_title, c.body
      FROM message_items i JOIN tickets t ON t.id = i.ticket_id JOIN projects p ON p.id = t.project_id
        LEFT JOIN tickets parent ON parent.id = t.parent_id LEFT JOIN comments c ON c.id = i.comment_id

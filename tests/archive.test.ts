@@ -230,6 +230,18 @@ const messageStates = (board: Board) =>
   board.row<{ states: string }>('SELECT group_concat(state ORDER BY id) AS states FROM messages').states
 const arriveLate = (board: Board) => board.t3.addMessage(CHAT, `Reference: ${board.firstRef()}`)
 
+/** Registers the chat again, which makes the waiting message due. */
+async function tryNow(board: Board): Promise<void> {
+  for (const threadId of [null, CHAT]) await board.web('PUT', `/api/projects/${DEMO}/orchestrator`, { threadId })
+}
+
+async function tryNowAndWait(board: Board): Promise<void> {
+  const message = () => board.row<{ attempts: number; state: string }>('SELECT attempts, state FROM messages')
+  const { attempts } = message()
+  await tryNow(board)
+  await waitFor('end of the send', () => message().attempts > attempts && message().state !== 'sending')
+}
+
 /** A board whose first send fails and whose next try waits for a call of nextTry(). */
 async function boardAfterFailedSend(t: TestContext, titles = ['Once'], fields: object = {}) {
   const board = await Board.create(t, { timing: { retry1Ms: 60_000, quietMs: 1000, quietMaxMs: 60_000 } })
@@ -238,11 +250,22 @@ async function boardAfterFailedSend(t: TestContext, titles = ['Once'], fields: o
   for (const title of titles) await board.createTicket(title, title === titles[0] ? {} : fields)
   await board.ticketDelivery('DEMO-1', 'failed once', ({ state, error }) => state === 'pending' && error !== null)
   board.t3.behave({})
-  const nextTry = async () => {
-    for (const threadId of [null, CHAT]) await board.web('PUT', `/api/projects/${DEMO}/orchestrator`, { threadId })
-  }
-  return { board, nextTry }
+  return { board, nextTry: () => tryNow(board) }
 }
+
+/** The user has a notification after three failed sends, and the next try waits. All sends still fail. */
+async function boardAfterNotification(t: TestContext, titles = ['Once'], retry3Ms = 60_000) {
+  const board = await Board.create(t, { timing: { retry3Ms, quietMs: 1000, quietMaxMs: 60_000 } })
+  await board.registerChat()
+  board.t3.behave({ send: { fail: 'before' } })
+  for (const title of titles) await board.createTicket(title)
+  await waitFor('notification', async () => (await board.notifications()).length === 1)
+  return board
+}
+
+/** Newest first, with a mark for the unread ones. */
+const noticesOf = async (board: Board) =>
+  (await board.notifications()).map(({ title, readAt }) => title + (readAt === null ? ' unread' : ''))
 
 /** All five sends of the first message fail. */
 async function boardAfterFailedMessage(t: TestContext) {
@@ -291,18 +314,16 @@ test('a parent and its Todo sub-ticket share a message that arrived late: a rest
   assert.equal(messageStates(board), 'sent')
 })
 
-test('an archived ticket that did not arrive causes no t3 call and no notification while t3 fails', async (t) => {
+test('an archived ticket that did not arrive causes no t3 call', async (t) => {
   const { board } = await boardAfterFailedSend(t)
   const { id } = (await board.ticket('DEMO-1')).delivery!
   await change(board, 'DEMO-1', 'archive')
-  board.t3.behave({ show: { fail: 'before' }, send: { fail: 'before' } })
   const calls = () => [board.t3.calls('show').length, board.t3.calls('send').length]
   const before = calls()
   await retry(board, id)
   await waitFor('cancelled', () => messageStates(board) === 'cancelled')
   await settle()
   assert.deepEqual(calls(), before)
-  assert.deepEqual(await board.notifications(), [])
 })
 
 test('of two tickets in an attempted message the archived one is not in the next try', async (t) => {
@@ -375,6 +396,63 @@ test('archive during the third send that fails makes no notification', async (t)
   await change(board, 'DEMO-1', 'archive')
   await waitFor('end of the send', () => messageStates(board) !== 'sending')
   assert.deepEqual(await board.notifications(), [])
+})
+
+test('the notification of a failed message moves from an archived ticket to the other one', async (t) => {
+  const board = await boardAfterNotification(t, ['A', 'B'])
+  for (const _ of [4, 5]) await tryNowAndWait(board)
+  assert.equal(messageStates(board), 'failed')
+  assert.deepEqual(await noticesOf(board), ['DEMO-1 A unread'])
+  await change(board, 'DEMO-1', 'archive')
+  assert.deepEqual(await noticesOf(board), ['DEMO-2 B unread'])
+})
+
+test('the notification is read when a delete leaves only an archived ticket in the message', async (t) => {
+  const board = await boardAfterNotification(t, ['A', 'B'])
+  await change(board, 'DEMO-1', 'archive')
+  await board.web('DELETE', '/api/tickets/DEMO-2')
+  assert.equal(messageStates(board), 'pending')
+  assert.notEqual((await board.notifications())[0]!.readAt, null)
+})
+
+test('archive during the fifth send that fails: the notification of the third one is read', async (t) => {
+  const board = await Board.create(t)
+  await board.registerChat()
+  board.t3.behave({ send: { beforeMs: 800, fail: 'before' } })
+  await board.createTicket('Once')
+  await waitFor('fifth send', () => board.t3.calls('send').length === 5)
+  assert.deepEqual(await noticesOf(board), ['DEMO-1 Once unread'])
+  await change(board, 'DEMO-1', 'archive')
+  await waitFor('failed', () => messageStates(board) === 'failed')
+  assert.deepEqual(await noticesOf(board), ['DEMO-1 Once'])
+})
+
+test('a restored ticket whose fifth send fails gets a new notification', async (t) => {
+  const board = await boardAfterNotification(t)
+  await change(board, 'DEMO-1', 'archive')
+  assert.deepEqual(await noticesOf(board), ['DEMO-1 Once'])
+  await change(board, 'DEMO-1', 'restore')
+  for (const _ of [4, 5]) await tryNowAndWait(board)
+  assert.equal(messageStates(board), 'failed')
+  assert.deepEqual(await noticesOf(board), ['DEMO-1 Once unread', 'DEMO-1 Once'])
+})
+
+test('a restored ticket gets a new notification while t3 cannot even check the chat', async (t) => {
+  const board = await boardAfterNotification(t, ['Once'], 1500)
+  board.t3.behave({ show: { fail: 'before' } })
+  await change(board, 'DEMO-1', 'archive')
+  await change(board, 'DEMO-1', 'restore')
+  await waitFor('second notification', async () => (await board.notifications()).length === 2, 10_000)
+  assert.deepEqual(await noticesOf(board), ['DEMO-1 Once unread', 'DEMO-1 Once'])
+})
+
+test('an archived ticket whose message becomes uncertain gets a new notification', async (t) => {
+  const board = await boardAfterNotification(t)
+  await change(board, 'DEMO-1', 'archive')
+  renameSync(board.t3.t3Database, `${board.t3.t3Database}.away`)
+  await tryNow(board)
+  await waitFor('uncertain', () => messageStates(board) === 'uncertain')
+  assert.deepEqual(await noticesOf(board), ['DEMO-1 Once unread', 'DEMO-1 Once'])
 })
 
 test('without the T3 database the message of an archived ticket is uncertain, and Retry ends it', async (t) => {
