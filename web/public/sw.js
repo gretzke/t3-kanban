@@ -39,7 +39,10 @@ async function openPage(notification) {
 
 function targetOf(navigate) {
   const start = new URL('/', self.location.origin)
-  if (!URL.canParse(navigate)) return start
-  const url = new URL(navigate)
-  return url.origin === start.origin ? url : start
+  try {
+    const url = new URL(navigate)
+    return url.origin === start.origin ? url : start
+  } catch {
+    return start
+  }
 }
