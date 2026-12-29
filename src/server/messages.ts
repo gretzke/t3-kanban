@@ -1,35 +1,23 @@
-/** All texts that go to a thread. No titles, because an agent can edit a title. */
+/** All texts that go to a thread, and the command in them. */
 
-export function startMessage(cmd: string, key: string): string {
-  const lines = [
-    `Work on ticket ${key} from the user's kanban board.`,
-    '',
-    `1. Run \`${cmd} claim ${key}\`. Then run \`${cmd} show ${key}\` to read the ticket, its comments and the paths of its media.`,
-    `2. Run \`${cmd} tags\`. Add tags that fit with \`${cmd} tag add ${key} <tag>\`. Use existing tags if they fit.`,
-    `3. Do the work. Record important decisions with \`${cmd} comment ${key} "<text>"\`.`,
-    `4. If you need a decision from the user, use \`${cmd} question ask\`. Continue with all work that does not depend on the answer. Do not wait or poll. The answer arrives in this thread.`,
-    `5. When the work is ready for the user, run \`${cmd} move ${key} review --comment "<result>"\`. Use \`done\` only if the user has nothing left to check.`,
-    '',
-    `The kanban skill has the full rules. \`${cmd} --help\` lists all commands.`,
-  ]
-  if (cmd === 'kanban') lines.push('If the shell does not find kanban, use ~/.kanban/bin/kanban.')
-  return lines.join('\n')
+export interface BoardNews {
+  tickets: { key: string; title: string }[]
+  comments: { key: string; body: string; paths: string[] }[]
 }
 
-export function resumeMessage(cmd: string, key: string, ref: string): string {
-  return `The user wants you to continue the work on ticket ${key} from the kanban board.
-
-Run \`${cmd} claim ${key}\`. Then run \`${cmd} show ${key}\` to read the new comments. When the work is ready, run \`${cmd} move ${key} review --comment "<result>"\`.
-
-Reference: ${ref}`
-}
-
-export function commentMessage(cmd: string, key: string, body: string, paths: string[], ref: string): string {
-  const parts = [`The user commented on ticket ${key} on the kanban board:`]
-  if (body) parts.push(body)
-  if (paths.length > 0) parts.push(['Attached files:', ...paths.map((path) => `- ${path}`)].join('\n'))
+export function boardMessage(cmd: string, projectLabel: string, { tickets, comments }: BoardNews, ref: string): string {
+  const parts = [`New on the kanban board of ${projectLabel}.`]
+  if (tickets.length > 0) {
+    parts.push(['Tickets in Todo:', ...tickets.map(({ key, title }) => `- ${key} ${title}`)].join('\n'))
+  }
+  for (const { key, body, paths } of comments) {
+    const lines = [`Comment from the user on ${key}:`]
+    if (body) lines.push(body)
+    if (paths.length > 0) lines.push('Attached files:', ...paths.map((path) => `- ${path}`))
+    parts.push(lines.join('\n'))
+  }
   parts.push(
-    `This is a message from the user, sent by the kanban board. \`${cmd} show ${key}\` shows the same comment.\nReference: ${ref}`,
+    `Read a ticket with \`${cmd} show <KEY>\`. The kanban board sent this message for the user.\nReference: ${ref}`,
   )
   return parts.join('\n\n')
 }
@@ -49,4 +37,9 @@ ${label}: ${answer.text}
 
 This is the user's answer, sent by the kanban board. \`${cmd} question show ${key}\` shows the same answer.
 Reference: ${ref}`
+}
+
+/** An agent copies the command into a shell. */
+export function shellWord(path: string): string {
+  return /^[A-Za-z0-9/._-]+$/.test(path) ? path : `'${path.replaceAll("'", `'\\''`)}'`
 }

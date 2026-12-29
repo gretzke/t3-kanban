@@ -3,6 +3,7 @@ import {
   STATUSES,
   type AddTagsResult,
   type Comment,
+  type OrchestratorInfo,
   type Project,
   type Question,
   type Status,
@@ -14,6 +15,7 @@ import { usageError, type Client } from './client.ts'
 import {
   addedTags,
   commentText,
+  orchestratorText,
   projectList,
   questionLine,
   questionList,
@@ -198,6 +200,24 @@ export const COMMANDS: Record<string, Command> = {
     async run({ client }) {
       const projects = await client.get<Project[]>('/agent/projects')
       return { json: projects, text: projectList(projects) }
+    },
+  },
+  orchestrator: {
+    usage: 'orchestrator',
+    args: [0, 0],
+    async run({ client }) {
+      const info = await client.get<OrchestratorInfo>('/agent/orchestrator')
+      return { json: info, text: orchestratorText(info) }
+    },
+  },
+  'orchestrator register': {
+    usage: 'orchestrator register [--replace]',
+    options: { replace: flag },
+    args: [0, 0],
+    async run({ client, values }) {
+      const body = { replace: values.flag('replace') }
+      const info = await client.send<OrchestratorInfo>('POST', '/agent/orchestrator', body)
+      return { json: info, text: orchestratorText(info) }
     },
   },
   'question ask': {

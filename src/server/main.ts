@@ -4,15 +4,14 @@ import { fileURLToPath } from 'node:url'
 import type { App } from './app.ts'
 import { defaultHome, kanbanHome, loadConfig } from './config.ts'
 import { openDatabase } from './db.ts'
-import { createDeliveryWorker } from './deliveries.ts'
 import { messageOf, StartupError } from './errors.ts'
 import { Events } from './events.ts'
 import { listen } from './http.ts'
 import { takeLock } from './lock.ts'
 import { createLog } from './log.ts'
 import { resumePreviews, sweepMedia } from './media.ts'
-import { createMonitor } from './monitor.ts'
-import { createDispatcher } from './pickups.ts'
+import { shellWord } from './messages.ts'
+import { createOutboxWorker } from './outbox.ts'
 import { refreshProjects } from './projects.ts'
 import { agentRoutes } from './routes-agent.ts'
 import { humanRoutes } from './routes-human.ts'
@@ -46,7 +45,7 @@ async function main(): Promise<void> {
   const db = await openDatabase(home)
   const app: App = {
     home,
-    command: home === defaultHome() ? 'kanban' : join(home, 'bin', 'kanban'),
+    command: home === defaultHome() ? 'kanban' : shellWord(join(home, 'bin', 'kanban')),
     config,
     db,
     log,
@@ -65,13 +64,7 @@ async function main(): Promise<void> {
   })
   refreshProjects(app)
 
-  const dispatcher = createDispatcher(app)
-  const deliveries = createDeliveryWorker(app)
-  const monitor = createMonitor(app)
-  const work = () => {
-    dispatcher.dispatch()
-    deliveries.pump()
-  }
+  const outbox = createOutboxWorker(app)
   let isPlanned = false
   db.onChange = (event) => {
     events.send(event)
@@ -79,19 +72,15 @@ async function main(): Promise<void> {
     isPlanned = true
     setImmediate(() => {
       isPlanned = false
-      work()
+      outbox.pump()
     })
   }
-  dispatcher.recover()
-  deliveries.recover()
-  work()
-  monitor()
+  outbox.recover()
+  outbox.pump()
   resumePreviews(app)
   const sweep = () => void sweepMedia(app).catch((error) => log('error', 'media.sweep', { error: messageOf(error) }))
   sweep()
   const timers = [
-    setInterval(work, config.timing.dispatchMs),
-    setInterval(monitor, config.timing.monitorMs),
     setInterval(() => refreshProjects(app), PROJECTS_INTERVAL_MS),
     setInterval(sweep, SWEEP_INTERVAL_MS),
   ]

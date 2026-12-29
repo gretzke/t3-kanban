@@ -7,7 +7,7 @@ import { test } from 'node:test'
 import { loadConfig } from '../src/server/config.ts'
 import { MIGRATIONS, openDatabase } from '../src/server/db.ts'
 import { isSimilar, normalizeTag } from '../src/server/tags.ts'
-import { Board, freePorts, NODE, REPO, temporaryFolder } from './harness.ts'
+import { Board, DEMO, freePorts, NODE, REPO, temporaryFolder, waitFor } from './harness.ts'
 
 function startServer(home: string, ...args: string[]) {
   return spawnSync(NODE[0], [NODE[1], join(REPO, 'src/server/main.ts'), ...args], {
@@ -79,11 +79,13 @@ test('the data folder and the socket are private', async (t) => {
 test('the log has no text of tickets and comments', async (t) => {
   const board = await Board.create(t)
   const { key } = await board.createTicket('Secret title', { description: 'Secret description' })
-  await board.startedThread(key)
+  board.t3.addThread({ id: 'chat', projectId: DEMO, title: 'Secret chat' })
+  await board.agent('chat', 'POST', '/agent/orchestrator')
   await board.comment(key, 'Secret comment')
+  await waitFor('message', () => board.t3.messages('chat').length === 1)
   await board.kill('SIGTERM')
   const log = execFileSync('/bin/cat', [join(board.home, 'logs/server.log')], { encoding: 'utf8' })
-  assert.match(log, new RegExp(`pickup.started key="${key}"`))
+  assert.match(log, /message\.sent id=1 kind="board"/)
   assert.match(log, /server\.stopped/)
   assert.doesNotMatch(log, /secret/i)
 })
@@ -104,7 +106,7 @@ test('wrong values in config.json', (t) => {
     ['{"publicUrl":"https://a:b@my-mac.example.ts.net"}', /"publicUrl" must not contain credentials/],
     ['{"allowedLogins":"you@example.com"}', /"allowedLogins" must be a list/],
     ['{"allowedLogins":[" "]}', /"allowedLogins" must not contain an empty login/],
-    ['{"defaultModel":{"provider":"x"}}', /"defaultModel" must be a text/],
+    ['{"allowChildOrchestrator":"yes"}', /"allowChildOrchestrator" must be true or false/],
     ['{"timing":{"nope":1}}', /"timing" has an unknown interval "nope"/],
   ]
   for (const [content, message] of wrong) {
@@ -131,7 +133,7 @@ test('tags are normalized, and similar names are found', () => {
 })
 
 test('tickets keep their place, also after many moves between the same neighbors', async (t) => {
-  const board = await Board.create(t, { config: { maxRunningPerProject: 0 } })
+  const board = await Board.create(t)
   const keys: string[] = []
   for (const title of ['a', 'b', 'c', 'd']) keys.push((await board.createTicket(title)).key)
   const order = async () => {

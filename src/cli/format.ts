@@ -3,6 +3,7 @@ import type {
   Comment,
   Delivery,
   Media,
+  OrchestratorInfo,
   Project,
   Question,
   Tag,
@@ -20,13 +21,12 @@ export function ticketList(tickets: TicketSummary[]): string {
 }
 
 export function ticketText(ticket: TicketDetail): string {
-  const { thread, pickup } = ticket
+  const { thread } = ticket
   const sections = [
     [
       ticketLine(ticket),
       `Created by ${authorName(ticket.createdBy)} at ${ticket.createdAt}, updated at ${ticket.updatedAt}`,
-      thread && `Thread: ${[thread.link ?? thread.id, thread.state, thread.error].filter(Boolean).join('  ')}`,
-      pickup && `Pickup: ${[pickup.state, pickup.error].filter(Boolean).join('  ')}`,
+      thread && `Claimed by thread: ${thread.link ?? thread.id}`,
     ]
       .filter(Boolean)
       .join('\n'),
@@ -82,6 +82,14 @@ function ticketNote(question: Question): string {
 
 export function projectList(projects: Project[]): string {
   return projects.map((project) => `${project.prefix}  ${project.label}  ${project.root}`).join('\n')
+}
+
+export function orchestratorText({ project, orchestrator, isThisThread }: OrchestratorInfo): string {
+  if (!orchestrator) {
+    return `${project.label} has no orchestrator chat. Register this chat with: kanban orchestrator register`
+  }
+  const name = [orchestrator.title, orchestrator.link ?? orchestrator.id].filter(Boolean).join('  ')
+  return `Orchestrator chat of ${project.label}: ${name}${isThisThread ? '  (this chat)' : ''}`
 }
 
 export function tagList(tags: Tag[]): string {

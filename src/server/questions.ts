@@ -1,11 +1,11 @@
 import { LIMITS, type Answer, type Question, type QuestionStatus } from '../shared/types.ts'
 import { requireHuman, requireThread, type Actor, type App } from './app.ts'
 import { now } from './db.ts'
-import { createDelivery, deliveryOf } from './deliveries.ts'
 import { AppError, badRequest, conflict, notFound } from './errors.ts'
 import { assignMedia, mediaOf, removeFilesAfterCommit, toMedia } from './media.ts'
 import { notifyQuestion, readQuestionNotification } from './notifications.ts'
-import { projectLabel, threadLink, type ProjectRow } from './projects.ts'
+import { addAnswerMessage, deliveryOfQuestion } from './outbox.ts'
+import { projectLabel, threadRef, type ProjectRow } from './projects.ts'
 import { ticketById, ticketByKey } from './tickets.ts'
 
 interface QuestionRow {
@@ -54,7 +54,7 @@ function toQuestion(app: App, actor: Actor, row: QuestionRow): Question {
     key: `Q-${row.number}`,
     projectId: row.project_id,
     ticketKey: row.ticket_id === null ? null : ticketById(app, row.ticket_id)!.key,
-    thread: { id: row.thread_id, link: threadLink(app, row.thread_id) },
+    thread: threadRef(app, row.thread_id),
     question: row.question,
     context: row.context,
     options: optionsOf(row),
@@ -63,7 +63,7 @@ function toQuestion(app: App, actor: Actor, row: QuestionRow): Question {
     status: row.status,
     answer: answerOf(row),
     withdrawReason: row.withdraw_reason,
-    delivery: deliveryOf(app, 'question_number', row.number),
+    delivery: deliveryOfQuestion(app, row.number),
     media: mediaOf(app, 'question_id', row.number).map((item) => toMedia(app, item, actor)),
     createdAt: row.created_at,
     closedAt: row.closed_at,
@@ -82,10 +82,10 @@ export function listQuestions(
 ): Question[] {
   return app.db
     .all<QuestionRow>(
-      `SELECT q.* FROM questions q LEFT JOIN deliveries d ON d.question_number = q.number
+      `SELECT q.* FROM questions q LEFT JOIN messages m ON m.question_number = q.number
        WHERE (:status IS NULL OR q.status = :status) AND (:project IS NULL OR q.project_id = :project)
        ORDER BY CASE
-           WHEN d.state IN ('failed', 'uncertain') OR (d.state IN ('pending', 'sending') AND d.error IS NOT NULL) THEN 0
+           WHEN m.state IN ('failed', 'uncertain') OR (m.state IN ('pending', 'sending') AND m.error IS NOT NULL) THEN 0
            WHEN q.status = 'open' AND q.blocking THEN 1
            WHEN q.status = 'open' THEN 2
            ELSE 3 END,
@@ -99,16 +99,6 @@ export function questionsOfTicket(app: App, actor: Actor, ticketId: number): Que
   return app.db
     .all<QuestionRow>('SELECT * FROM questions WHERE ticket_id = ? ORDER BY number DESC', ticketId)
     .map((row) => toQuestion(app, actor, row))
-}
-
-/** The thread waits for the user: a question is open, or its answer is still on the way. */
-export function hasOpenQuestion(app: App, threadId: string): boolean {
-  const row = app.db.get(
-    `SELECT 1 FROM questions q LEFT JOIN deliveries d ON d.question_number = q.number
-     WHERE q.thread_id = ? AND (q.status = 'open' OR d.state IN ('pending', 'sending', 'failed', 'uncertain'))`,
-    threadId,
-  )
-  return row !== undefined
 }
 
 export interface NewQuestion {
@@ -178,7 +168,7 @@ export function answerQuestion(
       now(),
       row.number,
     )
-    createDelivery(app, 'answer', row.number, row.thread_id)
+    addAnswerMessage(app, row.project_id, row.number)
     readQuestionNotification(app, row.number)
     reportChange(app, row)
     return toQuestion(app, actor, questionByNumber(app, row.number))
@@ -219,7 +209,7 @@ export function deleteQuestion(app: App, actor: Actor, key: string, force: boole
   requireHuman(actor)
   app.db.tx(() => {
     const row = questionByKey(app, key)
-    const state = deliveryOf(app, 'question_number', row.number)?.state
+    const state = deliveryOfQuestion(app, row.number)?.state
     if (!force && state && state !== 'sent' && state !== 'cancelled') {
       throw conflict(`The answer to Q-${row.number} is not delivered yet`, 'Use force to delete the question anyway.')
     }

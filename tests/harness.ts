@@ -15,16 +15,13 @@ export const REPO = fileURLToPath(new URL('..', import.meta.url))
 export const NODE = [process.execPath, '--disable-warning=ExperimentalWarning'] as const
 export const DEMO = 'project-demo'
 export const GARDEN = 'project-garden'
+export const CHAT = 'orchestrator-chat'
 
 const FAST_TIMING = {
   t3CallMs: 30_000,
   settleMs: 150,
-  recheckMs: 200,
-  dispatchMs: 500,
-  monitorMs: 100,
-  showMs: 100,
-  graceMs: 300,
-  claimWaitMs: 3000,
+  quietMs: 150,
+  quietMaxMs: 600,
   retry1Ms: 150,
   retry2Ms: 150,
   retry3Ms: 150,
@@ -128,7 +125,11 @@ export class Board {
 
   static async create(t: TestContext, options: BoardOptions = {}): Promise<Board> {
     let board: Board | undefined
-    const home = temporaryFolder(t, async () => board?.kill())
+    const home = temporaryFolder(t, async () => {
+      await board?.kill()
+      const starts = board?.t3.calls('start').length ?? 0
+      if (starts > 0) throw new Error('The board called t3 thread start')
+    })
     const roots = { demo: join(home, 'work/demo'), garden: join(home, 'work/garden') }
     Object.values(roots).forEach((root) => mkdirSync(root, { recursive: true }))
     const projects = options.projects ?? [
@@ -271,10 +272,19 @@ export class Board {
     })
   }
 
-  /** A ticket whose thread started. Returns the thread id. */
-  async startedThread(key: string): Promise<string> {
-    const ticket = await this.ticketWhere(key, 'started', ({ pickup }) => pickup?.state === 'started')
-    return ticket.thread!.id
+  /** A thread of the fake T3 Code that is registered as the orchestrator chat. */
+  async registerChat(id = CHAT, projectId = DEMO): Promise<void> {
+    this.t3.addThread({ id, projectId, title: 'Orchestrator' })
+    await this.web('PUT', `/api/projects/${projectId}/orchestrator`, { threadId: id })
+  }
+
+  /** Waits until the thread has this number of messages, and then for one that must not come. */
+  async messages(count: number, threadId = CHAT): Promise<string[]> {
+    await waitFor(`${count} messages`, () => this.t3.messages(threadId).length >= count)
+    await settle()
+    const messages = this.t3.messages(threadId)
+    if (messages.length !== count) throw new Error(`${messages.length} messages instead of ${count}`)
+    return messages
   }
 
   row<T>(query: string): T {
@@ -297,5 +307,5 @@ export function errorOf(response: Response): { code: string; message: string; hi
   return JSON.parse(response.body.toString('utf8')).error
 }
 
-/** Time for a wrong second start or message to show up. */
+/** Time for a message that must not come to show up. */
 export const settle = () => sleep(800)

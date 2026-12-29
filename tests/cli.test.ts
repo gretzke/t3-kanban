@@ -47,12 +47,12 @@ test('the life of a ticket in text', async (t) => {
   assert.equal(await text(['list', '--tag', 'auth', '--status', 'review', '--limit', '1']), 'DEMO-1  review  Fix login  #auth #mobile-app')
 
   const shown = await text(['show', 'DEMO-1'])
-  for (const part of ['Long\ntext', 'Comment by an agent', '- a\n- b', 'image/jpeg  5 bytes', 'Thread: https://']) {
+  for (const part of ['Long\ntext', 'Comment by an agent', '- a\n- b', 'image/jpeg  5 bytes', 'Claimed by thread: ']) {
     assert.ok(shown.includes(part), part)
   }
   assert.match(await text(['projects']), /^DEMO {2}Demo {2}\/.*\nGP {2}Garden planner {2}\//)
   assert.equal(await text(['delete', 'DEMO-1', '--yes']), 'Deleted DEMO-1')
-  assert.equal(board.t3.calls('start').length + board.t3.calls('send').length, 0)
+  assert.equal(board.t3.calls('send').length, 0)
 })
 
 test('the same objects as JSON, with paths of the media', async (t) => {

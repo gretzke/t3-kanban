@@ -1,7 +1,7 @@
 import { execFile, spawn } from 'node:child_process'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { promisify } from 'node:util'
-import type { Config, Model } from './config.ts'
+import type { Config } from './config.ts'
 import { messageOf } from './errors.ts'
 
 const MAX_PROCESSES = 3
@@ -10,26 +10,29 @@ const KILL_DELAY_MS = 3000
 const OLD_PROCESS_CHECK_MS = 1000
 const PASSED_VARIABLES = ['HOME', 'USER', 'LOGNAME', 'TMPDIR', 'LANG']
 
-export type T3Result<T> = { ok: true; data: T } | { ok: false; error: string; exitCode: number | null; timedOut: boolean }
+export type T3Result<T> = { ok: true; data: T } | { ok: false; error: string }
 
 export interface T3Thread {
-  threadId: string
   projectId: string
   title: string
   link: string | null
-  status: string
-  latestRunId: string | null
+  /** Another thread started it as its subagent. */
+  isDelegated: boolean
   pendingRequestCount: number
-  updatedAt: string
-  /** Error of the last run, only from `thread show`. */
-  error: string | null
 }
 
 export interface ListedThread {
-  threadId: string
+  id: string
   title: string
-  createdBy: string
-  createdAt: string
+  link: string | null
+  status: string
+  updatedAt: string
+}
+
+/** The calls that can share one place in the process limit. */
+export interface T3Calls {
+  showThread(threadId: string): Promise<T3Result<T3Thread>>
+  sendMessage(threadId: string, message: string): Promise<T3Result<null>>
 }
 
 type Fields = Record<string, unknown>
@@ -50,61 +53,54 @@ export class T3Cli {
     this.#config = config
   }
 
-  startThread(projectId: string, title: string, model: Model | null, message: string): Promise<T3Result<string>> {
-    const modelArgs = model
-      ? ['--provider', model.provider, '--model', model.model].concat(
-          Object.entries(model.options).flatMap(([key, value]) => ['--option', `${key}=${value}`]),
-        )
-      : []
-    const args = ['start', projectId, '-', '--title', title, ...modelArgs, '--json']
-    return this.#call(args, message, (output) => text(record(output).threadId))
-  }
-
-  sendMessage(threadId: string, message: string): Promise<T3Result<null>> {
-    return this.#call(['send', threadId, '-', '--json'], message, null)
+  /** Runs several calls without a wait for a free place between them. */
+  async inOnePlace<T>(work: (t3: T3Calls) => Promise<T>): Promise<T> {
+    await this.#enter()
+    try {
+      return await work({
+        showThread: async (threadId) => {
+          const shown = await this.#showThread(threadId)
+          if (this.#stopped) await this.#freeze()
+          return shown
+        },
+        sendMessage: (threadId, message) => this.#call(['send', threadId, '-', '--json'], message, null),
+      })
+    } finally {
+      this.#leave()
+    }
   }
 
   showThread(threadId: string): Promise<T3Result<T3Thread>> {
-    return this.#call(['show', threadId, '--json', '--messages', '0'], '', (output) => {
-      const thread = record(record(output).thread)
-      return {
-        threadId: text(thread.threadId),
-        projectId: text(thread.projectId),
-        title: text(thread.title),
-        link: webLink(thread.link),
-        status: text(thread.status),
-        latestRunId: typeof thread.latestRunId === 'string' ? thread.latestRunId : null,
-        pendingRequestCount: count(thread.pendingRequestCount),
-        updatedAt: text(thread.updatedAt),
-        error: errorText(record(output).error),
-      }
-    })
+    return this.inOnePlace((t3) => t3.showThread(threadId))
   }
 
   listThreads(projectId: string): Promise<T3Result<ListedThread[]>> {
-    return this.#call(['list', '--project', projectId, '--json'], '', (output) => {
-      if (!Array.isArray(output)) throw new Error('not a list')
-      return output.map((item) => {
-        const thread = record(item)
-        return {
-          threadId: text(thread.threadId),
-          title: text(thread.title),
-          createdBy: text(thread.createdBy),
-          createdAt: text(thread.createdAt),
-        }
-      })
-    })
+    return this.inOnePlace(() =>
+      this.#call(['list', '--project', projectId, '--json'], '', (output) => {
+        if (!Array.isArray(output)) throw new Error('not a list')
+        return output.map((item) => {
+          const thread = record(item)
+          return {
+            id: text(thread.threadId),
+            title: text(thread.title),
+            link: webLink(thread.link),
+            status: text(thread.status),
+            updatedAt: text(thread.updatedAt),
+          }
+        })
+      }),
+    )
   }
 
-  /** Waits for a start that a killed server left behind. After the time of a call it stops the process. */
-  waitForOldStart(projectId: string, key: string, startedAt: string): Promise<void> {
-    const part = `thread start ${projectId} - --title ${key} `
-    return this.#waitForOld((command) => command.includes(part), startedAt)
-  }
-
-  waitForOldSend(threadId: string, startedAt: string): Promise<void> {
-    const end = `thread send ${threadId} - --json`
-    return this.#waitForOld((command) => command.endsWith(end), startedAt)
+  /** Waits for a send that a killed server left behind. After the time of a call it stops the process. */
+  async waitForOldSend(threadId: string, startedAt: string): Promise<void> {
+    const deadline = Date.parse(startedAt) + this.#config.timing.t3CallMs
+    for (;;) {
+      const pids = await findProcesses(`thread send ${threadId} - --json`)
+      if (pids.length === 0) return
+      if (Date.now() >= deadline) pids.forEach(killProcess)
+      await sleep(OLD_PROCESS_CHECK_MS)
+    }
   }
 
   /** Starts no new call. Resolves when the running calls are done and their results are saved. */
@@ -114,32 +110,35 @@ export class T3Cli {
     await new Promise((resolve) => setImmediate(resolve))
   }
 
-  async #waitForOld(matches: (command: string) => boolean, startedAt: string): Promise<void> {
-    const deadline = Date.parse(startedAt) + this.#config.timing.t3CallMs
-    for (;;) {
-      const pids = await findProcesses(matches)
-      if (pids.length === 0) return
-      if (Date.now() >= deadline) pids.forEach(killProcess)
-      await sleep(OLD_PROCESS_CHECK_MS)
-    }
+  #showThread(threadId: string): Promise<T3Result<T3Thread>> {
+    return this.#call(['show', threadId, '--json', '--messages', '0'], '', (output) => {
+      const thread = record(record(output).thread)
+      return {
+        projectId: text(thread.projectId),
+        title: text(thread.title),
+        link: webLink(thread.link),
+        isDelegated: thread.relationshipToParent === 'subagent',
+        pendingRequestCount: count(thread.pendingRequestCount),
+      }
+    })
   }
 
   /** Without a parser, exit code 0 is the whole result. */
   async #call<T>(args: string[], input: string, parse: ((output: unknown) => T) | null): Promise<T3Result<T>> {
-    await this.#enter()
-    let result: T3Result<string>
-    try {
-      result = await this.#spawn(args, input)
-    } finally {
-      this.#leave()
-    }
+    const result = await this.#spawn(args, input)
     if (!result.ok) return result
     if (!parse) return { ok: true, data: null as T }
     try {
       return { ok: true, data: parse(JSON.parse(result.data)) }
     } catch {
-      return { ok: false, error: `Unexpected output of t3 thread ${args[0]}`, exitCode: 0, timedOut: false }
+      return { ok: false, error: `Unexpected output of t3 thread ${args[0]}` }
     }
+  }
+
+  /** A stopped server sends nothing after the check of a thread. */
+  #freeze(): Promise<never> {
+    this.#leave()
+    return new Promise(() => {})
   }
 
   /** After a stop it never resolves. The worker leaves its state on disk for the recovery at the next start. */
@@ -191,14 +190,14 @@ export class T3Cli {
       // The child can end before it reads all input. The exit code tells the result.
       child.stdin.on('error', () => {})
       child.stdin.end(input)
-      child.on('error', (error) => finish({ ok: false, error: messageOf(error), exitCode: null, timedOut: false }))
+      child.on('error', (error) => finish({ ok: false, error: messageOf(error) }))
       child.on('close', (exitCode) => {
         if (exitCode === 0 && size <= MAX_OUTPUT_BYTES) {
           finish({ ok: true, data: Buffer.concat(output).toString('utf8') })
           return
         }
         const fallback = timedOut ? `t3 thread ${args[0]} took too long` : `t3 thread ${args[0]} ended with ${exitCode}`
-        finish({ ok: false, error: lastPart(errorOutput) || fallback, exitCode, timedOut })
+        finish({ ok: false, error: lastPart(errorOutput) || fallback })
       })
     })
   }
@@ -212,14 +211,14 @@ function childEnvironment(): NodeJS.ProcessEnv {
   }
 }
 
-async function findProcesses(matches: (command: string) => boolean): Promise<number[]> {
+async function findProcesses(commandEnd: string): Promise<number[]> {
   const { stdout } = await promisify(execFile)('/bin/ps', ['-axww', '-o', 'pid=,command='], {
     maxBuffer: 64 * 1024 * 1024,
   })
   return stdout
     .split('\n')
     .map((line) => /^\s*(\d+) (.*)$/.exec(line))
-    .filter((match) => match !== null && matches(match[2]!.trimEnd()))
+    .filter((match) => match !== null && match[2]!.trimEnd().endsWith(commandEnd))
     .map((match) => Number(match![1]))
 }
 
@@ -253,13 +252,4 @@ function count(value: unknown): number {
 /** The board shows it as a link, so it must not be a javascript: URL. */
 function webLink(value: unknown): string | null {
   return typeof value === 'string' && /^https?:\/\//.test(value) ? value : null
-}
-
-function errorText(value: unknown): string | null {
-  if (typeof value === 'string') return value.slice(0, 500)
-  if (typeof value === 'object' && value !== null) {
-    const message = (value as Fields).message
-    if (typeof message === 'string') return message.slice(0, 500)
-  }
-  return null
 }

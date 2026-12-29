@@ -8,7 +8,6 @@ export interface FakeProject {
   id: string
   title: string
   root: string
-  defaultModel?: object
   icon?: object
   archived?: boolean
 }
@@ -18,11 +17,19 @@ export interface FakeThread {
   project_id: string
   title: string
   status: string
-  runs: number
   pending: number
-  created_at: string
+  delegated: number
   updated_at: string
-  error: string | null
+}
+
+export interface NewFakeThread {
+  id: string
+  projectId: string
+  title: string
+  status?: string
+  /** Another thread started it as its subagent. */
+  delegated?: boolean
+  updatedAt?: string
 }
 
 export interface FakeMessage {
@@ -32,19 +39,15 @@ export interface FakeMessage {
 
 /** How the next calls of one t3 command behave. */
 export interface Behavior {
-  /** Wait before the thread or the message exists. */
+  /** Wait before the effect. */
   beforeMs?: number
   /** Wait between the effect and the end of the process. */
   afterMs?: number
   /** Ends with an error before or after the effect. */
   fail?: 'before' | 'after'
-  /** Projects whose calls never end, to show a start that takes long. */
-  holdProjects?: string[]
 }
 
-export type Behaviors = Partial<Record<'start' | 'send' | 'show' | 'list', Behavior>>
-
-const ACTIVE = ['queued', 'preparing', 'starting', 'running']
+export type Behaviors = Partial<Record<'send' | 'show' | 'list', Behavior>>
 
 export class FakeT3 {
   readonly folder: string
@@ -58,8 +61,8 @@ export class FakeT3 {
   create(projects: FakeProject[]): void {
     this.#withStore((store) =>
       store.exec(`
-        CREATE TABLE threads (thread_id TEXT PRIMARY KEY, project_id TEXT, title TEXT, status TEXT, runs INTEGER,
-          pending INTEGER, created_at TEXT, updated_at TEXT, error TEXT);
+        CREATE TABLE threads (thread_id TEXT PRIMARY KEY, project_id TEXT, title TEXT, status TEXT,
+          pending INTEGER NOT NULL DEFAULT 0, delegated INTEGER NOT NULL, updated_at TEXT);
         CREATE TABLE messages (id INTEGER PRIMARY KEY, thread_id TEXT, text TEXT);
         CREATE TABLE calls (id INTEGER PRIMARY KEY, args TEXT);
       `),
@@ -68,11 +71,7 @@ export class FakeT3 {
     t3.exec(`
       PRAGMA journal_mode=WAL;
       CREATE TABLE projection_projects (project_id TEXT PRIMARY KEY, title TEXT NOT NULL, workspace_root TEXT NOT NULL,
-        project_icon_json TEXT, default_model_selection_json TEXT, archived_at TEXT, deleted_at TEXT);
-      CREATE TABLE orchestration_v2_projection_runs (run_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL,
-        ordinal INTEGER NOT NULL, status TEXT NOT NULL);
-      CREATE TABLE orchestration_v2_projection_runtime_requests (runtime_request_id TEXT PRIMARY KEY,
-        thread_id TEXT NOT NULL, status TEXT NOT NULL);
+        project_icon_json TEXT, archived_at TEXT, deleted_at TEXT);
       CREATE TABLE orchestration_v2_projection_messages (message_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL,
         role TEXT NOT NULL, created_at TEXT NOT NULL, payload_json TEXT NOT NULL);
     `)
@@ -85,12 +84,11 @@ export class FakeT3 {
     this.#withT3((t3) => {
       t3.exec('DELETE FROM projection_projects')
       for (const project of projects) {
-        t3.prepare('INSERT INTO projection_projects VALUES (?, ?, ?, ?, ?, ?, NULL)').run(
+        t3.prepare('INSERT INTO projection_projects VALUES (?, ?, ?, ?, ?, NULL)').run(
           project.id,
           project.title,
           project.root,
           project.icon ? JSON.stringify(project.icon) : null,
-          project.defaultModel ? JSON.stringify(project.defaultModel) : null,
           project.archived ? new Date().toISOString() : null,
         )
       }
@@ -116,17 +114,25 @@ export class FakeT3 {
       .filter((args) => args[1] === command)
   }
 
-  addThread(thread: { id: string; projectId: string; title: string; status?: string }): void {
-    const time = new Date().toISOString()
+  addThread(thread: NewFakeThread): void {
     this.#withStore((store) =>
       store
-        .prepare('INSERT INTO threads VALUES (?, ?, ?, ?, 0, 0, ?, ?, NULL)')
-        .run(thread.id, thread.projectId, thread.title, 'idle', time, time),
+        .prepare('INSERT INTO threads (thread_id, project_id, title, status, delegated, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(
+          thread.id,
+          thread.projectId,
+          thread.title,
+          thread.status ?? 'idle',
+          thread.delegated ? 1 : 0,
+          thread.updatedAt ?? new Date().toISOString(),
+        ),
     )
-    this.#newRun(thread.id, thread.status ?? 'running')
   }
 
-  /** A busy thread gets the message as its next turn. */
+  removeThread(threadId: string): void {
+    this.#withStore((store) => store.prepare('DELETE FROM threads WHERE thread_id = ?').run(threadId))
+  }
+
   addMessage(threadId: string, text: string): void {
     this.#withStore((store) =>
       store.prepare('INSERT INTO messages (thread_id, text) VALUES (?, ?)').run(threadId, text),
@@ -136,56 +142,24 @@ export class FakeT3 {
         .prepare("INSERT INTO orchestration_v2_projection_messages VALUES (?, ?, 'user', ?, ?)")
         .run(crypto.randomUUID(), threadId, new Date().toISOString(), JSON.stringify({ createdBy: 'agent', text })),
     )
-    if (!ACTIVE.includes(this.thread(threadId)!.status)) this.#newRun(threadId, 'running')
   }
 
-  #newRun(threadId: string, status: string): void {
-    this.#withStore((store) => store.prepare('UPDATE threads SET runs = runs + 1 WHERE thread_id = ?').run(threadId))
-    const ordinal = this.thread(threadId)!.runs
-    this.#withT3((t3) =>
-      t3
-        .prepare('INSERT INTO orchestration_v2_projection_runs VALUES (?, ?, ?, ?)')
-        .run(`run:${threadId}:${ordinal}`, threadId, ordinal, status),
-    )
-    this.setStatus(threadId, status)
-  }
-
-  /** Sets the status of the thread, and of its newest run unless runStatus is given. */
-  setStatus(threadId: string, status: string, options: { runStatus?: string; error?: string } = {}): void {
-    this.#withStore((store) =>
-      store
-        .prepare('UPDATE threads SET status = ?, error = ?, updated_at = ? WHERE thread_id = ?')
-        .run(status, options.error ?? null, new Date().toISOString(), threadId),
-    )
-    this.#withT3((t3) =>
-      t3
-        .prepare('UPDATE orchestration_v2_projection_runs SET status = ? WHERE run_id = ?')
-        .run(options.runStatus ?? status, `run:${threadId}:${this.thread(threadId)!.runs}`),
-    )
-  }
-
+  /** Opens or closes a request of T3 Code that waits for the user. */
   setPending(threadId: string, pending: boolean): void {
     this.#withStore((store) =>
       store.prepare('UPDATE threads SET pending = ? WHERE thread_id = ?').run(pending ? 1 : 0, threadId),
     )
-    this.#withT3((t3) => {
-      t3.prepare('DELETE FROM orchestration_v2_projection_runtime_requests WHERE thread_id = ?').run(threadId)
-      if (!pending) return
-      t3.prepare("INSERT INTO orchestration_v2_projection_runtime_requests VALUES (?, ?, 'pending')").run(
-        crypto.randomUUID(),
-        threadId,
-      )
-    })
   }
 
   thread(threadId: string): FakeThread | undefined {
     return this.#rows<FakeThread>('SELECT * FROM threads WHERE thread_id = ?', threadId)[0]
   }
 
-  threads(projectId?: string): FakeThread[] {
+  /** Newest first, without delegated threads, as the real command. */
+  threads(projectId: string): FakeThread[] {
     return this.#rows<FakeThread>(
-      'SELECT * FROM threads WHERE project_id = COALESCE(?, project_id) ORDER BY created_at DESC',
-      projectId ?? null,
+      'SELECT * FROM threads WHERE project_id = ? AND delegated = 0 ORDER BY updated_at DESC',
+      projectId,
     )
   }
 

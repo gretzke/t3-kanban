@@ -3,22 +3,14 @@ import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { StartupError } from './errors.ts'
 
-export interface Model {
-  provider: string
-  model: string
-  options: Record<string, string>
-}
-
 const DEFAULT_TIMING = {
   t3CallMs: 60_000,
   settleMs: 15_000,
-  recheckMs: 30_000,
-  dispatchMs: 30_000,
-  monitorMs: 30_000,
-  showMs: 180_000,
-  graceMs: 120_000,
-  claimWaitMs: 25_000,
-  /** Wait before the second, the third and each later try of a delivery. */
+  /** Quiet time after a new ticket or comment, so that close ones share a message. */
+  quietMs: 10_000,
+  /** Longest wait since the first one of the message. */
+  quietMaxMs: 30_000,
+  /** Wait before the second, the third and each later try of a message. */
   retry1Ms: 15_000,
   retry2Ms: 60_000,
   retry3Ms: 300_000,
@@ -35,9 +27,9 @@ export interface Config {
   allowedLogins: string[]
   t3Command: string
   t3Database: string
-  defaultModel: Model | null
-  maxRunningPerProject: number
   maxUploadMB: number
+  /** Only for tests: a delegated thread can be the orchestrator chat. */
+  allowChildOrchestrator: boolean
   timing: Timing
 }
 
@@ -90,16 +82,8 @@ function logins(value: unknown): string[] {
   })
 }
 
-function model(value: unknown): Model | null {
-  if (value === null) return null
-  if (!isRecord(value)) fail('must be null or {"provider", "model", "options"}')
-  const options = value.options ?? {}
-  if (!isRecord(options)) fail('options must be an object')
-  return {
-    provider: text(value.provider),
-    model: text(value.model),
-    options: Object.fromEntries(Object.entries(options).map(([key, option]) => [key, text(option)])),
-  }
+function boolean(value: unknown): boolean {
+  return typeof value === 'boolean' ? value : fail('must be true or false')
 }
 
 function timing(value: unknown): Timing {
@@ -119,9 +103,8 @@ const READERS: { [K in keyof Config]: Reader<Config[K]> } = {
   allowedLogins: logins,
   t3Command: path,
   t3Database: path,
-  defaultModel: model,
-  maxRunningPerProject: integer(0, 1000),
   maxUploadMB: integer(1, 1_000_000),
+  allowChildOrchestrator: boolean,
   timing,
 }
 
@@ -133,9 +116,8 @@ export const DEFAULT_CONFIG = {
   allowedLogins: [],
   t3Command: '~/.t3/bin/t3',
   t3Database: '~/.t3/userdata/statev2.sqlite',
-  defaultModel: null,
-  maxRunningPerProject: 3,
   maxUploadMB: 4096,
+  allowChildOrchestrator: false,
   timing: {},
 }
 

@@ -32,6 +32,13 @@ export interface ProjectIcon {
   color: string
 }
 
+/** A thread of T3 Code. The link and the title are null until T3 Code was asked for them. */
+export interface ThreadRef {
+  id: string
+  link: string | null
+  title: string | null
+}
+
 export interface Project {
   id: string
   /** First part of the ticket keys, for example DEMO. */
@@ -43,6 +50,8 @@ export interface Project {
   icon: ProjectIcon | null
   /** Archived or deleted in T3 Code, but it still has open tickets. */
   hidden: boolean
+  /** The chat that gets new Todo tickets and comments of the user. */
+  orchestrator: ThreadRef | null
   lastUsedAt: string | null
   counts: Record<Status, number>
 }
@@ -66,31 +75,22 @@ export interface Media {
 
 export type DeliveryState = 'pending' | 'sending' | 'sent' | 'failed' | 'uncertain' | 'cancelled'
 
-/** A message to a T3 thread. */
+/** Why a pending message waits without an error. */
+export type DeliveryReason = 'no_orchestrator' | 'thread_input'
+
+/**
+ * The message to a T3 thread that contains this ticket, comment or answer. Close tickets and comments
+ * share one message, so they can have the same delivery.
+ *
+ * POST /api/deliveries/:id/retry works for a failed or uncertain one, and for a pending one with an
+ * error or the reason thread_input. A retry of an uncertain one can send the message a second time,
+ * so ask the user first. POST /api/deliveries/:id/resolve marks an uncertain one as sent.
+ */
 export interface Delivery {
   id: number
   state: DeliveryState
-  /** Also set for a pending delivery that waits for the next try. */
-  error: string | null
-}
-
-export type PickupState = 'queued' | 'starting' | 'started' | 'failed' | 'cancelled'
-
-/** The newest start or resume of a ticket. */
-export interface Pickup {
-  state: PickupState
-  error: string | null
-  /** The message that resumes a thread. Null if the pickup starts a new thread. */
-  delivery: Delivery | null
-}
-
-export type ThreadState = 'running' | 'needs_input' | 'waiting_answer' | 'ended' | 'failed'
-
-export interface Thread {
-  id: string
-  link: string | null
-  /** Null while the ticket is in Backlog, Review or Done, or while the state is not known. */
-  state: ThreadState | null
+  reason: DeliveryReason | null
+  /** Also set for a pending delivery that waits for the next try after a failure. */
   error: string | null
 }
 
@@ -109,8 +109,10 @@ export interface TicketSummary {
   /** First image or video of the ticket. */
   cover: Media | null
   openQuestions: number
-  pickup: Pickup | null
-  thread: Thread | null
+  /** The thread that claimed the ticket. */
+  thread: ThreadRef | null
+  /** The newest message that told the orchestrator chat about the ticket. Only while the ticket is in Todo. */
+  delivery: Delivery | null
   createdAt: string
   updatedAt: string
   statusChangedAt: string
@@ -122,7 +124,7 @@ export interface Comment {
   body: string
   threadId: string | null
   media: Media[]
-  /** Only for comments of the user on a ticket with a thread. */
+  /** Only for comments of the user. */
   delivery: Delivery | null
   createdAt: string
 }
@@ -140,7 +142,7 @@ export interface Question {
   key: string
   projectId: string
   ticketKey: string | null
-  thread: { id: string; link: string | null }
+  thread: ThreadRef
   question: string
   context: string
   options: string[]
@@ -167,7 +169,7 @@ export interface TicketDetail extends TicketSummary {
   questions: Question[]
 }
 
-export type NotificationKind = 'question' | 'review' | 'pickup_failed' | 'thread_ended'
+export type NotificationKind = 'question' | 'review' | 'delivery_failed'
 
 export interface Notification {
   id: number
@@ -194,6 +196,12 @@ export interface BoardState {
   tickets: TicketSummary[]
   counts: Counts
   maxUploadBytes: number
+}
+
+/** GET /api/projects/:id/threads. The newest 50 threads that can become the orchestrator chat. */
+export interface ProjectThread extends ThreadRef {
+  status: string
+  updatedAt: string
 }
 
 export type ErrorCode =
@@ -267,9 +275,9 @@ export interface AttachMediaBody {
   mediaIds: string[]
 }
 
-/** POST /api/tickets/:key/start */
-export interface StartTicketBody {
-  newThread?: boolean
+/** PUT /api/projects/:id/orchestrator. The result is the Project. Null removes the chat. */
+export interface SetOrchestratorBody {
+  threadId: string | null
 }
 
 /** POST /api/questions/:key/answer. Exactly one of the two. */
@@ -329,4 +337,16 @@ export interface AddTagsResult {
 export interface AgentContext {
   project: Project
   threadId: string | null
+}
+
+export interface RegisterOrchestratorBody {
+  /** Take over from the chat that is registered now. */
+  replace?: boolean
+}
+
+export interface OrchestratorInfo {
+  project: Project
+  orchestrator: ThreadRef | null
+  /** The calling thread is the orchestrator chat. */
+  isThisThread: boolean
 }

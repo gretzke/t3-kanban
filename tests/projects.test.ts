@@ -23,12 +23,12 @@ test('prefixes from titles', () => {
   for (const [title, prefix] of expected) assert.equal(prefixOf(title), prefix, title)
 })
 
-test('prefixes do not collide, Q is reserved, and a rename keeps the prefix', async (t) => {
+test('prefixes do not collide, Q and D are reserved, and a rename keeps the prefix', async (t) => {
   const project = (id: string, title: string) => ({ id, title, root: `/tmp/${id}/${title}` })
-  const projects = [project('a', 'Demo'), project('b', 'Demolition'), project('c', 'Demo'), project('d', 'Q')]
+  const projects = [project('a', 'Demo'), project('b', 'Demolition'), project('c', 'Demo'), project('d', 'Q'), project('e', 'D')]
   const board = await Board.create(t, { projects })
   const prefixes = async () => Object.fromEntries((await board.state()).projects.map(({ id, prefix }) => [id, prefix]))
-  assert.deepEqual(await prefixes(), { a: 'DEMO', b: 'DEMO2', c: 'DEMO3', d: 'Q2' })
+  assert.deepEqual(await prefixes(), { a: 'DEMO', b: 'DEMO2', c: 'DEMO3', d: 'Q2', e: 'D2' })
   assert.deepEqual(
     (await board.state()).projects.filter(({ title }) => title === 'Demo').map(({ label }) => label),
     ['Demo (a)', 'Demo (c)'],

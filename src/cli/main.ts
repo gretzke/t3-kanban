@@ -43,12 +43,14 @@ async function main(argv: string[]): Promise<void> {
   print(values.json ? JSON.stringify(output.json, null, 2) : output.text)
 }
 
-/** The first word, or the first two for "tag" and "question". Options can stand before and between them. */
+const COMMAND_GROUPS = ['tag', 'question', 'orchestrator']
+
+/** The first word, or the first two for a group. Options can stand before and between them. */
 function commandName(argv: string[]): string {
   const options = Object.assign({}, ...Object.values(COMMANDS).map((command) => command.options), GLOBAL_OPTIONS)
   const { positionals } = parseArgs({ args: argv, options, strict: false, allowPositionals: true })
   const [first = '', second = ''] = positionals
-  return first === 'tag' || first === 'question' ? `${first} ${second}`.trim() : first
+  return COMMAND_GROUPS.includes(first) ? `${first} ${second}`.trim() : first
 }
 
 function parse(command: Command, argv: string[]) {
@@ -75,7 +77,7 @@ function readerOf(values: RawValues): Values {
 function helpFor(name: string): string {
   const [group] = name.split(' ')
   const usages = Object.entries(COMMANDS)
-    .filter(([key]) => name === '' || key === name || (!COMMANDS[name] && key.startsWith(`${group} `)))
+    .filter(([key]) => name === '' || key === name || key.startsWith(`${COMMANDS[name] ? name : group} `))
     .map(([, command]) => `  kanban ${command.usage}`)
   const lines = [name === '' ? 'Kanban board for T3 Code projects.\n' : '', 'Usage:', ...usages, '']
   if (group === 'question') lines.push(QUESTION_NOTE, '')

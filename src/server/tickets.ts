@@ -4,19 +4,25 @@ import type {
   Comment,
   Media,
   Status,
-  ThreadState,
   TicketDetail,
   TicketSummary,
 } from '../shared/types.ts'
-import { requireHuman, requireThread, type Actor, type App } from './app.ts'
+import { requireThread, type Actor, type App } from './app.ts'
 import { now } from './db.ts'
-import { createDelivery, deliveryOf } from './deliveries.ts'
-import { AppError, badRequest, conflict, notFound } from './errors.ts'
+import { badRequest, conflict, notFound } from './errors.ts'
 import { statusLabel } from './input.ts'
 import { assignMedia, mediaOf, removeFilesAfterCommit, toMedia, type MediaRow } from './media.ts'
-import { boardCounts, notifyTicket } from './notifications.ts'
-import { cancelQueuedPickup, latestPickup, queuePickup, toPickup } from './pickups.ts'
-import { listProjects, projectById, threadLink } from './projects.ts'
+import { boardCounts, notifyReview } from './notifications.ts'
+import {
+  addCommentItem,
+  addTicketItem,
+  changeableMessagesOf,
+  deliveryOfComment,
+  deliveryOfTicket,
+  dropStaleItems,
+  hasUndeliveredNews,
+} from './outbox.ts'
+import { listProjects, projectById, threadRef } from './projects.ts'
 import { questionsOfTicket } from './questions.ts'
 import { deleteUnusedTags, insertTags, normalizeTag, tagsOfTicket } from './tags.ts'
 
@@ -33,19 +39,13 @@ export interface TicketRow {
   position: number
   created_by: Author
   thread_id: string | null
-  thread_state: ThreadState | null
-  thread_run_id: string | null
-  thread_error: string | null
+  claimed_at: string | null
   created_at: string
   updated_at: string
   status_changed_at: string
 }
 
 const SELECT_TICKET = `SELECT t.*, p.prefix || '-' || t.number AS key FROM tickets t JOIN projects p ON p.id = t.project_id`
-
-export function isActive(status: Status): boolean {
-  return status === 'todo' || status === 'in_progress'
-}
 
 export function ticketById(app: App, id: number): TicketRow | undefined {
   return app.db.get<TicketRow>(`${SELECT_TICKET} WHERE t.id = ?`, id)
@@ -64,13 +64,6 @@ export function ticketByKey(app: App, key: string): TicketRow {
   return ticket
 }
 
-export function ticketsOfThread(app: App, threadId: string): TicketRow[] {
-  return app.db.all<TicketRow>(
-    `${SELECT_TICKET} WHERE t.thread_id = ? AND t.status IN ('todo', 'in_progress')`,
-    threadId,
-  )
-}
-
 export function ticketSummary(app: App, actor: Actor, row: TicketRow): TicketSummary {
   const media = mediaOf(app, 'ticket_id', row.id)
   const cover = media.find((item) => /^(image|video)\//.test(item.mime))
@@ -79,7 +72,6 @@ export function ticketSummary(app: App, actor: Actor, row: TicketRow): TicketSum
        (SELECT COUNT(*) FROM questions WHERE ticket_id = :id AND status = 'open') AS questions`,
     { id: row.id },
   )!
-  const pickup = latestPickup(app, row.id)
   return {
     key: row.key,
     projectId: row.project_id,
@@ -92,15 +84,8 @@ export function ticketSummary(app: App, actor: Actor, row: TicketRow): TicketSum
     mediaCount: media.length,
     cover: cover ? toMedia(app, cover, actor) : null,
     openQuestions: counts.questions,
-    pickup: pickup ? toPickup(app, pickup) : null,
-    thread: row.thread_id
-      ? {
-          id: row.thread_id,
-          link: threadLink(app, row.thread_id),
-          state: row.thread_state,
-          error: row.thread_error,
-        }
-      : null,
+    thread: row.thread_id === null ? null : threadRef(app, row.thread_id),
+    delivery: row.status === 'todo' ? deliveryOfTicket(app, row.id) : null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     statusChangedAt: row.status_changed_at,
@@ -192,8 +177,8 @@ export function createTicket(app: App, actor: Actor, input: NewTicket): TicketDe
     const time = now()
     const id = app.db.insert(
       `INSERT INTO tickets (project_id, number, title, description, status, position, created_by, created_by_thread,
-         client_id, created_at, updated_at, status_changed_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         client_id, created_at, updated_at, status_changed_at, done_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       project.id,
       number,
       input.title,
@@ -206,12 +191,13 @@ export function createTicket(app: App, actor: Actor, input: NewTicket): TicketDe
       time,
       time,
       time,
+      input.status === 'done' ? time : null,
     )
     insertTags(app, { id, project_id: project.id }, input.tags.map(normalizeTag))
     assignMedia(app, input.mediaIds, 'ticket_id', id)
     if (actor.type === 'human') {
       app.db.run('UPDATE projects SET last_used_at = ? WHERE id = ?', time, project.id)
-      if (input.status === 'todo') queuePickup(app, id)
+      if (input.status === 'todo') addTicketItem(app, { id, project_id: project.id })
     }
     const ticket = ticketById(app, id)!
     if (input.claim) claimInTransaction(app, actor, ticket, false)
@@ -323,37 +309,10 @@ export function moveTicket(app: App, actor: Actor, key: string, move: Move): Tic
       setStatus(app, ticket, move.status, defaultPosition(app, move.status))
     }
     if (move.comment) insertComment(app, actor, ticket, { clientId: null, ...move.comment })
-    if (actor.type === 'human') {
-      if (isNewStatus && move.status === 'todo') queuePickup(app, ticket.id)
-    } else {
-      finishAgentMove(app, actor.threadId, ticket, move.status, isNewStatus)
-    }
+    if (isNewStatus && actor.type === 'human' && move.status === 'todo') addTicketItem(app, ticket)
+    if (isNewStatus && actor.type === 'agent' && move.status === 'review') notifyReview(app, ticketById(app, ticket.id)!)
     return ticketDetail(app, actor, ticket.id)
   })
-}
-
-function finishAgentMove(
-  app: App,
-  threadId: string | null,
-  ticket: TicketRow,
-  status: Status,
-  isNewStatus: boolean,
-): void {
-  const givesBack = status === 'todo' || status === 'backlog'
-  if (givesBack && threadId !== null && ticket.thread_id === threadId) detachThread(app, ticket.id)
-  if (isNewStatus && status === 'review') {
-    const moved = ticketById(app, ticket.id)!
-    notifyTicket(app, moved, 'review', moved.status_changed_at, 'Ready for review')
-  }
-}
-
-export function detachThread(app: App, ticketId: number): void {
-  app.db.run(
-    `UPDATE tickets SET thread_id = NULL, thread_state = NULL, thread_run_id = NULL, thread_error = NULL,
-       claimed_at = NULL
-     WHERE id = ?`,
-    ticketId,
-  )
 }
 
 function setStatus(app: App, ticket: TicketRow, status: Status, position: number): void {
@@ -361,18 +320,17 @@ function setStatus(app: App, ticket: TicketRow, status: Status, position: number
   if (status === ticket.status) {
     app.db.run('UPDATE tickets SET position = ?, updated_at = ? WHERE id = ?', position, time, ticket.id)
   } else {
-    cancelQueuedPickup(app, ticket.id)
     app.db.run(
-      'UPDATE tickets SET status = ?, position = ?, status_changed_at = ?, updated_at = ? WHERE id = ?',
-      status,
-      position,
-      time,
-      time,
-      ticket.id,
+      `UPDATE tickets SET status = :status, position = :position, status_changed_at = :time, updated_at = :time,
+         done_at = CASE WHEN :status = 'done' THEN :time END
+       WHERE id = :id`,
+      { status, position, time, id: ticket.id },
     )
-    if (!isActive(status)) {
-      app.db.run('UPDATE tickets SET thread_state = NULL, thread_error = NULL WHERE id = ?', ticket.id)
+    if (status === 'todo' || status === 'backlog') {
+      // The ticket is free again. The orchestrator chat decides who works on it.
+      app.db.run('UPDATE tickets SET thread_id = NULL, claimed_at = NULL WHERE id = ?', ticket.id)
     }
+    if (ticket.status === 'todo') for (const id of changeableMessagesOf(app, ticket.id)) dropStaleItems(app, id)
   }
   reportMove(app, ticket)
 }
@@ -387,85 +345,50 @@ export function claimTicket(app: App, actor: Actor, key: string, takeover: boole
 
 function claimInTransaction(app: App, actor: Actor, ticket: TicketRow, takeover: boolean): void {
   const threadId = requireThread(actor)
-  const isOwn = ticket.thread_id === threadId
-  if (!isOwn) checkClaim(app, ticket, takeover)
-  cancelQueuedPickup(app, ticket.id)
-  if (isOwn && ticket.status === 'in_progress' && ticket.thread_state === 'running') return
-
+  checkClaim(app, ticket, threadId, takeover)
   if (ticket.status !== 'in_progress') {
     setStatus(app, ticket, 'in_progress', defaultPosition(app, 'in_progress'))
   }
-  app.db.run(
-    `UPDATE tickets SET thread_id = ?, thread_state = 'running', thread_error = NULL, claimed_at = ?,
-       thread_run_id = CASE WHEN ? THEN thread_run_id ELSE NULL END
-     WHERE id = ?`,
-    threadId,
-    now(),
-    isOwn ? 1 : 0,
-    ticket.id,
-  )
+  app.db.run('UPDATE tickets SET thread_id = ?, claimed_at = ? WHERE id = ?', threadId, now(), ticket.id)
   touchTicket(app, ticket)
 }
 
-function checkClaim(app: App, ticket: TicketRow, takeover: boolean): void {
-  if (latestPickup(app, ticket.id)?.state === 'starting') throw startingConflict(ticket.key)
-  if (ticket.thread_id === null) {
-    if (ticket.status !== 'review' && ticket.status !== 'done') return
+function checkClaim(app: App, ticket: TicketRow, threadId: string, takeover: boolean): void {
+  if (ticket.thread_id === threadId) {
+    if (ticket.status !== 'in_progress') return
+    // Subagents of one chat share its thread id, so the second claim must fail.
+    throw conflict(
+      `${ticket.key} is already claimed by this thread since ${ticket.claimed_at}. ` +
+        'If you made that claim, continue. If another subagent made it, choose another ticket.',
+    )
+  }
+  if (ticket.thread_id !== null && !takeover) {
+    throw conflict(
+      `${ticket.key} is claimed by another thread: ${threadRef(app, ticket.thread_id).link ?? ticket.thread_id}. ` +
+        'Choose another ticket, or use --takeover if you replace that thread.',
+    )
+  }
+  if (ticket.status === 'review' || ticket.status === 'done') {
     throw conflict(`${ticket.key} is in ${statusLabel(ticket.status)}. Move it to todo first.`)
   }
-  const hasEnded = ticket.thread_state === 'ended' || ticket.thread_state === 'failed'
-  if (takeover && (hasEnded || ticket.status !== 'in_progress')) return
-  throw conflict(
-    `${ticket.key} is claimed by another thread: ${threadLink(app, ticket.thread_id) ?? ticket.thread_id}. ` +
-      'Choose another ticket, or use --takeover if that thread has ended.',
-  )
-}
-
-export function startingConflict(key: string): AppError {
-  return conflict(`A thread is starting for ${key}. Try again in one minute.`)
-}
-
-/** Starts or resumes the work now, or tries it again after a failure. */
-export function startTicket(app: App, actor: Actor, key: string, newThread: boolean): TicketDetail {
-  requireHuman(actor)
-  return app.db.tx(() => {
-    const ticket = ticketByKey(app, key)
-    if (!isActive(ticket.status)) throw conflict(`${ticket.key} is not in Todo or In progress`)
-    const state = latestPickup(app, ticket.id)?.state
-    if (state === 'queued') throw conflict(`${ticket.key} already waits for a free slot`)
-    if (state === 'starting') throw conflict(`A thread is starting for ${ticket.key}`)
-    if (ticket.thread_state === 'running' || ticket.thread_state === 'needs_input') {
-      throw conflict(`The thread of ${ticket.key} is still running`)
-    }
-    if (newThread) {
-      detachThread(app, ticket.id)
-      cancelCommentDeliveries(app, ticket.id)
-    }
-    queuePickup(app, ticket.id)
-    touchTicket(app, ticket)
-    return ticketDetail(app, actor, ticket.id)
-  })
-}
-
-function cancelCommentDeliveries(app: App, ticketId: number): void {
-  app.db.run(
-    `UPDATE deliveries SET state = 'cancelled', error = NULL, updated_at = ?
-     WHERE state IN ('pending', 'failed', 'uncertain')
-       AND comment_id IN (SELECT id FROM comments WHERE ticket_id = ?)`,
-    now(),
-    ticketId,
-  )
 }
 
 export function deleteTicket(app: App, actor: Actor, key: string, force: boolean): void {
   app.db.tx(() => {
     const ticket = ticketByKey(app, key)
-    if (!force) checkDelete(app, ticket)
+    if (!force && hasUndeliveredNews(app, ticket.id)) {
+      throw conflict(
+        `A message about ${ticket.key} is not delivered yet`,
+        'Use force to delete the ticket anyway.',
+      )
+    }
     const files = app.db.all<Pick<MediaRow, 'id'>>(
       'SELECT id FROM media WHERE ticket_id = :id OR comment_id IN (SELECT id FROM comments WHERE ticket_id = :id)',
       { id: ticket.id },
     )
+    const messages = changeableMessagesOf(app, ticket.id)
     app.db.run('DELETE FROM tickets WHERE id = ?', ticket.id)
+    for (const id of messages) dropStaleItems(app, id)
     deleteUnusedTags(app)
     removeFilesAfterCommit(
       app,
@@ -476,20 +399,6 @@ export function deleteTicket(app: App, actor: Actor, key: string, force: boolean
     app.db.changed('notifications')
     app.log('info', 'ticket.deleted', { key: ticket.key, by: actor.type })
   })
-}
-
-function checkDelete(app: App, ticket: TicketRow): void {
-  if (latestPickup(app, ticket.id)?.state === 'starting') {
-    throw conflict(`A thread is starting for ${ticket.key}`, 'Use force to delete the ticket anyway.')
-  }
-  const waiting = app.db.get(
-    `SELECT 1 FROM deliveries JOIN comments ON comments.id = comment_id
-     WHERE ticket_id = ? AND state IN ('pending', 'sending', 'uncertain')`,
-    ticket.id,
-  )
-  if (waiting) {
-    throw conflict(`A comment on ${ticket.key} is not delivered yet`, 'Use force to delete the ticket anyway.')
-  }
 }
 
 interface CommentRow {
@@ -514,7 +423,7 @@ function toComment(app: App, actor: Actor, row: CommentRow): Comment {
     body: row.body,
     threadId: row.thread_id,
     media,
-    delivery: deliveryOf(app, 'comment_id', row.id),
+    delivery: deliveryOfComment(app, row.id),
     createdAt: row.created_at,
   }
 }
@@ -528,7 +437,7 @@ export function addComment(app: App, actor: Actor, key: string, input: NewCommen
   })
 }
 
-/** A comment of the user also goes to the thread of the ticket. A comment of an agent never does. */
+/** A comment of the user also goes to the orchestrator chat. A comment of an agent never does. */
 function insertComment(app: App, actor: Actor, ticket: TicketRow, input: NewComment): number {
   if (input.body.trim() === '' && input.mediaIds.length === 0) throw badRequest('The comment is empty')
   const id = app.db.insert(
@@ -541,10 +450,7 @@ function insertComment(app: App, actor: Actor, ticket: TicketRow, input: NewComm
     now(),
   )
   assignMedia(app, input.mediaIds, 'comment_id', id)
-  if (actor.type === 'human') {
-    const isStarting = latestPickup(app, ticket.id)?.state === 'starting'
-    if (ticket.thread_id || isStarting) createDelivery(app, 'comment', id, ticket.thread_id)
-  }
+  if (actor.type === 'human') addCommentItem(app, ticket, id)
   touchTicket(app, ticket)
   return id
 }

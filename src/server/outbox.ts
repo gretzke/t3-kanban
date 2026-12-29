@@ -1,0 +1,537 @@
+import { randomBytes } from 'node:crypto'
+import { setTimeout as sleep } from 'node:timers/promises'
+import type { Delivery, DeliveryReason, DeliveryState } from '../shared/types.ts'
+import { requireHuman, type Actor, type App } from './app.ts'
+import { now } from './db.ts'
+import { conflict, messageOf, notFound } from './errors.ts'
+import { mediaOf, mediaPath } from './media.ts'
+import { answerMessage, boardMessage } from './messages.ts'
+import { notifyNotDelivered, readDeliveryNotifications } from './notifications.ts'
+import { projectLabel, showThread } from './projects.ts'
+import { answerOf, questionByNumber } from './questions.ts'
+import type { T3Calls } from './t3-cli.ts'
+
+/*
+ * The messages of the board to T3 threads. A message is saved in the transaction that makes the
+ * reason for it, and a worker sends it. Each message has a unique reference, so that the T3 Code
+ * database can tell whether an unclear send arrived.
+ */
+
+const MAX_ITEMS = 20
+const MAX_ATTEMPTS = 5
+const FAILURES_BEFORE_NOTIFICATION = 3
+const CLOCK_TOLERANCE_MS = 5000
+const UNCERTAIN = 'The T3 Code database cannot be read, so it is not known whether the message arrived'
+const NOT_ARRIVED = 'The message did not arrive in the thread'
+const INTERNAL_ERROR = 'Internal error. See logs/server.log.'
+
+interface MessageRow {
+  id: number
+  kind: 'board' | 'answer'
+  project_id: string
+  question_number: number | null
+  /** Target of the last attempt. */
+  thread_id: string | null
+  /** Target of the next attempt. Null if the project has no orchestrator chat. */
+  target: string | null
+  ref: string
+  state: DeliveryState
+  /** Sends since the user last ordered a retry. */
+  attempts: number
+  /** Tries in a row that did not send the message, for the wait before the next one. */
+  failures: number
+  /** Retries of the user. */
+  retries: number
+  /** The user ordered a retry although it is not known whether the message arrived. */
+  send_anyway: number
+  waits_for_input: number
+  /** Never cleared. From this time on the message can have arrived. */
+  first_attempt_at: string | null
+  attempt_at: string | null
+  next_try_at: string
+  error: string | null
+  created_at: string
+}
+
+const SELECT_MESSAGE = `SELECT m.*, COALESCE(q.thread_id, p.orchestrator_thread_id) AS target
+  FROM messages m JOIN projects p ON p.id = m.project_id LEFT JOIN questions q ON q.number = m.question_number`
+
+/** The message still waits for its arrival, or its arrival is not certain. */
+const IS_LIVE = "state IN ('pending', 'sending', 'failed', 'uncertain')"
+
+function messageById(app: App, id: number): MessageRow | undefined {
+  return app.db.get<MessageRow>(`${SELECT_MESSAGE} WHERE m.id = ?`, id)
+}
+
+/* Items. All functions of this part run in the transaction of the caller. */
+
+/** Tells the orchestrator chat that the user put the ticket into Todo. */
+export function addTicketItem(app: App, ticket: { id: number; project_id: string }): void {
+  const isTold = app.db.get(
+    `SELECT 1 FROM message_items JOIN messages ON messages.id = message_id
+     WHERE ticket_id = ? AND comment_id IS NULL AND ${IS_LIVE}`,
+    ticket.id,
+  )
+  if (!isTold) addItem(app, ticket, null)
+}
+
+export function addCommentItem(app: App, ticket: { id: number; project_id: string }, commentId: number): void {
+  addItem(app, ticket, commentId)
+}
+
+function addItem(app: App, ticket: { id: number; project_id: string }, commentId: number | null): void {
+  const messageId = openMessage(app, ticket.project_id) ?? insertMessage(app, 'board', ticket.project_id, null)
+  app.db.run(
+    'INSERT INTO message_items (message_id, ticket_id, comment_id) VALUES (?, ?, ?)',
+    messageId,
+    ticket.id,
+    commentId,
+  )
+  extendQuietTime(app, messageId)
+}
+
+/** The newest message that has never been sent and has space for one more item. */
+function openMessage(app: App, projectId: string): number | undefined {
+  return app.db.get<{ id: number }>(
+    `SELECT id FROM messages
+     WHERE kind = 'board' AND project_id = ? AND state = 'pending' AND first_attempt_at IS NULL
+       AND (SELECT COUNT(*) FROM message_items WHERE message_id = messages.id) < ?
+     ORDER BY id DESC LIMIT 1`,
+    projectId,
+    MAX_ITEMS,
+  )?.id
+}
+
+/** A backoff and the wait for an open T3 request stay as they are. */
+function extendQuietTime(app: App, messageId: number): void {
+  const message = messageById(app, messageId)!
+  if (message.failures > 0 || message.waits_for_input) return
+  const { quietMs, quietMaxMs } = app.config.timing
+  const dueAt = Math.min(Date.now() + quietMs, Date.parse(message.created_at) + quietMaxMs)
+  app.db.run('UPDATE messages SET next_try_at = ? WHERE id = ?', new Date(dueAt).toISOString(), messageId)
+}
+
+export function addAnswerMessage(app: App, projectId: string, questionNumber: number): void {
+  insertMessage(app, 'answer', projectId, questionNumber)
+}
+
+function insertMessage(
+  app: App,
+  kind: MessageRow['kind'],
+  projectId: string,
+  questionNumber: number | null,
+): number {
+  const time = now()
+  return app.db.insert(
+    `INSERT INTO messages (kind, project_id, question_number, ref, state, next_try_at, created_at, updated_at)
+     VALUES (?, ?, ?, ?, 'pending', ?, ?, ?)`,
+    kind,
+    projectId,
+    questionNumber,
+    `kb-${randomBytes(6).toString('hex')}`,
+    time,
+    time,
+    time,
+  )
+}
+
+/** The messages that can lose their item of this ticket. */
+export function changeableMessagesOf(app: App, ticketId: number): number[] {
+  return app.db
+    .all<{ id: number }>(
+      `SELECT DISTINCT messages.id FROM messages JOIN message_items ON message_id = messages.id
+       WHERE ticket_id = ? AND state IN ('pending', 'failed')`,
+      ticketId,
+    )
+    .map(({ id }) => id)
+}
+
+/**
+ * The only definition of what is still worth a message. A ticket that left Todo or that a thread
+ * claimed is not. A board message without items is cancelled.
+ */
+export function dropStaleItems(app: App, messageId: number): void {
+  app.db.run(
+    `DELETE FROM message_items WHERE message_id = ? AND comment_id IS NULL
+       AND ticket_id IN (SELECT id FROM tickets WHERE status <> 'todo' OR thread_id IS NOT NULL)`,
+    messageId,
+  )
+  app.db.run(
+    `UPDATE messages SET state = 'cancelled', error = NULL, waits_for_input = 0, updated_at = ?
+     WHERE id = ? AND kind = 'board' AND NOT EXISTS (SELECT 1 FROM message_items WHERE message_id = messages.id)`,
+    now(),
+    messageId,
+  )
+}
+
+/** A new orchestrator chat gets the waiting messages without a further wait. */
+export function makeBoardMessagesDue(app: App, projectId: string): void {
+  app.db.run(
+    `UPDATE messages SET next_try_at = :time, waits_for_input = 0, updated_at = :time
+     WHERE kind = 'board' AND project_id = :project AND state = 'pending'`,
+    { time: now(), project: projectId },
+  )
+}
+
+/* What the board shows. */
+
+export function deliveryOfTicket(app: App, ticketId: number): Delivery | null {
+  return deliveryWhere(
+    app,
+    'm.id = (SELECT MAX(message_id) FROM message_items WHERE ticket_id = ? AND comment_id IS NULL)',
+    ticketId,
+  )
+}
+
+export function deliveryOfComment(app: App, commentId: number): Delivery | null {
+  return deliveryWhere(app, 'm.id = (SELECT message_id FROM message_items WHERE comment_id = ?)', commentId)
+}
+
+export function deliveryOfQuestion(app: App, questionNumber: number): Delivery | null {
+  return deliveryWhere(app, 'm.question_number = ?', questionNumber)
+}
+
+function deliveryWhere(app: App, condition: string, id: number): Delivery | null {
+  const message = app.db.get<MessageRow>(`${SELECT_MESSAGE} WHERE ${condition}`, id)
+  return message ? toDelivery(message) : null
+}
+
+function toDelivery(message: MessageRow): Delivery {
+  return { id: message.id, state: message.state, reason: reasonOf(message), error: message.error }
+}
+
+function reasonOf(message: MessageRow): DeliveryReason | null {
+  if (message.state !== 'pending') return null
+  if (message.target === null) return 'no_orchestrator'
+  return message.waits_for_input ? 'thread_input' : null
+}
+
+/** The user would lose a comment, or the chat gets or got a message about a ticket that is gone. */
+export function hasUndeliveredNews(app: App, ticketId: number): boolean {
+  const item = app.db.get(
+    `SELECT 1 FROM message_items JOIN messages ON messages.id = message_id
+     WHERE ticket_id = ? AND ${IS_LIVE} AND (comment_id IS NOT NULL OR state IN ('sending', 'uncertain'))`,
+    ticketId,
+  )
+  return item !== undefined
+}
+
+/* Controls of the user. */
+
+function requestedMessage(app: App, id: number): MessageRow {
+  const message = messageById(app, id)
+  if (!message) throw notFound('This message does not exist')
+  return message
+}
+
+/** For an uncertain message this can send it a second time. */
+export function retryDelivery(app: App, actor: Actor, id: number): Delivery {
+  requireHuman(actor)
+  return app.db.tx(() => {
+    const message = requestedMessage(app, id)
+    const isStuck = message.state === 'pending' && (message.error !== null || message.waits_for_input === 1)
+    if (!isStuck && message.state !== 'failed' && message.state !== 'uncertain') {
+      throw conflict(`The message is ${message.state}, so there is nothing to try again`)
+    }
+    if (message.target === null) throw conflict('Register an orchestrator chat first.')
+    app.db.run(
+      `UPDATE messages SET state = 'pending', attempts = 0, failures = 0, retries = retries + 1, send_anyway = ?,
+         waits_for_input = 0, next_try_at = ?, error = NULL, updated_at = ?
+       WHERE id = ?`,
+      message.state === 'uncertain' ? 1 : message.send_anyway,
+      now(),
+      now(),
+      id,
+    )
+    dropStaleItems(app, id)
+    reportChange(app, message)
+    return toDelivery(messageById(app, id)!)
+  })
+}
+
+/** The user saw the message in the thread. */
+export function resolveDelivery(app: App, actor: Actor, id: number): Delivery {
+  requireHuman(actor)
+  return app.db.tx(() => {
+    const message = requestedMessage(app, id)
+    if (message.state !== 'uncertain') {
+      throw conflict(`The message is ${message.state}. Only an uncertain one can be resolved.`)
+    }
+    finish(app, message, 'sent', null)
+    return toDelivery(messageById(app, id)!)
+  })
+}
+
+/* The worker. */
+
+export interface OutboxWorker {
+  /** Sends all due messages, one at a time per thread. */
+  pump(): void
+  /** Finds out what happened to the sends of an earlier server process. */
+  recover(): void
+}
+
+export function createOutboxWorker(app: App): OutboxWorker {
+  /** The message that each busy thread works on. */
+  const busy = new Map<string, number>()
+  let timer: NodeJS.Timeout | undefined
+
+  function occupy(threadId: string, message: MessageRow, work: Promise<void>): void {
+    busy.set(threadId, message.id)
+    work
+      .catch((error) => {
+        app.log('error', 'message.error', { id: message.id, error: messageOf(error) })
+        giveUpAfterError(app, message.id)
+      })
+      .finally(() => busy.delete(threadId))
+      .then(pump)
+  }
+
+  function pump(): void {
+    clearTimeout(timer)
+    let nextTry = Infinity
+    for (const message of nextMessages(app)) {
+      const threadId = message.target!
+      if (busy.has(threadId) || [...busy.values()].includes(message.id)) continue
+      const dueAt = Date.parse(message.next_try_at)
+      if (dueAt <= Date.now()) occupy(threadId, message, deliver(app, message.id, threadId))
+      else nextTry = Math.min(nextTry, dueAt)
+    }
+    if (nextTry !== Infinity) timer = setTimeout(pump, Math.max(0, nextTry - Date.now()))
+  }
+
+  return {
+    pump,
+    recover() {
+      for (const message of app.db.all<MessageRow>(`${SELECT_MESSAGE} WHERE m.state = 'sending'`)) {
+        occupy(message.thread_id!, message, recoverSend(app, message))
+      }
+    },
+  }
+}
+
+/** All waiting answers, and the oldest open board message of each project if the project has a chat. */
+function nextMessages(app: App): MessageRow[] {
+  return app.db
+    .all<MessageRow>(
+      `${SELECT_MESSAGE}
+       WHERE m.state = 'pending' AND (m.kind = 'answer' OR m.id = (
+         SELECT MIN(id) FROM messages
+         WHERE kind = 'board' AND project_id = m.project_id AND state IN ('pending', 'sending')))
+       ORDER BY m.id`,
+    )
+    .filter((message) => message.target !== null)
+}
+
+async function deliver(app: App, id: number, threadId: string): Promise<void> {
+  const unclear = await app.t3.inOnePlace((t3) => checkAndSend(app, id, threadId, t3))
+  if (unclear) await settleSend(app, unclear.message, unclear.error)
+}
+
+/** Returns the message if its send ended with an error, so that it is not clear whether it arrived. */
+async function checkAndSend(
+  app: App,
+  id: number,
+  threadId: string,
+  t3: T3Calls,
+): Promise<{ message: MessageRow; error: string } | null> {
+  const message = messageById(app, id)
+  if (message?.state !== 'pending') return null
+  if (message.first_attempt_at !== null) {
+    const arrived = hasArrived(app, message)
+    if (arrived) return save(app, message, (current) => finish(app, current, 'sent', null))
+    if (arrived === null && !message.send_anyway) {
+      return save(app, message, (current) => finish(app, current, 'uncertain', UNCERTAIN))
+    }
+  }
+
+  const shown = await showThread(app, threadId, t3)
+  if (!shown.ok || shown.data.pendingRequestCount > 0) {
+    return save(app, message, (current) => {
+      if (current.target !== threadId) return
+      if (shown.ok) waitForInput(app, current)
+      else postpone(app, current, shown.error)
+    })
+  }
+
+  const sending = beginSend(app, id, threadId)
+  if (!sending) return null
+  const result = await t3.sendMessage(threadId, sending.text)
+  if (!result.ok) return { message: sending.message, error: result.error }
+  return save(app, sending.message, (current) => finish(app, current, 'sent', null))
+}
+
+/** Returns null if the message changed during the check. Then the worker looks at it again. */
+function beginSend(app: App, id: number, threadId: string): { message: MessageRow; text: string } | null {
+  return app.db.tx(() => {
+    dropStaleItems(app, id)
+    const message = messageById(app, id)
+    if (message?.state !== 'pending' || message.target !== threadId) return null
+    if (Date.parse(message.next_try_at) > Date.now()) return null
+    const text = textOf(app, message)
+    app.db.run(
+      `UPDATE messages SET state = 'sending', thread_id = :thread, attempt_at = :time,
+         first_attempt_at = COALESCE(first_attempt_at, :time), attempts = attempts + 1, send_anyway = 0,
+         waits_for_input = 0, error = NULL, updated_at = :time
+       WHERE id = :id`,
+      { thread: threadId, time: now(), id },
+    )
+    reportChange(app, message)
+    return { message: messageById(app, id)!, text }
+  })
+}
+
+async function recoverSend(app: App, message: MessageRow): Promise<void> {
+  await app.t3.waitForOldSend(message.thread_id!, message.attempt_at!)
+  await settleSend(app, message, NOT_ARRIVED)
+}
+
+/** Finds out whether a send with an unclear result arrived. */
+async function settleSend(app: App, message: MessageRow, error: string): Promise<void> {
+  let arrived = hasArrived(app, message)
+  if (arrived === false) {
+    await sleep(app.config.timing.settleMs)
+    arrived = hasArrived(app, message)
+  }
+  save(app, message, (current) => {
+    if (arrived === null) finish(app, current, 'uncertain', UNCERTAIN)
+    else if (arrived) finish(app, current, 'sent', null)
+    else if (current.attempts >= MAX_ATTEMPTS) finish(app, current, 'failed', error)
+    else postpone(app, current, error)
+  })
+}
+
+function hasArrived(app: App, message: MessageRow): boolean | null {
+  const since = new Date(Date.parse(message.first_attempt_at!) - CLOCK_TOLERANCE_MS).toISOString()
+  return app.t3db.hasUserMessage(message.thread_id!, message.ref, since)
+}
+
+/** Saves a result, unless the message was deleted or changed its state in the meantime. */
+function save(app: App, message: MessageRow, write: (current: MessageRow) => void): null {
+  app.db.tx(() => {
+    const current = messageById(app, message.id)
+    if (current?.state === message.state) write(current)
+  })
+  return null
+}
+
+/** The next try first looks whether the message arrived, so this is also safe after a send. */
+function giveUpAfterError(app: App, id: number): void {
+  app.db.tx(() => {
+    const message = messageById(app, id)
+    if (message?.state === 'pending' || message?.state === 'sending') postpone(app, message, INTERNAL_ERROR)
+  })
+}
+
+function waitForInput(app: App, message: MessageRow): void {
+  app.db.run(
+    'UPDATE messages SET waits_for_input = 1, next_try_at = ?, error = NULL, updated_at = ? WHERE id = ?',
+    new Date(Date.now() + app.config.timing.inputRetryMs).toISOString(),
+    now(),
+    message.id,
+  )
+  reportChange(app, message)
+  app.log('info', 'message.waits-for-input', { id: message.id })
+}
+
+function postpone(app: App, message: MessageRow, error: string): void {
+  const { retry1Ms, retry2Ms, retry3Ms } = app.config.timing
+  const wait = [retry1Ms, retry2Ms][message.failures] ?? retry3Ms
+  const failures = message.failures + 1
+  app.db.run(
+    `UPDATE messages SET state = 'pending', failures = ?, waits_for_input = 0, error = ?, next_try_at = ?,
+       updated_at = ?
+     WHERE id = ?`,
+    failures,
+    error,
+    new Date(Date.now() + wait).toISOString(),
+    now(),
+    message.id,
+  )
+  dropStaleItems(app, message.id)
+  if (failures === FAILURES_BEFORE_NOTIFICATION) notifyUser(app, message.id)
+  reportChange(app, message)
+  app.log('info', 'message.pending', { id: message.id, kind: message.kind, error })
+}
+
+function finish(app: App, message: MessageRow, state: 'sent' | 'failed' | 'uncertain', error: string | null): void {
+  app.db.run(
+    'UPDATE messages SET state = ?, waits_for_input = 0, error = ?, updated_at = ? WHERE id = ?',
+    state,
+    error,
+    now(),
+    message.id,
+  )
+  if (state === 'failed') dropStaleItems(app, message.id)
+  if (state === 'sent') readDeliveryNotifications(app, message.id)
+  else notifyUser(app, message.id)
+  reportChange(app, message)
+  app.log(state === 'sent' ? 'info' : 'warn', `message.${state}`, {
+    id: message.id,
+    kind: message.kind,
+    ...(error === null ? {} : { error }),
+  })
+}
+
+/** Once per message, and again after a retry of the user. */
+function notifyUser(app: App, id: number): void {
+  const message = messageById(app, id)!
+  if (message.state === 'cancelled') return
+  const about = { messageId: id, retries: message.retries, projectId: message.project_id, error: message.error! }
+  if (message.question_number !== null) {
+    const { number, question } = questionByNumber(app, message.question_number)
+    notifyNotDelivered(app, { ...about, questionNumber: number, title: `Q-${number} ${question}` })
+    return
+  }
+  const ticket = itemsOf(app, id)[0]
+  if (ticket) notifyNotDelivered(app, { ...about, ticketId: ticket.ticket_id, title: `${ticket.key} ${ticket.title}` })
+}
+
+function reportChange(app: App, message: MessageRow): void {
+  if (message.question_number !== null) app.db.changed('questions', `Q-${message.question_number}`)
+  for (const { key } of itemsOf(app, message.id)) app.db.changed('tickets', key)
+}
+
+interface ItemRow {
+  ticket_id: number
+  key: string
+  title: string
+  comment_id: number | null
+  body: string | null
+}
+
+function itemsOf(app: App, messageId: number): ItemRow[] {
+  return app.db.all<ItemRow>(
+    `SELECT i.ticket_id, i.comment_id, p.prefix || '-' || t.number AS key, t.title, c.body
+     FROM message_items i JOIN tickets t ON t.id = i.ticket_id JOIN projects p ON p.id = t.project_id
+       LEFT JOIN comments c ON c.id = i.comment_id
+     WHERE i.message_id = ? ORDER BY i.id`,
+    messageId,
+  )
+}
+
+function textOf(app: App, message: MessageRow): string {
+  if (message.question_number !== null) {
+    const question = questionByNumber(app, message.question_number)
+    const answer = answerOf(question)!
+    return answerMessage(
+      app.command,
+      `Q-${question.number}`,
+      question.question,
+      { text: answer.text, ownWords: answer.option === null },
+      message.ref,
+    )
+  }
+  const items = itemsOf(app, message.id)
+  const news = {
+    tickets: items.filter((item) => item.comment_id === null),
+    comments: items
+      .filter((item) => item.comment_id !== null)
+      .map(({ key, body, comment_id: commentId }) => ({
+        key,
+        body: body!,
+        paths: mediaOf(app, 'comment_id', commentId!).map((item) => mediaPath(app, item)),
+      })),
+  }
+  return boardMessage(app.command, projectLabel(app, message.project_id), news, message.ref)
+}

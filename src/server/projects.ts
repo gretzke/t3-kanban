@@ -1,20 +1,21 @@
 import { realpathSync } from 'node:fs'
 import { basename, dirname, isAbsolute } from 'node:path'
-import { STATUSES, type AgentContext, type Project, type ProjectIcon, type Status } from '../shared/types.ts'
+import { STATUSES, type AgentContext, type Project, type ProjectIcon, type Status, type ThreadRef } from '../shared/types.ts'
 import type { App } from './app.ts'
 import { now } from './db.ts'
 import { badRequest, notFound } from './errors.ts'
 import type { T3Project } from './t3-db.ts'
-import type { T3Result, T3Thread } from './t3-cli.ts'
+import type { T3Calls, T3Result, T3Thread } from './t3-cli.ts'
 
-const RESERVED_PREFIX = 'Q'
+/** Q-1 is a question and D-1 is a doc. */
+const RESERVED_PREFIXES = ['Q', 'D']
 
 export interface ProjectRow {
   id: string
   title: string
   root: string
   icon_json: string | null
-  default_model_json: string | null
+  orchestrator_thread_id: string | null
   prefix: string
   hidden: number
   last_used_at: string | null
@@ -46,13 +47,12 @@ function saveProject(app: App, project: T3Project, row: ProjectRow | undefined):
   if (!row) {
     if (hidden) return false
     app.db.run(
-      `INSERT INTO projects (id, title, root, icon_json, default_model_json, prefix, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO projects (id, title, root, icon_json, prefix, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
       project.project_id,
       project.title,
       project.workspace_root,
       project.project_icon_json,
-      project.default_model_selection_json,
       freePrefix(app, project.title),
       now(),
     )
@@ -62,16 +62,13 @@ function saveProject(app: App, project: T3Project, row: ProjectRow | undefined):
     row.title === project.title &&
     row.root === project.workspace_root &&
     row.icon_json === project.project_icon_json &&
-    row.default_model_json === project.default_model_selection_json &&
     row.hidden === hidden
   if (same) return false
   app.db.run(
-    `UPDATE projects SET title = ?, root = ?, icon_json = ?, default_model_json = ?, hidden = ?, updated_at = ?
-     WHERE id = ?`,
+    `UPDATE projects SET title = ?, root = ?, icon_json = ?, hidden = ?, updated_at = ? WHERE id = ?`,
     project.title,
     project.workspace_root,
     project.project_icon_json,
-    project.default_model_selection_json,
     hidden,
     now(),
     project.project_id,
@@ -92,7 +89,7 @@ export function prefixOf(title: string): string {
 function freePrefix(app: App, title: string): string {
   const base = prefixOf(title)
   const isFree = (prefix: string) =>
-    prefix !== RESERVED_PREFIX && !app.db.get('SELECT 1 FROM projects WHERE prefix = ?', prefix)
+    !RESERVED_PREFIXES.includes(prefix) && !app.db.get('SELECT 1 FROM projects WHERE prefix = ?', prefix)
   let prefix = base
   for (let number = 2; !isFree(prefix); number++) prefix = `${base}${number}`
   return prefix
@@ -116,7 +113,7 @@ export function listProjects(app: App): Project[] {
      ORDER BY title COLLATE NOCASE, prefix`,
   )
   const counts = ticketCounts(app)
-  return rows.map((row) => toProject(row, rows, counts))
+  return rows.map((row) => toProject(app, row, rows, counts))
 }
 
 function ticketCounts(app: App): Map<string, Record<Status, number>> {
@@ -136,7 +133,12 @@ function noTickets(): Record<Status, number> {
   return Object.fromEntries(STATUSES.map((status) => [status, 0])) as Record<Status, number>
 }
 
-function toProject(row: ProjectRow, visible: ProjectRow[], counts: Map<string, Record<Status, number>>): Project {
+function toProject(
+  app: App,
+  row: ProjectRow,
+  visible: ProjectRow[],
+  counts: Map<string, Record<Status, number>>,
+): Project {
   return {
     id: row.id,
     prefix: row.prefix,
@@ -145,6 +147,7 @@ function toProject(row: ProjectRow, visible: ProjectRow[], counts: Map<string, R
     root: row.root,
     icon: parseIcon(row.icon_json),
     hidden: row.hidden === 1,
+    orchestrator: row.orchestrator_thread_id === null ? null : threadRef(app, row.orchestrator_thread_id),
     lastUsedAt: row.last_used_at,
     counts: counts.get(row.id) ?? noTickets(),
   }
@@ -236,13 +239,17 @@ async function projectOfThread(app: App, threadId: string): Promise<string | nul
   return shown.ok ? shown.data.projectId : null
 }
 
-/** Asks T3 Code for a thread and keeps its link and project. */
-export async function showThread(app: App, threadId: string): Promise<T3Result<T3Thread>> {
-  const shown = await app.t3.showThread(threadId)
+/** Asks T3 Code for a thread and keeps its link, title and project. */
+export async function showThread(
+  app: App,
+  threadId: string,
+  t3: Pick<T3Calls, 'showThread'> = app.t3,
+): Promise<T3Result<T3Thread>> {
+  const shown = await t3.showThread(threadId)
   if (shown.ok) {
     const { projectId, link, title } = shown.data
     app.db.tx(() => {
-      const isNewLink = link !== null && threadLink(app, threadId) !== link
+      const known = threadRef(app, threadId)
       app.db.run(
         `INSERT INTO threads (thread_id, project_id, link, title, seen_at) VALUES (?, ?, ?, ?, ?)
          ON CONFLICT (thread_id) DO UPDATE SET project_id = excluded.project_id,
@@ -253,7 +260,8 @@ export async function showThread(app: App, threadId: string): Promise<T3Result<T
         title,
         now(),
       )
-      if (!isNewLink) return
+      if (known.title === title && known.link === (link ?? known.link)) return
+      app.db.changed('projects')
       app.db.changed('tickets')
       app.db.changed('questions')
     })
@@ -261,13 +269,18 @@ export async function showThread(app: App, threadId: string): Promise<T3Result<T
   return shown
 }
 
-export function threadLink(app: App, threadId: string): string | null {
-  return app.db.get<{ link: string | null }>('SELECT link FROM threads WHERE thread_id = ?', threadId)?.link ?? null
+export function threadRef(app: App, id: string): ThreadRef {
+  const known = app.db.get<Omit<ThreadRef, 'id'>>('SELECT link, title FROM threads WHERE thread_id = ?', id)
+  return { id, link: known?.link ?? null, title: known?.title ?? null }
+}
+
+export function projectView(app: App, id: string): Project {
+  const project = listProjects(app).find((candidate) => candidate.id === id)
+  if (!project) throw notFound('This T3 project does not exist')
+  return project
 }
 
 export async function agentContext(app: App, hints: ProjectHints): Promise<AgentContext> {
-  const row = await findProject(app, hints)
-  const project = listProjects(app).find((candidate) => candidate.id === row.id)
-  if (!project) throw notFound('This T3 project does not exist')
-  return { project, threadId: hints.threadId }
+  const { id } = await findProject(app, hints)
+  return { project: projectView(app, id), threadId: hints.threadId }
 }

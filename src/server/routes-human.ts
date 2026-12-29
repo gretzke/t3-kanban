@@ -1,11 +1,9 @@
 import { LIMITS, type QuestionStatus } from '../shared/types.ts'
 import { HUMAN, type App } from './app.ts'
-import { resolveDelivery, retryDelivery } from './deliveries.ts'
 import { badRequest, notFound } from './errors.ts'
 import type { Events } from './events.ts'
 import { created, noContent, ok, route, type Call, type Route } from './http.ts'
 import {
-  booleanField,
   clientIdField,
   lineField,
   listField,
@@ -24,7 +22,10 @@ import {
   listNotifications,
   readNotifications,
 } from './notifications.ts'
+import { projectThreads, setOrchestrator } from './orchestrator.ts'
+import { resolveDelivery, retryDelivery } from './outbox.ts'
 import { answerQuestion, deleteQuestion, getQuestion, listQuestions } from './questions.ts'
+import { isThreadId } from './t3-cli.ts'
 import { setTags } from './tags.ts'
 import {
   addComment,
@@ -35,7 +36,6 @@ import {
   editTicket,
   getTicket,
   moveTicket,
-  startTicket,
 } from './tickets.ts'
 
 /** The routes of the two web listeners. Access is checked before, in access.ts. */
@@ -92,8 +92,10 @@ export function humanRoutes(app: App, events: Events): Route[] {
     route('POST', '/api/tickets/:key/media', async ({ params, body }) =>
       ok(attachMedia(app, HUMAN, params[0]!, mediaIdsField(await body()))),
     ),
-    route('POST', '/api/tickets/:key/start', async ({ params, body }) =>
-      ok(startTicket(app, HUMAN, params[0]!, booleanField(await body(), 'newThread'))),
+
+    route('GET', '/api/projects/:id/threads', async ({ params }) => ok(await projectThreads(app, params[0]!))),
+    route('PUT', '/api/projects/:id/orchestrator', async ({ params, body }) =>
+      ok(await setOrchestrator(app, HUMAN, params[0]!, threadIdField(await body()))),
     ),
 
     route('POST', '/api/media', async ({ req }) => created(await uploadMedia(app, HUMAN, req))),
@@ -145,6 +147,13 @@ export function questionStatus(query: URLSearchParams): QuestionStatus | null {
   const value = query.get('status')
   if (value === null || value === 'open' || value === 'answered' || value === 'withdrawn') return value
   throw badRequest('The status must be one of open, answered, withdrawn')
+}
+
+function threadIdField(fields: Fields): string | null {
+  if (fields.threadId === null) return null
+  const threadId = textField(fields, 'threadId', 1000)
+  if (!isThreadId(threadId)) throw badRequest('This is not a T3 thread id')
+  return threadId
 }
 
 function answerField(fields: Fields): { option: number } | { text: string } {

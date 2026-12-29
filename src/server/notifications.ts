@@ -47,21 +47,46 @@ function notify(
   app.db.changed('notifications')
 }
 
-export function notifyTicket(
-  app: App,
-  ticket: TicketRow,
-  kind: Exclude<NotificationKind, 'question'>,
-  dedupe: string,
-  body: string,
-): void {
+export function notifyReview(app: App, ticket: TicketRow): void {
   notify(app, {
-    kind,
-    dedupeKey: `${kind}:${ticket.id}:${dedupe}`,
+    kind: 'review',
+    dedupeKey: `review:${ticket.id}:${ticket.status_changed_at}`,
     projectId: ticket.project_id,
     ticketId: ticket.id,
     title: `${ticket.key} ${ticket.title}`,
-    body,
+    body: 'Ready for review',
   })
+}
+
+export function notifyNotDelivered(
+  app: App,
+  message: {
+    messageId: number
+    retries: number
+    projectId: string
+    ticketId?: number
+    questionNumber?: number
+    title: string
+    error: string
+  },
+): void {
+  const { messageId, retries, error, ...about } = message
+  notify(app, {
+    ...about,
+    kind: 'delivery_failed',
+    dedupeKey: `delivery:${messageId}:${retries}`,
+    body: `Not delivered: ${error}`,
+  })
+}
+
+/** The message arrived after all. */
+export function readDeliveryNotifications(app: App, messageId: number): void {
+  const changed = app.db.run(
+    'UPDATE notifications SET read_at = ? WHERE dedupe_key GLOB ? AND read_at IS NULL',
+    now(),
+    `delivery:${messageId}:*`,
+  )
+  if (changed > 0) app.db.changed('notifications')
 }
 
 export function notifyQuestion(
@@ -111,9 +136,9 @@ export function listNotifications(app: App): Notification[] {
 export function boardCounts(app: App): Counts {
   return app.db.get<Counts>(
     `SELECT
-       (SELECT COUNT(*) FROM questions q LEFT JOIN deliveries d ON d.question_number = q.number
-        WHERE q.status = 'open' OR d.state IN ('failed', 'uncertain')
-          OR (d.state IN ('pending', 'sending') AND d.error IS NOT NULL)) AS openQuestions,
+       (SELECT COUNT(*) FROM questions q LEFT JOIN messages m ON m.question_number = q.number
+        WHERE q.status = 'open' OR m.state IN ('failed', 'uncertain')
+          OR (m.state IN ('pending', 'sending') AND m.error IS NOT NULL)) AS openQuestions,
        (SELECT COUNT(*) FROM notifications WHERE read_at IS NULL AND deleted_at IS NULL) AS unreadNotifications`,
   )!
 }

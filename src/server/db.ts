@@ -6,6 +6,7 @@ import { StartupError } from './errors.ts'
 
 const KEPT_BACKUPS = 5
 
+/** Docs, commits, push, the archive and the settings are here already, so that they need no migration later. */
 export const MIGRATIONS = [
   `
   CREATE TABLE projects (
@@ -13,7 +14,7 @@ export const MIGRATIONS = [
     title TEXT NOT NULL,
     root TEXT NOT NULL,
     icon_json TEXT,
-    default_model_json TEXT,
+    orchestrator_thread_id TEXT,
     prefix TEXT NOT NULL UNIQUE,
     next_number INTEGER NOT NULL DEFAULT 1,
     hidden INTEGER NOT NULL DEFAULT 0,
@@ -32,17 +33,15 @@ export const MIGRATIONS = [
     created_by_thread TEXT,
     client_id TEXT UNIQUE,
     thread_id TEXT,
-    thread_state TEXT CHECK (thread_state IN ('running', 'needs_input', 'waiting_answer', 'ended', 'failed')),
-    thread_run_id TEXT,
-    thread_error TEXT,
     claimed_at TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     status_changed_at TEXT NOT NULL,
+    done_at TEXT,
+    archived_at TEXT,
     UNIQUE (project_id, number)
   );
   CREATE INDEX tickets_status ON tickets(status, position);
-  CREATE INDEX tickets_thread ON tickets(thread_id);
   CREATE TABLE tags (
     id INTEGER PRIMARY KEY,
     project_id TEXT NOT NULL REFERENCES projects(id),
@@ -83,7 +82,6 @@ export const MIGRATIONS = [
     closed_at TEXT
   );
   CREATE INDEX questions_ticket ON questions(ticket_id);
-  CREATE INDEX questions_thread ON questions(thread_id);
   CREATE TABLE media (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
@@ -101,40 +99,39 @@ export const MIGRATIONS = [
   CREATE INDEX media_ticket ON media(ticket_id);
   CREATE INDEX media_comment ON media(comment_id);
   CREATE INDEX media_question ON media(question_id);
-  CREATE TABLE pickups (
+  CREATE TABLE messages (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
-    mode TEXT NOT NULL CHECK (mode IN ('start', 'resume')),
-    state TEXT NOT NULL CHECK (state IN ('queued', 'starting', 'started', 'failed', 'cancelled')),
-    thread_id TEXT,
-    attempt_at TEXT,
-    error TEXT,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-  );
-  CREATE INDEX pickups_ticket ON pickups(ticket_id);
-  CREATE UNIQUE INDEX pickups_live ON pickups(ticket_id) WHERE state IN ('queued', 'starting');
-  CREATE TABLE deliveries (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    kind TEXT NOT NULL CHECK (kind IN ('comment', 'answer', 'resume')),
-    comment_id INTEGER UNIQUE REFERENCES comments(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('board', 'answer')),
+    project_id TEXT NOT NULL REFERENCES projects(id),
     question_number INTEGER UNIQUE REFERENCES questions(number) ON DELETE CASCADE,
-    pickup_id INTEGER UNIQUE REFERENCES pickups(id) ON DELETE CASCADE,
     thread_id TEXT,
     ref TEXT NOT NULL UNIQUE,
     state TEXT NOT NULL CHECK (state IN ('pending', 'sending', 'sent', 'failed', 'uncertain', 'cancelled')),
     attempts INTEGER NOT NULL DEFAULT 0,
     failures INTEGER NOT NULL DEFAULT 0,
+    retries INTEGER NOT NULL DEFAULT 0,
+    send_anyway INTEGER NOT NULL DEFAULT 0,
+    waits_for_input INTEGER NOT NULL DEFAULT 0,
+    first_attempt_at TEXT,
     attempt_at TEXT,
-    next_try_at TEXT,
+    next_try_at TEXT NOT NULL,
     error TEXT,
     created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    CHECK ((kind = 'answer') = (question_number IS NOT NULL))
   );
-  CREATE INDEX deliveries_open ON deliveries(thread_id, id) WHERE state IN ('pending', 'sending');
+  CREATE INDEX messages_open ON messages(project_id, id) WHERE state IN ('pending', 'sending');
+  CREATE TABLE message_items (
+    id INTEGER PRIMARY KEY,
+    message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+    comment_id INTEGER UNIQUE REFERENCES comments(id) ON DELETE CASCADE
+  );
+  CREATE UNIQUE INDEX message_items_todo ON message_items(message_id, ticket_id) WHERE comment_id IS NULL;
+  CREATE INDEX message_items_ticket ON message_items(ticket_id);
   CREATE TABLE notifications (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    kind TEXT NOT NULL CHECK (kind IN ('question', 'review', 'pickup_failed', 'thread_ended')),
+    kind TEXT NOT NULL CHECK (kind IN ('question', 'review', 'delivery_failed')),
     dedupe_key TEXT NOT NULL UNIQUE,
     project_id TEXT NOT NULL REFERENCES projects(id),
     ticket_id INTEGER REFERENCES tickets(id) ON DELETE CASCADE,
@@ -153,6 +150,65 @@ export const MIGRATIONS = [
     link TEXT,
     title TEXT,
     seen_at TEXT NOT NULL
+  );
+  CREATE TABLE settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  );
+  CREATE TABLE docs (
+    number INTEGER PRIMARY KEY AUTOINCREMENT,
+    ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL
+  );
+  CREATE TABLE doc_versions (
+    id INTEGER PRIMARY KEY,
+    doc_number INTEGER NOT NULL REFERENCES docs(number) ON DELETE CASCADE,
+    version INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL,
+    author TEXT NOT NULL CHECK (author IN ('human', 'agent')),
+    thread_id TEXT,
+    created_at TEXT NOT NULL,
+    UNIQUE (doc_number, version)
+  );
+  CREATE TABLE commits (
+    id INTEGER PRIMARY KEY,
+    ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+    hash TEXT NOT NULL,
+    patch_id TEXT,
+    subject TEXT NOT NULL,
+    committed_at TEXT NOT NULL,
+    thread_id TEXT,
+    created_at TEXT NOT NULL,
+    UNIQUE (ticket_id, hash)
+  );
+  CREATE INDEX commits_hash ON commits(hash);
+  CREATE INDEX commits_patch ON commits(patch_id);
+  CREATE TABLE commit_files (
+    commit_id INTEGER NOT NULL REFERENCES commits(id) ON DELETE CASCADE,
+    path TEXT NOT NULL,
+    PRIMARY KEY (path, commit_id)
+  ) WITHOUT ROWID;
+  CREATE TABLE push_subscriptions (
+    id INTEGER PRIMARY KEY,
+    endpoint TEXT NOT NULL UNIQUE,
+    p256dh TEXT NOT NULL,
+    auth TEXT NOT NULL,
+    origin TEXT NOT NULL,
+    label TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    last_success_at TEXT,
+    last_error TEXT
+  );
+  CREATE TABLE push_jobs (
+    id INTEGER PRIMARY KEY,
+    subscription_id INTEGER NOT NULL REFERENCES push_subscriptions(id) ON DELETE CASCADE,
+    notification_id INTEGER NOT NULL REFERENCES notifications(id) ON DELETE CASCADE,
+    state TEXT NOT NULL CHECK (state IN ('pending', 'sent', 'failed', 'skipped')),
+    attempts INTEGER NOT NULL DEFAULT 0,
+    next_try_at TEXT,
+    created_at TEXT NOT NULL,
+    UNIQUE (subscription_id, notification_id)
   );
   `,
 ]

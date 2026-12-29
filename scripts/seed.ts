@@ -1,4 +1,4 @@
-// Fills a data folder with invented demo data and a fake T3 Code. It starts no thread.
+// Fills a data folder with invented demo data and a fake T3 Code.
 import { createReadStream, existsSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import type { IncomingMessage } from 'node:http'
 import { basename, join } from 'node:path'
@@ -9,14 +9,27 @@ import { openDatabase } from '../src/server/db.ts'
 import { takeLock } from '../src/server/lock.ts'
 import { createLog } from '../src/server/log.ts'
 import { uploadMedia } from '../src/server/media.ts'
-import { notifyTicket, readNotifications } from '../src/server/notifications.ts'
-import { latestPickup, markFailed, markStarted, setPickupState } from '../src/server/pickups.ts'
+import { notifyNotDelivered, readNotifications } from '../src/server/notifications.ts'
+import { setOrchestrator } from '../src/server/orchestrator.ts'
 import { projectById, refreshProjects } from '../src/server/projects.ts'
-import { answerQuestion, askQuestion, withdrawQuestion, type NewQuestion } from '../src/server/questions.ts'
+import {
+  answerQuestion,
+  askQuestion,
+  withdrawQuestion,
+  type NewQuestion,
+} from '../src/server/questions.ts'
 import { T3Cli } from '../src/server/t3-cli.ts'
 import { T3Db } from '../src/server/t3-db.ts'
-import { addComment, claimTicket, createTicket, moveTicket, ticketByKey, type NewTicket } from '../src/server/tickets.ts'
-import type { DeliveryState, ThreadState } from '../src/shared/types.ts'
+import {
+  addComment,
+  claimTicket,
+  createTicket,
+  getTicket,
+  moveTicket,
+  ticketByKey,
+  type NewTicket,
+} from '../src/server/tickets.ts'
+import type { Comment, Delivery } from '../src/shared/types.ts'
 import type { FakeT3 } from '../tests/fake-t3-store.ts'
 import { createFakeT3 } from '../tests/harness.ts'
 import { DEV_PORT, devHome } from './dev-home.ts'
@@ -25,6 +38,8 @@ const REPO = fileURLToPath(new URL('..', import.meta.url))
 const PHOTO = join(REPO, 'scripts/demo/photo.jpg')
 const CLIP = join(REPO, 'scripts/demo/clip.mp4')
 const HOUR = 3_600_000
+const GONE = 'Thread is no longer available'
+const UNCERTAIN = 'The T3 Code database cannot be read, so it is not known whether the message arrived'
 
 const PROJECTS = [
   { id: 'demo-shop', title: 'Demo shop', icon: 'shopping-cart', color: 'blue' },
@@ -33,12 +48,22 @@ const PROJECTS = [
   { id: 'weather-station', title: 'Weather station', icon: 'cloud-sun', color: 'cyan' },
 ]
 
+/** The threads of each project in the fake T3 Code, newest first. The board can choose one as the orchestrator chat. */
+const THREADS = [
+  { title: 'Orchestrator', status: 'idle' },
+  { title: 'Release notes for the next version', status: 'running' },
+  { title: 'Why is the start screen slow?', status: 'completed' },
+  { title: 'Plan the work for this month and collect all open points from the last review', status: 'waiting' },
+  { title: 'Update the packages', status: 'failed' },
+]
+
 const home = devHome()
 const fake = prepareFolder()
 const app = await openApp()
 await seedDemoShop()
 await seedGardenPlanner()
 await seedRecipeBox()
+await seedWeatherStation()
 seedMany(Number(process.env.KANBAN_SEED_TICKETS ?? 12))
 finish()
 console.log(`Demo data is in ${home}`)
@@ -61,8 +86,20 @@ function prepareFolder(): FakeT3 {
       icon: { kind: 'lucide', name: icon, color },
     })),
   )
-  // A list that never ends keeps the ticket with the state "starting" in that state.
-  t3.behave({ list: { holdProjects: ['demo-shop'] } })
+  for (const project of PROJECTS) {
+    THREADS.forEach(({ title, status }, index) =>
+      t3.addThread({
+        id: `${project.id}-chat-${index + 1}`,
+        projectId: project.id,
+        title: index === 0 ? `${project.title} ${title.toLowerCase()}` : title,
+        status,
+        updatedAt: new Date(Date.now() - index * 7 * HOUR).toISOString(),
+      }),
+    )
+    t3.addThread({ id: `${project.id}-subagent`, projectId: project.id, title: 'Subagent', delegated: true })
+  }
+  // The board shows each message as "sending" for this time.
+  t3.behave({ send: { beforeMs: 1500 } })
   return t3
 }
 
@@ -72,7 +109,6 @@ async function openApp(): Promise<App> {
     tailnetPort: DEV_PORT + 1,
     t3Command: join(fake.folder, 't3'),
     t3Database: fake.t3Database,
-    timing: { t3CallMs: 2 ** 31 - 1, graceMs: 1000, monitorMs: 5000, showMs: 10_000 },
   }
   writeFileSync(join(home, 'config.json'), `${JSON.stringify(settings, null, 2)}\n`)
   const { config } = loadConfig(home)
@@ -105,51 +141,44 @@ async function upload(file: string, name = basename(file)): Promise<string> {
   return (await uploadMedia(app, HUMAN, request)).id
 }
 
-function comment(key: string, actor: Actor, body: string, mediaIds: string[] = []): number {
-  return addComment(app, actor, key, { clientId: null, body, mediaIds }).id
+function comment(key: string, actor: Actor, body: string, mediaIds: string[] = []): Comment {
+  return addComment(app, actor, key, { clientId: null, body, mediaIds })
 }
 
-/** Gives a ticket in Todo a thread that already runs in the fake T3 Code. */
-function start(key: string, state: ThreadState = 'running', error: string | null = null): Actor {
-  const { id, title, project_id: projectId } = ticketByKey(app, key)
-  const threadId = `thread-${key.toLowerCase()}`
-  fake.addThread({ id: threadId, projectId, title: `${key} ${title}` })
-  app.db.tx(() => {
-    const pickup = latestPickup(app, id)!
-    app.db.run('UPDATE pickups SET attempt_at = created_at WHERE id = ?', pickup.id)
-    markStarted(app, pickup, threadId)
-  })
-  claimTicket(app, agent(threadId), key, false)
-  if (state === 'needs_input') fake.setPending(threadId, true)
-  if (state === 'ended' || state === 'waiting_answer') fake.setStatus(threadId, 'completed')
-  if (state === 'failed') fake.setStatus(threadId, 'failed', error ? { error } : {})
+/** The first chat of a project is its orchestrator chat. All its subagents use its thread id. */
+function chatOf(projectId: string): Actor {
+  return agent(`${projectId}-chat-1`)
+}
+
+/** Replaces the work of the outbox. */
+function setDelivery(delivery: Delivery | null, state: 'sent' | 'failed' | 'uncertain', error: string | null = null) {
   app.db.run(
-    'UPDATE tickets SET thread_state = ?, thread_error = ?, thread_run_id = ? WHERE id = ?',
+    `UPDATE messages SET state = ?, error = ?, attempts = 1, first_attempt_at = created_at, attempt_at = created_at,
+       thread_id = COALESCE((SELECT thread_id FROM questions WHERE number = question_number),
+         (SELECT orchestrator_thread_id FROM projects WHERE id = project_id))
+     WHERE id = ?`,
     state,
     error,
-    `run:${threadId}:1`,
-    id,
+    delivery!.id,
   )
-  if (state === 'ended' || state === 'failed') {
-    const current = ticketByKey(app, key)
-    const dedupe = `${current.status_changed_at}:${latestPickup(app, id)!.id}`
-    notifyTicket(app, current, 'thread_ended', dedupe, error ? `Thread failed: ${error}` : 'Thread ended')
+}
+
+/** A ticket of the user in Todo whose message has this state. */
+function todo(projectId: string, title: string, state: 'sent' | 'failed' | 'uncertain', fields: Partial<NewTicket> = {}) {
+  const key = ticket(projectId, title, { ...fields, status: 'todo' })
+  const { delivery } = getTicket(app, HUMAN, key)
+  const error = { sent: null, failed: GONE, uncertain: UNCERTAIN }[state]
+  setDelivery(delivery, state, error)
+  if (error !== null) {
+    const about = { messageId: delivery!.id, retries: 0, projectId, ticketId: ticketByKey(app, key).id }
+    notifyNotDelivered(app, { ...about, title: `${key} ${title}`, error })
   }
-  return agent(threadId)
+  return key
 }
 
 function ask(actor: Actor, projectId: string, question: string, options: string[], fields: Partial<NewQuestion> = {}) {
   const empty = { context: '', recommended: null, ticketKey: null, blocking: false, mediaIds: [] }
   return askQuestion(app, actor, projectById(app, projectId), { question, options, ...empty, ...fields }).key
-}
-
-function setDelivery(column: 'comment_id' | 'question_number', id: number, state: DeliveryState, error: string | null) {
-  app.db.run(
-    `UPDATE deliveries SET state = ?, error = ?, attempts = 1, attempt_at = created_at WHERE ${column} = ?`,
-    state,
-    error,
-    id,
-  )
 }
 
 function age(key: string, hours: number): void {
@@ -158,103 +187,107 @@ function age(key: string, hours: number): void {
   app.db.run('UPDATE tickets SET created_at = :time, updated_at = :time WHERE id = :id', { time, id })
 }
 
+/** Has an orchestrator chat that works. */
 async function seedDemoShop(): Promise<void> {
   const project = 'demo-shop'
-  const checkout = ticket(project, 'Checkout button jumps on small phones', {
-    status: 'todo',
+  await setOrchestrator(app, HUMAN, project, `${project}-chat-1`)
+  const chat = chatOf(project)
+  const checkout = todo(project, 'Checkout button jumps on small phones', 'sent', {
     description:
       'The button moves when the price loads.\n\n**Steps**\n\n1. Open the cart on a small phone\n2. Change the quantity\n\nThe video shows it. The code is in `cart/summary.tsx`.',
     tags: ['checkout', 'mobile'],
     mediaIds: [await upload(PHOTO, 'cart.jpg'), await upload(CLIP, 'jumping-button.mp4')],
   })
-  const worker = start(checkout)
-  comment(checkout, worker, 'The price has no fixed height. I reserve the space and add a test for 320 px.')
-  const human = comment(checkout, HUMAN, 'Also check the gift card row please.')
-  setDelivery('comment_id', human, 'sent', null)
-  comment(checkout, worker, 'Gift card row fixed too. This is the new state.', [await upload(PHOTO, 'after.jpg')])
+  claimTicket(app, chat, checkout, false)
+  comment(checkout, chat, 'The price has no fixed height. I reserve the space and add a test for 320 px.')
+  setDelivery(comment(checkout, HUMAN, 'Also check the gift card row please.').delivery, 'sent')
+  comment(checkout, chat, 'Gift card row fixed too. This is the new state.', [await upload(PHOTO, 'after.jpg')])
   age(checkout, 5)
 
-  const payment = ticket(project, 'Add a second payment provider', { status: 'todo', tags: ['checkout', 'backend'] })
-  start(payment, 'needs_input')
-  comment(payment, HUMAN, 'Start with the sandbox account.')
+  const payment = todo(project, 'Add a second payment provider', 'sent', { tags: ['checkout', 'backend'] })
+  claimTicket(app, agent(`${project}-chat-2`), payment, false)
+  const lost = comment(payment, HUMAN, 'Start with the sandbox account.')
+  setDelivery(lost.delivery, 'failed', GONE)
   age(payment, 3)
 
-  const starting = ticket(project, 'Show delivery dates in the cart', { status: 'todo', tags: ['checkout'] })
-  app.db.tx(() => {
-    const pickup = latestPickup(app, ticketByKey(app, starting).id)!
-    app.db.run('UPDATE pickups SET attempt_at = ? WHERE id = ?', new Date().toISOString(), pickup.id)
-    setPickupState(app, pickup, 'starting')
-  })
-  ticket(project, 'Compress the product photos', { status: 'todo', tags: ['performance'] })
-  ticket(project, 'Search finds plural forms', { status: 'todo', tags: ['search'] })
+  todo(project, 'Show delivery dates in the cart', 'sent', { tags: ['checkout'] })
+  todo(project, 'Compress the product photos', 'failed', { tags: ['performance'] })
+  todo(project, 'Search finds plural forms', 'uncertain', { tags: ['search'] })
 
-  const reviewer = agent('thread-review')
-  const review = ticket(project, 'Order mail in dark mode', { status: 'backlog', tags: ['mail'] }, reviewer)
-  claimTicket(app, reviewer, review, false)
-  moveTicket(app, reviewer, review, {
+  const review = ticket(project, 'Order mail in dark mode', { status: 'backlog', tags: ['mail'] }, chat)
+  claimTicket(app, chat, review, false)
+  moveTicket(app, chat, review, {
     status: 'review',
     comment: {
       body: '## Result\n\n- Colors follow the system setting\n- Tested in three mail apps\n\nThe old template is still in `mail/legacy`.',
       mediaIds: [await upload(PHOTO, 'mail-dark.jpg')],
     },
   })
-  ask(worker, project, 'Which date format do you want in the cart?', ['Tue, 5 January', '05.01.', 'In 2 days'], {
+  ask(chat, project, 'Which date format do you want in the cart?', ['Tue, 5 January', '05.01.', 'In 2 days'], {
     context: 'The cart has space for about 14 characters on a small phone. The order mail uses the long format.',
     recommended: 0,
     ticketKey: checkout,
   })
 }
 
+/** Has no orchestrator chat, so its tickets and comments wait. */
 async function seedGardenPlanner(): Promise<void> {
   const project = 'garden-planner'
-  const failed = ticket(project, 'Import plants from a table', { status: 'todo', tags: ['import'] })
-  app.db.tx(() => markFailed(app, latestPickup(app, ticketByKey(app, failed).id)!, 'T3 Code is not running'))
-  age(failed, 8)
+  const planner = agent(`${project}-chat-2`)
+  const waiting = ticket(project, 'Import plants from a table', { status: 'todo', tags: ['import'] })
+  comment(waiting, HUMAN, 'The first row has the column names.')
+  age(waiting, 8)
+  ticket(project, 'Frost warning for the next night', { status: 'todo', tags: ['weather'] })
 
-  const waiting = ticket(project, 'Calendar for sowing and harvest', { status: 'todo', tags: ['calendar', 'design'] })
-  const planner = start(waiting, 'waiting_answer')
+  const calendar = ticket(project, 'Calendar for sowing and harvest', { tags: ['calendar', 'design'] })
+  claimTicket(app, planner, calendar, false)
   ask(planner, project, 'How should the calendar show a month?', ['Grid with 7 columns', 'List of weeks', 'Timeline'], {
     context: 'A grid has no space for plant names at phone width. A list needs more scrolling.',
     recommended: 1,
-    ticketKey: waiting,
+    ticketKey: calendar,
     blocking: true,
     mediaIds: [await upload(PHOTO, 'calendar-drafts.jpg')],
   })
 
-  const answered = ask(planner, project, 'Do you want to keep the old beds?', ['Yes', 'No'], { ticketKey: waiting })
-  answerQuestion(app, HUMAN, answered, { text: 'Yes, but hide them in the overview.' })
-  setDelivery('question_number', numberOf(answered), 'uncertain', 'The T3 Code database cannot be read, so it is not known whether the message arrived')
-
-  const ended = ticket(project, 'Frost warning for the next night', { status: 'todo', tags: ['weather'] })
-  start(ended, 'ended')
-  const unclear = comment(ended, HUMAN, 'Use the forecast of 18:00.')
-  setDelivery('comment_id', unclear, 'uncertain', 'The T3 Code database cannot be read, so it is not known whether the message arrived')
-  age(ended, 26)
-
-  const broken = ticket(project, 'Share a bed plan as an image', { status: 'todo', tags: ['design'] })
-  start(broken, 'failed', 'The usage limit of the provider is reached')
-  const lost = comment(broken, HUMAN, 'Portrait format is enough.')
-  setDelivery('comment_id', lost, 'failed', 'Thread is no longer available')
+  const beds = ask(planner, project, 'Do you want to keep the old beds?', ['Yes', 'No'], { ticketKey: calendar })
+  const answer = { text: 'Yes, but hide them in the overview.' }
+  setDelivery(answerQuestion(app, HUMAN, beds, answer).delivery, 'uncertain', UNCERTAIN)
+  const soil = ask(planner, project, 'Which soil types do you need?', ['Three basic types', 'All types'])
+  const { delivery } = answerQuestion(app, HUMAN, soil, { option: 0 })
+  setDelivery(delivery, 'failed', GONE)
+  const about = { messageId: delivery!.id, retries: 0, projectId: project, questionNumber: Number(soil.slice(2)) }
+  notifyNotDelivered(app, { ...about, title: `${soil} Which soil types do you need?`, error: GONE })
 }
 
+/** Its orchestrator chat has an open T3 request, so the board waits with new messages. */
 async function seedRecipeBox(): Promise<void> {
   const project = 'recipe-box'
-  const writer = agent('thread-recipes')
-  fake.addThread({ id: 'thread-recipes', projectId: project, title: 'Recipe box orchestrator' })
-  const claimed = ticket(project, 'Scale amounts for the number of guests', { tags: ['recipes'] }, writer)
-  claimTicket(app, writer, claimed, false)
+  await setOrchestrator(app, HUMAN, project, `${project}-chat-1`)
+  fake.setPending(`${project}-chat-1`, true)
+  const chat = chatOf(project)
+  const claimed = ticket(project, 'Scale amounts for the number of guests', { tags: ['recipes'] }, chat)
+  claimTicket(app, chat, claimed, false)
 
-  const done = ask(writer, project, 'Round amounts to whole grams?', ['Yes', 'Only above 10 g'], { recommended: 1 })
-  answerQuestion(app, HUMAN, done, { option: 1 })
-  setDelivery('question_number', numberOf(done), 'sent', null)
-  const withdrawn = ask(writer, project, 'Which unit for liquids?', ['ml', 'cups'])
-  await withdrawQuestion(app, writer, withdrawn, 'The settings already have a unit.', async () => project)
+  const done = ask(chat, project, 'Round amounts to whole grams?', ['Yes', 'Only above 10 g'], { recommended: 1 })
+  setDelivery(answerQuestion(app, HUMAN, done, { option: 1 }).delivery, 'sent')
+  const withdrawn = ask(chat, project, 'Which unit for liquids?', ['ml', 'cups'])
+  await withdrawQuestion(app, chat, withdrawn, 'The settings already have a unit.', async () => project)
   readNotifications(app, HUMAN, 'all')
-  ask(writer, project, 'Can I delete the empty test recipes?', ['Delete them', 'Keep them'], { blocking: true })
+  ask(chat, project, 'Can I delete the empty test recipes?', ['Delete them', 'Keep them'], { blocking: true })
 
-  const finished = ticket(project, 'Print view for one recipe', { tags: ['print'] }, writer)
-  moveTicket(app, writer, finished, { status: 'review' })
+  const finished = ticket(project, 'Print view for one recipe', { tags: ['print'] }, chat)
+  moveTicket(app, chat, finished, { status: 'review' })
   moveTicket(app, HUMAN, finished, { status: 'done' })
+  ticket(project, 'Photos in the shopping list', { status: 'todo', tags: ['design'] })
+}
+
+/** T3 Code cannot show its orchestrator chat any more, so each try fails. */
+async function seedWeatherStation(): Promise<void> {
+  const project = 'weather-station'
+  await setOrchestrator(app, HUMAN, project, `${project}-chat-1`)
+  fake.removeThread(`${project}-chat-1`)
+  todo(project, 'Warn when a sensor is silent', 'failed', { tags: ['sensors'] })
+  ticket(project, 'Show the rain of the last 24 hours', { status: 'todo', tags: ['charts'] })
 }
 
 function seedMany(count: number): void {
@@ -271,16 +304,17 @@ function seedMany(count: number): void {
   }
 }
 
-function numberOf(questionKey: string): number {
-  return Number(questionKey.slice(2))
-}
-
 function finish(): void {
-  app.db.run(
-    `INSERT INTO threads (thread_id, project_id, link, seen_at)
-     SELECT DISTINCT thread_id, project_id, 'https://app.example.com/threads/' || thread_id, created_at
-     FROM (SELECT thread_id, project_id, created_at FROM tickets UNION SELECT thread_id, project_id, created_at FROM questions)
-     WHERE thread_id IS NOT NULL GROUP BY thread_id
-     ON CONFLICT (thread_id) DO UPDATE SET link = excluded.link, project_id = excluded.project_id`,
-  )
+  for (const { id: projectId } of PROJECTS) {
+    for (const { thread_id: id, title } of fake.threads(projectId)) {
+      app.db.run(
+        'INSERT OR IGNORE INTO threads (thread_id, project_id, link, title, seen_at) VALUES (?, ?, ?, ?, ?)',
+        id,
+        projectId,
+        `https://app.example.com/threads/${id}`,
+        title,
+        new Date().toISOString(),
+      )
+    }
+  }
 }

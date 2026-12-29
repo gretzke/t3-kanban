@@ -9,16 +9,8 @@ export interface T3Project {
   title: string
   workspace_root: string
   project_icon_json: string | null
-  default_model_selection_json: string | null
   archived_at: string | null
   deleted_at: string | null
-}
-
-export interface LatestRun {
-  runId: string | null
-  status: string | null
-  /** The thread has an open T3 request. */
-  pending: boolean
 }
 
 /** Read-only view of the internal database of T3 Code. Null means that the database cannot be read. */
@@ -34,25 +26,8 @@ export class T3Db {
 
   readProjects(): T3Project[] | null {
     return this.#read<T3Project>(
-      `SELECT project_id, title, workspace_root, project_icon_json, default_model_selection_json,
-         archived_at, deleted_at
+      `SELECT project_id, title, workspace_root, project_icon_json, archived_at, deleted_at
        FROM projection_projects`,
-    )
-  }
-
-  latestRuns(threadIds: string[]): Map<string, LatestRun> | null {
-    const rows = this.#read<{ thread_id: string; run_id: string | null; status: string | null; pending: number }>(
-      `SELECT ids.value AS thread_id, run.run_id, run.status,
-         EXISTS (SELECT 1 FROM orchestration_v2_projection_runtime_requests request
-           WHERE request.thread_id = ids.value AND request.status = 'pending') AS pending
-       FROM json_each(?) ids
-       LEFT JOIN orchestration_v2_projection_runs run ON run.thread_id = ids.value
-         AND run.ordinal = (SELECT MAX(ordinal) FROM orchestration_v2_projection_runs WHERE thread_id = ids.value)`,
-      JSON.stringify(threadIds),
-    )
-    if (!rows) return null
-    return new Map(
-      rows.map((row) => [row.thread_id, { runId: row.run_id, status: row.status, pending: row.pending === 1 }]),
     )
   }
 

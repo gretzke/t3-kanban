@@ -14,8 +14,8 @@ import {
   statusValue,
 } from './input.ts'
 import { uploadMedia } from './media.ts'
-import { waitWhileStarting } from './pickups.ts'
-import { agentContext, findProject, listProjects, showThread, threadLink, type ProjectHints } from './projects.ts'
+import { orchestratorInfo, registerOrchestrator } from './orchestrator.ts'
+import { agentContext, findProject, listProjects, showThread, threadRef, type ProjectHints } from './projects.ts'
 import { askQuestion, getQuestion, listQuestions, withdrawQuestion } from './questions.ts'
 import { questionStatus, ticketChanges } from './routes-human.ts'
 import { isThreadId } from './t3-cli.ts'
@@ -36,8 +36,8 @@ const DEFAULT_LIMIT = 200
 const MAX_LIMIT = 1000
 
 /**
- * The routes of the Unix socket. An agent can never answer a question, start a thread, send a
- * message to a thread or change a notification. Such a route must not be added here.
+ * The routes of the Unix socket. An agent can never answer a question, send a message to a
+ * thread, retry one or change a notification. Such a route must not be added here.
  */
 export function agentRoutes(app: App): Route[] {
   return [
@@ -46,6 +46,15 @@ export function agentRoutes(app: App): Route[] {
     route('GET', '/agent/tags', async ({ req }) => {
       const project = await findProject(app, projectHints(req))
       return ok(tagsOfProject(app, project.id))
+    }),
+
+    route('GET', '/agent/orchestrator', async ({ req }) =>
+      ok(orchestratorInfo(app, await findProject(app, projectHints(req)), threadOf(req))),
+    ),
+    route('POST', '/agent/orchestrator', async ({ req, body }) => {
+      const replace = booleanField(await body(), 'replace')
+      const project = await findProject(app, projectHints(req))
+      return ok(await registerOrchestrator(app, actorOf(req), project, replace))
     }),
 
     route('GET', '/agent/tickets', async ({ req, query }) => {
@@ -85,10 +94,8 @@ export function agentRoutes(app: App): Route[] {
     }),
     route('POST', '/agent/tickets/:key/claim', async ({ req, params, body }) => {
       const takeover = booleanField(await body(), 'takeover')
-      const threadId = threadOf(req)
-      await waitWhileStarting(app, params[0]!, threadId)
       const ticket = claimTicket(app, actorOf(req), params[0]!, takeover)
-      fillThreadLink(app, threadId)
+      fillThreadLink(app, threadOf(req))
       return ok(ticket)
     }),
     route('POST', '/agent/tickets/:key/move', async ({ req, params, body }) => {
@@ -207,7 +214,7 @@ function limitOf(query: URLSearchParams): number {
 
 /** The board links to the thread. The answer to the agent does not wait for that. */
 function fillThreadLink(app: App, threadId: string | null): void {
-  if (threadId === null || threadLink(app, threadId) !== null) return
+  if (threadId === null || threadRef(app, threadId).link !== null) return
   showThread(app, threadId).catch((error) =>
     app.log('error', 'thread.show', { thread: threadId, error: messageOf(error) }),
   )

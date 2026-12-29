@@ -10,10 +10,6 @@ const { positionals, values } = parseArgs({
   args,
   allowPositionals: true,
   options: {
-    title: { type: 'string' },
-    provider: { type: 'string' },
-    model: { type: 'string' },
-    option: { type: 'string', multiple: true },
     project: { type: 'string' },
     messages: { type: 'string' },
     json: { type: 'boolean' },
@@ -52,10 +48,8 @@ function describe(thread) {
     projectId: thread.project_id,
     title: thread.title,
     link: linkOf(thread.thread_id),
-    createdBy: 'agent',
     status: thread.status,
-    latestRunId: `run:${thread.thread_id}:${thread.runs}`,
-    createdAt: thread.created_at,
+    relationshipToParent: thread.delegated ? 'subagent' : null,
     updatedAt: thread.updated_at,
   }
 }
@@ -65,15 +59,6 @@ function existingThread() {
 }
 
 const commands = {
-  async start() {
-    const message = await readInput()
-    await runWithBehavior(() => {
-      const threadId = `mcp:${crypto.randomUUID()}`
-      fake.addThread({ id: threadId, projectId: target, title: values.title })
-      fake.addMessage(threadId, message)
-      return { threadId, projectId: target, runId: `run:${threadId}:1` }
-    })
-  },
   async send() {
     const message = await readInput()
     existingThread()
@@ -88,22 +73,15 @@ const commands = {
       return {
         thread: { ...describe(thread), pendingRequestCount: thread.pending },
         messages: [],
-        error: thread.error,
+        error: null,
       }
     })
   },
   async list() {
-    if (behavior.holdProjects?.includes(values.project)) await holdUntilParentEnds()
     await runWithBehavior(() => fake.threads(values.project).map(describe))
   },
 }
 
-async function holdUntilParentEnds() {
-  // Ctrl-C in `npm run dev` goes to all processes. The board server has to end first.
-  process.on('SIGINT', () => {})
-  while (process.ppid !== 1) await sleep(500)
-  process.exit(1)
-}
-
 fake.recordCall(args)
+if (!commands[command]) fail(`The board must not call t3 thread ${command}`)
 await commands[command]()
