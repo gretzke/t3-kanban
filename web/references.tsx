@@ -20,7 +20,7 @@ export function References({ item }: { item: TicketDetail }) {
           </a>
         ))}
       {!!docs.length && (
-        <section>
+        <section id="docs">
           <h2>Docs</h2>
           {(allDocs ? docs : docs.slice(0, 3)).map((d) => (
             <a key={d.key} class="reference doc-link" href={'/d/' + d.key}>
@@ -37,7 +37,7 @@ export function References({ item }: { item: TicketDetail }) {
         </section>
       )}
       {!!commits.length && (
-        <details open={commits.length <= 3}>
+        <details id="commits" open={commits.length <= 3}>
           <summary>
             <Icon name="commit" size={19} />
             Commits ({commits.length})<Icon name="down" size={16} />
@@ -51,7 +51,7 @@ export function References({ item }: { item: TicketDetail }) {
         </details>
       )}
       {!!answers.length && (
-        <section>
+        <section id="answers">
           <h2>Answers</h2>
           {(allAnswers ? answers : answers.slice(0, 2)).map((q) => (
             <a key={q.key} class="response" href={'/q/' + q.key}>
@@ -66,6 +66,31 @@ export function References({ item }: { item: TicketDetail }) {
           )}
         </section>
       )}
+    </div>
+  )
+}
+
+export function TicketIndex({ item }: { item: TicketDetail }) {
+  const sections = [
+    { label: 'Docs', count: item.docs.length },
+    { label: 'Commits', count: item.commits.length },
+    { label: 'Answers', count: item.questions.filter((q) => q.answer).length },
+    { label: 'Comments', count: item.comments.length },
+  ].filter((s) => s.count)
+  if (sections.length < 2) return null
+  function jump(id: string) {
+    const target = document.getElementById(id)
+    if (target instanceof HTMLDetailsElement) target.open = true
+    target?.scrollIntoView()
+  }
+  return (
+    <div class="ticket-index">
+      {sections.map((s) => (
+        <button onClick={() => jump(s.label.toLowerCase())}>
+          {s.label}
+          <span>{s.count}</span>
+        </button>
+      ))}
     </div>
   )
 }

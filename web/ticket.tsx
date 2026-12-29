@@ -13,7 +13,7 @@ import {
 } from './forms.ts'
 import { api } from './api.ts'
 import { filter, tagsOf } from './logic.ts'
-import { References } from './references.tsx'
+import { References, TicketIndex } from './references.tsx'
 import { Markdown } from './markdown.ts'
 import { Project, DeliveryState, Time, Thread, PageHeader, Dial } from './common.tsx'
 import { Gallery, useFiles } from './media.tsx'
@@ -364,7 +364,7 @@ export function Ticket({ item: t }: { item: TicketDetail }) {
     <>
       {editing && <TicketForm item={t} cancel={() => setEditing(false)} />}
       <article hidden={editing} class="page ticket">
-        <PageHeader title={t.key} to="/">
+        <PageHeader title={t.key} to={t.archivedAt ? '/archive' : '/'}>
           <Thread url={t.thread?.link} title={t.thread?.title} />
           <button aria-label="Edit ticket" onClick={() => setEditing(true)}>
             <Icon name="edit" />
@@ -412,12 +412,13 @@ export function Ticket({ item: t }: { item: TicketDetail }) {
               ))}
             </div>
             <DeliveryState item={t.delivery} projectId={t.projectId} />
+            <TicketIndex item={t} />
             <Markdown text={t.description} />
             <Gallery files={t.media} />
             <References item={t} />
           </section>
-          <section class="conversation">
-            <h2>Comments{t.comments.length ? ' (' + t.comments.length + ')' : ''}</h2>
+          <section id="comments" class="conversation">
+            {!!t.comments.length && <h2>Comments ({t.comments.length})</h2>}
             {t.comments.map((c) => (
               <section class="comment" key={c.id}>
                 <div class="line">

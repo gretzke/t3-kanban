@@ -14,6 +14,7 @@ import './style.css'
 function Navigation() {
   const counts = board.value?.counts
   const route = path.value
+  const inArchive = route === '/archive' || (route.startsWith('/t/') && !!ticket.value?.archivedAt)
   return (
     <nav>
       <a class="brand" href="/">
@@ -22,7 +23,9 @@ function Navigation() {
       </a>
       <a
         href="/"
-        aria-current={route === '/' || route.startsWith('/t/') || route.startsWith('/d/') ? 'page' : undefined}
+        aria-current={
+          !inArchive && (route === '/' || route.startsWith('/t/') || route.startsWith('/d/')) ? 'page' : undefined
+        }
       >
         <Icon name="board" />
         Board
@@ -35,7 +38,7 @@ function Navigation() {
         <Icon name="bell" />
         Notifications{!!counts?.unreadNotifications && <b>{counts.unreadNotifications}</b>}
       </a>
-      <a href="/archive" aria-current={route === '/archive' ? 'page' : undefined}>
+      <a href="/archive" aria-current={inArchive ? 'page' : undefined}>
         <Icon name="archive" />
         Archive
       </a>

@@ -3,7 +3,7 @@ import { api } from './api.ts'
 import { PageHeader } from './common.tsx'
 import { Icon } from './icons.tsx'
 import { Markdown } from './markdown.ts'
-import { act, go, path } from './state.ts'
+import { act, back, go, path } from './state.ts'
 
 export function dateLabel(iso: string) {
   return new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
@@ -18,12 +18,15 @@ export function DocumentPage({ item }: { item: Doc }) {
     void act(
       () => api.deleteDoc(item.key),
       () => {
-        if (path.value === route) go(parent, true)
+        if (path.value === route) back(parent)
       },
     )
   }
   const heading = '# ' + item.title
-  const body = item.body.startsWith(heading + '\n') ? item.body.slice(heading.length) : item.body
+  const body =
+    item.body === heading || item.body.startsWith(heading + '\n') || item.body.startsWith(heading + '\r\n')
+      ? item.body.slice(heading.length)
+      : item.body
   return (
     <article class="page document">
       <PageHeader title={item.key} to={parent}>
