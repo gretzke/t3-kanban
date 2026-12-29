@@ -103,7 +103,9 @@ test('the migration keeps all rows, makes a backup and leaves a clean database',
 
   const db = await openDatabase(home)
   const after = rowsOf(db)
-  before.tickets = before.tickets!.map((row) => ({ ...(row as object), parent_id: null }))
+  before.tickets = before.tickets!.map((row) => ({ ...(row as object), parent_id: null, start_at: null }))
+  before.messages = before.messages!.map((row) => ({ ...(row as object), is_start: 0 }))
+  Object.assign(before, { starts: [], chat_starts: [] })
   assert.deepEqual(after, before)
   assert.deepEqual(db.all('PRAGMA foreign_key_check'), [])
   assert.equal(db.get<{ integrity_check: string }>('PRAGMA integrity_check')!.integrity_check, 'ok')
@@ -334,7 +336,7 @@ test('edit --parent sets and removes the parent', async (t) => {
   assert.equal((await edit('--title', 'Piece')).stdout, 'DEMO-2  backlog  Piece  (sub-ticket of DEMO-1)\n')
   assert.equal((await edit('--parent', 'NONE')).stdout, 'DEMO-2  backlog  Piece\n')
   const empty = await edit()
-  assert.deepEqual([empty.code, empty.stderr], [2, 'Error: Add --title, --description or --parent\n'])
+  assert.deepEqual([empty.code, empty.stderr], [2, 'Error: Add --title, --description, --parent or --start-at\n'])
 })
 
 test('messages of the user name the parent, and a sub-ticket of an agent sends none', async (t) => {
