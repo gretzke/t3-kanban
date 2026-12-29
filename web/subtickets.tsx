@@ -1,9 +1,18 @@
-import { useLayoutEffect, useRef, useState } from 'preact/hooks'
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { LIMITS, STATUS_LABELS, type TicketDetail, type TicketRef, type TicketSummary } from '../src/shared/types.ts'
 import { api } from './api.ts'
 import { Dial, Sheet } from './common.tsx'
 import { signal, type Signal } from '@preact/signals'
-import { loadQueue, nextPart, saveAction, type QueuedPart, type PartQueue, type QueueAction } from './part-queue.ts'
+import {
+  isQueueEntry,
+  loadQueue,
+  nextPart,
+  saveAction,
+  syncQueue,
+  type QueuedPart,
+  type PartQueue,
+  type QueueAction,
+} from './part-queue.ts'
 import { draft } from './forms.ts'
 import { Icon } from './icons.tsx'
 import { deliveryIssue, parentChoices } from './logic.ts'
@@ -118,7 +127,8 @@ function usePartQueue({ key, projectId }: TicketDetail) {
           child = await api.create({ clientId, projectId, parentKey: key, status: 'todo', title })
         } catch (error) {
           save({ type: 'failed', clientId, error: (error as Error).message })
-          break
+          // Another tab can have removed this title. Then the next one goes out.
+          continue
         }
         // Replace the waiting row immediately, even when the board refresh is slow.
         const parent = ticket.peek()
@@ -138,9 +148,26 @@ function usePartQueue({ key, projectId }: TicketDetail) {
     }
   }
 
+  function sendNext() {
+    if (!sending.has(key) && nextPart(queue.peek())) void send()
+  }
+
+  useEffect(() => {
+    function sync() {
+      queue.value = syncQueue(stores, key, queue.peek())
+      sendNext()
+    }
+    function onStorage(event: StorageEvent) {
+      if (event.key === null || isQueueEntry(key, event.key)) sync()
+    }
+    sync()
+    window.addEventListener('storage', onStorage)
+    return () => window.removeEventListener('storage', onStorage)
+  }, [])
+
   function dispatch(action: QueueAction) {
     save(action)
-    if (!sending.has(key) && nextPart(queue.peek())) void send()
+    sendNext()
   }
   return { ...queue.value, dispatch }
 }
