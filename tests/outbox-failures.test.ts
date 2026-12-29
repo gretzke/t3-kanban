@@ -83,10 +83,10 @@ test('SIGKILL before t3 reads a long message: it arrives once and complete', asy
   await board.kill()
   board.t3.behave({})
   await board.start()
+  await waitFor('sent', () => messageState(board) === 'sent')
   const [message] = await board.messages(1)
   for (const body of bodies) assert.ok(message!.includes(body))
   assert.ok(message!.includes(board.firstRef()))
-  assert.equal(messageState(board), 'sent')
 })
 
 test('the server removes a message file that a crash left behind', async (t) => {
