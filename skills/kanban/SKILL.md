@@ -32,7 +32,7 @@ If another chat is registered, do not replace it on your own. Use `--replace` on
 
 ## Tickets
 
-One ticket is one result that the user can understand and check: a feature, a fix, or a larger piece of research or operations. Subagents, reviews and test runs are steps of a ticket and get no ticket.
+One ticket is one result that the user can understand and check: a feature, a fix, or a larger piece of research or operations. Parts of it can be sub-tickets. Reviews and test runs are steps and get no ticket.
 
 Create a ticket when the user gives you such a task in the chat, before you start or delegate the work. Do not create a ticket for a question, a quick lookup, or a change of a few minutes.
 
@@ -53,6 +53,21 @@ When new requests arrive during the work, add them to the ticket that they belon
 | `done` | Finished. The user has nothing to do. |
 
 Move a ticket at the moment when its status changes. If work stops for a long time, move the ticket back to `todo` or `backlog` and say why in a comment.
+
+## Sub-tickets
+
+Use sub-tickets when a ticket has several parts that the user can understand on their own, or parts that different agents do. Do not split a ticket with one part. A ticket with 2 to 7 sub-tickets is easy to read.
+
+```sh
+kanban create "Dates in the order mail" --parent DEMO-12
+kanban list --parent DEMO-12
+```
+
+- A sub-ticket has its own key, status, claim, comments, docs and commits. A sub-ticket cannot have sub-tickets.
+- `kanban list` and the board show only the parent with its progress, for example 2/5.
+- The parent does not move on its own. Move it when its status changes.
+- Only the parent in Review notifies the user. A sub-ticket in Review sends no message to anyone. Look at `kanban list --parent <KEY>` when a child agent ends.
+- Before you move a parent to `review` or `done`, finish its open sub-tickets, or say in the result comment why they stay open.
 
 ## Messages from the board
 
@@ -142,11 +157,15 @@ The board holds the state, so do not repeat it in the chat. Do not list running 
 
 ## Child agents
 
-- Do not create tickets, do not claim or move them, and do not register as the orchestrator chat.
-- If your brief names a ticket, you can read it with `kanban show`, add design docs and comment on important decisions.
+- Do not create top-level tickets and do not register as the orchestrator chat.
+- If your brief names no ticket, do not write to the board.
+- If your brief names a ticket, read it with `kanban show`. You can add design docs and comment on important decisions.
+- If the brief gives you that ticket or a sub-ticket as your own work, claim it, and move it when its status changes.
+- You can create sub-tickets of that ticket for its parts. If your ticket is a sub-ticket, create them under the same parent. Run `kanban list --parent <KEY>` first, because another agent may have created them.
+- Do not move the parent if the orchestrator owns it.
 - Put your questions into your report. Your parent decides whether they go on the board.
 
-An orchestrator puts the ticket key into the brief of each child agent.
+An orchestrator puts the ticket key into the brief of each child agent and says whether the agent owns the ticket or a sub-ticket.
 
 ## Problems
 
