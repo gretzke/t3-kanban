@@ -45,9 +45,8 @@ export async function ensureChat(app: App, projectId: string): Promise<void> {
     await settle(app, open)
     return
   }
-  const searchLimit = new Date(Date.now() - SEARCH_MS).toISOString()
-  for (const failed of startsIn(app, projectId, 'failed')) {
-    if (failed.attempt_at >= searchLimit && (await adoptThread(app, failed)) !== 'missing') return
+  for (const failed of failedStarts(app, projectId)) {
+    if ((await adoptThread(app, failed)) !== 'missing') return
   }
   if (isLimitReached(app, projectId)) return makeProjectLate(app, projectId)
   if (!(await app.connection.isOnline())) return
@@ -83,6 +82,8 @@ function beginStart(app: App, projectId: string): ChatStart | null {
     const project = projectById(app, projectId)
     if (project.hidden || chatStateOf(app, project) !== 'gone') return null
     if (isLimitReached(app, projectId) || !refreshWaitingStarts(app, projectId)) return null
+    // The thread of a failed try can have appeared during the waits. The next check registers it.
+    if (failedStarts(app, projectId).some((failed) => threadOf(app, failed) !== null)) return null
     const ref = newReference()
     const attemptAt = now()
     // Without the T3 database an unclear result could not be cleared up.
@@ -109,9 +110,14 @@ async function settle(app: App, start: ChatStart): Promise<void> {
   app.log('warn', 'chat.failed', { project: start.project_id })
 }
 
+/** Null if there is none, undefined if the T3 database cannot be read. */
+function threadOf(app: App, start: ChatStart): { id: string; isLive: boolean } | null | undefined {
+  return app.t3db.findThread(start.project_id, start.ref, searchStart(start.attempt_at))
+}
+
 /** Registers the thread of an earlier try. One that is archived or deleted settles the try too. */
 async function adoptThread(app: App, start: ChatStart): Promise<'settled' | 'missing' | 'unknown'> {
-  const thread = app.t3db.findThread(start.project_id, start.ref, searchStart(start.attempt_at))
+  const thread = threadOf(app, start)
   if (thread === undefined) return 'unknown'
   if (thread === null) return 'missing'
   if (!thread.isLive) {
@@ -145,6 +151,12 @@ function setState(app: App, start: ChatStart, state: 'started' | 'failed'): void
 
 function startsIn(app: App, projectId: string, state: 'starting' | 'failed'): ChatStart[] {
   return app.db.all<ChatStart>('SELECT * FROM chat_starts WHERE project_id = ? AND state = ? ORDER BY id', projectId, state)
+}
+
+/** The failed tries whose thread can still appear. */
+function failedStarts(app: App, projectId: string): ChatStart[] {
+  const limit = new Date(Date.now() - SEARCH_MS).toISOString()
+  return startsIn(app, projectId, 'failed').filter((start) => start.attempt_at >= limit)
 }
 
 function isLimitReached(app: App, projectId: string): boolean {
