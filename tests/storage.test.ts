@@ -25,7 +25,7 @@ test('a migration makes a backup first and keeps the newest 5', async (t) => {
   assert.throws(() => readdirSync(join(home, 'backups')))
 
   const migrations = [...MIGRATIONS]
-  for (let version = 2; version <= 8; version++) {
+  for (let version = MIGRATIONS.length + 1; version <= 8; version++) {
     migrations.push(`CREATE TABLE extra_${version} (id INTEGER)`)
     ;(await openDatabase(home, migrations)).close()
   }
@@ -40,6 +40,32 @@ test('a migration makes a backup first and keeps the newest 5', async (t) => {
   assert.throws(() => backup.prepare('SELECT * FROM extra_4'))
   backup.close()
   await assert.rejects(openDatabase(home), /too old for it/)
+})
+
+test('a database of version 1 gets the indexes and keeps its data', async (t) => {
+  const home = temporaryFolder(t)
+  const old = await openDatabase(home, MIGRATIONS.slice(0, 1))
+  old.run("INSERT INTO projects (id, title, root, prefix, updated_at) VALUES ('demo', 'Demo', '/tmp/demo', 'DEMO', '')")
+  old.run(
+    `INSERT INTO tickets (id, project_id, number, title, status, position, created_by, created_at, updated_at, status_changed_at)
+     VALUES (1, 'demo', 1, 'Kept', 'todo', 0, 'human', '', '', '')`,
+  )
+  old.run("INSERT INTO docs (ticket_id, created_at) VALUES (1, '')")
+  old.run("INSERT INTO commits (id, ticket_id, hash, subject, committed_at, created_at) VALUES (1, 1, 'a', 'Kept', '', '')")
+  old.run("INSERT INTO commit_files VALUES (1, 'a.ts')")
+  old.close()
+
+  const db = await openDatabase(home)
+  assert.equal(db.get<{ user_version: number }>('PRAGMA user_version')!.user_version, 2)
+  const kept = db.get<{ title: string; docs: number; path: string }>(
+    `SELECT title, (SELECT COUNT(*) FROM docs WHERE ticket_id = tickets.id) AS docs, path
+     FROM tickets JOIN commits ON ticket_id = tickets.id JOIN commit_files ON commit_id = commits.id`,
+  )
+  assert.deepEqual({ ...kept }, { title: 'Kept', docs: 1, path: 'a.ts' })
+  const indexes = db.all<{ name: string }>("SELECT name FROM sqlite_schema WHERE name IN ('commit_files_commit', 'docs_ticket')")
+  assert.equal(indexes.length, 2)
+  db.close()
+  assert.match(readdirSync(join(home, 'backups')).join(), /^kanban-v1-[^,]+\.db$/)
 })
 
 test('a second server on the same folder ends with 1', async (t) => {

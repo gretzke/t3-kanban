@@ -57,9 +57,10 @@ function commitsOfFiles(app: App, projectId: string, files: string[]): CommitRow
   const common = new Map(
     app.db
       .all<{ ticket_id: number; files: number }>(
-        `SELECT c.ticket_id, COUNT(DISTINCT path) AS files FROM commit_files JOIN commits c ON c.id = commit_id
-         WHERE path IN (SELECT value FROM json_each(:files)) GROUP BY c.ticket_id`,
-        parameters,
+        `SELECT c.ticket_id, COUNT(DISTINCT path) AS files
+         FROM commit_files JOIN commits c ON c.id = commit_id JOIN tickets t ON t.id = c.ticket_id
+         WHERE t.project_id = :project AND path IN (SELECT value FROM json_each(:files)) GROUP BY c.ticket_id`,
+        { project: projectId, ...parameters },
       )
       .map((row) => [row.ticket_id, row.files]),
   )

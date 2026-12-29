@@ -7,7 +7,7 @@ import { hasWords } from './search.ts'
 
 const KEPT_BACKUPS = 5
 
-/** Docs, commits, push, the archive and the settings are here already, so that they need no migration later. */
+/** Each entry is one version. A released one never changes, because there are databases that have it. */
 export const MIGRATIONS = [
   `
   CREATE TABLE projects (
@@ -211,6 +211,10 @@ export const MIGRATIONS = [
     created_at TEXT NOT NULL,
     UNIQUE (subscription_id, notification_id)
   );
+  `,
+  `
+  CREATE INDEX commit_files_commit ON commit_files(commit_id);
+  CREATE INDEX docs_ticket ON docs(ticket_id);
   `,
 ]
 
