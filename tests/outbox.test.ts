@@ -21,12 +21,12 @@ test('the board has no call that starts a thread', () => {
 
 test('the text of a board message', () => {
   const tickets = [
-    { key: 'DEMO-12', title: 'Fix the login' },
-    { key: 'DEMO-13', title: 'Add a dark icon' },
+    { key: 'DEMO-12', title: 'Fix the login', parent: null },
+    { key: 'DEMO-13', title: 'Add a dark icon', parent: null },
   ]
   const comments = [
-    { key: 'DEMO-7', body: 'Two\nlines', paths: ['/data/a.jpg'] },
-    { key: 'DEMO-8', body: '', paths: ['/data/b.jpg'] },
+    { key: 'DEMO-7', parent: null, body: 'Two\nlines', paths: ['/data/a.jpg'] },
+    { key: 'DEMO-8', parent: null, body: '', paths: ['/data/b.jpg'] },
   ]
   assert.equal(
     boardMessage('kanban', 'Demo', { tickets, comments }, 'kb-1'),

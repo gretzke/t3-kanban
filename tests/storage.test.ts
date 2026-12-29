@@ -56,7 +56,7 @@ test('a database of version 1 gets the indexes and keeps its data', async (t) =>
   old.close()
 
   const db = await openDatabase(home)
-  assert.equal(db.get<{ user_version: number }>('PRAGMA user_version')!.user_version, 2)
+  assert.equal(db.get<{ user_version: number }>('PRAGMA user_version')!.user_version, MIGRATIONS.length)
   const kept = db.get<{ title: string; docs: number; path: string }>(
     `SELECT title, (SELECT COUNT(*) FROM docs WHERE ticket_id = tickets.id) AS docs, path
      FROM tickets JOIN commits ON ticket_id = tickets.id JOIN commit_files ON commit_id = commits.id`,

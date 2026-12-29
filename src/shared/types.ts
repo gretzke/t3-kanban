@@ -70,7 +70,7 @@ export interface Project {
   /** The chat that gets new Todo tickets and comments of the user. */
   orchestrator: ThreadRef | null
   lastUsedAt: string | null
-  /** Without archived tickets. */
+  /** The numbers of the columns, so without archived tickets and without sub-tickets. */
   counts: Record<Status, number>
 }
 
@@ -112,9 +112,23 @@ export interface Delivery {
   error: string | null
 }
 
+export interface TicketRef {
+  key: string
+  title: string
+}
+
+export interface Progress {
+  done: number
+  total: number
+}
+
 export interface TicketSummary {
   key: string
   projectId: string
+  /** Null for a top-level ticket. */
+  parent: TicketRef | null
+  /** Sub-tickets in Done, and all of them. Null without sub-tickets. */
+  progress: Progress | null
   title: string
   status: Status
   /** Ascending order in a column, over all projects. */
@@ -186,6 +200,8 @@ export interface Question {
 
 export interface TicketDetail extends TicketSummary {
   description: string
+  /** In the order of their creation. */
+  subtickets: TicketSummary[]
   media: Media[]
   /** Oldest first. */
   comments: Comment[]
@@ -258,7 +274,7 @@ export interface Counts {
 /** GET /api/state */
 export interface BoardState {
   projects: Project[]
-  /** All tickets that are not archived. */
+  /** All tickets that are not archived, also sub-tickets. The columns show only those without a parent. */
   tickets: TicketSummary[]
   counts: Counts
   maxUploadBytes: number
@@ -271,13 +287,13 @@ export interface Settings {
 }
 
 /**
- * GET /api/archive gives TicketSummary[], the newest archived first. All filters are optional.
+ * GET /api/archive gives TicketSummary[] without sub-tickets, the newest archived first. All filters are optional.
  * It gives LIMITS.archivePage tickets, and "before" gives the ones after that ticket.
  */
 export interface ArchiveQuery {
   projectId?: string
   tag?: string
-  /** All words must occur in the ticket, its comments, docs and answered questions together. */
+  /** All words must occur in the ticket, its sub-tickets, and their comments, docs and answered questions together. */
   q?: string
   /** Key of the last ticket of the page before. It must still be in the archive. */
   before?: string
@@ -341,6 +357,8 @@ export interface CreateTicketBody {
   /** UUID, one for each intent. A repeated request returns the first result. */
   clientId: string
   projectId: string
+  /** The parent must be in the same project. */
+  parentKey?: string
   title: string
   description?: string
   /** Default: todo. */
@@ -353,6 +371,8 @@ export interface CreateTicketBody {
 export interface EditTicketBody {
   title?: string
   description?: string
+  /** Null makes it a top-level ticket. */
+  parentKey?: string | null
 }
 
 /** POST /api/tickets/:key/move */
@@ -408,6 +428,8 @@ export interface SubscribeBody {
 /* Bodies and results of the agent routes. */
 
 export interface AgentCreateTicketBody {
+  /** The ticket gets the project of the parent. */
+  parentKey?: string
   title: string
   description?: string
   status?: Status
@@ -510,6 +532,7 @@ export type LookupMatch = 'commit' | 'patch' | 'path'
 export interface LookupTicket {
   key: string
   title: string
+  parent: TicketRef | null
   status: Status
   archived: boolean
   /** Only the matching ones, newest first. */
@@ -529,6 +552,8 @@ export interface SearchHit {
   /** For example DEMO-12, D-3 or Q-4. A comment has the key of its ticket. */
   key: string
   ticketKey: string | null
+  /** The parent of the ticket of the hit. */
+  parentKey: string | null
   /** A comment has the title of its ticket. */
   title: string
   /** The text around the first word, on one line. */

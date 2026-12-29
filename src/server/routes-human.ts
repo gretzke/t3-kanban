@@ -14,12 +14,14 @@ import type { Events } from './events.ts'
 import { created, noContent, ok, route, type Call, type Route } from './http.ts'
 import {
   clientIdField,
+  deleteOptions,
   docVersion,
   lineField,
   listField,
   mediaIdsField,
   optionalIndex,
   optionalText,
+  parentKeyField,
   questionStatus,
   requiredText,
   statusValue,
@@ -71,6 +73,7 @@ export function humanRoutes(app: App, events: Events, push: Push): Route[] {
         createTicket(app, HUMAN, {
           clientId: clientIdField(fields),
           projectId: requiredText(fields, 'projectId', 200),
+          parentKey: parentKeyField(fields) ?? null,
           title: lineField(fields, 'title', LIMITS.title),
           description: optionalText(fields, 'description', LIMITS.description) ?? '',
           status: statusValue(fields.status ?? 'todo'),
@@ -85,7 +88,7 @@ export function humanRoutes(app: App, events: Events, push: Push): Route[] {
       ok(editTicket(app, HUMAN, params[0]!, ticketChanges(await body()))),
     ),
     route('DELETE', '/api/tickets/:key', ({ params, query }) => {
-      deleteTicket(app, HUMAN, params[0]!, query.get('force') === '1')
+      deleteTicket(app, HUMAN, params[0]!, deleteOptions(query))
       return noContent()
     }),
     route('POST', '/api/tickets/:key/move', async ({ params, body }) => {

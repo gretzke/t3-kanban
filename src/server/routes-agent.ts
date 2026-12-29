@@ -1,5 +1,5 @@
 import type { IncomingMessage } from 'node:http'
-import { LIMITS, STATUSES, type Status } from '../shared/types.ts'
+import { LIMITS, type Status } from '../shared/types.ts'
 import type { Actor, App } from './app.ts'
 import { archiveTicket, restoreTicket } from './archive.ts'
 import { addCommits, commitsField } from './commits.ts'
@@ -8,6 +8,7 @@ import { badRequest, messageOf } from './errors.ts'
 import { created, noContent, ok, route, type Route } from './http.ts'
 import {
   booleanField,
+  deleteOptions,
   docChanges,
   docText,
   docVersion,
@@ -17,6 +18,7 @@ import {
   numberParameter,
   optionalIndex,
   optionalText,
+  parentKeyField,
   questionStatus,
   requiredText,
   statusValue,
@@ -71,10 +73,13 @@ export function agentRoutes(app: App): Route[] {
     }),
 
     route('GET', '/agent/tickets', async ({ req, query }) => {
-      const project = query.get('all') === '1' ? null : await findProject(app, projectHints(req))
+      const parentKey = query.get('parent')
+      const needsProject = parentKey === null && query.get('all') !== '1'
+      const project = needsProject ? await findProject(app, projectHints(req)) : null
       return ok(
         listTickets(app, actorOf(req), {
           projectId: project?.id ?? null,
+          parentKey,
           statuses: statusFilter(query),
           tags: query.getAll('tag'),
           archived: query.get('archived') === '1',
@@ -86,10 +91,11 @@ export function agentRoutes(app: App): Route[] {
     route('POST', '/agent/tickets', async ({ req, body }) => {
       const actor = actorOf(req)
       const fields = await body()
-      const project = await findProject(app, projectHints(req))
+      const parentKey = parentKeyField(fields) ?? null
       const ticket = createTicket(app, actor, {
         clientId: null,
-        projectId: project.id,
+        projectId: await projectOfNewTicket(app, projectHints(req), parentKey),
+        parentKey,
         title: lineField(fields, 'title', LIMITS.title),
         description: optionalText(fields, 'description', LIMITS.description) ?? '',
         status: statusValue(fields.status ?? 'todo'),
@@ -103,7 +109,7 @@ export function agentRoutes(app: App): Route[] {
       ok(editTicket(app, actorOf(req), params[0]!, ticketChanges(await body()))),
     ),
     route('DELETE', '/agent/tickets/:key', ({ req, params, query }) => {
-      deleteTicket(app, actorOf(req), params[0]!, query.get('force') === '1')
+      deleteTicket(app, actorOf(req), params[0]!, deleteOptions(query))
       return noContent()
     }),
     route('POST', '/agent/tickets/:key/claim', async ({ req, params, body }) => {
@@ -268,10 +274,15 @@ function pathList(value: unknown): string[] {
   return value
 }
 
-function statusFilter(query: URLSearchParams): Status[] {
+function statusFilter(query: URLSearchParams): Status[] | null {
   const statuses = query.getAll('status').map(statusValue)
-  if (statuses.length > 0) return statuses
-  return STATUSES.filter((status) => status !== 'done' || query.get('archived') === '1')
+  return statuses.length > 0 ? statuses : null
+}
+
+/** The parent decides, not the folder. A selector stays, so that another project gives an error. */
+async function projectOfNewTicket(app: App, hints: ProjectHints, parentKey: string | null): Promise<string> {
+  if (parentKey !== null && hints.selector === null) return ticketByKey(app, parentKey).project_id
+  return (await findProject(app, hints)).id
 }
 
 /** The board links to the thread. The answer to the agent does not wait for that. */

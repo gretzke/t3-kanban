@@ -10,6 +10,7 @@ import { moveDeliveryNotifications, notifyNotDelivered, readDeliveryNotification
 import { projectLabel, showThread } from './projects.ts'
 import { answerOf, questionByNumber } from './questions.ts'
 import type { T3Calls } from './t3-cli.ts'
+import { parentOf, reportTicket } from './tickets.ts'
 
 /*
  * The messages of the board to T3 threads. A message is saved in the transaction that makes the
@@ -522,22 +523,25 @@ function notifyUser(app: App, id: number): void {
 
 function reportChange(app: App, message: MessageRow): void {
   if (message.question_number !== null) app.db.changed('questions', `Q-${message.question_number}`)
-  for (const { key } of itemsOf(app, message.id)) app.db.changed('tickets', key)
+  for (const { ticket_id: id, key } of itemsOf(app, message.id)) reportTicket(app, { id, key })
 }
 
 interface ItemRow {
   ticket_id: number
   key: string
   title: string
+  parent_key: string | null
+  parent_title: string | null
   comment_id: number | null
   body: string | null
 }
 
 function itemsOf(app: App, messageId: number): ItemRow[] {
   return app.db.all<ItemRow>(
-    `SELECT i.ticket_id, i.comment_id, p.prefix || '-' || t.number AS key, t.title, c.body
+    `SELECT i.ticket_id, i.comment_id, p.prefix || '-' || t.number AS key, t.title,
+       p.prefix || '-' || parent.number AS parent_key, parent.title AS parent_title, c.body
      FROM message_items i JOIN tickets t ON t.id = i.ticket_id JOIN projects p ON p.id = t.project_id
-       LEFT JOIN comments c ON c.id = i.comment_id
+       LEFT JOIN tickets parent ON parent.id = t.parent_id LEFT JOIN comments c ON c.id = i.comment_id
      WHERE i.message_id = ? ORDER BY i.id`,
     messageId,
   )
@@ -557,13 +561,16 @@ function textOf(app: App, message: MessageRow): string {
   }
   const items = itemsOf(app, message.id)
   const news = {
-    tickets: items.filter((item) => item.comment_id === null),
+    tickets: items
+      .filter((item) => item.comment_id === null)
+      .map((item) => ({ key: item.key, title: item.title, parent: parentOf(item) })),
     comments: items
       .filter((item) => item.comment_id !== null)
-      .map(({ key, body, comment_id: commentId }) => ({
-        key,
-        body: body!,
-        paths: mediaOf(app, 'comment_id', commentId!).map((item) => mediaPath(app, item)),
+      .map((item) => ({
+        key: item.key,
+        parent: parentOf(item),
+        body: item.body!,
+        paths: mediaOf(app, 'comment_id', item.comment_id!).map((file) => mediaPath(app, file)),
       })),
   }
   return boardMessage(app.command, projectLabel(app, message.project_id), news, message.ref)

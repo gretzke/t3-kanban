@@ -5,7 +5,7 @@ import { docsOfTicket } from './docs.ts'
 import { badRequest } from './errors.ts'
 import type { Fields } from './input.ts'
 import { questionsOfTicket } from './questions.ts'
-import { ticketById } from './tickets.ts'
+import { parentOf, ticketById } from './tickets.ts'
 
 /** From a file or a commit to the tickets that explain it. */
 
@@ -76,6 +76,7 @@ function ticketsOf(app: App, actor: Actor, commits: CommitRow[], max: number): L
     return {
       key: ticket.key,
       title: ticket.title,
+      parent: parentOf(ticket),
       status: ticket.status,
       archived: ticket.archived_at !== null,
       commits: matching.map(toCommit),

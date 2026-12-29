@@ -1,11 +1,15 @@
-import type {
-  Author,
-  BoardState,
-  Comment,
-  Media,
-  Status,
-  TicketDetail,
-  TicketSummary,
+import {
+  STATUSES,
+  type Author,
+  type BoardState,
+  type Comment,
+  type EditTicketBody,
+  type Media,
+  type Progress,
+  type Status,
+  type TicketDetail,
+  type TicketRef,
+  type TicketSummary,
 } from '../shared/types.ts'
 import { requireThread, type Actor, type App } from './app.ts'
 import { commitsOfTicket } from './commits.ts'
@@ -29,6 +33,7 @@ import { questionsOfTicket } from './questions.ts'
 import { deleteUnusedTags, insertTags, normalizeTag, tagsOfTicket } from './tags.ts'
 
 const MIN_GAP = 1e-6
+const MAX_NAMED = 5
 
 export interface TicketRow {
   id: number
@@ -45,9 +50,15 @@ export interface TicketRow {
   updated_at: string
   status_changed_at: string
   archived_at: string | null
+  parent_id: number | null
+  parent_key: string | null
+  parent_title: string | null
 }
 
-export const SELECT_TICKET = `SELECT t.*, p.prefix || '-' || t.number AS key FROM tickets t JOIN projects p ON p.id = t.project_id`
+/** A parent is always in the same project. */
+export const SELECT_TICKET = `SELECT t.*, p.prefix || '-' || t.number AS key,
+    p.prefix || '-' || parent.number AS parent_key, parent.title AS parent_title
+  FROM tickets t JOIN projects p ON p.id = t.project_id LEFT JOIN tickets parent ON parent.id = t.parent_id`
 
 /** All tags of the JSON list :tags. */
 export const HAS_TAGS = `(SELECT COUNT(*) FROM ticket_tags JOIN tags ON tags.id = tag_id
@@ -58,16 +69,35 @@ export function ticketById(app: App, id: number): TicketRow | undefined {
 }
 
 export function ticketByKey(app: App, key: string): TicketRow {
-  const match = /^([a-z0-9]+)-(\d{1,15})$/i.exec(key)
-  const ticket =
-    match &&
-    app.db.get<TicketRow>(
-      `${SELECT_TICKET} WHERE p.prefix = ? AND t.number = ?`,
-      match[1]!.toUpperCase(),
-      Number(match[2]),
-    )
+  const ticket = findTicket(app, key)
   if (!ticket) throw notFound(`Ticket ${key} does not exist`)
   return ticket
+}
+
+function findTicket(app: App, key: string): TicketRow | undefined {
+  const match = /^([a-z0-9]+)-(\d{1,15})$/i.exec(key)
+  if (!match) return undefined
+  return app.db.get<TicketRow>(
+    `${SELECT_TICKET} WHERE p.prefix = ? AND t.number = ?`,
+    match[1]!.toUpperCase(),
+    Number(match[2]),
+  )
+}
+
+export function subticketsOf(app: App, id: number): TicketRow[] {
+  return app.db.all<TicketRow>(`${SELECT_TICKET} WHERE t.parent_id = ? ORDER BY t.id`, id)
+}
+
+export function parentOf(row: Pick<TicketRow, 'parent_key' | 'parent_title'>): TicketRef | null {
+  return row.parent_key === null ? null : { key: row.parent_key, title: row.parent_title! }
+}
+
+function progressOf(app: App, id: number): Progress | null {
+  const progress = app.db.get<Progress>(
+    "SELECT COUNT(*) FILTER (WHERE status = 'done') AS done, COUNT(*) AS total FROM tickets WHERE parent_id = ?",
+    id,
+  )!
+  return progress.total === 0 ? null : { done: progress.done, total: progress.total }
 }
 
 export function ticketSummary(app: App, actor: Actor, row: TicketRow): TicketSummary {
@@ -82,6 +112,8 @@ export function ticketSummary(app: App, actor: Actor, row: TicketRow): TicketSum
   return {
     key: row.key,
     projectId: row.project_id,
+    parent: parentOf(row),
+    progress: progressOf(app, row.id),
     title: row.title,
     status: row.status,
     position: row.position,
@@ -106,6 +138,7 @@ export function ticketDetail(app: App, actor: Actor, id: number): TicketDetail {
   return {
     ...ticketSummary(app, actor, row),
     description: row.description,
+    subtickets: subticketsOf(app, id).map((subticket) => ticketSummary(app, actor, subticket)),
     media: mediaOf(app, 'ticket_id', id).map((item) => toMedia(app, item, actor)),
     comments: app.db
       .all<CommentRow>('SELECT * FROM comments WHERE ticket_id = ? ORDER BY id', id)
@@ -130,22 +163,39 @@ export function boardState(app: App, actor: Actor): BoardState {
   }
 }
 
-export function listTickets(
-  app: App,
-  actor: Actor,
-  filter: { projectId: string | null; statuses: Status[]; tags: string[]; archived: boolean; limit: number },
-): TicketSummary[] {
+export interface TicketFilter {
+  projectId: string | null
+  /** Only the sub-tickets of this ticket, whatever their project and archive state. Else only top-level tickets. */
+  parentKey: string | null
+  /** Null means all, but for tickets on the board only those with open work. */
+  statuses: Status[] | null
+  tags: string[]
+  archived: boolean
+  limit: number
+}
+
+export function listTickets(app: App, actor: Actor, filter: TicketFilter): TicketSummary[] {
+  const parent = filter.parentKey === null ? null : ticketByKey(app, filter.parentKey)
+  const onlyOpen = filter.statuses === null && parent === null && !filter.archived
   const rows = app.db.all<TicketRow>(
     `${SELECT_TICKET}
-     WHERE (:project IS NULL OR t.project_id = :project)
-       AND t.status IN (SELECT value FROM json_each(:statuses))
-       AND (t.archived_at IS NOT NULL) = :archived AND ${HAS_TAGS}
-     ORDER BY CASE t.status WHEN 'backlog' THEN 0 WHEN 'todo' THEN 1 WHEN 'in_progress' THEN 2
+     WHERE CASE WHEN :parent IS NULL
+         THEN t.parent_id IS NULL AND (:project IS NULL OR t.project_id = :project)
+           AND (t.archived_at IS NOT NULL) = :archived
+         ELSE t.parent_id = :parent END
+       AND CASE WHEN :open
+         THEN t.status <> 'done' OR EXISTS (SELECT 1 FROM tickets s WHERE s.parent_id = t.id AND s.status <> 'done')
+         ELSE t.status IN (SELECT value FROM json_each(:statuses)) END
+       AND ${HAS_TAGS}
+     ORDER BY CASE WHEN :parent IS NOT NULL THEN t.id END,
+       CASE t.status WHEN 'backlog' THEN 0 WHEN 'todo' THEN 1 WHEN 'in_progress' THEN 2
        WHEN 'review' THEN 3 ELSE 4 END, t.position
      LIMIT :limit`,
     {
+      parent: parent?.id ?? null,
       project: filter.projectId,
-      statuses: JSON.stringify(filter.statuses),
+      open: onlyOpen ? 1 : 0,
+      statuses: JSON.stringify(filter.statuses ?? STATUSES),
       tags: JSON.stringify([...new Set(filter.tags.map(normalizeTag))]),
       archived: filter.archived ? 1 : 0,
       limit: filter.limit,
@@ -157,6 +207,7 @@ export function listTickets(
 export interface NewTicket {
   clientId: string | null
   projectId: string
+  parentKey?: string | null
   title: string
   description: string
   status: Status
@@ -171,6 +222,7 @@ export function createTicket(app: App, actor: Actor, input: NewTicket): TicketDe
     if (earlier) return ticketDetail(app, actor, earlier)
     const project = projectById(app, input.projectId)
     if (project.hidden) throw badRequest('The project is archived or deleted in T3 Code')
+    const parent = input.parentKey == null ? null : checkParent(app, project.id, input.parentKey, null)
     const { next_number: number } = app.db.get<{ next_number: number }>(
       'UPDATE projects SET next_number = next_number + 1 WHERE id = ? RETURNING next_number - 1 AS next_number',
       project.id,
@@ -178,8 +230,8 @@ export function createTicket(app: App, actor: Actor, input: NewTicket): TicketDe
     const time = now()
     const id = app.db.insert(
       `INSERT INTO tickets (project_id, number, title, description, status, position, created_by, created_by_thread,
-         client_id, created_at, updated_at, status_changed_at, done_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         client_id, created_at, updated_at, status_changed_at, done_at, parent_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       project.id,
       number,
       input.title,
@@ -193,6 +245,7 @@ export function createTicket(app: App, actor: Actor, input: NewTicket): TicketDe
       time,
       time,
       input.status === 'done' ? time : null,
+      parent?.id ?? null,
     )
     insertTags(app, { id, project_id: project.id }, input.tags.map(normalizeTag))
     assignMedia(app, input.mediaIds, 'ticket_id', id)
@@ -211,12 +264,27 @@ function idOfClient(app: App, table: 'tickets' | 'comments', clientId: string): 
   return app.db.get<{ id: number }>(`SELECT id FROM ${table} WHERE client_id = ?`, clientId)?.id
 }
 
-export function editTicket(
-  app: App,
-  actor: Actor,
-  key: string,
-  changes: { title?: string; description?: string },
-): TicketDetail {
+/** The only place that checks the rules for a new parent. The ticket is null if it does not exist yet. */
+function checkParent(app: App, projectId: string, parentKey: string, ticket: TicketRow | null): TicketRow {
+  const parent = ticketByKey(app, parentKey)
+  if (parent.id === ticket?.id) throw badRequest(`${ticket.key} cannot be its own parent`)
+  if (parent.project_id !== projectId) {
+    throw badRequest(
+      ticket ? `${ticket.key} and ${parent.key} are in different projects` : `${parent.key} is in another project`,
+    )
+  }
+  if (parent.parent_key !== null) {
+    throw badRequest(`${parent.key} is a sub-ticket of ${parent.parent_key}, so it cannot have sub-tickets`)
+  }
+  if (ticket && subticketsOf(app, ticket.id).length > 0) {
+    throw badRequest(`${ticket.key} has sub-tickets, so it cannot become a sub-ticket`)
+  }
+  checkNotArchived(parent)
+  if (ticket) checkNotArchived(ticket)
+  return parent
+}
+
+export function editTicket(app: App, actor: Actor, key: string, changes: EditTicketBody): TicketDetail {
   return app.db.tx(() => {
     const ticket = ticketByKey(app, key)
     app.db.run(
@@ -225,9 +293,25 @@ export function editTicket(
       changes.description ?? ticket.description,
       ticket.id,
     )
+    if (changes.parentKey !== undefined) setParent(app, ticket, changes.parentKey)
     touchTicket(app, ticket)
+    if (changes.title !== undefined && changes.title !== ticket.title) {
+      // The sub-tickets show the title of their parent.
+      for (const subticket of subticketsOf(app, ticket.id)) reportTicket(app, subticket)
+    }
     return ticketDetail(app, actor, ticket.id)
   })
+}
+
+function setParent(app: App, ticket: TicketRow, parentKey: string | null): void {
+  const wanted = parentKey === null ? null : findTicket(app, parentKey)?.id
+  if (wanted === ticket.parent_id) return
+  checkNotArchived(ticket)
+  const parent = parentKey === null ? null : checkParent(app, ticket.project_id, parentKey, ticket)
+  // The old parent loses the ticket.
+  reportTicket(app, ticket)
+  app.db.run('UPDATE tickets SET parent_id = ? WHERE id = ?', parent?.id ?? null, ticket.id)
+  reportMove(app, ticket)
 }
 
 export function attachMedia(app: App, actor: Actor, key: string, mediaIds: string[]): TicketDetail {
@@ -242,11 +326,18 @@ export function attachMedia(app: App, actor: Actor, key: string, mediaIds: strin
 
 export function touchTicket(app: App, ticket: Pick<TicketRow, 'id' | 'key'>): void {
   app.db.run('UPDATE tickets SET updated_at = ? WHERE id = ?', now(), ticket.id)
+  reportTicket(app, ticket)
+}
+
+/** Also reports the parent, because its progress and its list show data of the sub-ticket. */
+export function reportTicket(app: App, ticket: Pick<TicketRow, 'id' | 'key'>): void {
   app.db.changed('tickets', ticket.key)
+  const parentKey = ticketById(app, ticket.id)?.parent_key
+  if (parentKey) app.db.changed('tickets', parentKey)
 }
 
 export function reportMove(app: App, ticket: TicketRow): void {
-  app.db.changed('tickets', ticket.key)
+  reportTicket(app, ticket)
   // The ticket counts of the project changed.
   app.db.changed('projects')
 }
@@ -312,7 +403,9 @@ export function moveTicket(app: App, actor: Actor, key: string, move: Move): Tic
     }
     if (move.comment) insertComment(app, actor, ticket, { clientId: null, ...move.comment })
     if (isNewStatus && actor.type === 'human' && move.status === 'todo') addTicketItem(app, ticket)
-    if (isNewStatus && actor.type === 'agent' && move.status === 'review') notifyReview(app, ticketById(app, ticket.id)!)
+    if (isNewStatus && actor.type === 'agent' && move.status === 'review' && ticket.parent_id === null) {
+      notifyReview(app, ticketById(app, ticket.id)!)
+    }
     return ticketDetail(app, actor, ticket.id)
   })
 }
@@ -380,31 +473,51 @@ function checkClaim(app: App, ticket: TicketRow, threadId: string, takeover: boo
   }
 }
 
-export function deleteTicket(app: App, actor: Actor, key: string, force: boolean): void {
+export function deleteTicket(
+  app: App,
+  actor: Actor,
+  key: string,
+  options: { force: boolean; subtickets: boolean },
+): void {
   app.db.tx(() => {
     const ticket = ticketByKey(app, key)
-    if (!force && hasUndeliveredNews(app, ticket.id)) {
+    const subtickets = subticketsOf(app, ticket.id)
+    if (subtickets.length > 0 && !options.subtickets) {
+      throw conflict(`${ticket.key} has sub-tickets: ${nameTickets(subtickets)}`, 'Use --subtickets to delete them too.')
+    }
+    const undelivered = [ticket, ...subtickets].find(({ id }) => hasUndeliveredNews(app, id))
+    if (undelivered && !options.force) {
       throw conflict(
-        `A message about ${ticket.key} is not delivered yet`,
+        `A message about ${undelivered.key} is not delivered yet`,
         'Use force to delete the ticket anyway.',
       )
     }
-    const files = app.db.all<Pick<MediaRow, 'id'>>(
-      'SELECT id FROM media WHERE ticket_id = :id OR comment_id IN (SELECT id FROM comments WHERE ticket_id = :id)',
-      { id: ticket.id },
-    )
-    removeTicketItems(app, ticket.id)
-    app.db.run('DELETE FROM tickets WHERE id = ?', ticket.id)
-    deleteUnusedTags(app)
-    removeFilesAfterCommit(
-      app,
-      files.map(({ id }) => id),
-    )
-    reportMove(app, ticket)
-    app.db.changed('questions')
-    app.db.changed('notifications')
-    app.log('info', 'ticket.deleted', { key: ticket.key, by: actor.type })
+    for (const row of [...subtickets, ticket]) deleteInTransaction(app, actor, row)
   })
+}
+
+function nameTickets(tickets: TicketRow[]): string {
+  const names = tickets.slice(0, MAX_NAMED).map(({ key }) => key).join(', ')
+  return tickets.length > MAX_NAMED ? `${names} and ${tickets.length - MAX_NAMED} more` : names
+}
+
+function deleteInTransaction(app: App, actor: Actor, ticket: TicketRow): void {
+  const files = app.db.all<Pick<MediaRow, 'id'>>(
+    'SELECT id FROM media WHERE ticket_id = :id OR comment_id IN (SELECT id FROM comments WHERE ticket_id = :id)',
+    { id: ticket.id },
+  )
+  removeTicketItems(app, ticket.id)
+  // The report needs the row to find the parent.
+  reportMove(app, ticket)
+  app.db.run('DELETE FROM tickets WHERE id = ?', ticket.id)
+  deleteUnusedTags(app)
+  removeFilesAfterCommit(
+    app,
+    files.map(({ id }) => id),
+  )
+  app.db.changed('questions')
+  app.db.changed('notifications')
+  app.log('info', 'ticket.deleted', { key: ticket.key, by: actor.type })
 }
 
 interface CommentRow {

@@ -1,4 +1,4 @@
-import { LIMITS, STATUSES, STATUS_LABELS, type QuestionStatus, type Status } from '../shared/types.ts'
+import { LIMITS, STATUSES, STATUS_LABELS, type EditTicketBody, type QuestionStatus, type Status } from '../shared/types.ts'
 import { badRequest } from './errors.ts'
 
 /** Turns values of a request into checked values. */
@@ -110,11 +110,20 @@ export function clientIdField(fields: Fields): string {
   return value
 }
 
-export function ticketChanges(fields: Fields): { title?: string; description?: string } {
-  const changes: { title?: string; description?: string } = {}
+export function parentKeyField(fields: Fields): string | undefined {
+  return optionalText(fields, 'parentKey', 100)
+}
+
+export function ticketChanges(fields: Fields): EditTicketBody {
+  const changes: EditTicketBody = {}
   if (fields.title !== undefined) changes.title = lineField(fields, 'title', LIMITS.title)
   if (fields.description !== undefined) changes.description = textField(fields, 'description', LIMITS.description)
+  if (fields.parentKey !== undefined) changes.parentKey = fields.parentKey === null ? null : parentKeyField(fields)!
   return changes
+}
+
+export function deleteOptions(query: URLSearchParams): { force: boolean; subtickets: boolean } {
+  return { force: query.get('force') === '1', subtickets: query.get('subtickets') === '1' }
 }
 
 export function docVersion(query: URLSearchParams): number | undefined {

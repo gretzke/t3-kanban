@@ -216,6 +216,10 @@ export const MIGRATIONS = [
   CREATE INDEX commit_files_commit ON commit_files(commit_id);
   CREATE INDEX docs_ticket ON docs(ticket_id);
   `,
+  `
+  ALTER TABLE tickets ADD COLUMN parent_id INTEGER REFERENCES tickets(id) ON DELETE CASCADE;
+  CREATE INDEX tickets_parent ON tickets(parent_id);
+  `,
 ]
 
 export async function openDatabase(home: string, migrations: string[] = MIGRATIONS): Promise<Db> {

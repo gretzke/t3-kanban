@@ -6,7 +6,7 @@ import { assignMedia, mediaOf, removeFilesAfterCommit, toMedia } from './media.t
 import { notifyQuestion, readQuestionNotification } from './notifications.ts'
 import { addAnswerMessage, deliveryOfQuestion } from './outbox.ts'
 import { projectLabel, projectOfThread, threadRef, type ProjectRow } from './projects.ts'
-import { ticketById, ticketByKey } from './tickets.ts'
+import { reportTicket, ticketById, ticketByKey } from './tickets.ts'
 
 interface QuestionRow {
   number: number
@@ -147,7 +147,7 @@ export function askQuestion(app: App, actor: Actor, project: ProjectRow, input: 
 function reportChange(app: App, row: QuestionRow): void {
   app.db.changed('questions', `Q-${row.number}`)
   const ticket = row.ticket_id === null ? undefined : ticketById(app, row.ticket_id)
-  if (ticket) app.db.changed('tickets', ticket.key)
+  if (ticket) reportTicket(app, ticket)
 }
 
 export function answerQuestion(

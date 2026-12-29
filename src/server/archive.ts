@@ -11,6 +11,7 @@ import {
   HAS_TAGS,
   reportMove,
   SELECT_TICKET,
+  subticketsOf,
   ticketByKey,
   ticketById,
   ticketDetail,
@@ -18,7 +19,10 @@ import {
   type TicketRow,
 } from './tickets.ts'
 
-/** An archived ticket keeps its status, so that a restore puts it back into its column. */
+/**
+ * An archived ticket keeps its status, so that a restore puts it back into its column. A ticket and its
+ * sub-tickets are always archived and restored together.
+ */
 
 const DAY_MS = 24 * 3_600_000
 const DEFAULT_DAYS = 7
@@ -27,19 +31,27 @@ const NEVER = 'never'
 export function archiveTicket(app: App, actor: Actor, key: string): TicketDetail {
   return app.db.tx(() => {
     const ticket = ticketByKey(app, key)
+    if (ticket.parent_key !== null) {
+      throw conflict(
+        `${ticket.key} is a sub-ticket of ${ticket.parent_key}. Archive ${ticket.parent_key}, or remove the parent first.`,
+      )
+    }
     if (ticket.archived_at === null) setArchived(app, ticket, now())
     return ticketDetail(app, actor, ticket.id)
   })
 }
 
-/** Archives the tickets that are in Done for the configured time. */
+/** Archives the tickets that are in Done for the configured time, if their sub-tickets are too. */
 export function archiveDue(app: App, time: Date): void {
   const { archiveDoneDays: days } = getSettings(app)
   if (days === null) return
   app.db.tx(() => {
     const due = app.db.all<TicketRow>(
-      `${SELECT_TICKET} WHERE t.status = 'done' AND t.archived_at IS NULL AND t.done_at <= ?`,
-      new Date(time.getTime() - days * DAY_MS).toISOString(),
+      `${SELECT_TICKET}
+       WHERE t.status = 'done' AND t.archived_at IS NULL AND t.done_at <= :limit AND t.parent_id IS NULL
+         AND NOT EXISTS (SELECT 1 FROM tickets s
+           WHERE s.parent_id = t.id AND (s.status = 'done' AND s.done_at <= :limit) IS NOT TRUE)`,
+      { limit: new Date(time.getTime() - days * DAY_MS).toISOString() },
     )
     for (const ticket of due) setArchived(app, ticket, time.toISOString())
     if (due.length > 0) app.log('info', 'tickets.archived', { count: due.length })
@@ -47,29 +59,38 @@ export function archiveDue(app: App, time: Date): void {
 }
 
 function setArchived(app: App, ticket: TicketRow, time: string): void {
-  app.db.run('UPDATE tickets SET archived_at = ? WHERE id = ?', time, ticket.id)
-  dropTicketItem(app, ticket.id)
-  reportMove(app, ticket)
+  for (const row of [ticket, ...subticketsOf(app, ticket.id)]) {
+    app.db.run('UPDATE tickets SET archived_at = ? WHERE id = ?', time, row.id)
+    dropTicketItem(app, row.id)
+    reportMove(app, row)
+  }
 }
 
 export function restoreTicket(app: App, actor: Actor, key: string): TicketDetail {
   return app.db.tx(() => {
     const ticket = ticketByKey(app, key)
+    if (ticket.parent_key !== null) {
+      throw conflict(`${ticket.key} is a sub-ticket of ${ticket.parent_key}. Restore ${ticket.parent_key}.`)
+    }
     if (ticket.archived_at !== null) {
-      app.db.run(
-        `UPDATE tickets SET archived_at = NULL, position = ?, done_at = CASE WHEN status = 'done' THEN ? END
-         WHERE id = ?`,
-        defaultPosition(app, ticket.status),
-        now(),
-        ticket.id,
-      )
-      const isFree = ticket.status === 'todo' && ticket.thread_id === null
-      // The archive removed the ticket from a message that was not sent yet.
-      if (actor.type === 'human' && isFree && !wasAnnounced(app, ticket)) addTicketItem(app, ticket)
-      reportMove(app, ticket)
+      for (const row of [ticket, ...subticketsOf(app, ticket.id)]) restoreInTransaction(app, actor, row)
     }
     return ticketDetail(app, actor, ticket.id)
   })
+}
+
+function restoreInTransaction(app: App, actor: Actor, ticket: TicketRow): void {
+  app.db.run(
+    `UPDATE tickets SET archived_at = NULL, position = ?, done_at = CASE WHEN status = 'done' THEN ? END
+     WHERE id = ?`,
+    defaultPosition(app, ticket.status),
+    now(),
+    ticket.id,
+  )
+  const isFree = ticket.status === 'todo' && ticket.thread_id === null
+  // The archive removed the ticket from a message that was not sent yet.
+  if (actor.type === 'human' && isFree && !wasAnnounced(app, ticket)) addTicketItem(app, ticket)
+  reportMove(app, ticket)
 }
 
 export interface ArchiveFilter {
@@ -80,15 +101,18 @@ export interface ArchiveFilter {
   before: string | null
 }
 
+/** The words can be in the ticket and in its sub-tickets. The join keeps the automatic index of SQLite on the texts. */
 export function listArchive(app: App, filter: ArchiveFilter): TicketSummary[] {
   const last = filter.before === null ? null : ticketByKey(app, filter.before)
   if (last?.archived_at === null) throw conflict(`${last.key} is no longer in the archive. Load the archive again.`)
   const rows = app.db.all<{ id: number }>(
     `SELECT t.id FROM tickets t
-     WHERE t.archived_at IS NOT NULL AND (:project IS NULL OR t.project_id = :project) AND ${HAS_TAGS}
+     WHERE t.archived_at IS NOT NULL AND t.parent_id IS NULL AND ${HAS_TAGS}
+       AND (:project IS NULL OR t.project_id = :project)
        AND (:time IS NULL OR (t.archived_at, t.id) < (:time, :id))
        AND (json_array_length(:words) = 0 OR has_words(:words,
-         (SELECT group_concat(heading || char(10) || body, char(10)) FROM (${SEARCH_TEXTS}) WHERE ticket_id = t.id)))
+         (SELECT group_concat(x.heading || char(10) || x.body, char(10))
+          FROM tickets s JOIN (${SEARCH_TEXTS}) x ON x.ticket_id = s.id WHERE s.id = t.id OR s.parent_id = t.id)))
      ORDER BY t.archived_at DESC, t.id DESC LIMIT :limit`,
     {
       project: filter.projectId,

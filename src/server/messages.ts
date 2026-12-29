@@ -1,17 +1,19 @@
+import type { TicketRef } from '../shared/types.ts'
+
 /** All texts that go to a thread, and the command in them. */
 
 export interface BoardNews {
-  tickets: { key: string; title: string }[]
-  comments: { key: string; body: string; paths: string[] }[]
+  tickets: { key: string; title: string; parent: TicketRef | null }[]
+  comments: { key: string; parent: TicketRef | null; body: string; paths: string[] }[]
 }
 
 export function boardMessage(cmd: string, projectLabel: string, { tickets, comments }: BoardNews, ref: string): string {
   const parts = [`New on the kanban board of ${projectLabel}.`]
   if (tickets.length > 0) {
-    parts.push(['Tickets in Todo:', ...tickets.map(({ key, title }) => `- ${key} ${title}`)].join('\n'))
+    parts.push(['Tickets in Todo:', ...tickets.map(ticketLine)].join('\n'))
   }
-  for (const { key, body, paths } of comments) {
-    const lines = [`Comment from the user on ${key}:`]
+  for (const { key, parent, body, paths } of comments) {
+    const lines = [`Comment from the user on ${key}${parent ? ` (sub-ticket of ${parent.key})` : ''}:`]
     if (body) lines.push(body)
     if (paths.length > 0) lines.push('Attached files:', ...paths.map((path) => `- ${path}`))
     parts.push(lines.join('\n'))
@@ -20,6 +22,10 @@ export function boardMessage(cmd: string, projectLabel: string, { tickets, comme
     `Read a ticket with \`${cmd} show <KEY>\`. The kanban board sent this message for the user.\nReference: ${ref}`,
   )
   return parts.join('\n\n')
+}
+
+function ticketLine({ key, title, parent }: BoardNews['tickets'][number]): string {
+  return `- ${key} ${title}${parent ? ` (sub-ticket of ${parent.key} ${parent.title})` : ''}`
 }
 
 export function answerMessage(

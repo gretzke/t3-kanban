@@ -34,6 +34,7 @@ interface HitRow {
   at: string
   ticket_key: string | null
   ticket_title: string | null
+  parent_key: string | null
   archived: number
 }
 
@@ -63,8 +64,9 @@ export function search(app: App, query: string, filter: { projectId: string | nu
   if (words.length === 0) throw badRequest('Write at least one word to search for')
   const rows = app.db.all<HitRow>(
     `SELECT s.kind, s.number, s.heading, s.body, s.at, p.prefix || '-' || t.number AS ticket_key,
-       t.title AS ticket_title, t.archived_at IS NOT NULL AS archived
+       t.title AS ticket_title, p.prefix || '-' || parent.number AS parent_key, t.archived_at IS NOT NULL AS archived
      FROM (${SEARCH_TEXTS}) s LEFT JOIN tickets t ON t.id = s.ticket_id LEFT JOIN projects p ON p.id = t.project_id
+       LEFT JOIN tickets parent ON parent.id = t.parent_id
      WHERE (:project IS NULL OR s.project_id = :project) AND has_words(:words, s.heading || char(10) || s.body)
      ORDER BY has_words(:words, s.heading) DESC, s.at DESC
      LIMIT :limit`,
@@ -74,6 +76,7 @@ export function search(app: App, query: string, filter: { projectId: string | nu
     kind: row.kind,
     key: keyOf(row),
     ticketKey: row.ticket_key,
+    parentKey: row.parent_key,
     title: row.kind === 'comment' ? row.ticket_title! : row.heading,
     snippet: snippetOf(row.body, words),
     at: row.at,
