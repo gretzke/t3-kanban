@@ -424,3 +424,23 @@ dialog header {
     background: #4436b7;
   }
 }
+@media (max-width: 370px) {
+  nav a {
+    font-size: 10px;
+  }
+  nav .primary {
+    margin-left: 6px;
+  }
+}
+@media (min-width: 850px) and (max-width: 1000px) {
+  nav {
+    gap: 6px;
+    padding: 0 14px;
+  }
+  nav a {
+    padding: 0 7px;
+  }
+  nav a.brand {
+    margin-right: 6px;
+  }
+}
