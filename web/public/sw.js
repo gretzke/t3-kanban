@@ -13,7 +13,7 @@ async function show(data) {
     message = null
   }
   const { title, body, tag, navigate } = message?.notification ?? {}
-  await self.registration.showNotification(title || 'Kanban', {
+  await self.registration.showNotification(title || 'T3 Kanban', {
     body,
     tag,
     data: { navigate },

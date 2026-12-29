@@ -65,7 +65,7 @@ An iPhone or iPad needs iOS 16.4 or newer and the web app on the home screen:
 
 1. Open the `publicUrl` in Safari.
 2. Tap Share, then "Add to Home Screen". Keep "Open as Web App" on.
-3. Open Kanban from the home screen.
+3. Open T3 Kanban from the home screen.
 4. Open the notifications screen, turn on "Push" and allow notifications.
 5. Tap "Send test".
 

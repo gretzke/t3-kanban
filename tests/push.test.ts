@@ -539,7 +539,7 @@ test('a test push', async (t) => {
   await push.sendTest(HUMAN, hash)
   assert.deepEqual(device.read(service.received[0]!.body), {
     web_push: 8030,
-    notification: { title: 'Kanban', body: 'Push works', navigate: `${PUBLIC}/n`, tag: 'test' },
+    notification: { title: 'T3 Kanban', body: 'Push works', navigate: `${PUBLIC}/n`, tag: 'test' },
     app_badge: '1',
   })
   await assert.rejects(push.sendTest(HUMAN, hash), { code: 'conflict' })

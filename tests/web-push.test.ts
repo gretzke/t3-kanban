@@ -108,6 +108,6 @@ test('each push shows a notification, also with a broken message', async () => {
   ])
   for (const text of ['{', 'null', '{}']) {
     const [shown] = await startWorker().push(text)
-    assert.deepEqual(shown, ['show', 'Kanban', undefined, undefined, undefined], text)
+    assert.deepEqual(shown, ['show', 'T3 Kanban', undefined, undefined, undefined], text)
   }
 })

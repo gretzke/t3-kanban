@@ -251,7 +251,7 @@ export function createPush(app: App, send: PushRequest) {
         throw conflict('Wait 5 seconds before the next test')
       }
       testedAt.set(endpointHash, Date.now())
-      const outcome = await deliver(subscription, { title: 'Kanban', body: 'Push works', path: '/n', tag: 'test' })
+      const outcome = await deliver(subscription, { title: 'T3 Kanban', body: 'Push works', path: '/n', tag: 'test' })
       app.db.tx(() => saveOutcome(app, subscription, outcome))
       if (outcome.state === 'gone') throw new AppError('bad_gateway', 'The subscription of this device has expired')
       if (outcome.state !== 'sent') throw new AppError('bad_gateway', `Push failed: ${outcome.error}`)
