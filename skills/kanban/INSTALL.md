@@ -1,0 +1,73 @@
+# Install the kanban board
+
+This file is for an agent that installs t3-kanban on the Mac of the user. Do the steps in this order. Each step has a check.
+
+The board needs macOS, Node.js 22.18 or newer, and T3 Code. Tailscale is necessary only for the phone and other devices.
+
+## 1. Install
+
+```sh
+git clone https://github.com/gretzke/t3-kanban.git
+cd t3-kanban
+./install.sh
+```
+
+The script asks nothing. If something is missing, it lists all problems, changes nothing and stops. Correct them and run it again.
+
+Check: `kanban projects` lists the T3 Code projects of the user. If the shell does not find `kanban`, add the folder that the script names to the PATH.
+
+## 2. Make it available on the phone
+
+Skip this step if the user wants the board only on the Mac.
+
+1. Find the Tailscale login of the user with `tailscale status --json`. It is the `LoginName` of the user that owns `Self`. The tailnet can have more people. Allow only the login of the user.
+2. Run `./install.sh --allow-login <login>`. The script writes the login to `~/.kanban/config.json`. Never write it into a repository.
+3. Run `tailscale serve status`. If port 8443 is in use, choose another free HTTPS port and set `publicUrl` in the config to it.
+4. Run `tailscale serve --bg --https=8443 http://127.0.0.1:4171`. Use the `tailnetPort` of the config. Never use `localPort` here, because it has no login check. Never use Tailscale Funnel.
+
+If `tailscale` is not on the PATH, use `/Applications/Tailscale.app/Contents/MacOS/Tailscale`.
+
+Check: `curl -s -o /dev/null -w '%{http_code}\n' <publicUrl>` prints 200 on the Mac of the user.
+
+## 3. Give the skill to the agents
+
+Link the skill for each agent that the user has:
+
+```sh
+mkdir -p ~/.claude/skills ~/.codex/skills
+ln -s ~/.kanban/app/skills/kanban ~/.claude/skills/kanban
+ln -s ~/.kanban/app/skills/kanban ~/.codex/skills/kanban
+```
+
+If the user has more than one Claude config folder, make a link in each one.
+
+Agents often do not load a skill on their own. Offer to add this section to the global instruction files, for example `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md`. Ask the user before you change these files.
+
+```markdown
+# Kanban board
+
+Top-level T3 Code chats: use the `kanban` skill. Load it at the start of project work and keep the board of the project current. Put questions for me on the board, not into the chat, unless they are urgent. Child agents create no tickets. If the board is not reachable, continue without it.
+```
+
+Check: start a new agent session. The skill list contains `kanban`.
+
+## 4. Connect the projects
+
+Each project has one orchestrator chat. It gets the new tickets and the comments of the user. The main chat of each project runs `kanban orchestrator register` one time. The user can also choose the chat in the web app.
+
+Check: `kanban orchestrator` prints the chat.
+
+## 5. Tell the user
+
+- The address on the Mac: http://127.0.0.1:4170
+- The address on the phone: `publicUrl` from `~/.kanban/config.json`
+- Push on an iPhone: open the address in Safari, tap Share, tap "Add to Home Screen" and keep "Open as Web App" on. Open T3 Kanban from the home screen. Open the notifications, turn on "Push", allow it, and tap "Send test".
+
+## Update
+
+```sh
+git pull
+./install.sh
+```
+
+The data and the config stay. `./uninstall.sh` removes the app and keeps the data in `~/.kanban`.

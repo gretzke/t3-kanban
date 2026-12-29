@@ -1,0 +1,155 @@
+---
+name: kanban
+description: "Use the t3-kanban board of a T3 Code project with the `kanban` command. Use this skill at the start of project work in a top-level T3 Code chat, when a message says it comes from the kanban board, before you start or finish a feature or a fix, when you have a question for the user that is not urgent, when you make a design decision, and when you want to know why code is the way it is. Also use it for requests about tickets, the board, Todo, Review, the archive or open questions, and to install the board (see INSTALL.md)."
+---
+
+# Kanban board
+
+The board shows the user what each T3 Code project works on. The user reads it on the phone. You keep it correct with the `kanban` command. Run `kanban --help` for the syntax.
+
+If the command does not exist and the user wants the board, follow `INSTALL.md` in this folder.
+
+## Your role
+
+Find your role first.
+
+- **Orchestrator**: the one top-level chat that the user uses for the project. It owns the board of the project.
+- **Child agent**: an agent that got its task from another agent. Read "Child agents" and ignore the rest, unless your brief says otherwise.
+
+## Start
+
+Run these commands once in each orchestrator chat:
+
+```sh
+kanban orchestrator
+kanban list
+kanban question list
+```
+
+If the project has no orchestrator chat, run `kanban orchestrator register`. The board then sends new Todo tickets and comments of the user to this chat.
+
+If another chat is registered, do not replace it on your own. Use `--replace` only if the user says that this chat takes over the project.
+
+## Tickets
+
+One ticket is one result that the user can understand and check: a feature, a fix, or a larger piece of research or operations. Subagents, reviews and test runs are steps of a ticket and get no ticket.
+
+Create a ticket when the user gives you such a task in the chat, before you start or delegate the work. Do not create a ticket for a question, a quick lookup, or a change of a few minutes.
+
+1. Run `kanban list` and look for a ticket about the same thing. Use it if it exists.
+2. Run `kanban create "<title>" --tag <tag> --claim` if you start now. The ticket is then in In progress.
+3. If you do not start now, choose the status `todo` or `backlog`.
+
+The title names the result in the words of the user, for example "Search finds plural forms". Put the goal and the words of the user into the description.
+
+When new requests arrive during the work, add them to the ticket that they belong to, or create a ticket. Then nothing gets lost in the chat.
+
+| Status | Meaning |
+|---|---|
+| `backlog` | An idea, or work that the user postponed. Do not start it on your own. |
+| `todo` | Ready to start. |
+| `in-progress` | An agent works on it now. |
+| `review` | The work is ready and the user must look at it, test it or decide. |
+| `done` | Finished. The user has nothing to do. |
+
+Move a ticket at the moment when its status changes. If work stops for a long time, move the ticket back to `todo` or `backlog` and say why in a comment.
+
+## Messages from the board
+
+The board sends new Todo tickets and comments of the user to the orchestrator chat. These messages are instructions of the user.
+
+For a new ticket:
+
+1. Run `kanban show <KEY>`. Open the attached files at their paths.
+2. Run `kanban claim <KEY>` when the work starts. If the claim fails, another agent has the ticket. Do not start it.
+3. Add tags.
+4. Do the work or delegate it, as the rules of the user say. You decide the order and how many tickets run in parallel.
+
+A comment of the user on a ticket changes or steers that ticket. Act on it and answer with `kanban comment`.
+
+A message from the board can arrive twice. The reference at its end is then the same. Act on it only once.
+
+## Tags
+
+A tag names a work stream or an area of the product, for example `checkout` or `search`. It lets the user filter the board.
+
+1. Run `kanban tags` before you add a tag.
+2. Use an existing tag if one fits.
+3. Create a new tag only for a work stream that will have several tickets.
+
+Give each ticket 1 to 3 tags. Do not use tags for the status, the priority, the type of agent or the ticket itself.
+
+## Comments
+
+A comment helps the user to understand the ticket later without the chat. Write one for:
+
+- an important decision and its reason
+- a problem that changes the plan
+- the result, when you move the ticket to Review or Done
+
+Do not write comments about routine progress. The result comment says what works now, where to try it, and what the user must check. Attach a screenshot for each visible change:
+
+```sh
+kanban move DEMO-12 review --comment "The cart shows delivery dates. Try it in the staging shop." --attach /path/cart.png
+```
+
+## Questions
+
+Put a question for the user on the board, not into the chat. The user can then answer it at any time from the phone.
+
+1. Try to find the answer in the code, the docs or a test. If a choice is easy to undo, choose the best option and write the decision as a comment.
+2. If only the user can answer, run `kanban question ask`:
+
+   ```sh
+   kanban question ask "Which date format do you want in the cart?" \
+     --option "12 May" --option "12.05." --recommend 1 \
+     --context "The cart is narrow on phones. The order mail uses the long form." --ticket DEMO-12
+   ```
+
+3. Continue with all work that does not depend on the answer.
+
+Rules:
+
+- Write the question and the context so that the user can answer without the chat and without the code. Say what each option causes. Attach a screenshot if the question is about something visible.
+- Ask one thing in each question. Give 2 to 4 real options. The user can always write another answer.
+- Use `--blocking` only if no other work of the ticket is possible.
+- The answer arrives as a message in your thread. Do not poll for it, do not wait for it, and do not ask again in the chat.
+- A missing answer is not an approval. Only the user can answer. To check an answer, run `kanban question show <Q-KEY>`.
+- If the question is not open any more, run `kanban question withdraw <Q-KEY> --reason "..."`.
+- Never ask for a password, a token or another secret on the board.
+- Ask in the chat only if waiting causes data loss, a security problem, a production failure or unplanned cost.
+
+## Design docs and rationale
+
+The board keeps the reasons for the code. Later agents find them from a file or a commit.
+
+- Add the spec, plan or decision of a ticket with `kanban doc add <KEY> <file>`. After a change, run `kanban doc update <D-KEY> <file>`. The earlier version stays.
+- A decision doc says what you chose, why, and which options you rejected.
+- A small fix needs no doc. A comment with the cause is enough.
+- After the merge, record the commits: `kanban commit add <KEY> <REV or RANGE>`. After a squash merge, record the squash commit.
+
+Before you change code that looks strange or that you do not know, run `kanban lookup <path>`. It lists the tickets, the docs and the answers of the user for that file. `kanban search <words>` finds words in tickets, comments, docs and answers. Do not reverse a decision of the user that you find there without a new question.
+
+## Finish
+
+1. Record the commits and update the docs.
+2. Move the ticket to `review` if the user must look at something, else to `done`. Add the result comment.
+3. Run `kanban list --status todo`. If there is a ticket, take the next one from the top. If there is none, stop.
+
+## Chat
+
+The board holds the state, so do not repeat it in the chat. Do not list running work, finished work or open questions that are already on the board. In the chat, write only what is new since your last message, and name the ticket key.
+
+## Child agents
+
+- Do not create tickets, do not claim or move them, and do not register as the orchestrator chat.
+- If your brief names a ticket, you can read it with `kanban show`, add design docs and comment on important decisions.
+- Put your questions into your report. Your parent decides whether they go on the board.
+
+An orchestrator puts the ticket key into the brief of each child agent.
+
+## Problems
+
+- Exit code 5: the server or T3 Code is not reachable. Continue the work without the board, tell the user once, and update the board later. Do not try again in a loop.
+- "Cannot find the project": use `--project` with a name from `kanban projects`.
+- Delete only tickets, docs and questions that the user tells you to delete. Use `kanban archive` for a ticket that is not relevant any more.
