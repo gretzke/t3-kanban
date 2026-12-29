@@ -10,7 +10,7 @@ import { moveDeliveryNotifications, notifyNotDelivered, readDeliveryNotification
 import { projectLabel, showThread } from './projects.ts'
 import { answerOf, questionByNumber } from './questions.ts'
 import type { T3Calls } from './t3-cli.ts'
-import { parentOf, reportTicket } from './tickets.ts'
+import { parentOf, reportTicket, ticketById } from './tickets.ts'
 
 /*
  * The messages of the board to T3 threads. A message is saved in the transaction that makes the
@@ -181,11 +181,14 @@ function followRemainingItems(app: App, messageId: number): void {
  * claimed or that is archived is not. A board message without items is cancelled.
  */
 export function dropStaleItems(app: App, messageId: number): void {
-  app.db.run(
+  const stale = app.db.all<{ ticket_id: number }>(
     `DELETE FROM message_items WHERE message_id = ? AND comment_id IS NULL
-       AND ticket_id IN (SELECT id FROM tickets WHERE status <> 'todo' OR thread_id IS NOT NULL OR archived_at IS NOT NULL)`,
+       AND ticket_id IN (SELECT id FROM tickets WHERE status <> 'todo' OR thread_id IS NOT NULL OR archived_at IS NOT NULL)
+     RETURNING ticket_id`,
     messageId,
   )
+  // These tickets lose their delivery, and a later report of the message does not have them any more.
+  for (const { ticket_id: id } of stale) reportTicket(app, ticketById(app, id)!)
   followRemainingItems(app, messageId)
   const cancelled = app.db.run(
     `UPDATE messages SET state = 'cancelled', error = NULL, waits_for_input = 0, updated_at = ?

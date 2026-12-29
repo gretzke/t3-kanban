@@ -111,7 +111,7 @@ export function clientIdField(fields: Fields): string {
 }
 
 export function parentKeyField(fields: Fields): string | undefined {
-  return optionalText(fields, 'parentKey', 100)
+  return fields.parentKey === undefined ? undefined : requiredText(fields, 'parentKey', 100)
 }
 
 export function ticketChanges(fields: Fields): EditTicketBody {

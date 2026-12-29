@@ -73,7 +73,7 @@ export function agentRoutes(app: App): Route[] {
     }),
 
     route('GET', '/agent/tickets', async ({ req, query }) => {
-      const parentKey = query.get('parent')
+      const parentKey = parentKeyField({ parentKey: query.get('parent') ?? undefined }) ?? null
       const needsProject = parentKey === null && query.get('all') !== '1'
       const project = needsProject ? await findProject(app, projectHints(req)) : null
       return ok(

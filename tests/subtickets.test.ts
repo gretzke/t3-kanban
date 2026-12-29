@@ -8,7 +8,7 @@ import { archiveDue, archiveTicket, listArchive, restoreTicket } from '../src/se
 import { loadConfig } from '../src/server/config.ts'
 import { MIGRATIONS, openDatabase, type Db } from '../src/server/db.ts'
 import { addDoc } from '../src/server/docs.ts'
-import { resolveDelivery } from '../src/server/outbox.ts'
+import { resolveDelivery, retryDelivery } from '../src/server/outbox.ts'
 import { projectById } from '../src/server/projects.ts'
 import { askQuestion } from '../src/server/questions.ts'
 import { addTags } from '../src/server/tags.ts'
@@ -163,6 +163,7 @@ test('each rule for a parent, for create and edit', async (t) => {
 
   const creates: [string, number, string][] = [
     ['DEMO-99', 404, 'Ticket DEMO-99 does not exist'],
+    ['', 400, '"parentKey" must not be empty'],
     ['GP-1', 400, 'GP-1 is in another project'],
     ['DEMO-5', 400, 'DEMO-5 is a sub-ticket of DEMO-2, so it cannot have sub-tickets'],
     ['DEMO-6', 400, 'DEMO-6 is a sub-ticket of DEMO-4, so it cannot have sub-tickets'],
@@ -175,6 +176,7 @@ test('each rule for a parent, for create and edit', async (t) => {
   }
   const edits: [string, string | null, number, string][] = [
     ['DEMO-1', 'DEMO-99', 404, 'Ticket DEMO-99 does not exist'],
+    ['DEMO-1', '', 400, '"parentKey" must not be empty'],
     ['DEMO-2', 'demo-2', 400, 'DEMO-2 cannot be its own parent'],
     ['DEMO-2', 'GP-1', 400, 'DEMO-2 and GP-1 are in different projects'],
     ['DEMO-1', 'DEMO-5', 400, 'DEMO-5 is a sub-ticket of DEMO-2, so it cannot have sub-tickets'],
@@ -190,6 +192,7 @@ test('each rule for a parent, for create and edit', async (t) => {
     assert.deepEqual(refusal(await board.agentRaw('agent-1', 'PATCH', `/agent/tickets/${key}`, body)), expected)
     assert.notEqual((await board.ticket(key)).title, 'Not saved')
   }
+  assert.deepEqual(refusal(await board.agentRaw(null, 'GET', '/agent/tickets?parent=')), [400, '"parentKey" must not be empty'])
   // The value that it has is no change, also in the archive.
   for (const [key, parentKey] of [['DEMO-6', 'demo-4'], ['DEMO-4', null], ['DEMO-5', 'DEMO-2']] as const) {
     assert.equal((await board.webRaw('PATCH', `/api/tickets/${key}`, { parentKey })).status, 200, key)
@@ -234,6 +237,36 @@ test('a changed parent and each change of a sub-ticket report the right tickets'
   for (const [name, action] of Object.entries(actions)) {
     assert.deepEqual(changesOf(action).ticketKeys, ['DEMO-1', 'DEMO-3'], name)
   }
+})
+
+test('an edit that changes nothing touches nothing', async (t) => {
+  const { app, create } = await openApp(t)
+  create('Parent')
+  create('Part', { description: 'Text', parentKey: 'DEMO-1' })
+  app.db.run("UPDATE tickets SET updated_at = 'before'")
+  const events: ChangeEvent[] = []
+  app.db.onChange = (event) => events.push(event)
+  const edits = [{ parentKey: 'demo-1' }, { title: 'Part', description: 'Text', parentKey: 'DEMO-1' }, {}]
+  for (const changes of edits) assert.equal(editTicket(app, HUMAN, 'DEMO-2', changes).updatedAt, 'before')
+  assert.equal(editTicket(app, HUMAN, 'DEMO-1', { parentKey: null }).updatedAt, 'before')
+  assert.equal(events.length, 0)
+  assert.notEqual(editTicket(app, HUMAN, 'DEMO-2', { description: 'New' }).updatedAt, 'before')
+  assert.deepEqual(events.map(({ ticketKeys }) => ticketKeys!.sort()), [['DEMO-1', 'DEMO-2']])
+})
+
+test('a retry reports the tickets that it takes out of the message', async (t) => {
+  const { app, create, changesOf } = await openApp(t)
+  create('Parent')
+  create('Left Todo', { status: 'todo', parentKey: 'DEMO-1' })
+  create('Stays', { status: 'todo' })
+  app.db.run("UPDATE projects SET orchestrator_thread_id = 'chat'")
+  app.db.run("UPDATE messages SET state = 'uncertain'")
+  moveTicket(app, HUMAN, 'DEMO-2', { status: 'backlog' })
+  const { delivery } = getTicket(app, HUMAN, 'DEMO-2')
+  assert.equal(delivery!.state, 'uncertain')
+  const changes = changesOf(() => retryDelivery(app, HUMAN, delivery!.id))
+  assert.deepEqual(changes.ticketKeys, ['DEMO-1', 'DEMO-2', 'DEMO-3'])
+  assert.equal(getTicket(app, HUMAN, 'DEMO-2').delivery, null)
 })
 
 test('the board has all sub-tickets, the columns and lists only the top level', async (t) => {
@@ -341,15 +374,25 @@ test('a review of a sub-ticket is quiet, the parent never moves, and the command
   await board.createTicket('Parent', { status: 'backlog' })
   await board.createTicket('One', { status: 'backlog', parentKey: 'DEMO-1' })
   await board.createTicket('Two', { status: 'todo', parentKey: 'DEMO-1' })
-  const kanban = async (...args: string[]) => (await runCli(board.home, args, { thread: 'agent-1' })).stdout.trimEnd().split('\n')
+  const kanban = async (...args: string[]) => {
+    const { code, stdout, stderr } = await runCli(board.home, args, { thread: 'agent-1' })
+    assert.equal(code, 0, `${args.join(' ')}: ${stderr}`)
+    return stdout.trimEnd().split('\n')
+  }
+  /** The parent goes to Review, to Done and to the archive. */
+  const finishParent = async (progress: string, ...more: string[]) => {
+    const steps: [string[], string][] = [
+      [['move', 'DEMO-1', 'review'], `DEMO-1  review  Parent  ${progress} sub-tickets done`],
+      [['move', 'DEMO-1', 'done'], `DEMO-1  done  Parent  ${progress} sub-tickets done`],
+      [['archive', 'DEMO-1'], `DEMO-1  done  Parent  ${progress} sub-tickets done  (archived)`],
+    ]
+    for (const [args, line] of steps) assert.deepEqual(await kanban(...args), [line, ...more])
+  }
   await kanban('claim', 'DEMO-2')
 
   assert.deepEqual(await kanban('move', 'DEMO-1', 'todo'), ['DEMO-1  todo  Parent  0/2 sub-tickets done'])
-  for (const args of [['move', 'DEMO-1', 'review'], ['move', 'DEMO-1', 'done'], ['archive', 'DEMO-1']]) {
-    assert.equal((await kanban(...args))[1], 'Open sub-tickets: DEMO-2 (in_progress), DEMO-3 (todo)', args.join(' '))
-  }
+  await finishParent('0/2', 'Open sub-tickets: DEMO-2 (in_progress), DEMO-3 (todo)')
   await kanban('restore', 'DEMO-1')
-  await kanban('move', 'DEMO-1', 'in-progress')
   const reviews = async () => (await board.notifications()).map(({ kind, ticketKey }) => [kind, ticketKey])
   assert.deepEqual(await reviews(), [['review', 'DEMO-1']])
   assert.deepEqual(await kanban('move', 'DEMO-2', 'review'), ['DEMO-2  review  One  (sub-ticket of DEMO-1)'])
@@ -359,9 +402,7 @@ test('a review of a sub-ticket is quiet, the parent never moves, and the command
   for (const key of ['DEMO-2', 'DEMO-3']) await kanban('move', key, 'done')
   const parent = await board.ticket('DEMO-1')
   assert.deepEqual([parent.status, parent.progress], ['in_progress', { done: 2, total: 2 }])
-  for (const args of [['move', 'DEMO-1', 'review'], ['move', 'DEMO-1', 'done'], ['archive', 'DEMO-1']]) {
-    assert.equal((await kanban(...args)).length, 1, args.join(' '))
-  }
+  await finishParent('2/2')
   // A sub-ticket still reports a question.
   await board.web('POST', '/api/tickets/DEMO-1/restore')
   await board.agent('agent-1', 'POST', '/agent/questions', { question: 'Ok?', options: ['Yes', 'No'], ticketKey: 'DEMO-2' })

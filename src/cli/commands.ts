@@ -241,8 +241,8 @@ export const COMMANDS: Record<string, Command> = {
     async run({ client, args, values }) {
       const key = args[0]!
       if (!values.flag('yes')) throw usageError(`This deletes ${key} with its comments, docs and media. Add --yes to confirm.`)
-      const query = ['subtickets', 'force'].filter((name) => values.flag(name)).map((name) => `${name}=1`)
-      await client.send('DELETE', `${ticketPath(key)}?${query.join('&')}`)
+      const query = ['subtickets', 'force'].filter((name) => values.flag(name)).map((name) => `${name}=1`).join('&')
+      await client.send('DELETE', ticketPath(key) + (query && `?${query}`))
       return { json: { deleted: key }, text: `Deleted ${key}` }
     },
   },

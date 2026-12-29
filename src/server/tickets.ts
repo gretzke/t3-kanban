@@ -287,15 +287,14 @@ function checkParent(app: App, projectId: string, parentKey: string, ticket: Tic
 export function editTicket(app: App, actor: Actor, key: string, changes: EditTicketBody): TicketDetail {
   return app.db.tx(() => {
     const ticket = ticketByKey(app, key)
-    app.db.run(
-      'UPDATE tickets SET title = ?, description = ? WHERE id = ?',
-      changes.title ?? ticket.title,
-      changes.description ?? ticket.description,
-      ticket.id,
-    )
-    if (changes.parentKey !== undefined) setParent(app, ticket, changes.parentKey)
+    const { title = ticket.title, description = ticket.description, parentKey } = changes
+    const hasNewParent = parentKey !== undefined && setParent(app, ticket, parentKey)
+    if (!hasNewParent && title === ticket.title && description === ticket.description) {
+      return ticketDetail(app, actor, ticket.id)
+    }
+    app.db.run('UPDATE tickets SET title = ?, description = ? WHERE id = ?', title, description, ticket.id)
     touchTicket(app, ticket)
-    if (changes.title !== undefined && changes.title !== ticket.title) {
+    if (title !== ticket.title) {
       // The sub-tickets show the title of their parent.
       for (const subticket of subticketsOf(app, ticket.id)) reportTicket(app, subticket)
     }
@@ -303,15 +302,17 @@ export function editTicket(app: App, actor: Actor, key: string, changes: EditTic
   })
 }
 
-function setParent(app: App, ticket: TicketRow, parentKey: string | null): void {
+/** Returns false if the ticket already has this parent. */
+function setParent(app: App, ticket: TicketRow, parentKey: string | null): boolean {
   const wanted = parentKey === null ? null : findTicket(app, parentKey)?.id
-  if (wanted === ticket.parent_id) return
+  if (wanted === ticket.parent_id) return false
   checkNotArchived(ticket)
   const parent = parentKey === null ? null : checkParent(app, ticket.project_id, parentKey, ticket)
   // The old parent loses the ticket.
   reportTicket(app, ticket)
   app.db.run('UPDATE tickets SET parent_id = ? WHERE id = ?', parent?.id ?? null, ticket.id)
   reportMove(app, ticket)
+  return true
 }
 
 export function attachMedia(app: App, actor: Actor, key: string, mediaIds: string[]): TicketDetail {
