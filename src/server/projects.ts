@@ -116,6 +116,12 @@ export function listProjects(app: App): Project[] {
   return rows.map((row) => toProject(app, row, rows, counts))
 }
 
+/** What the command lists. A project that is gone in T3 Code is there only while it has open work. */
+export function listProjectsForAgent(app: App): Project[] {
+  const isOpen = ({ counts }: Project) => STATUSES.some((status) => status !== 'done' && counts[status] > 0)
+  return listProjects(app).filter((project) => !project.hidden || isOpen(project))
+}
+
 function ticketCounts(app: App): Map<string, Record<Status, number>> {
   const counts = new Map<string, Record<Status, number>>()
   const rows = app.db.all<{ project_id: string; status: Status; count: number }>(
@@ -185,7 +191,7 @@ export async function findProject(app: App, hints: ProjectHints): Promise<Projec
   if (hints.selector) return selectProject(app, hints.selector)
   const threadProject = hints.threadId && (await projectOfThread(app, hints.threadId))
   if (threadProject) return projectById(app, threadProject)
-  const project = projectOfPaths(app, hints.paths)
+  const project = projectOfPaths(activeProjects(app), hints.paths)
   if (project) return project
   throw badRequest(
     'Cannot find the T3 project for this folder. Run the command inside a T3 project, ' +
@@ -197,12 +203,21 @@ function activeProjects(app: App): ProjectRow[] {
   return app.db.all<ProjectRow>('SELECT * FROM projects WHERE hidden = 0')
 }
 
+/** A project that is gone in T3 Code is found too if it has tickets, but an active one comes first. */
 function selectProject(app: App, selector: string): ProjectRow {
-  const projects = activeProjects(app)
+  const gone = app.db.all<ProjectRow>(
+    'SELECT * FROM projects WHERE hidden = 1 AND EXISTS (SELECT 1 FROM tickets WHERE project_id = projects.id)',
+  )
+  const project = matchingProject(activeProjects(app), selector) ?? matchingProject(gone, selector)
+  if (!project) throw notFound(`No project matches "${selector}"`, '"kanban projects" lists the projects.')
+  return project
+}
+
+function matchingProject(projects: ProjectRow[], selector: string): ProjectRow | undefined {
   const wanted = selector.toLowerCase()
   const exact = projects.find((project) => project.id === selector || project.prefix === selector)
   if (exact) return exact
-  const byPath = isAbsolute(selector) && projectOfPaths(app, [selector])
+  const byPath = isAbsolute(selector) && projectOfPaths(projects, [selector])
   if (byPath) return byPath
   const byTitle = projects.filter((project) => project.title.toLowerCase() === wanted)
   if (byTitle.length === 1) return byTitle[0]!
@@ -210,15 +225,13 @@ function selectProject(app: App, selector: string): ProjectRow {
     const list = byTitle.map((project) => `${project.prefix} (${project.root})`).join(', ')
     throw badRequest(`More than one project has the title "${selector}": ${list}. Use the prefix.`)
   }
-  const byPrefix = projects.find((project) => project.prefix.toLowerCase() === wanted)
-  if (byPrefix) return byPrefix
-  throw notFound(`No project matches "${selector}"`, '"kanban projects" lists the projects.')
+  return projects.find((project) => project.prefix.toLowerCase() === wanted)
 }
 
 /** The project with the longest root that contains one of the paths. */
-function projectOfPaths(app: App, paths: string[]): ProjectRow | undefined {
+function projectOfPaths(projects: ProjectRow[], paths: string[]): ProjectRow | undefined {
   const targets = paths.map(realPath)
-  return activeProjects(app)
+  return projects
     .map((project) => ({ project, root: realPath(project.root) }))
     .filter(({ root }) => targets.some((path) => path === root || path.startsWith(`${root}/`)))
     .sort((a, b) => b.root.length - a.root.length)[0]?.project

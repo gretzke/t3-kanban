@@ -182,6 +182,17 @@ test('exit codes and errors', async (t) => {
   })
 })
 
+test('a text above 1 MB always gives the same error', async (t) => {
+  const { run } = await cliBoard(t)
+  await run(['create', 'Long'])
+  const results = await Promise.all(
+    Array.from({ length: 4 }, () => run(['comment', 'DEMO-1', '-'], '€'.repeat(400_000))),
+  )
+  for (const { code, stderr } of results) {
+    assert.deepEqual([code, stderr], [2, 'Error: The request is larger than 1 MB\n'])
+  }
+})
+
 test('options stand before and after the arguments', async (t) => {
   const { text } = await cliBoard(t)
   assert.equal(await text(['--status', 'backlog', 'create', '--tag', 'x', 'Title']), 'DEMO-1  backlog  Title  #x')

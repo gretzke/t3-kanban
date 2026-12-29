@@ -22,6 +22,9 @@ export const LIMITS = {
   mediaPerRequest: 20,
   minOptions: 2,
   maxOptions: 4,
+  /** Size of a request body. The larger one is for the routes that take a doc or commits. */
+  jsonBytes: 1024 * 1024,
+  largeJsonBytes: 3 * 1024 * 1024,
   docTitle: 200,
   docBody: 500_000,
   commitsPerRequest: 200,
@@ -318,7 +321,7 @@ export interface ApiError {
   error: { code: ErrorCode; message: string; hint?: string }
 }
 
-export type Topic = 'projects' | 'tickets' | 'questions' | 'notifications'
+export type Topic = 'projects' | 'tickets' | 'questions' | 'notifications' | 'settings'
 
 /** Data of the SSE event "change" on GET /api/events. Missing keys mean: load all of that topic. */
 export interface ChangeEvent {

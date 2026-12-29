@@ -112,13 +112,16 @@ export function getSettings(app: App): Settings {
 
 export function setSettings(app: App, actor: Actor, { archiveDoneDays: days }: Settings): Settings {
   requireHuman(actor)
-  app.db.run(
-    `INSERT INTO settings (key, value) VALUES ('archiveDoneDays', ?)
-     ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
-    days === null ? NEVER : String(days),
-  )
-  archiveDue(app, new Date())
-  return getSettings(app)
+  return app.db.tx(() => {
+    app.db.run(
+      `INSERT INTO settings (key, value) VALUES ('archiveDoneDays', ?)
+       ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
+      days === null ? NEVER : String(days),
+    )
+    app.db.changed('settings')
+    archiveDue(app, new Date())
+    return getSettings(app)
+  })
 }
 
 export function settingsFields(fields: Fields): Settings {

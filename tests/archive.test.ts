@@ -77,6 +77,10 @@ test('the setting: never, a new value acts at once, and the last move to Done co
   assert.deepEqual(archived(), [])
   archiveDue(app, new Date(Date.now() + 5 * DAY))
   assert.deepEqual(archived(), [first])
+  const events: ChangeEvent[] = []
+  app.db.onChange = (event) => events.push(event)
+  setSettings(app, HUMAN, { archiveDoneDays: 30 })
+  assert.deepEqual(events, [{ topics: ['settings'] }])
   assert.throws(() => setSettings(app, { type: 'agent', threadId: 'x' }, { archiveDoneDays: 1 }), /Only the user/)
 })
 

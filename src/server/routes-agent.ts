@@ -5,7 +5,7 @@ import { archiveTicket, restoreTicket } from './archive.ts'
 import { addCommits, commitsField } from './commits.ts'
 import { addDoc, deleteDoc, docsOfProject, docsOfTicket, getDoc, updateDoc } from './docs.ts'
 import { badRequest, messageOf } from './errors.ts'
-import { created, LARGE_JSON_BYTES, noContent, ok, route, type Route } from './http.ts'
+import { created, noContent, ok, route, type Route } from './http.ts'
 import {
   booleanField,
   docChanges,
@@ -25,7 +25,7 @@ import {
 import { lookUp, lookupTarget } from './lookup.ts'
 import { uploadMedia } from './media.ts'
 import { orchestratorInfo, registerOrchestrator } from './orchestrator.ts'
-import { agentContext, findProject, listProjects, showThread, threadRef, type ProjectHints } from './projects.ts'
+import { agentContext, findProject, listProjectsForAgent, showThread, threadRef, type ProjectHints } from './projects.ts'
 import { askQuestion, getQuestion, listQuestions, withdrawQuestion } from './questions.ts'
 import { search } from './search.ts'
 import { isThreadId } from './t3-cli.ts'
@@ -54,7 +54,7 @@ const MAX_HITS = 100
  */
 export function agentRoutes(app: App): Route[] {
   return [
-    route('GET', '/agent/projects', () => ok(listProjects(app))),
+    route('GET', '/agent/projects', () => ok(listProjectsForAgent(app))),
     route('GET', '/agent/context', async ({ req }) => ok(await agentContext(app, projectHints(req)))),
     route('GET', '/agent/tags', async ({ req }) => {
       const project = await findProject(app, projectHints(req))
@@ -159,7 +159,7 @@ export function agentRoutes(app: App): Route[] {
         const content = { title: lineField(fields, 'title', LIMITS.docTitle), body: docText(fields) }
         return created(addDoc(app, actorOf(req), params[0]!, content))
       },
-      LARGE_JSON_BYTES,
+      LIMITS.largeJsonBytes,
     ),
     route('GET', '/agent/docs', async ({ req, query }) => {
       const ticketKey = query.get('ticket')
@@ -172,7 +172,7 @@ export function agentRoutes(app: App): Route[] {
       'PUT',
       '/agent/docs/:key',
       async ({ req, params, body }) => ok(updateDoc(app, actorOf(req), params[0]!, docChanges(await body()))),
-      LARGE_JSON_BYTES,
+      LIMITS.largeJsonBytes,
     ),
     route('DELETE', '/agent/docs/:key', ({ req, params }) => {
       deleteDoc(app, actorOf(req), params[0]!)
@@ -183,7 +183,7 @@ export function agentRoutes(app: App): Route[] {
       'POST',
       '/agent/tickets/:key/commits',
       async ({ req, params, body }) => ok(addCommits(app, actorOf(req), params[0]!, commitsField(await body()))),
-      LARGE_JSON_BYTES,
+      LIMITS.largeJsonBytes,
     ),
     route(
       'POST',
@@ -193,7 +193,7 @@ export function agentRoutes(app: App): Route[] {
         const project = await findProject(app, projectHints(req))
         return ok(lookUp(app, actorOf(req), project.id, target))
       },
-      LARGE_JSON_BYTES,
+      LIMITS.largeJsonBytes,
     ),
     route('GET', '/agent/search', async ({ req, query }) => {
       const project = query.get('all') === '1' ? null : await findProject(app, projectHints(req))

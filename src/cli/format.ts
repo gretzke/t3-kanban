@@ -159,7 +159,9 @@ function ticketNote(question: Question): string {
 }
 
 export function projectList(projects: Project[]): string {
-  return projects.map((project) => `${project.prefix}  ${project.label}  ${project.root}`).join('\n')
+  return projects
+    .map(({ prefix, label, root, hidden }) => line(prefix, label, root, hidden ? '(gone in T3 Code)' : ''))
+    .join('\n')
 }
 
 export function orchestratorText({ project, orchestrator, isThisThread }: OrchestratorInfo): string {

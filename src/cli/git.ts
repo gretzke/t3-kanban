@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { realpathSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { isAbsolute, relative, resolve } from 'node:path'
 import { LIMITS, type NewCommit } from '../shared/types.ts'
 import { CliError, usageError } from './client.ts'
@@ -65,8 +66,18 @@ export async function hashesOf(revisions: string[]): Promise<string[]> {
   return [...hashes]
 }
 
+/** The oldest commits of a shallow clone. Git shows such a commit as if it had added all files of the repo. */
+export async function borderCommits(): Promise<Set<string>> {
+  if ((await git('rev-parse', '--is-shallow-repository')).trim() !== 'true') return new Set()
+  const file = (await git('rev-parse', '--git-path', 'shallow')).replace(/\n$/, '')
+  return new Set((await readFile(file, 'utf8')).split('\n').filter((line) => line !== ''))
+}
+
 /** Without merge commits, because they would list all files of the other branch. */
 async function hashesOfRange(range: string): Promise<(string | null)[]> {
+  // An empty end means HEAD. With a tree as an end, git would list the whole history.
+  const ends = range.split(range.includes('...') ? '...' : '..').filter((end) => end !== '')
+  for (const end of ends) if ((await resolveCommit(end)) === null) return [null]
   const { code, output } = await run(['rev-list', '--no-merges', '--end-of-options', range])
   if (code !== 0) return [null]
   const hashes = output.split('\n').filter((line) => FULL_HASH.test(line))
@@ -84,9 +95,9 @@ export function checkNoOption(argument: string): void {
 /** The commit, and its files whose names the board cannot store. */
 export async function readCommit(hash: string): Promise<{ commit: NewCommit; skipped: string[] }> {
   const [info, names, patchId] = await Promise.all([
-    git('show', '-s', '--no-show-signature', '--format=%H%x00%s%x00%cI', hash),
+    git('show', '-s', '--no-show-signature', '--format=%H%x00%s%x00%cI', hash, '--'),
     // For a merge only the files that it brought into its branch. With -m, diff-tree lists those of both sides.
-    git('diff-tree', '--no-commit-id', '--name-only', '-r', '-z', '--root', '--diff-merges=first-parent', hash),
+    git('diff-tree', '--no-commit-id', '--name-only', '-r', '-z', '--root', '--diff-merges=first-parent', hash, '--'),
     patchIdOf(hash),
   ])
   const [, subject, committedAt] = info.trimEnd().split('\0') as [string, string, string]
@@ -100,7 +111,7 @@ export async function readCommit(hash: string): Promise<{ commit: NewCommit; ski
 
 /** The same for the same change with another parent. Null for a merge or an empty commit. */
 async function patchIdOf(hash: string): Promise<string | null> {
-  const diff = start(['diff-tree', '-p', '--root', hash])
+  const diff = start(['diff-tree', '-p', '--root', hash, '--'])
   const patch = start(['patch-id', '--stable'], 'pipe')
   diff.stderr!.resume()
   patch.stderr!.resume()

@@ -23,7 +23,7 @@ import {
   type TicketSummary,
   type UpdateDocResult,
 } from '../shared/types.ts'
-import { usageError, type Client } from './client.ts'
+import { CliError, usageError, type Client } from './client.ts'
 import {
   addedTags,
   commentText,
@@ -41,7 +41,7 @@ import {
   ticketText,
   updatedDoc,
 } from './format.ts'
-import { batchesOf, checkNoOption, hashesOf, pathInRepo, readCommit, resolveCommit } from './git.ts'
+import { batchesOf, borderCommits, checkNoOption, hashesOf, pathInRepo, readCommit, resolveCommit } from './git.ts'
 
 type Options = NonNullable<ParseArgsConfig['options']>
 
@@ -237,7 +237,7 @@ export const COMMANDS: Record<string, Command> = {
       const [key, file] = args as [string, string]
       const body = await docBody(file)
       const title = docTitle(values.text('title') ?? headingOf(body) ?? (file === '-' ? undefined : parse(file).name))
-      const doc = await client.send<Doc>('POST', `${ticketPath(key)}/docs`, { title, body })
+      const doc = await client.send<Doc>('POST', `${ticketPath(key)}/docs`, { title, body }, LIMITS.largeJsonBytes)
       return { json: doc, text: doc.key }
     },
   },
@@ -248,7 +248,7 @@ export const COMMANDS: Record<string, Command> = {
     async run({ client, args, values }) {
       const title = values.text('title')
       const body = { title: title === undefined ? undefined : docTitle(title), body: await docBody(args[1]!) }
-      const result = await client.send<UpdateDocResult>('PUT', docPath(args[0]!), body)
+      const result = await client.send<UpdateDocResult>('PUT', docPath(args[0]!), body, LIMITS.largeJsonBytes)
       return { json: result, text: updatedDoc(result) }
     },
   },
@@ -288,8 +288,18 @@ export const COMMANDS: Record<string, Command> = {
     args: [1, Infinity],
     async run({ client, args }) {
       const [key, ...revisions] = args as [string, ...string[]]
+      const hashes = await hashesOf(revisions.length === 0 ? ['HEAD'] : revisions)
+      const border = await borderCommits()
+      const cut = hashes.find((hash) => border.has(hash))
+      if (cut !== undefined) {
+        throw new CliError(
+          'internal',
+          `The commit ${cut} is the oldest one in this shallow clone, so git does not know which files it changed.`,
+          'Run "git fetch --deepen=1" or "git fetch --unshallow" and try again.',
+        )
+      }
       const commits = []
-      for (const hash of await hashesOf(revisions.length === 0 ? ['HEAD'] : revisions)) {
+      for (const hash of hashes) {
         const { commit, skipped } = await readCommit(hash)
         for (const path of skipped) {
           console.error(`Warning: ${hash.slice(0, 7)} without the file ${JSON.stringify(path)}, because the board cannot store its name`)
@@ -298,7 +308,8 @@ export const COMMANDS: Record<string, Command> = {
       }
       const total: AddCommitsResult = { added: 0, replaced: 0, known: 0 }
       for (const batch of batchesOf(commits)) {
-        const result = await client.send<AddCommitsResult>('POST', `${ticketPath(key)}/commits`, { commits: batch })
+        const path = `${ticketPath(key)}/commits`
+        const result = await client.send<AddCommitsResult>('POST', path, { commits: batch }, LIMITS.largeJsonBytes)
         total.added += result.added
         total.replaced += result.replaced
         total.known += result.known
@@ -312,7 +323,7 @@ export const COMMANDS: Record<string, Command> = {
     args: [1, 1],
     async run({ client, args, values }) {
       const { target, label } = await lookupTarget(args[0]!, values.flag('path'), values.flag('commit'))
-      const result = await client.send<LookupResult>('POST', '/agent/lookup', target)
+      const result = await client.send<LookupResult>('POST', '/agent/lookup', target, LIMITS.largeJsonBytes)
       return { json: result, text: lookupText(label, 'hash' in target, result) }
     },
   },
@@ -445,9 +456,29 @@ async function docBody(file: string): Promise<string> {
 }
 
 /** The first heading "# ..." that is not in a code block. */
-function headingOf(body: string): string | undefined {
-  const withoutCode = body.replace(/^ {0,3}(```|~~~)[^]*?^ {0,3}\1/gm, '')
-  return /^# +(.*\S)/m.exec(withoutCode)?.[1]!.replace(/\s+#+$/, '')
+export function headingOf(body: string): string | undefined {
+  /** The marks that opened the code block. Only the same marks, and at least as many, close it. */
+  let fence: string | null = null
+  for (const line of body.split('\n')) {
+    const [start, marks] = /^ {0,3}(`{3,}|~{3,})/.exec(line) ?? []
+    const rest = start === undefined ? line : line.slice(start.length)
+    if (fence !== null) {
+      if (marks?.startsWith(fence) && rest.trim() === '') fence = null
+    } else if (marks !== undefined && !(marks.startsWith('`') && rest.includes('`'))) {
+      fence = marks
+    } else if (line.startsWith('# ')) {
+      const title = withoutClosingMarks(line.slice(2).trim())
+      if (title !== '') return title
+    }
+  }
+  return undefined
+}
+
+/** A heading can end with marks after a space, as in "# Title #". */
+function withoutClosingMarks(heading: string): string {
+  let end = heading.length
+  while (heading[end - 1] === '#') end--
+  return end === 0 || /\s/.test(heading[end - 1]!) ? heading.slice(0, end).trimEnd() : heading
 }
 
 function docTitle(title: string | undefined): string {
@@ -466,9 +497,10 @@ async function lookupTarget(
   if (!isPath && (isCommit || !lstatSync(argument, { throwIfNoEntry: false }))) {
     const hash = await resolveCommit(argument)
     if (hash !== null) {
+      const label = `Commit ${hash.slice(0, 7)}`
+      if ((await borderCommits()).has(hash)) return { target: { hash, patchId: null, files: [] }, label }
       const { patchId, files } = (await readCommit(hash)).commit
-      const target = { hash, patchId, files: files.slice(0, LIMITS.lookupFiles) }
-      return { target, label: `Commit ${hash.slice(0, 7)}` }
+      return { target: { hash, patchId, files: files.slice(0, LIMITS.lookupFiles) }, label }
     }
     if (/^[0-9a-f]{7,64}$/i.test(argument)) {
       return { target: { hash: argument, patchId: null, files: [] }, label: `Commit ${argument}` }

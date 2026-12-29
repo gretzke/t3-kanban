@@ -42,6 +42,11 @@ export function lineField(fields: Fields, name: string, max: number): string {
   return value
 }
 
+/** The command gives the same error before it sends the request. */
+export function tooLargeText(maxBytes: number): string {
+  return `The request is larger than ${maxBytes / 1024 / 1024} MB`
+}
+
 /** On one line and not longer than max. */
 export function cutToLine(value: string, max: number): string {
   const line = value.replace(/[\p{Cc}\u2028\u2029]+/gu, ' ').trim()

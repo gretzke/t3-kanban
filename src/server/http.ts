@@ -1,16 +1,12 @@
 import { chmodSync, createReadStream, readdirSync, rmSync, statSync } from 'node:fs'
 import { createServer, type IncomingMessage, type RequestListener, type Server, type ServerResponse } from 'node:http'
 import { extname, join, relative, sep } from 'node:path'
-import type { ApiError, ErrorCode } from '../shared/types.ts'
+import { LIMITS, type ApiError, type ErrorCode } from '../shared/types.ts'
 import { checkAgent, checkLocal, checkTailnet, type RequestHead, type Verdict } from './access.ts'
 import type { Config } from './config.ts'
 import { AppError, badRequest, messageOf, StartupError } from './errors.ts'
-import type { Fields } from './input.ts'
+import { tooLargeText, type Fields } from './input.ts'
 import type { Log } from './log.ts'
-
-const MB = 1024 * 1024
-/** For the routes that take a doc or commits. */
-export const LARGE_JSON_BYTES = 3 * MB
 
 export interface Call {
   req: IncomingMessage
@@ -31,7 +27,7 @@ export interface Route {
   maxJsonBytes: number
 }
 
-export function route(method: string, path: string, handle: Route['handle'], maxJsonBytes = MB): Route {
+export function route(method: string, path: string, handle: Route['handle'], maxJsonBytes: number = LIMITS.jsonBytes): Route {
   return { method, segments: path.split('/'), handle, maxJsonBytes }
 }
 
@@ -214,7 +210,7 @@ async function readJson(req: IncomingMessage, maxBytes: number): Promise<Fields>
   let size = 0
   for await (const chunk of req as AsyncIterable<Buffer>) {
     size += chunk.length
-    if (size > maxBytes) throw new AppError('too_large', `The request is larger than ${maxBytes / MB} MB`)
+    if (size > maxBytes) throw new AppError('too_large', tooLargeText(maxBytes))
     chunks.push(chunk)
   }
   if (size === 0) return {}

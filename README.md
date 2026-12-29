@@ -163,6 +163,7 @@ A file or folder that exists comes before a commit with the same name. `--path` 
 - A renamed file is found under the path that it had in the commit.
 - Two repositories in one project folder share their relative paths.
 - A file name with a line break is not stored. The command prints a warning.
+- In a shallow clone, git does not know the changes of the oldest commit. `kanban commit add` refuses this commit and says how to get the missing history.
 
 ## Search
 
@@ -233,7 +234,7 @@ kanban question withdraw Q-KEY [--reason TEXT]
 
 A ticket key looks like `DEMO-12`, a question key like `Q-3` and a doc key like `D-7`. The statuses are `backlog`, `todo`, `in-progress`, `review` and `done`. A `-` as TEXT or FILE reads the standard input.
 
-The command finds the project from the T3 thread or from the current folder, also in a git worktree. `--project` selects another one by name, prefix, id or path. `--json` prints the full object. `--thread` replaces the thread id from `T3CODE_THREAD_ID`.
+The command finds the project from the T3 thread or from the current folder, also in a git worktree. `--project` selects another one by name, prefix, id or path. `kanban projects` also lists a project that is gone in T3 Code, as long as it has open tickets. You can select it, but not create tickets in it. `--json` prints the full object. `--thread` replaces the thread id from `T3CODE_THREAD_ID`.
 
 | Exit code | Meaning |
 |---|---|

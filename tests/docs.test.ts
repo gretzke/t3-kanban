@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import { headingOf } from '../src/cli/commands.ts'
 import type { Doc, DocSummary, TicketDetail, UpdateDocResult } from '../src/shared/types.ts'
 import { runCli } from './cli-runner.ts'
 import { Board, errorOf } from './harness.ts'
@@ -91,6 +92,29 @@ test('the limits of the doc routes', async (t) => {
     assert.ok([413, 'EPIPE', 'ENOTCONN', 'ECONNRESET'].includes(reason!), `${path}: ${reason}`)
   }
   assert.equal(await refusal('/agent/tickets/DEMO-1/docs', 2.9), 400)
+})
+
+test('the title from the first heading outside of a code block', () => {
+  const cases: [string, string | undefined][] = [
+    ['Text\n# Title\n# Second', 'Title'],
+    ['# Title ##\r\n', 'Title'],
+    ['# C#', 'C#'],
+    ['# #\n#\n#No space\n## Second level\n# Title', 'Title'],
+    ['```sh\n# code\n```\n# Title', 'Title'],
+    ['````\n```\n# code\n```\n# code\n````\n# Title', 'Title'],
+    ['~~~\n```\n# code\n~~~~\n# Title', 'Title'],
+    ['```\n``` sh\n# code\n```\n# Title', 'Title'],
+    ['```inline``` text\n# Title', 'Title'],
+    ['```\n# never closed', undefined],
+    ['No heading', undefined],
+  ]
+  for (const [body, title] of cases) assert.equal(headingOf(body), title, JSON.stringify(body))
+  const start = performance.now()
+  for (const long of [' '.repeat(400_000), `${' '.repeat(400_000)}#x`, '# '.repeat(200_000), '`'.repeat(400_000)]) {
+    headingOf(`# ${long}`)
+    headingOf(`${long}\n${long}`)
+  }
+  assert.ok(performance.now() - start < 1000)
 })
 
 test('the doc commands', async (t) => {

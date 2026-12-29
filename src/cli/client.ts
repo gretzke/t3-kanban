@@ -2,7 +2,8 @@ import { execFileSync } from 'node:child_process'
 import { createReadStream, realpathSync, statSync } from 'node:fs'
 import { request, type IncomingMessage } from 'node:http'
 import { basename, dirname, join, relative } from 'node:path'
-import type { ApiError, ErrorCode, Media } from '../shared/types.ts'
+import { tooLargeText } from '../server/input.ts'
+import { LIMITS, type ApiError, type ErrorCode, type Media } from '../shared/types.ts'
 
 const EXIT_CODES: Record<ErrorCode, number> = {
   bad_request: 2,
@@ -56,8 +57,15 @@ export class Client {
     return this.#send('GET', path, {})
   }
 
-  send<T>(method: 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, body: object = {}): Promise<T> {
+  async send<T>(
+    method: 'POST' | 'PUT' | 'PATCH' | 'DELETE',
+    path: string,
+    body: object = {},
+    maxBytes: number = LIMITS.jsonBytes,
+  ): Promise<T> {
     const json = JSON.stringify(body)
+    // The server stops reading at the limit, so its answer does not always arrive.
+    if (Buffer.byteLength(json) > maxBytes) throw new CliError('too_large', tooLargeText(maxBytes))
     // Node adds no length to the body of a DELETE.
     const headers = { 'Content-Type': 'application/json', 'Content-Length': String(Buffer.byteLength(json)) }
     return this.#send(method, path, headers, json)

@@ -1,12 +1,16 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { existsSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { batchesOf } from '../src/cli/git.ts'
+import type { App } from '../src/server/app.ts'
+import { openDatabase } from '../src/server/db.ts'
+import { lookUp } from '../src/server/lookup.ts'
 import type { AddCommitsResult, LookupResult, NewCommit } from '../src/shared/types.ts'
 import { runCli } from './cli-runner.ts'
 import { GitRepo } from './git-repo.ts'
-import { Board, errorOf, temporaryFolder } from './harness.ts'
+import { Board, errorOf, GARDEN, temporaryFolder } from './harness.ts'
 
 async function boardWithRepo(t: TestContext) {
   const board = await Board.create(t)
@@ -148,6 +152,9 @@ test('an argument is never an option of git, and only commits count', async (t) 
     [['commit', 'add', 'DEMO-1', 'nothing'], /"nothing" is not a commit/],
     [['commit', 'add', 'DEMO-1', 'nothing..HEAD'], /"nothing\.\.HEAD" is not a commit/],
     [['commit', 'add', 'DEMO-1', 'HEAD..HEAD'], /has no commits/],
+    [['commit', 'add', 'DEMO-1', 'HEAD^{tree}..HEAD'], /"HEAD\^\{tree\}\.\.HEAD" is not a commit/],
+    [['commit', 'add', 'DEMO-1', 'HEAD...HEAD^{tree}'], /is not a commit/],
+    [['commit', 'add', 'DEMO-1', 'HEAD..--output=x'], /is not a commit/],
     [['lookup', 'HEAD^{tree}', '--commit'], /is not a commit/],
     [['lookup', 'x', '--commit', '--path'], /only one of/],
   ]
@@ -163,6 +170,97 @@ test('an argument is never an option of git, and only commits count', async (t) 
   const outside = await runCli(board.home, ['commit', 'add', 'DEMO-1'], { cwd: temporaryFolder(t) })
   assert.equal(outside.code, 2)
   assert.match(outside.stderr, /not in a git repository/)
+})
+
+test('ranges with an empty end and with three dots', async (t) => {
+  const { board, repo, add } = await boardWithRepo(t)
+  repo.git('switch', '-q', '-c', 'feature')
+  repo.commit('Mine', 'mine.ts')
+  repo.git('switch', '-q', 'main')
+  repo.commit('Theirs', 'theirs.ts')
+  repo.git('switch', '-q', 'feature')
+  const subjects = async (key: string) => (await board.ticket(key)).commits.map(({ subject }) => subject).sort()
+  await add('DEMO-1', 'main..')
+  assert.deepEqual(await subjects('DEMO-1'), ['Mine'])
+  await add('DEMO-2', 'main...feature')
+  assert.deepEqual(await subjects('DEMO-2'), ['Mine', 'Theirs'])
+})
+
+test('the oldest commit of a shallow clone is refused, and the lookup uses only its hash', async (t) => {
+  const { board, repo, add } = await boardWithRepo(t)
+  const old = repo.commit('Old', 'old.ts')
+  const cut = repo.commit('Cut', 'cut.ts')
+  repo.commit('Newest', 'newest.ts')
+  const clone = join(board.home, 'clone')
+  execFileSync('git', ['clone', '-q', '--depth=2', `file://${repo.folder}`, clone], { stdio: 'pipe' })
+  const run = (...args: string[]) => runCli(board.home, [...args, '--project', 'DEMO'], { cwd: clone })
+  const refused = await run('commit', 'add', 'DEMO-1', 'HEAD', 'HEAD~1')
+  assert.equal(refused.code, 1)
+  assert.match(refused.stderr, new RegExp(`^Error: The commit ${cut} is the oldest one in this shallow clone.*\nRun "git fetch --deepen=1"`))
+  assert.deepEqual((await board.ticket('DEMO-1')).commits, [])
+  assert.equal((await run('commit', 'add', 'DEMO-1', 'HEAD')).stdout, '1 new, 0 replaced, 0 known\n')
+
+  // Its files would lead to this ticket.
+  await add('DEMO-2', old)
+  assert.match((await run('lookup', 'HEAD~1')).stdout, /^Commit [0-9a-f]{7}\nNo ticket found\.\n$/)
+  await add('DEMO-2', cut)
+  assert.match((await run('lookup', 'HEAD~1')).stdout, /\n\nDEMO-2 {2}backlog/)
+  execFileSync('git', ['-C', clone, 'fetch', '-q', '--deepen=1'], { stdio: 'pipe' })
+  assert.equal((await run('commit', 'add', 'DEMO-1', 'HEAD~1')).stdout, '1 new, 0 replaced, 0 known\n')
+  assert.deepEqual((await board.ticket('DEMO-1')).commits.map(({ fileCount }) => fileCount), [1, 1])
+})
+
+test('a file with the name of a commit does not disturb git', async (t) => {
+  const { board, repo, lookUp: find, add } = await boardWithRepo(t)
+  const hash = repo.commit('Named', 'named.ts')
+  repo.write(hash, 'x')
+  await add('DEMO-1', hash)
+  assert.deepEqual((await board.ticket('DEMO-1')).commits.map(({ fileCount }) => fileCount), [1])
+  assert.deepEqual(await find(hash, ['--commit']), ['commit', 'DEMO-1: Named'])
+})
+
+test('the same files in another project do not count', async (t) => {
+  const { board, repo, lookUp: find, add } = await boardWithRepo(t)
+  await board.createTicket('Beds', { status: 'backlog', projectId: GARDEN })
+  repo.commit('One', 'a.ts')
+  await add('DEMO-1')
+  repo.commit('Two', 'a.ts', 'b.ts')
+  await add('DEMO-2')
+  await add('GP-1')
+  repo.commit('Three', 'a.ts', 'b.ts')
+  assert.deepEqual(await find('HEAD'), ['path', 'DEMO-2: Two', 'DEMO-1: One'])
+})
+
+test('a lookup of a folder is fast with many commits', async (t) => {
+  const db = await openDatabase(temporaryFolder(t))
+  db.tx(() => {
+    db.run("INSERT INTO projects (id, title, root, prefix, updated_at) VALUES ('demo', 'Demo', '/tmp/demo', 'DEMO', '')")
+    for (let id = 1; id <= 3000; id++) {
+      db.run(
+        `INSERT INTO tickets (id, project_id, number, title, status, position, created_by, created_at, updated_at, status_changed_at)
+         VALUES (?, 'demo', ?, 'x', 'done', 0, 'agent', '', '', '')`,
+        id,
+        id,
+      )
+    }
+    for (let id = 1; id <= 9000; id++) {
+      db.run(
+        "INSERT INTO commits (id, ticket_id, hash, subject, committed_at, created_at) VALUES (?, ?, ?, 'x', ?, '')",
+        id,
+        (id % 3000) + 1,
+        String(id),
+        String(id).padStart(5, '0'),
+      )
+      for (let file = 0; file < 15; file++) db.run('INSERT INTO commit_files VALUES (?, ?)', id, `src/${id % 500}/${file}.ts`)
+    }
+  })
+  const app = { db } as unknown as App
+  const start = performance.now()
+  const { tickets } = lookUp(app, { type: 'agent', threadId: null }, 'demo', { path: 'src' })
+  const time = performance.now() - start
+  assert.equal(tickets.length, 50)
+  assert.deepEqual(tickets[0]!.commits.map(({ fileCount }) => fileCount), [15, 15, 15])
+  assert.ok(time < 2000, `${time} ms`)
 })
 
 const commitOf = (index: number, files: string[] = []): NewCommit => ({

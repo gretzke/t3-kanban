@@ -118,6 +118,30 @@ test('the command finds the project from a worktree outside of the project', asy
   assert.equal(JSON.parse(created.stdout).projectId, 'inner')
 })
 
+test('a project that is gone in T3 Code: listed with open work, and found while it has tickets', async (t) => {
+  const { board, find } = await boardWithProjects(t)
+  const kanban = async (...args: string[]) => {
+    const { code, stdout, stderr } = await runCli(board.home, args)
+    return { code, text: stdout || stderr }
+  }
+  await board.createTicket('Open', { projectId: 'inner', status: 'review' })
+  await board.createTicket('Finished', { projectId: 'twin-1', status: 'done' })
+  await board.kill()
+  board.t3.setProjects([{ id: 'outer', title: 'Outer', root: board.home }])
+  await board.start()
+
+  const listed = (await kanban('projects')).text
+  assert.match(listed, /^INNE {2}Inner {2}.*\/inner {2}\(gone in T3 Code\)\nOUTE {2}Outer {2}\S+\n$/)
+  assert.equal(await find({ project: 'Inner' }), 'inner')
+  assert.equal(await find({ project: 'TWIN' }), 'twin-1')
+  assert.match(await find({ project: 'TWIN2' }), /No project matches "TWIN2"/)
+  assert.equal((await kanban('list', '--project', 'INNE')).text, 'INNE-1  review  Open\n')
+  const created = await kanban('create', 'New', '--project', 'INNE')
+  assert.deepEqual(created, { code: 2, text: 'Error: The project is archived or deleted in T3 Code\n' })
+  await board.web('POST', '/api/tickets/INNE-1/archive')
+  assert.doesNotMatch((await kanban('projects')).text, /INNE/)
+})
+
 test('counts per project', async (t) => {
   const { board } = await boardWithProjects(t)
   await board.createTicket('A', { projectId: 'outer', status: 'backlog' })
