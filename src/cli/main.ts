@@ -1,0 +1,95 @@
+import { parseArgs } from 'node:util'
+import { kanbanHome } from '../server/config.ts'
+import { Client, CliError, usageError } from './client.ts'
+import { COMMANDS, type Command, type Output, type Values } from './commands.ts'
+
+const GLOBAL_OPTIONS = {
+  json: { type: 'boolean' },
+  project: { type: 'string' },
+  thread: { type: 'string' },
+  help: { type: 'boolean', short: 'h' },
+} as const
+
+const GLOBAL_HELP = `Options for all commands:
+  --json          Print the API object
+  --project P     Project name, prefix, id or path. Default: the project of this thread or folder
+  --thread ID     T3 thread id. Default: T3CODE_THREAD_ID
+  --help          Show help
+
+STATUS is one of backlog, todo, in-progress, review, done.
+"-" as TEXT reads the standard input. "--" ends the options.
+Exit codes: 0 ok, 1 server error, 2 wrong usage, 3 conflict, 4 not found, 5 server not reachable.`
+
+const QUESTION_NOTE = 'Only the user can answer, on the board.'
+
+async function main(argv: string[]): Promise<void> {
+  const name = commandName(argv)
+  const command = COMMANDS[name]
+  if (!command) {
+    if (argv.length === 0 || argv.some((arg) => arg === '--help' || arg === '-h')) return print(helpFor(name))
+    throw usageError(`Unknown command "${name}".`, 'Run kanban --help for all commands.')
+  }
+  const { values, positionals } = parse(command, argv)
+  if (values.help) return print(helpFor(name))
+  const args = positionals.slice(name.split(' ').length)
+  const [min, max] = command.args
+  if (args.length < min || args.length > max) throw usageError('Wrong number of arguments.', `Usage: kanban ${command.usage}`)
+
+  const client = new Client(kanbanHome(), {
+    project: values.project as string | undefined,
+    thread: (values.thread as string | undefined) ?? process.env.T3CODE_THREAD_ID,
+  })
+  const output: Output = await command.run({ client, args, values: readerOf(values) })
+  print(values.json ? JSON.stringify(output.json, null, 2) : output.text)
+}
+
+/** The first word, or the first two for "tag" and "question". Options can stand before and between them. */
+function commandName(argv: string[]): string {
+  const options = Object.assign({}, ...Object.values(COMMANDS).map((command) => command.options), GLOBAL_OPTIONS)
+  const { positionals } = parseArgs({ args: argv, options, strict: false, allowPositionals: true })
+  const [first = '', second = ''] = positionals
+  return first === 'tag' || first === 'question' ? `${first} ${second}`.trim() : first
+}
+
+function parse(command: Command, argv: string[]) {
+  try {
+    return parseArgs({ args: argv, options: { ...command.options, ...GLOBAL_OPTIONS }, allowPositionals: true })
+  } catch (error) {
+    throw usageError(
+      (error as Error).message,
+      `Usage: kanban ${command.usage}\nA text that starts with "-" must come from the standard input, or after "--".`,
+    )
+  }
+}
+
+type RawValues = Record<string, string | boolean | (string | boolean)[] | undefined>
+
+function readerOf(values: RawValues): Values {
+  return {
+    text: (name) => values[name] as string | undefined,
+    list: (name) => (values[name] as string[] | undefined) ?? [],
+    flag: (name) => values[name] === true,
+  }
+}
+
+function helpFor(name: string): string {
+  const [group] = name.split(' ')
+  const usages = Object.entries(COMMANDS)
+    .filter(([key]) => name === '' || key === name || (!COMMANDS[name] && key.startsWith(`${group} `)))
+    .map(([, command]) => `  kanban ${command.usage}`)
+  const lines = [name === '' ? 'Kanban board for T3 Code projects.\n' : '', 'Usage:', ...usages, '']
+  if (group === 'question') lines.push(QUESTION_NOTE, '')
+  return [...lines.filter((line, index) => index > 0 || line !== ''), GLOBAL_HELP].join('\n')
+}
+
+function print(text: string): void {
+  process.stdout.write(`${text}\n`)
+}
+
+main(process.argv.slice(2)).catch((error: unknown) => {
+  const known =
+    error instanceof CliError ? error : new CliError('internal', error instanceof Error ? error.message : String(error))
+  if (process.argv.includes('--json')) console.error(JSON.stringify(known.toJson(), null, 2))
+  else console.error(`Error: ${known.message}${known.hint ? `\n${known.hint}` : ''}`)
+  process.exitCode = known.exitCode
+})
