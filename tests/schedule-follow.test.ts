@@ -45,6 +45,10 @@ test('the turn decides what happens next', () => {
     [turn({ status: 'cancelled' }), 'decided'],
     [turn({ status: 'interrupted', isStopped: true }), 'decided'],
     ...['queued', 'preparing', 'starting', 'running', 'waiting'].flatMap((status): [Partial<StartFacts>, string][] => [
+    [turn({ isStopped: true }), 'decided'],
+    [{ ...turn({ isStopped: true, willResume: true }), sends: 5 }, 'decided'],
+    [{ ...turn({ isStopped: true }), chat: 'gone' }, 'decided'],
+    [turn({ status: 'running', isStopped: true }), 'wait'],
       [turn({ status }), 'wait'],
       [{ ...turn({ status }), chat: 'gone' }, 'wait'],
       [{ ...turn({ status }), sends: 5 }, 'wait'],
@@ -233,6 +237,7 @@ const quiet: Record<string, (world: ScheduleApp) => void> = {
   'the turn completed without a claim': (world) => world.endTurn('completed'),
   'the user stopped the turn': (world) => world.endTurn('interrupted', { stopped: true }),
   'the user cancelled the turn': (world) => world.endTurn('cancelled'),
+  'the user stopped the turn, and it failed': (world) => world.endTurn('failed', { stopped: true }),
   'the turn runs': () => {},
   'the turn waits in the queue': (world) => world.t3.setTurn(CHAT, { status: 'queued' }),
   'T3 Code plans to resume after a usage limit': (world) => world.endTurn('failed', { resetAt: world.now(), willResume: true }),

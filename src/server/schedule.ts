@@ -153,9 +153,9 @@ export function stepOf(facts: StartFacts, time: Date): 'wait' | 'decided' | 'sen
     if (chat !== 'gone') return 'wait'
   } else {
     if (turn.status === 'completed' || turn.status === 'rolled_back' || turn.status === 'cancelled') return 'decided'
-    if (turn.status === 'interrupted' && turn.isStopped) return 'decided'
     if (ACTIVE_STATUSES.includes(turn.status)) return 'wait'
     if (turn.status !== 'failed' && turn.status !== 'interrupted') return 'wait'
+    if (turn.isStopped) return 'decided'
     if (turn.willResume) return 'wait'
   }
   if (sends >= MAX_SENDS) return 'late'
