@@ -262,7 +262,7 @@ Your browser stores drafts of new tickets and comments on the device where you w
 
 ## Update and uninstall
 
-To update, get the new version and run the script again. The data and the config stay. If the new version does not start, the script puts the old version back. If an update was interrupted, run the script again to repair the installation.
+To update, get the new version and run the script again. The data and the config stay. If the new version does not start, the script puts the old version back. If the new version already changed the database, the script prints the command that copies the backup back. If an update was interrupted, run the script again to repair the installation.
 
 ```sh
 git pull

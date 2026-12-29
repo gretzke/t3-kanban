@@ -21,6 +21,8 @@ REPLACED=("$HOME_FOLDER/app" "$HOME_FOLDER/runtime" "$HOME_FOLDER/bin/kanban" "$
 UPDATE_MARKER="$HOME_FOLDER/update-running"
 IS_REPLACING=""
 HAS_OLD_VERSION=""
+# Version of the database before the update. The marker keeps it for the run after an interrupted update.
+DATABASE_VERSION=""
 
 usage() {
   cat <<'TEXT'
@@ -189,6 +191,7 @@ create_folders() {
 
 finish_last_update() {
   if [ -e "$UPDATE_MARKER" ]; then
+    DATABASE_VERSION="$(cat "$UPDATE_MARKER")"
     stop_or_exit
     put_back_old_files
   else
@@ -256,8 +259,15 @@ stop_or_exit() {
   stop_service || stop_with "The running kanban server did not stop in time. The installed version did not change. The server can be off now. Run ./install.sh again to start it."
 }
 
+database_version() {
+  [ -f "$HOME_FOLDER/kanban.db" ] || return 0
+  node "$NODE_FLAG" -p 'new (require("node:sqlite").DatabaseSync)(process.argv[1]).prepare("PRAGMA user_version").get().user_version' \
+    "$HOME_FOLDER/kanban.db" 2>/dev/null || true
+}
+
 replace_old_version() {
-  touch "$UPDATE_MARKER"
+  DATABASE_VERSION="${DATABASE_VERSION:-$(database_version)}"
+  echo "$DATABASE_VERSION" >"$UPDATE_MARKER"
   local path
   for path in "${REPLACED[@]}"; do
     if [ -e "$path" ]; then
@@ -299,7 +309,24 @@ restore_old_version() {
     echo "The update failed. The old version runs again." >&2
   else
     echo "The update failed, and the old version did not start." >&2
+    explain_new_database
   fi
+}
+
+# The old version refuses a database that the new version changed.
+explain_new_database() {
+  local file backup="" database
+  [ -n "$DATABASE_VERSION" ] && [ "$(database_version)" != "$DATABASE_VERSION" ] || return 0
+  for file in "$HOME_FOLDER/backups/kanban-v$DATABASE_VERSION-"*.db; do
+    [ ! -f "$file" ] || backup="$file"
+  done
+  [ -n "$backup" ] || return 0
+  database="$(shell_quote "$HOME_FOLDER/kanban.db")"
+  {
+    echo "The new version changed the database, and the old version cannot read it. The newest backup is $backup."
+    echo "Copy it over kanban.db. The old version then starts within 10 seconds:"
+    echo "   rm -f $database-wal $database-shm && cp $(shell_quote "$backup") $database"
+  } >&2
 }
 
 shell_quote() {

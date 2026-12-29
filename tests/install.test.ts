@@ -28,6 +28,12 @@ const STUCK_LAUNCHCTL = '#!/bin/sh\nexit 0\n'
 /** No service is loaded, and none starts. */
 const FAILING_LAUNCHCTL = '#!/bin/sh\nexit 1\n'
 
+/** No service is loaded. The new one changes the database and does not start. */
+const MIGRATING_LAUNCHCTL = `#!/bin/sh
+[ "$1" != bootstrap ] || /usr/bin/sqlite3 "$KANBAN_HOME/kanban.db" 'PRAGMA user_version=2'
+exit 1
+`
+
 /** No service is loaded. The new one does not start, and then it does not stop. */
 const STUCK_START_LAUNCHCTL = `#!/bin/sh
 loaded="$KANBAN_HOME/run/loaded"
@@ -202,6 +208,31 @@ test('a new version that does not start is replaced by the old one', async (t) =
   } finally {
     assert.equal(run('uninstall.sh').status, 0)
   }
+})
+
+test('a failed update that changed the database prints the command that copies the backup back', (t) => {
+  const { tools, home, run } = setUp(t, {})
+  installOldVersion(home)
+  const database = join(home, 'kanban.db')
+  const sqlite = (file: string, sql: string) => execFileSync('/usr/bin/sqlite3', [file, sql], { encoding: 'utf8' }).trim()
+  sqlite(database, 'PRAGMA user_version=1')
+  mkdirSync(join(home, 'backups'))
+  for (const day of ['01', '03', '02']) sqlite(join(home, `backups/kanban-v1-2026-01-${day}.db`), 'PRAGMA user_version=1')
+  writeFileSync(join(tools, 'launchctl'), FAILING_LAUNCHCTL)
+  const unchanged = run('install.sh')
+  assert.equal(unchanged.status, 1)
+  assert.match(unchanged.stderr, /the old version did not start\.\n$/)
+
+  writeFileSync(join(tools, 'launchctl'), MIGRATING_LAUNCHCTL)
+  const failed = run('install.sh')
+  assert.equal(failed.status, 1)
+  assert.ok(failed.stderr.includes(`The newest backup is ${join(home, 'backups/kanban-v1-2026-01-03.db')}.`), failed.stderr)
+  checkOldVersion(home)
+  assert.equal(sqlite(database, 'PRAGMA user_version'), '2')
+  writeFileSync(`${database}-wal`, '')
+  execFileSync('/bin/bash', ['-c', failed.stderr.trim().split('\n').at(-1)!])
+  assert.equal(sqlite(database, 'PRAGMA user_version'), '1')
+  assert.ok(!existsSync(`${database}-wal`))
 })
 
 test('a server that does not stop: the update and the uninstall change nothing', (t) => {
