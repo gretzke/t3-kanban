@@ -247,9 +247,8 @@ export function createPush(app: App, send: PushRequest) {
       requireHuman(actor)
       requireKeys(keys)
       const subscription = subscriptionByHash(app, endpointHash)
-      if (Date.now() - (testedAt.get(endpointHash) ?? 0) < TEST_PAUSE_MS) {
-        throw conflict('Wait 5 seconds before the next test')
-      }
+      for (const [hash, time] of testedAt) if (Date.now() - time >= TEST_PAUSE_MS) testedAt.delete(hash)
+      if (testedAt.has(endpointHash)) throw conflict('Wait 5 seconds before the next test')
       testedAt.set(endpointHash, Date.now())
       const outcome = await deliver(subscription, { title: 'T3 Kanban', body: 'Push works', path: '/n', tag: 'test' })
       app.db.tx(() => saveOutcome(app, subscription, outcome))

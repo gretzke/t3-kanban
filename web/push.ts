@@ -79,14 +79,15 @@ async function hashOf(endpoint: string) {
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')
 }
 
-export function turnOn() {
+export async function turnOn() {
   const manager = registration!.pushManager
   const options = { userVisibleOnly: true, applicationServerKey: push.value!.publicKey! }
   // Safari asks for the permission only if this is the first call after the tap.
   const subscribing = manager.subscribe(options)
-  // The error shows when the change has the lock.
-  subscribing.catch(() => {})
-  return change(async () => {
+  busy.value = true
+  // The other tabs wait for the lock, so the question of the browser must not hold it. An error shows in the change.
+  await subscribing.catch(() => {})
+  await change(async () => {
     let subscription: PushSubscription
     try {
       await subscribing
@@ -113,7 +114,9 @@ export function turnOn() {
 export function turnOff(hash: string) {
   return change(async () => {
     await removeDevice(hash)
-    await (await registration!.pushManager.getSubscription())?.unsubscribe()
+    const subscription = await registration!.pushManager.getSubscription()
+    // Another tab can have made a new one since the list of this tab.
+    if (subscription && (await hashOf(subscription.endpoint)) === hash) await subscription.unsubscribe()
   })
 }
 
