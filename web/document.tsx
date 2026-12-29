@@ -1,6 +1,6 @@
 import type { Doc } from '../src/shared/types.ts'
 import { api } from './api.ts'
-import { dateLabel, PageHeader } from './common.tsx'
+import { dateLabel, PageHeader, TicketName } from './common.tsx'
 import { Icon } from './icons.tsx'
 import { Markdown } from './markdown.ts'
 import { act, back, go, path } from './state.ts'
@@ -27,7 +27,7 @@ export function DocumentPage({ item }: { item: Doc }) {
     <article class="page document">
       <PageHeader title={item.key} to={parent}>
         <a class="action" href={parent}>
-          {item.ticketKey}
+          <TicketName id={item.ticketKey} />
         </a>
         <label class="version">
           <select

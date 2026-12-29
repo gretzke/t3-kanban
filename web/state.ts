@@ -8,6 +8,7 @@ import { archivePages, currentRequest, movedBoard, routePath, shouldLoadDoc, vis
 
 export const path = signal(routePath(location.pathname, location.search))
 export const board = signal<BoardState | null>(null)
+export const ticketsByKey = computed(() => new Map(board.value?.tickets.map((t) => [t.key, t])))
 export const projects = computed(() => board.value?.projects ?? [])
 export const boardProjects = computed(() => projects.value.filter((p) => visibleOnBoard(p, board.value!.tickets)))
 export const doc = signal<Doc | null>(null)
@@ -195,26 +196,41 @@ export async function act(run: () => Promise<unknown>, done?: () => void) {
 
 export function move(key: string, status: Status, before?: string | null) {
   const initial = board.value
+  const parent = ticket.value
   if (initial && !onBoard(key)) return
   return act(async () => {
     const result = await api.move(key, { status, before })
     // Never overwrite a newer board received over the event stream.
-    if (initial && board.value === initial && path.value === '/') {
+    if (initial && board.value === initial) {
       board.value = movedBoard(initial, result, before)
+    }
+    if (parent && parent === ticket.value && result.parent?.key === parent.key && parent.progress) {
+      const subtickets = parent.subtickets.map((t) => (t.key === key ? result : t))
+      ticket.value = {
+        ...parent,
+        subtickets,
+        progress: { total: subtickets.length, done: subtickets.filter((t) => t.status === 'done').length },
+      }
     }
     if (moving.value?.key === key) moving.value = null
     if (path.value === '/') lastMove.value = key
   })
 }
-export function remove(kind: 'tickets' | 'questions', key: string) {
-  if (!confirm('Delete ' + key + '?')) return
+export function remove(kind: 'tickets' | 'questions', key: string, count = 0) {
+  const parts = count ? ' and ' + count + (count === 1 ? ' sub-ticket' : ' sub-tickets') : ''
+  if (!confirm('Delete ' + key + parts + '?')) return
   void act(async () => {
     try {
-      await api.remove(kind, key)
+      await api.remove(kind, key, false, count > 0)
     } catch (error) {
       if (!(error instanceof Failure && error.status === 409)) throw error
+      // A sub-ticket may have arrived after the first confirmation.
+      if (kind === 'tickets' && !count && error.message.includes('--subtickets')) {
+        void refresh()
+        throw error
+      }
       if (!confirm(error.message + ' Delete anyway?')) return
-      await api.remove(kind, key, true)
+      await api.remove(kind, key, true, count > 0)
     }
     go(kind === 'tickets' ? '/' : '/q', true)
   })

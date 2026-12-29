@@ -128,7 +128,11 @@ A thread that has an open request in T3 Code gets no message from the board, bec
 
 ## Sub-tickets
 
-A ticket can have sub-tickets, one level deep. Your agents create them with the `kanban` command. A sub-ticket is a full ticket with its own key, and it belongs to the project of its parent.
+A sub-ticket has its own key and belongs to the project of its parent. Only one level is possible.
+
+The board shows each parent with the number of sub-tickets in Done. Search for a sub-ticket or filter by its tag to find the parent. Open the parent to move a sub-ticket or add one. Type a title and press Enter to add it in Todo, or select More fields to set the column, description, tags and media. Use Choose parent or Remove parent on a ticket to change the link.
+
+Agents use these commands.
 
 ```sh
 kanban create "Write the tests" --parent DEMO-12

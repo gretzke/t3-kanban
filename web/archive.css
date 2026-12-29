@@ -233,3 +233,10 @@
     margin: 0;
   }
 }
+
+.archive-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}

@@ -10,6 +10,7 @@ import {
 } from '../src/shared/types.ts'
 import {
   board,
+  ticketsByKey,
   questions,
   project,
   boardProjects,
@@ -25,8 +26,8 @@ import {
   problem,
   loadError,
 } from './state.ts'
-import { deliveryIssue, filter, groups, tagsOf, place, openQuestionsByTicket } from './logic.ts'
-import { Project, Sheet, Dial, Switch } from './common.tsx'
+import { boardRows, deliveryIssue, filter, groups, tagsOf, place, openQuestionsByTicket } from './logic.ts'
+import { ProgressMark, Project, Sheet, Dial, Switch } from './common.tsx'
 import { api } from './api.ts'
 import { AnswerSheet, Recommended, choices, useAnswer, Receipt, useQuestionView, pendingAnswer } from './inbox.tsx'
 import { ChatRow } from './chat.tsx'
@@ -240,12 +241,17 @@ function Elapsed({ date }: { date: string }) {
   )
 }
 
-const ticketQuestions = computed(() => openQuestionsByTicket(questions.value ?? []))
+const ticketQuestions = computed(() => openQuestionsByTicket(questions.value ?? [], ticketsByKey.value))
 
-function QuestionIndicator({ item }: { item: TicketSummary }) {
-  const entry = ticketQuestions.value.get(item.key)
-  if (!entry) return null
-  const { count, blocking: blocked } = entry
+function QuestionIndicator({
+  count,
+  blocking: blocked,
+  running,
+}: {
+  count: number
+  blocking: boolean
+  running: boolean
+}) {
   return (
     <span
       class={blocked ? 'has-question paused' : 'has-question waiting'}
@@ -253,7 +259,7 @@ function QuestionIndicator({ item }: { item: TicketSummary }) {
       aria-label={blocked ? 'Work blocked' : count === 1 ? 'Open question' : count + ' open questions'}
     >
       <Icon name={blocked ? 'pause' : 'questions'} size={18} />
-      {item.status !== 'in_progress' && count}
+      {!running && count}
     </span>
   )
 }
@@ -262,14 +268,18 @@ interface CardProps {
   item: TicketSummary
   sparse: boolean
   moved: boolean
+  badge?: { count: number; blocking: boolean }
 }
 
 // Reuse unchanged cards during a move. Project and elapsed time subscribe separately.
-function Card({ item, sparse, moved }: CardProps) {
-  return useMemo(() => <TicketCard item={item} sparse={sparse} moved={moved} />, [item, sparse, moved])
+function Card({ item, sparse, moved, badge }: CardProps) {
+  return useMemo(
+    () => <TicketCard item={item} sparse={sparse} moved={moved} badge={badge} />,
+    [item, sparse, moved, badge?.count, badge?.blocking],
+  )
 }
 
-function TicketCard({ item, sparse, moved }: CardProps) {
+function TicketCard({ item, sparse, moved, badge }: CardProps) {
   const touch = useRef<Touch | null>(null)
   const hold = useRef<number | undefined>(undefined)
   const held = useRef(false)
@@ -371,14 +381,15 @@ function TicketCard({ item, sparse, moved }: CardProps) {
         <h3>{item.title}</h3>
         <div class="meta">
           {issue && (
-            <span class={item.delivery?.reason ? 'waiting' : 'failed'}>
+            <span class={'card-issue ' + (item.delivery?.reason ? 'waiting' : 'failed')} aria-label={issue}>
               <Icon name="failed" size={15} />
-              {issue}
+              <span>{issue}</span>
             </span>
           )}
           <span>{item.key}</span>
           {!overview && item.tags.map((name) => <span class="tag">{name}</span>)}
-          <QuestionIndicator item={item} />
+          {item.progress && <ProgressMark value={item.progress} />}
+          {badge && <QuestionIndicator {...badge} running={running} />}
           {!running && !!item.docCount && (
             <span aria-label={item.docCount + ' docs'}>
               <Icon name="document" size={15} />
@@ -529,7 +540,12 @@ function Column({
                 key={item.key}
                 class={'slot ' + (hover?.target === item.key ? (hover.after ? 'after' : 'before') : '')}
               >
-                <Card item={item} sparse={sparse} moved={lastMove.value === item.key} />
+                <Card
+                  item={item}
+                  sparse={sparse}
+                  badge={ticketQuestions.value.get(item.key)}
+                  moved={lastMove.value === item.key}
+                />
               </div>
             ))}
           </div>
@@ -854,12 +870,11 @@ export function Board() {
     '',
   )
   const query = search.trim().toLowerCase()
-  const visible = filter(all, '', tag.value).filter(
-    (t) => !query || [t.key, t.title, ...t.tags].some((s) => s.toLowerCase().includes(query)),
-  )
-  const keys = new Set(visible.map((t) => t.key))
-  const related = (questions.value ?? []).filter(
-    (q) => (!project.value || q.projectId === project.value) && (!(tag.value || query) || keys.has(q.ticketKey ?? '')),
+  const { visible, related, issues, family } = boardRows(
+    all,
+    (questions.value ?? []).filter((q) => !project.value || q.projectId === project.value),
+    tag.value,
+    query,
   )
   const open = related.filter((q) => q.status === 'open').sort((a, b) => Number(b.blocking) - Number(a.blocking))
   const view = useQuestionView(
@@ -873,10 +888,9 @@ export function Board() {
     questions.value?.find((q) => q.key === sheet),
   )
   const review = visible.filter((t) => t.status === 'review')
-  const issues = [...visible, ...related].filter((t) => deliveryIssue(t.delivery))
   const statuses = new Set(visible.map((t) => t.status))
   const hasQueue = statuses.has('todo') || statuses.has('backlog') || statuses.has('done')
-  const docs = single ? visible.filter((t) => t.docCount > 0) : []
+  const docs = single ? family.filter((t) => t.docCount > 0) : []
   const answers = single ? related.filter((q) => q.answer) : []
   const hasHistory = !!(docs.length || answers.length)
   const hasDecisions = !!(current || review.length || hasHistory)

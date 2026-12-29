@@ -1,7 +1,7 @@
 import type { ComponentChildren } from 'preact'
-import { useLayoutEffect, useRef } from 'preact/hooks'
-import { STATUSES, STATUS_LABELS, type Status, type Delivery } from '../src/shared/types.ts'
-import { chatProject, act, board, ticket, back, moving, move, projects } from './state.ts'
+import { useLayoutEffect, useRef, useMemo } from 'preact/hooks'
+import { STATUSES, STATUS_LABELS, type Status, type Delivery, type Progress } from '../src/shared/types.ts'
+import { chatProject, act, board, ticket, back, moving, move, projects, ticketsByKey } from './state.ts'
 import { deliveryIssue } from './logic.ts'
 import { Icon, hasIcon } from './icons.tsx'
 import { api } from './api.ts'
@@ -133,19 +133,23 @@ function monogramColor(id: string) {
 
 export function Project({ id }: { id: string }) {
   const p = projects.value.find((p) => p.id === id)
-  return (
-    <span class="project">
-      {p?.icon?.kind === 'lucide' && hasIcon(p.icon.name) ? (
-        <span class="glyph" data-color={p.icon.color}>
-          <Icon name={p.icon.name} size={16} />
-        </span>
-      ) : (
-        <span aria-hidden="true" class="glyph monogram" data-color={monogramColor(id)}>
-          {p?.prefix[0] || '?'}
-        </span>
-      )}
-      <span>{p?.label || id}</span>
-    </span>
+  // A move changes project counts but leaves the label and icon intact.
+  return useMemo(
+    () => (
+      <span class="project">
+        {p?.icon?.kind === 'lucide' && hasIcon(p.icon.name) ? (
+          <span class="glyph" data-color={p.icon.color}>
+            <Icon name={p.icon.name} size={16} />
+          </span>
+        ) : (
+          <span aria-hidden="true" class="glyph monogram" data-color={monogramColor(id)}>
+            {p?.prefix[0] || '?'}
+          </span>
+        )}
+        <span>{p?.label || id}</span>
+      </span>
+    ),
+    [id, p?.label, p?.prefix, p?.icon?.kind, p?.icon?.name, p?.icon?.color],
   )
 }
 
@@ -183,6 +187,26 @@ export function Thread({
       <span>{compact ? 'Chat' : title || 'Thread'}</span>
       <Icon name="link" size={16} />
     </a>
+  )
+}
+
+export function ProgressMark({ value }: { value: Progress | null }) {
+  if (!value) return null
+  return (
+    <span class="parts-count" role="img" aria-label={value.done + ' of ' + value.total + ' sub-tickets done'}>
+      <Icon name="parts" size={16} />
+      {value.done}/{value.total}
+    </span>
+  )
+}
+
+export function TicketName({ id }: { id: string }) {
+  const parent = ticketsByKey.value.get(id)?.parent
+  return (
+    <span class="ticket-name">
+      {parent && <span>{parent.key} / </span>}
+      {id}
+    </span>
   )
 }
 

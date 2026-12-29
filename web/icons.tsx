@@ -4,6 +4,8 @@ const paths: Record<string, string> = {
   flame: 'M13 2q-1 5 4 9l2-4q7 15-7 15Q-2 21 7 7l1 5q5-6 5-10Z M12 14q-6 7 0 8 6-1 0-8Z',
   route: 'M8 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0h10a3.5 3.5 0 1 1 0 7H6a3.5 3.5 0 1 0 0 7h10a3 3 0 1 0 6 0 3 3 0 1 0-6 0',
   device: 'M7 2h10q2 0 2 2v16q0 2-2 2H7q-2 0-2-2V4q0-2 2-2ZM11 18h2',
+  detach: 'M5 3v4h7M13 4h7v6h-7zM13 15h7v6h-7zM3 15l6 6m0-6-6 6',
+  parts: 'M5 3v12q0 3 3 3h4M5 7h7M13 4h7v6h-7zM13 15h7v6h-7z',
   next: 'm9 5 7 7-7 7',
   prev: 'm15 5-7 7 7 7',
   review: 'M10 3q2-2 4 0l7 7q2 2 0 4l-7 7q-2 2-4 0l-7-7q-2-2 0-4z M14 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0',

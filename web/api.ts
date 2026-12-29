@@ -70,8 +70,12 @@ export const api = {
   comment: (key: string, body: CreateCommentBody) => request('tickets/' + key + '/comments', 'POST', body),
   answer: (key: string, body: AnswerBody) => request<Question>('questions/' + key + '/answer', 'POST', body),
   delivery: (id: number, action: 'retry' | 'resolve') => request('deliveries/' + id + '/' + action, 'POST', {}),
-  remove: (kind: 'tickets' | 'questions', key: string, force = false) =>
-    request(kind + '/' + key + (force ? '?force=1' : ''), 'DELETE'),
+  remove: (kind: 'tickets' | 'questions', key: string, force = false, subtickets = false) => {
+    const params = new URLSearchParams()
+    if (subtickets) params.set('subtickets', '1')
+    if (force) params.set('force', '1')
+    return request(kind + '/' + key + (params.size ? '?' + params : ''), 'DELETE')
+  },
   events: () => new EventSource('/api/events'),
   async preview(id: string) {
     const url = '/media/' + encodeURIComponent(id) + '/preview'

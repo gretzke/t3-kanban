@@ -1,5 +1,12 @@
 import { useState, useLayoutEffect, useRef } from 'preact/hooks'
-import { LIMITS, STATUSES, STATUS_LABELS, type TicketDetail, type Status } from '../src/shared/types.ts'
+import {
+  LIMITS,
+  STATUSES,
+  STATUS_LABELS,
+  type TicketDetail,
+  type TicketSummary,
+  type Status,
+} from '../src/shared/types.ts'
 import { act, changeArchive, board, go, moving, project, projects, remove } from './state.ts'
 import {
   draft,
@@ -13,6 +20,7 @@ import {
 } from './forms.ts'
 import { api } from './api.ts'
 import { filter, tagsOf } from './logic.ts'
+import { ParentLink, ParentPicker, Subtickets } from './subtickets.tsx'
 import { History, References, TicketQuestions } from './references.tsx'
 import { Markdown } from './markdown.ts'
 import { Project, DeliveryState, Time, Thread, PageHeader, Dial, Sheet } from './common.tsx'
@@ -81,7 +89,17 @@ function TagEditor({
   )
 }
 
-export function TicketForm({ item, cancel }: { item?: TicketDetail; cancel?: () => void }) {
+export function TicketForm({
+  item,
+  parent,
+  cancel,
+}: {
+  item?: TicketDetail
+  parent?: TicketSummary
+  cancel?: () => void
+}) {
+  const storage = parent ? 'draft:' + parent.key : 'draft'
+  const home = parent ? '/t/' + parent.key : '/'
   const available = projects.value.filter((p) => !p.hidden)
   const last = project.value || localStorage.getItem('project')
   const fallback =
@@ -91,21 +109,21 @@ export function TicketForm({ item, cancel }: { item?: TicketDetail; cancel?: () 
   const form = useRef<HTMLFormElement>(null)
   const baseline = useRef(item && editBaseline(item))
   const [data, setData] = useState(() => {
-    const d = draft(fallback?.id ?? '', item ? null : localStorage.getItem('draft'))
+    const d = draft(parent?.projectId ?? fallback?.id ?? '', item ? null : localStorage.getItem(storage))
     return item ? { ...d, ...editBaseline(item), projectId: item.projectId } : d
   })
   const { files, pending, picker, list } = useFiles(data.files)
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
-  const projectId = item ? item.projectId : availableProject(data.projectId, available)
+  const projectId = item?.projectId ?? parent?.projectId ?? availableProject(data.projectId, available)
   const locked = !!data.retry
   const canSubmit = (locked || !!(projectId && data.title.trim())) && !pending && !busy
 
   useLayoutEffect(() => {
     if (item || data.retry) return
     if (data.title || data.description || data.tagInput || data.tags.length || files.length || data.status !== 'todo')
-      localStorage.setItem('draft', JSON.stringify({ ...data, files }))
-    else clearIntent('draft', data.clientId)
+      localStorage.setItem(storage, JSON.stringify({ ...data, files }))
+    else clearIntent(storage, data.clientId)
   }, [data, files])
 
   useLayoutEffect(() => {
@@ -157,11 +175,12 @@ export function TicketForm({ item, cancel }: { item?: TicketDetail; cancel?: () 
         title,
         description,
         projectId,
+        parentKey: parent?.key,
         status,
         tags: tagsFor(data),
         mediaIds: files.map((f) => f.id),
       }
-      const result = await postIntent('draft', { ...data, files }, request, api.create, (retry) =>
+      const result = await postIntent(storage, { ...data, files }, request, api.create, (retry) =>
         setData({ ...data, retry }),
       )
       if (!form.current?.isConnected) return
@@ -189,32 +208,35 @@ export function TicketForm({ item, cancel }: { item?: TicketDetail; cancel?: () 
           <h2>{item.key}</h2>
         </header>
       ) : (
-        <PageHeader title="New ticket" to="/" />
+        <PageHeader title={parent ? 'New sub-ticket' : 'New ticket'} to={home} />
       )}
       <div class="fields">
         <fieldset disabled={busy || locked}>
+          {parent && <ParentLink parent={parent} />}
           {!item && (
             <div class="selects">
-              <label>
+              <label class={parent ? 'fixed-project' : undefined}>
                 {projectId && <Project id={projectId} />}
-                <select
-                  aria-label="Project"
-                  value={projectId}
-                  onChange={(e) => {
-                    localStorage.setItem('project', e.currentTarget.value)
-                    setData({ ...data, projectId: e.currentTarget.value, tags: [], tagInput: '' })
-                  }}
-                >
-                  {!projectId && (
-                    <option disabled value="">
-                      {available.length ? 'Choose project' : 'No projects'}
-                    </option>
-                  )}
-                  {available.map((p) => (
-                    <option value={p.id}>{p.label}</option>
-                  ))}
-                </select>
-                <Icon name="down" size={16} />
+                {!parent && (
+                  <select
+                    aria-label="Project"
+                    value={projectId}
+                    onChange={(e) => {
+                      localStorage.setItem('project', e.currentTarget.value)
+                      setData({ ...data, projectId: e.currentTarget.value, tags: [], tagInput: '' })
+                    }}
+                  >
+                    {!projectId && (
+                      <option disabled value="">
+                        {available.length ? 'Choose project' : 'No projects'}
+                      </option>
+                    )}
+                    {available.map((p) => (
+                      <option value={p.id}>{p.label}</option>
+                    ))}
+                  </select>
+                )}
+                {!parent && <Icon name="down" size={16} />}
               </label>
               <label>
                 <Dial status={data.status} />
@@ -273,8 +295,8 @@ export function TicketForm({ item, cancel }: { item?: TicketDetail; cancel?: () 
               type="button"
               onClick={() => {
                 if (confirm('Discard draft?')) {
-                  clearIntent('draft', data.clientId)
-                  go('/', true)
+                  clearIntent(storage, data.clientId)
+                  go(home, true)
                 }
               }}
             >
@@ -282,7 +304,15 @@ export function TicketForm({ item, cancel }: { item?: TicketDetail; cancel?: () 
             </button>
           )}
           <button class="primary" type="submit" disabled={!canSubmit}>
-            {busy ? 'Saving…' : failed || locked ? 'Retry' : item ? 'Save changes' : 'Create ticket'}
+            {busy
+              ? 'Saving…'
+              : failed || locked
+                ? 'Retry'
+                : item
+                  ? 'Save changes'
+                  : parent
+                    ? 'Create sub-ticket'
+                    : 'Create ticket'}
           </button>
         </div>
       </div>
@@ -375,13 +405,15 @@ function Composer({ id, hidden }: { id: string; hidden: boolean }) {
 export function Ticket({ item: t }: { item: TicketDetail }) {
   const [editing, setEditing] = useState(false)
   const [menu, setMenu] = useState(false)
+  const [choosing, setChoosing] = useState(false)
   const fresh =
     !t.description &&
     !t.media.length &&
     !t.comments.length &&
     !t.docs.length &&
     !t.commits.length &&
-    !t.questions.length
+    !t.questions.length &&
+    !t.subtickets.length
   function jumpToComments() {
     const heading = document.getElementById('comments')
     if (!t.comments.length) document.querySelector<HTMLTextAreaElement>('.composer textarea')?.focus()
@@ -417,7 +449,33 @@ export function Ticket({ item: t }: { item: TicketDetail }) {
         <Icon name="edit" />
         <span>Edit ticket</span>
       </button>
-      {!t.archivedAt && (
+      {!t.archivedAt && !t.progress && (
+        <button
+          aria-label="Choose parent"
+          title="Choose parent"
+          onClick={() => {
+            setMenu(false)
+            setChoosing(true)
+          }}
+        >
+          <Icon name="parts" />
+          <span>Choose parent</span>
+        </button>
+      )}
+      {!t.archivedAt && t.parent && (
+        <button
+          aria-label="Remove parent"
+          title="Remove parent"
+          onClick={() => {
+            setMenu(false)
+            void act(() => api.edit(t.key, { parentKey: null }))
+          }}
+        >
+          <Icon name="detach" />
+          <span>Remove parent</span>
+        </button>
+      )}
+      {!t.archivedAt && !t.parent && (
         <button
           aria-label="Archive ticket"
           onClick={() => {
@@ -433,7 +491,7 @@ export function Ticket({ item: t }: { item: TicketDetail }) {
         aria-label="Delete ticket"
         onClick={() => {
           setMenu(false)
-          remove('tickets', t.key)
+          remove('tickets', t.key, t.subtickets.length)
         }}
       >
         <Icon name="trash" />
@@ -443,9 +501,10 @@ export function Ticket({ item: t }: { item: TicketDetail }) {
   )
   return (
     <>
+      {choosing && <ParentPicker item={t} close={() => setChoosing(false)} />}
       {editing && <TicketForm item={t} cancel={() => setEditing(false)} />}
       <article hidden={editing} class={'page ticket' + (fresh ? ' fresh' : '')}>
-        <PageHeader title={t.key} to={t.archivedAt ? '/archive' : '/'}>
+        <PageHeader title={t.key} to={t.parent ? '/t/' + t.parent.key : t.archivedAt ? '/archive' : '/'}>
           <Thread url={t.thread?.link} title={t.thread?.title} />
           <button class="ticket-menu" aria-label="Jump to comments" onClick={jumpToComments}>
             <Icon name="comment" size={19} />
@@ -477,9 +536,11 @@ export function Ticket({ item: t }: { item: TicketDetail }) {
                     <Icon name="archive" size={16} />
                     Archived
                   </span>
-                  <button class="action restore" onClick={() => void changeArchive(t.key, 'restore')}>
-                    Restore
-                  </button>
+                  {!t.parent && (
+                    <button class="action restore" onClick={() => void changeArchive(t.key, 'restore')}>
+                      Restore
+                    </button>
+                  )}
                 </>
               ) : (
                 <button class="status" onClick={() => (moving.value = { key: t.key })}>
@@ -489,6 +550,7 @@ export function Ticket({ item: t }: { item: TicketDetail }) {
                 </button>
               )}
             </div>
+            {t.parent && <ParentLink parent={t.parent} />}
             <h1>{t.title}</h1>
             <div class="details">
               {t.tags.map((tag) => (
@@ -498,32 +560,33 @@ export function Ticket({ item: t }: { item: TicketDetail }) {
             <TicketQuestions item={t} />
             <DeliveryState item={t.delivery} projectId={t.projectId} />
             <Markdown text={t.description} />
+            <div class={fresh ? 'fresh-actions' : undefined}>
+              {fresh && !t.archivedAt && (
+                <button
+                  class="add-description"
+                  onClick={() => {
+                    setEditing(true)
+                    requestAnimationFrame(() =>
+                      document.querySelector<HTMLTextAreaElement>('.editor [aria-label="Description"]')?.focus(),
+                    )
+                  }}
+                >
+                  <Icon name="plus" size={17} />
+                  Add description
+                </button>
+              )}
+              {!t.parent && <Subtickets item={t} />}
+            </div>
             <Gallery files={t.media} />
             <References item={t} />
             {fresh && (
-              <>
-                {!t.archivedAt && (
-                  <button
-                    class="add-description"
-                    onClick={() => {
-                      setEditing(true)
-                      requestAnimationFrame(() =>
-                        document.querySelector<HTMLTextAreaElement>('.editor [aria-label="Description"]')?.focus(),
-                      )
-                    }}
-                  >
-                    <Icon name="plus" size={17} />
-                    Add description
-                  </button>
-                )}
-                <div class="origin">
-                  <span class="author">
-                    <Icon name={t.createdBy === 'human' ? 'person' : 'agent'} size={17} />
-                  </span>
-                  {t.createdBy === 'human' ? 'You created this ticket' : 'Agent created this ticket'}
-                  <Time date={t.createdAt} />
-                </div>
-              </>
+              <div class="origin">
+                <span class="author">
+                  <Icon name={t.createdBy === 'human' ? 'person' : 'agent'} size={17} />
+                </span>
+                {t.createdBy === 'human' ? 'You created this ticket' : 'Agent created this ticket'}
+                <Time date={t.createdAt} />
+              </div>
             )}
           </section>
           <div class="discussion">

@@ -299,7 +299,7 @@ If neither channel crosses zero, fade the seam over two milliseconds. Never shif
   claimTicket(app, agent(id + '-chat-2'), peaks, false)
   age(peaks, 17 / 60)
   setDelivery(comment(peaks, HUMAN, 'Check memory use with a two-hour recording.').delivery, 'failed', GONE)
-  todo(id, 'Export selection as FLAC', 'sent', { tags: ['export'] })
+  const flac = todo(id, 'Export selection as FLAC', 'sent', { tags: ['export'] })
   todo(id, 'Keep markers when trimming a clip', 'uncertain', { tags: ['editor'] })
   const review = ticket(id, 'Keyboard shortcuts for scrubbing', { tags: ['editor'] }, chat)
   moveTicket(app, chat, review, {
@@ -307,7 +307,10 @@ If neither channel crosses zero, fade the seam over two milliseconds. Never shif
     comment: { body: 'J, K and L now shuttle, stop and play. Text fields keep their native keys.', mediaIds: [] },
   })
   ticket(id, 'Show clip gain in decibels', { tags: ['editor'] })
-  ticket(id, 'Remember the last input device', { status: 'done', tags: ['audio'] })
+  const device = ticket(id, 'Remember the last input device', { status: 'done', tags: ['audio'] })
+  ticket(id, 'Save the device identifier', { parentKey: device, status: 'done' }, chat)
+  ticket(id, 'Fall back to the system input', { parentKey: device, status: 'done' }, chat)
+  todo(id, 'Write cue points to the exported file', 'failed', { parentKey: flac, tags: ['metadata'] })
   ask(chat, id, 'Which fade should join the loop?', ['Equal power', 'Linear', 'No fade'], {
     context:
       'Equal power keeps the level steady on ambient recordings. A linear fade works better when the two ends are nearly identical.',
@@ -363,7 +366,13 @@ async function seedKiln() {
   const curve = ticket(
     id,
     'Compare firing curves side by side',
-    { tags: ['charts'], claim: true, mediaIds: [await upload(join(REPO, 'scripts/demo/firing.jpg'))] },
+    {
+      description:
+        'Overlay two firings on one chart so I can compare the heating ramps and the time each kiln held its peak.',
+      tags: ['charts'],
+      claim: true,
+      mediaIds: [await upload(join(REPO, 'scripts/demo/firing.jpg'))],
+    },
     chat,
   )
   age(curve, 2.25)
@@ -373,8 +382,25 @@ async function seedKiln() {
   ticket(id, 'Import probe readings from CSV', { status: 'todo', tags: ['import'] })
   ticket(id, 'Record glaze batch numbers', { status: 'done', tags: ['journal'] })
   ticket(id, 'Print labels for test tiles', { tags: ['print'] })
+  ticket(id, 'Pick a second firing', { parentKey: curve, status: 'done' }, chat)
+  ticket(id, 'Convert both probes to Celsius', { parentKey: curve, status: 'done' }, chat)
+  const align = ticket(
+    id,
+    'Line up the heating ramps',
+    {
+      parentKey: curve,
+      claim: true,
+      tags: ['timing'],
+      description:
+        'Match the start of each ramp even when the kilns started at different times. Keep the original timestamps in the export.',
+    },
+    chat,
+  )
+  comment(align, chat, 'The first probe starts recording six minutes before the burner turns on.')
+  ticket(id, 'Mark the peak of each curve', { parentKey: curve, status: 'review' }, chat)
+  ticket(id, 'Export both curves as one image', { parentKey: curve, status: 'todo' }, chat)
   ask(chat, id, 'How should I align two firings?', ['Start of heating', 'Peak temperature'], {
-    ticketKey: curve,
+    ticketKey: align,
     context: 'The two kilns spend different amounts of time cooling down.',
     recommended: 0,
   })
@@ -454,13 +480,16 @@ function seedLibrary() {
   }
   for (const [i, [id, title, tag]] of history.entries()) {
     const key = ticket(id, title, { status: 'done', tags: [tag] }, chatOf(id))
+    if (title === 'Normalize mono voice notes') {
+      ticket(id, 'Measure loudness before export', { parentKey: key, status: 'done' }, chatOf(id))
+      ticket(id, 'Limit the output gain', { parentKey: key, status: 'done' }, chatOf(id))
+    }
     age(key, (history.length + 10 - i) * 24)
     archiveTicket(app, HUMAN, key)
-    app.db.run(
-      'UPDATE tickets SET archived_at = ? WHERE id = ?',
-      new Date(Date.now() - (history.length + 4 - i) * 24 * HOUR).toISOString(),
-      ticketByKey(app, key).id,
-    )
+    app.db.run('UPDATE tickets SET archived_at = :time WHERE id = :id OR parent_id = :id', {
+      time: new Date(Date.now() - (history.length + 4 - i) * 24 * HOUR).toISOString(),
+      id: ticketByKey(app, key).id,
+    })
   }
 }
 

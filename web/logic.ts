@@ -10,12 +10,16 @@ import {
   type PushState,
 } from '../src/shared/types.ts'
 
-export function openQuestionsByTicket(items: Pick<Question, 'ticketKey' | 'blocking' | 'status'>[]) {
+export function openQuestionsByTicket(
+  items: Pick<Question, 'ticketKey' | 'blocking' | 'status'>[],
+  tickets?: ReadonlyMap<string, TicketSummary>,
+) {
   const result = new Map<string, { count: number; blocking: boolean }>()
   for (const { ticketKey, blocking, status } of items) {
     if (!ticketKey || status !== 'open') continue
-    const prior = result.get(ticketKey)
-    result.set(ticketKey, { count: (prior?.count ?? 0) + 1, blocking: blocking || !!prior?.blocking })
+    const key = tickets?.get(ticketKey)?.parent?.key ?? ticketKey
+    const prior = result.get(key)
+    result.set(key, { count: (prior?.count ?? 0) + 1, blocking: blocking || !!prior?.blocking })
   }
   return result
 }
@@ -34,6 +38,10 @@ export function shouldUploadPaste(text: string, files: ArrayLike<{ name: string 
 
 export function routePath(path: string, search = '') {
   const page = path.replace(/^\/(t|q|d)\/([^/]+)$/, (_, kind, key) => '/' + kind + '/' + key.toUpperCase())
+  if (page === '/new') {
+    const parent = new URLSearchParams(search).get('parent')
+    if (parent) return '/new?parent=' + encodeURIComponent(parent.toUpperCase())
+  }
   return page.startsWith('/d/') ? page + search : page
 }
 
@@ -65,6 +73,47 @@ export function filter(tickets: TicketSummary[], project: string, tag: string) {
   return tickets.filter((t) => (!project || t.projectId === project) && (!tag || t.tags.includes(tag)))
 }
 
+function matches(ticket: TicketSummary, query: string) {
+  return !query || [ticket.key, ticket.title, ...ticket.tags].some((text) => text.toLowerCase().includes(query))
+}
+
+export function parentChoices(tickets: TicketSummary[], item: TicketSummary, search: string) {
+  const query = search.trim().toLowerCase()
+  if (item.progress || item.archivedAt) return []
+  return tickets.filter(
+    (t) => t.projectId === item.projectId && !t.parent && !t.archivedAt && t.key !== item.key && matches(t, query),
+  )
+}
+
+// Search the whole family, but keep the parent's position, status and tags on its card.
+export function boardRows(tickets: TicketSummary[], questions: Question[], tag: string, search: string) {
+  const query = search.trim().toLowerCase()
+  const matching = new Set<string>()
+  const parents = new Map<string, string>()
+  for (const t of tickets) {
+    if (t.parent) parents.set(t.key, t.parent.key)
+    if ((!tag || t.tags.includes(tag)) && matches(t, query)) matching.add(t.parent?.key ?? t.key)
+  }
+  const family = tickets.filter((t) => matching.has(t.parent?.key ?? t.key))
+  const related =
+    tag || query
+      ? questions.filter((q) => q.ticketKey && matching.has(parents.get(q.ticketKey) ?? q.ticketKey))
+      : questions
+  const issues = [...family, ...related].filter((item) => deliveryIssue(item.delivery))
+  const problems = new Map<string, Delivery>()
+  for (const item of issues) {
+    const key = 'ticketKey' in item ? item.ticketKey : item.key
+    if (key && parents.has(key)) problems.set(parents.get(key)!, item.delivery!)
+  }
+  const visible = family
+    .filter((t) => !t.parent)
+    .map((t) => {
+      const issue = problems.get(t.key)
+      return issue && !deliveryIssue(t.delivery) ? { ...t, delivery: issue } : t
+    })
+  return { visible, related, issues, family }
+}
+
 export function tagsOf(tickets: TicketSummary[]) {
   return [...new Set(tickets.flatMap((t) => t.tags))].sort((a, b) => a.localeCompare(b))
 }
@@ -93,7 +142,16 @@ export function movedBoard(board: BoardState, moved: TicketSummary, before?: str
     before === undefined ? t.status === moved.status && t.position > moved.position : t.key === before,
   )
   tickets.splice(index === -1 ? tickets.length : index, 0, moved)
-  if (moved.parent || prior.status === moved.status) return { ...board, tickets }
+  const parentKey = moved.parent?.key
+  if (parentKey) {
+    const delta = Number(moved.status === 'done') - Number(prior.status === 'done')
+    const index = tickets.findIndex((t) => t.key === parentKey)
+    const parent = tickets[index]
+    if (delta && parent?.progress)
+      tickets[index] = { ...parent, progress: { ...parent.progress, done: parent.progress.done + delta } }
+    return { ...board, tickets }
+  }
+  if (prior.status === moved.status) return { ...board, tickets }
   const projects = board.projects.map((project) => {
     if (project.id !== moved.projectId) return project
     const counts = { ...project.counts }
@@ -105,7 +163,10 @@ export function movedBoard(board: BoardState, moved: TicketSummary, before?: str
 }
 
 /** Expects the tickets of the board state. The counts of a project leave out its sub-tickets. */
-export function visibleOnBoard(p: Pick<Project, 'hidden' | 'id'>, tickets: Pick<TicketSummary, 'projectId' | 'status'>[]) {
+export function visibleOnBoard(
+  p: Pick<Project, 'hidden' | 'id'>,
+  tickets: Pick<TicketSummary, 'projectId' | 'status'>[],
+) {
   return !p.hidden || tickets.some((t) => t.projectId === p.id && t.status !== 'done')
 }
 

@@ -16,6 +16,7 @@ import {
   questions,
   reconnect,
   ticket,
+  ticketsByKey,
 } from './state.ts'
 import { DocumentPage } from './document.tsx'
 import { Archive } from './archive.tsx'
@@ -90,7 +91,19 @@ function Content() {
   if (!loadError.value && (waitingForQuestions || waitingForNotices)) return <Loading />
   if (route === '/') return <Board />
   if (route === '/archive') return <Archive />
-  if (route === '/new') return <TicketForm />
+  if (route === '/new') return <TicketForm key={route} />
+  if (route.startsWith('/new?parent=')) {
+    const parent = ticketsByKey.value.get(decodeURIComponent(route.slice('/new?parent='.length)))
+    if (parent && !parent.parent) return <TicketForm key={route} parent={parent} />
+    return (
+      <div class="empty">
+        <h2>Parent unavailable</h2>
+        <a class="action" href="/">
+          Back to board
+        </a>
+      </div>
+    )
+  }
   if (route === '/q') return <Questions />
   if (route === '/n') return <Notifications />
   if (doc.value && route.startsWith('/d/')) return <DocumentPage item={doc.value} />

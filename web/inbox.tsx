@@ -29,7 +29,7 @@ import { Icon } from './icons.tsx'
 import { Gallery } from './media.tsx'
 import { deliveryIssue } from './logic.ts'
 import { Markdown } from './markdown.ts'
-import { Project, DeliveryState, Time, Thread, PageHeader, Sheet, Switch } from './common.tsx'
+import { TicketName, Project, DeliveryState, Time, Thread, PageHeader, Sheet, Switch } from './common.tsx'
 
 function Status({ item: q }: { item: Question }) {
   if (deliveryIssue(q.delivery)) return <span class="failed">Delivery issue</span>
@@ -286,7 +286,7 @@ function Answer({ item: q, close, pane }: { item: QuestionView; close?: () => vo
                 <Project id={q.projectId} />
                 {q.ticketKey && (
                   <a class="action" href={'/t/' + q.ticketKey}>
-                    {q.ticketKey}
+                    <TicketName id={q.ticketKey} />
                   </a>
                 )}
                 {!pane && !close && <Thread compact url={q.thread.link} title={q.thread.title} />}
@@ -493,7 +493,7 @@ export function Notifications() {
                       </span>
                       <div class="line">
                         <Project id={n.projectId} />
-                        <span>{n.questionKey || n.ticketKey}</span>
+                        {n.questionKey ? <span>{n.questionKey}</span> : n.ticketKey && <TicketName id={n.ticketKey} />}
                         <Time date={n.createdAt} />
                       </div>
                       <h3>{n.title.replace((n.questionKey || n.ticketKey) + ' ', '')}</h3>

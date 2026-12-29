@@ -15,7 +15,7 @@ import {
 } from './state.ts'
 import { tagsOf } from './logic.ts'
 import { Icon } from './icons.tsx'
-import { Project, Dial, dateLabel } from './common.tsx'
+import { Project, Dial, dateLabel, ProgressMark } from './common.tsx'
 
 function ArchiveSetting() {
   const [busy, setBusy] = useState(false)
@@ -131,7 +131,10 @@ function Entry({ item }: { item: TicketSummary }) {
       <a href={'/t/' + item.key}>
         <div class="line">
           <Project id={item.projectId} />
-          {item.key}
+          <span class="archive-key">
+            {item.key}
+            <ProgressMark value={item.progress} />
+          </span>
         </div>
         <h3>{item.title}</h3>
         <div class="line">

@@ -718,6 +718,11 @@ dialog:has(.tag-list) [role='switch'] {
 }
 
 @media (max-width: 759px) {
+  /* Skip offscreen rows on the phone. Desktop WebKit can lose focus in a contained, scrolling column. */
+  .queue .pile > .slot:nth-child(n + 10) .open-card {
+    content-visibility: auto;
+    contain-intrinsic-block-size: auto 79px;
+  }
   .column-heading {
     display: flex;
     align-items: center;
@@ -1298,8 +1303,9 @@ dialog:has(.tag-list) [role='switch'] {
       background: var(--active);
     }
   }
-  .branch .meta:not(:has(.has-question)),
-  .branch .meta > :not(.has-question),
+  .branch .meta:not(:has(.has-question, .parts-count, .card-issue)),
+  .branch .meta > :not(.has-question, .parts-count, .card-issue),
+  .branch .card-issue span,
   .branch .elapsed,
   .branch .cover,
   .in_progress .move {
