@@ -232,7 +232,7 @@ function realPath(path: string): string {
   }
 }
 
-async function projectOfThread(app: App, threadId: string): Promise<string | null> {
+export async function projectOfThread(app: App, threadId: string): Promise<string | null> {
   const known = app.db.get<{ project_id: string | null }>('SELECT project_id FROM threads WHERE thread_id = ?', threadId)
   if (known?.project_id) return known.project_id
   const shown = await showThread(app, threadId)

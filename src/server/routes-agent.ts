@@ -10,14 +10,15 @@ import {
   mediaIdsField,
   optionalIndex,
   optionalText,
+  questionStatus,
   requiredText,
   statusValue,
+  ticketChanges,
 } from './input.ts'
 import { uploadMedia } from './media.ts'
 import { orchestratorInfo, registerOrchestrator } from './orchestrator.ts'
 import { agentContext, findProject, listProjects, showThread, threadRef, type ProjectHints } from './projects.ts'
 import { askQuestion, getQuestion, listQuestions, withdrawQuestion } from './questions.ts'
-import { questionStatus, ticketChanges } from './routes-human.ts'
 import { isThreadId } from './t3-cli.ts'
 import { addTags, removeTag, tagsOfProject } from './tags.ts'
 import {
@@ -156,8 +157,7 @@ export function agentRoutes(app: App): Route[] {
     }),
     route('POST', '/agent/questions/:key/withdraw', async ({ req, params, body }) => {
       const reason = optionalText(await body(), 'reason', LIMITS.comment) ?? null
-      const findProjectId = async () => (await findProject(app, projectHints(req))).id
-      return ok(await withdrawQuestion(app, actorOf(req), params[0]!, reason, findProjectId))
+      return ok(await withdrawQuestion(app, actorOf(req), params[0]!, reason))
     }),
   ]
 }
@@ -181,10 +181,11 @@ function actorOf(req: IncomingMessage): Actor {
 function projectHints(req: IncomingMessage): ProjectHints {
   const selector = headerOf(req, 'x-kanban-project')
   const paths = headerOf(req, 'x-kanban-paths')
+  const threadId = threadOf(req)
   try {
     return {
       selector: selector === null ? null : decodeURIComponent(selector),
-      threadId: threadOf(req),
+      threadId,
       paths: paths === null ? [] : pathList(JSON.parse(decodeURIComponent(paths))),
     }
   } catch {

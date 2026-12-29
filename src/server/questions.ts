@@ -5,7 +5,7 @@ import { AppError, badRequest, conflict, notFound } from './errors.ts'
 import { assignMedia, mediaOf, removeFilesAfterCommit, toMedia } from './media.ts'
 import { notifyQuestion, readQuestionNotification } from './notifications.ts'
 import { addAnswerMessage, deliveryOfQuestion } from './outbox.ts'
-import { projectLabel, threadRef, type ProjectRow } from './projects.ts'
+import { projectLabel, projectOfThread, threadRef, type ProjectRow } from './projects.ts'
 import { ticketById, ticketByKey } from './tickets.ts'
 
 interface QuestionRow {
@@ -180,11 +180,10 @@ export async function withdrawQuestion(
   actor: Actor,
   key: string,
   reason: string | null,
-  findProjectId: () => Promise<string>,
 ): Promise<Question> {
   const threadId = requireThread(actor)
   const asked = questionByKey(app, key)
-  if (asked.thread_id !== threadId && (await findProjectId()) !== asked.project_id) {
+  if (asked.thread_id !== threadId && (await projectOfThread(app, threadId)) !== asked.project_id) {
     throw new AppError('forbidden', `Q-${asked.number} belongs to another project`)
   }
   return app.db.tx(() => {

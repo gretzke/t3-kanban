@@ -1,4 +1,4 @@
-import { LIMITS, STATUSES, STATUS_LABELS, type Status } from '../shared/types.ts'
+import { LIMITS, STATUSES, STATUS_LABELS, type QuestionStatus, type Status } from '../shared/types.ts'
 import { badRequest } from './errors.ts'
 
 /** Turns values of a request into checked values. */
@@ -78,4 +78,17 @@ export function clientIdField(fields: Fields): string {
   const value = textField(fields, 'clientId', 36).toLowerCase()
   if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value)) throw badRequest('"clientId" must be a UUID')
   return value
+}
+
+export function ticketChanges(fields: Fields): { title?: string; description?: string } {
+  const changes: { title?: string; description?: string } = {}
+  if (fields.title !== undefined) changes.title = lineField(fields, 'title', LIMITS.title)
+  if (fields.description !== undefined) changes.description = textField(fields, 'description', LIMITS.description)
+  return changes
+}
+
+export function questionStatus(query: URLSearchParams): QuestionStatus | null {
+  const value = query.get('status')
+  if (value === null || value === 'open' || value === 'answered' || value === 'withdrawn') return value
+  throw badRequest('The status must be one of open, answered, withdrawn')
 }

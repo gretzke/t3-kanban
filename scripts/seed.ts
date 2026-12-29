@@ -271,7 +271,7 @@ async function seedRecipeBox(): Promise<void> {
   const done = ask(chat, project, 'Round amounts to whole grams?', ['Yes', 'Only above 10 g'], { recommended: 1 })
   setDelivery(answerQuestion(app, HUMAN, done, { option: 1 }).delivery, 'sent')
   const withdrawn = ask(chat, project, 'Which unit for liquids?', ['ml', 'cups'])
-  await withdrawQuestion(app, chat, withdrawn, 'The settings already have a unit.', async () => project)
+  await withdrawQuestion(app, chat, withdrawn, 'The settings already have a unit.')
   readNotifications(app, HUMAN, 'all')
   ask(chat, project, 'Can I delete the empty test recipes?', ['Delete them', 'Keep them'], { blocking: true })
 

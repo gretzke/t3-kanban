@@ -1,5 +1,6 @@
 import type { ParseArgsConfig } from 'node:util'
 import {
+  LIMITS,
   STATUSES,
   type AddTagsResult,
   type Comment,
@@ -148,7 +149,7 @@ export const COMMANDS: Record<string, Command> = {
   },
   attach: {
     usage: 'attach KEY FILE...',
-    args: [2, 20],
+    args: [2, 1 + LIMITS.mediaPerRequest],
     async run({ client, args }) {
       const mediaIds = await client.upload(args.slice(1))
       return ticketOutput(await client.send('POST', `${ticketPath(args[0]!)}/media`, { mediaIds }))
@@ -156,7 +157,7 @@ export const COMMANDS: Record<string, Command> = {
   },
   'tag add': {
     usage: 'tag add KEY TAG...',
-    args: [2, 11],
+    args: [2, 1 + LIMITS.tagsPerRequest],
     async run({ client, args }) {
       const path = `${ticketPath(args[0]!)}/tags`
       const result = await client.send<AddTagsResult>('POST', path, { tags: args.slice(1) })
@@ -165,7 +166,7 @@ export const COMMANDS: Record<string, Command> = {
   },
   'tag remove': {
     usage: 'tag remove KEY TAG...',
-    args: [2, 11],
+    args: [2, 1 + LIMITS.tagsPerRequest],
     async run({ client, args }) {
       const [key, ...tags] = args
       let ticket: TicketDetail | undefined

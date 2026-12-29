@@ -1,4 +1,4 @@
-import { LIMITS, type QuestionStatus } from '../shared/types.ts'
+import { LIMITS } from '../shared/types.ts'
 import { HUMAN, type App } from './app.ts'
 import { badRequest, notFound } from './errors.ts'
 import type { Events } from './events.ts'
@@ -10,9 +10,11 @@ import {
   mediaIdsField,
   optionalIndex,
   optionalText,
+  questionStatus,
   requiredText,
   statusValue,
   textField,
+  ticketChanges,
   type Fields,
 } from './input.ts'
 import { deleteMedia, sendMedia, sendPreview, uploadMedia } from './media.ts'
@@ -134,19 +136,6 @@ export function humanRoutes(app: App, events: Events): Route[] {
     route('POST', '/api/deliveries/:id/retry', (call) => ok(retryDelivery(app, HUMAN, numberParam(call)))),
     route('POST', '/api/deliveries/:id/resolve', (call) => ok(resolveDelivery(app, HUMAN, numberParam(call)))),
   ]
-}
-
-export function ticketChanges(fields: Fields): { title?: string; description?: string } {
-  const changes: { title?: string; description?: string } = {}
-  if (fields.title !== undefined) changes.title = lineField(fields, 'title', LIMITS.title)
-  if (fields.description !== undefined) changes.description = textField(fields, 'description', LIMITS.description)
-  return changes
-}
-
-export function questionStatus(query: URLSearchParams): QuestionStatus | null {
-  const value = query.get('status')
-  if (value === null || value === 'open' || value === 'answered' || value === 'withdrawn') return value
-  throw badRequest('The status must be one of open, answered, withdrawn')
 }
 
 function threadIdField(fields: Fields): string | null {
