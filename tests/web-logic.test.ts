@@ -1,7 +1,16 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { draft } from '../web/forms.ts'
-import { filter, groups, place, deliveryIssue, currentRequest, routePath, shouldUploadPaste } from '../web/logic.ts'
+import {
+  filter,
+  groups,
+  place,
+  deliveryIssue,
+  currentRequest,
+  routePath,
+  visibleOnBoard,
+  shouldUploadPaste,
+} from '../web/logic.ts'
 import type { TicketSummary } from '../src/shared/types.ts'
 
 const tickets = [['A-1', 'red'], ['B-1', 'red', 'green'], ['A-2'], ['B-2', 'green']].map(
@@ -77,4 +86,12 @@ test('direct links accept mixed case ticket and question keys', () => {
   assert.equal(routePath('/t/ds-1'), '/t/DS-1')
   assert.equal(routePath('/q/q-2'), '/q/Q-2')
   assert.equal(routePath('/new'), '/new')
+  assert.equal(routePath('/d/d-2', '?version=3'), '/d/D-2?version=3')
+})
+
+test('hidden projects with only done or archived tickets stay off the board', () => {
+  const counts = { backlog: 0, todo: 0, in_progress: 0, review: 0, done: 100 }
+  assert.equal(visibleOnBoard({ hidden: true, counts }), false)
+  assert.equal(visibleOnBoard({ hidden: false, counts }), true)
+  assert.equal(visibleOnBoard({ hidden: true, counts: { ...counts, review: 1 } }), true)
 })

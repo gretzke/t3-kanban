@@ -1,6 +1,6 @@
 import { useState, useRef } from 'preact/hooks'
 import { STATUSES, STATUS_LABELS, type TicketSummary, type Status } from '../src/shared/types.ts'
-import { board, chatProject, project, projects, selectProject, tag, grouped, lane, moving, move } from './state.ts'
+import { board, chatProject, project, boardProjects, selectProject, tag, grouped, lane, moving, move } from './state.ts'
 import { deliveryIssue, filter, groups, tagsOf, place } from './logic.ts'
 import { Project, Sheet, Dial } from './common.tsx'
 import { ChatRow } from './chat.tsx'
@@ -19,7 +19,7 @@ function ProjectPicker({ close }: { close: () => void }) {
         <span class="grow" />
         {!project.value && <Icon name="check" />}
       </button>
-      {projects.value.map((p) => (
+      {boardProjects.value.map((p) => (
         <div key={p.id}>
           <button class="row" aria-pressed={p.id === project.value} onClick={() => choose(p.id)}>
             <Project id={p.id} />
@@ -180,6 +180,12 @@ function Card({ item }: { item: TicketSummary }) {
               {item.openQuestions}
             </span>
           )}
+          {!!item.docCount && (
+            <span aria-label={item.docCount + ' docs'}>
+              <Icon name="document" size={15} />
+              {item.docCount}
+            </span>
+          )}
           {!!item.commentCount && (
             <span>
               <Icon name="comment" size={15} />
@@ -235,7 +241,12 @@ function Column({ status, tickets }: { status: Status; tickets: TicketSummary[] 
 }
 
 export function Board() {
-  const all = filter(board.value!.tickets, project.value, '')
+  const visibleProjects = new Set(boardProjects.value.map((p) => p.id))
+  const all = filter(
+    board.value!.tickets.filter((t) => visibleProjects.has(t.projectId)),
+    project.value,
+    '',
+  )
   const visible = filter(all, '', tag.value)
   return (
     <div class={project.value ? 'board single' : 'board'}>

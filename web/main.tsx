@@ -1,6 +1,7 @@
 import { render } from 'preact'
 import { doc, board, connect, go, loadError, offline, path, problem, question, reconnect, ticket } from './state.ts'
 import { DocumentPage } from './document.tsx'
+import { Archive } from './archive.tsx'
 import { Board } from './board.tsx'
 import { ChatPicker } from './chat.tsx'
 import { MoveSheet } from './common.tsx'
@@ -34,6 +35,10 @@ function Navigation() {
         <Icon name="bell" />
         Notifications{!!counts?.unreadNotifications && <b>{counts.unreadNotifications}</b>}
       </a>
+      <a href="/archive" aria-current={route === '/archive' ? 'page' : undefined}>
+        <Icon name="archive" />
+        Archive
+      </a>
       <a href="/new" aria-label="New ticket" class="primary">
         <Icon name="plus" size={22} />
         <span>New ticket</span>
@@ -46,6 +51,7 @@ function Content() {
   const route = path.value
   if (!board.value) return loadError.value ? null : <div class="empty">Loading…</div>
   if (route === '/') return <Board />
+  if (route === '/archive') return <Archive />
   if (route === '/new') return <TicketForm />
   if (route === '/q') return <Questions />
   if (route === '/n') return <Notifications />

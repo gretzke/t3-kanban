@@ -1,12 +1,14 @@
 import { signal, computed } from '@preact/signals'
 import type { BoardState, Doc, ChangeEvent, Question, Notification, TicketDetail, Status } from '../src/shared/types.ts'
+import { LIMITS, type ArchiveQuery, type TicketSummary, type Settings } from '../src/shared/types.ts'
 import { api, Failure } from './api.ts'
 import { resourceRequests } from './requests.ts'
-import { currentRequest, routePath } from './logic.ts'
+import { currentRequest, routePath, visibleOnBoard } from './logic.ts'
 
 export const path = signal(routePath(location.pathname, location.search))
 export const board = signal<BoardState | null>(null)
 export const projects = computed(() => board.value?.projects ?? [])
+export const boardProjects = computed(() => projects.value.filter(visibleOnBoard))
 export const doc = signal<Doc | null>(null)
 export const ticket = signal<TicketDetail | null>(null)
 export const questions = signal<Question[] | null>(null)
@@ -20,6 +22,10 @@ export const loadError = signal('')
 export const offline = signal(false)
 export const problem = signal('')
 export const chatProject = signal<string | null>(null)
+export const settings = signal<Settings | null>(null)
+export const archiveQuery = signal<ArchiveQuery>({})
+export const archived = signal<{ items: TicketSummary[]; more: boolean } | null>(null)
+export const loadingArchive = signal(false)
 export const moving = signal<string | null>(null)
 
 export function selectProject(id: string) {
@@ -50,8 +56,41 @@ function navigate() {
   problem.value = ''
   beginAction()
   requests.clear()
+  beginArchive()
+  loadingArchive.value = false
   window.scrollTo(0, 0)
   void refresh()
+}
+
+const beginArchive = currentRequest()
+
+export async function loadArchive(append = false) {
+  const active = beginArchive()
+  const filters = archiveQuery.value
+  const previous = archived.value?.items ?? []
+  loadingArchive.value = true
+  async function pages() {
+    // Keep already visible pages in place across restores and live updates.
+    const items = append ? [...previous] : []
+    let more = false
+    do {
+      const cursor = items.at(-1)?.key
+      const next = await api.archive(cursor ? { ...filters, before: cursor } : filters)
+      items.push(...next)
+      more = next.length === LIMITS.archivePage
+    } while (active() && more && items.length < previous.length)
+    return { items, more }
+  }
+  await requests.load(pages(), archived)
+  if (active()) loadingArchive.value = false
+}
+
+export function changeArchive(key: string, action: 'restore' | 'archive') {
+  return act(async () => {
+    const result = await api.archiveTicket(key, action)
+    if (ticket.value?.key === key) ticket.value = result
+    if (action === 'restore') lane.value = result.status
+  })
 }
 
 export async function refresh(change?: ChangeEvent) {
@@ -69,6 +108,10 @@ export async function refresh(change?: ChangeEvent) {
       change?.topics.includes('projects'))
   )
     work.push(requests.load(api.ticket(key), ticket))
+  if (route === '/archive') {
+    if (!change) work.push(requests.load(api.settings(), settings))
+    if (changed('tickets') || changed('questions')) work.push(loadArchive())
+  }
   if (route.startsWith('/d/') && (!doc.value || changed('tickets'))) {
     work.push(requests.load(api.doc(key, new URLSearchParams(search).get('version')), doc))
   }
@@ -78,6 +121,7 @@ export async function refresh(change?: ChangeEvent) {
   if (route === '/n' && (!notices.value || !change || change.topics.includes('notifications')))
     work.push(requests.load(api.notifications(), notices))
   await Promise.all(work)
+  if (board.value && project.value && !boardProjects.value.some((p) => p.id === project.value)) selectProject('')
 }
 
 let channel: EventSource | undefined

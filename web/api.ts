@@ -1,5 +1,8 @@
 import type {
   ProjectThread,
+  ArchiveQuery,
+  Settings,
+  TicketSummary,
   BoardState,
   Doc,
   Media,
@@ -37,6 +40,12 @@ async function request<T>(path: string, method = 'GET', body?: unknown): Promise
 
 export const api = {
   state: () => request<BoardState>('state'),
+  archive: (query: ArchiveQuery) =>
+    request<TicketSummary[]>('archive?' + new URLSearchParams(query as Record<string, string>)),
+  archiveTicket: (key: string, action: 'archive' | 'restore') =>
+    request<TicketDetail>('tickets/' + key + '/' + action, 'POST', {}),
+  settings: () => request<Settings>('settings'),
+  saveSettings: (settings: Settings) => request<Settings>('settings', 'PUT', settings),
   doc: (key: string, version: string | null) =>
     request<Doc>('docs/' + key + (version === null ? '' : '?version=' + encodeURIComponent(version))),
   deleteDoc: (key: string) => request('docs/' + key, 'DELETE'),
@@ -64,6 +73,13 @@ export const api = {
   remove: (kind: 'tickets' | 'questions', key: string, force = false) =>
     request(kind + '/' + key + (force ? '?force=1' : ''), 'DELETE'),
   events: () => new EventSource('/api/events'),
+  async preview(id: string) {
+    const url = '/media/' + encodeURIComponent(id) + '/preview'
+    const response = await fetch(url, { method: 'HEAD', cache: 'no-store', signal: AbortSignal.timeout(3000) }).catch(
+      () => null,
+    )
+    return response?.ok ? url : null
+  },
   upload(file: File, progress: (value: number) => void, signal: AbortSignal) {
     return new Promise<Media>((resolve, reject) => {
       const xhr = new XMLHttpRequest()

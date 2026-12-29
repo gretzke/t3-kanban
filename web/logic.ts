@@ -1,11 +1,14 @@
-import type { TicketSummary, Delivery, PushState } from '../src/shared/types.ts'
+import { STATUSES, type Project, type TicketSummary, type Delivery, type PushState } from '../src/shared/types.ts'
 
 export function shouldUploadPaste(text: string, files: ArrayLike<{ name: string }>) {
   if (!files.length) return false
   if (!text.trim()) return true
   // Finder also copies file names as plain text, one per line.
   const names = Array.from(files, (file) => file.name).sort()
-  const lines = text.trim().split(/[\r\n]+/).sort()
+  const lines = text
+    .trim()
+    .split(/[\r\n]+/)
+    .sort()
   return lines.length === names.length && lines.every((line, i) => line === names[i])
 }
 
@@ -58,4 +61,8 @@ export function place(column: TicketSummary[], key: string, target: string, afte
   const rest = column.filter((t) => t.key !== key)
   const index = rest.findIndex((t) => t.key === target)
   return index === -1 ? null : (rest[index + Number(after)]?.key ?? null)
+}
+
+export function visibleOnBoard(p: Pick<Project, 'hidden' | 'counts'>) {
+  return !p.hidden || STATUSES.some((status) => status !== 'done' && p.counts[status] > 0)
 }

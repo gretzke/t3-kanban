@@ -153,11 +153,7 @@ export function useFiles(initial: Media[] = []) {
       ))}
       {files.map((file) => (
         <div key={file.id}>
-          {file.kind === 'image' && (file.previewUrl || !/^image\/hei[cf]$/.test(file.mime)) ? (
-            <img src={file.previewUrl || file.url} alt="" />
-          ) : (
-            <Icon name={file.kind === 'video' ? 'play' : 'attach'} />
-          )}
+          <UploadPreview file={file} />
           <span>{file.name}</span>
           <button
             type="button"
@@ -171,4 +167,32 @@ export function useFiles(initial: Media[] = []) {
     </div>
   )
   return { files, picker, list, pending: !!tasks.length, clear: () => setFiles([]) }
+}
+
+function UploadPreview({ file }: { file: Media }) {
+  const [preview, setPreview] = useState(file.previewUrl)
+  const needsPreview = /^image\/hei[cf]$/.test(file.mime)
+  useEffect(() => {
+    if (!needsPreview || file.previewUrl) return
+    const delays = [350, 700, 1400, 2800, 5000]
+    let stopped = false
+    let timer: number
+    function next() {
+      const ms = delays.shift()
+      if (ms === undefined || stopped) return
+      timer = window.setTimeout(async () => {
+        const url = await api.preview(file.id)
+        if (!stopped && url) setPreview(url)
+        else next()
+      }, ms)
+    }
+    next()
+    return () => {
+      stopped = true
+      window.clearTimeout(timer)
+    }
+  }, [file.id, file.previewUrl, needsPreview])
+  if (file.kind !== 'image') return <Icon name={file.kind === 'video' ? 'play' : 'attach'} />
+  if (needsPreview && !preview) return <Icon name="image" />
+  return <img src={preview || file.url} alt="" />
 }

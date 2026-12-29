@@ -1,6 +1,6 @@
 import { useState, useLayoutEffect, useRef } from 'preact/hooks'
 import { LIMITS, STATUSES, STATUS_LABELS, type TicketDetail, type Status } from '../src/shared/types.ts'
-import { act, board, go, lane, moving, project, projects, remove } from './state.ts'
+import { act, changeArchive, board, go, lane, moving, project, projects, remove } from './state.ts'
 import {
   draft,
   availableProject,
@@ -369,6 +369,15 @@ export function Ticket({ item: t }: { item: TicketDetail }) {
           <button aria-label="Edit ticket" onClick={() => setEditing(true)}>
             <Icon name="edit" />
           </button>
+          {!t.archivedAt && (
+            <button
+              aria-label="Archive ticket"
+              title="Archive ticket"
+              onClick={() => void changeArchive(t.key, 'archive')}
+            >
+              <Icon name="archive" />
+            </button>
+          )}
           <button aria-label="Delete ticket" onClick={() => remove('tickets', t.key)}>
             <Icon name="trash" />
           </button>
@@ -378,11 +387,23 @@ export function Ticket({ item: t }: { item: TicketDetail }) {
             <div class="line">
               <Project id={t.projectId} />
               <span class="grow" />
-              <button class="status" onClick={() => (moving.value = t.key)}>
-                <Dial status={t.status} />
-                {STATUS_LABELS[t.status]}
-                <Icon name="down" size={16} />
-              </button>
+              {t.archivedAt ? (
+                <>
+                  <span class="archived">
+                    <Icon name="archive" size={16} />
+                    Archived
+                  </span>
+                  <button class="action restore" onClick={() => void changeArchive(t.key, 'restore')}>
+                    Restore
+                  </button>
+                </>
+              ) : (
+                <button class="status" onClick={() => (moving.value = t.key)}>
+                  <Dial status={t.status} />
+                  {STATUS_LABELS[t.status]}
+                  <Icon name="down" size={16} />
+                </button>
+              )}
             </div>
             <h1>{t.title}</h1>
             <div class="details">
@@ -396,7 +417,7 @@ export function Ticket({ item: t }: { item: TicketDetail }) {
             <References item={t} />
           </section>
           <section class="conversation">
-            <h2>Comments ({t.comments.length})</h2>
+            <h2>Comments{t.comments.length ? ' (' + t.comments.length + ')' : ''}</h2>
             {t.comments.map((c) => (
               <section class="comment" key={c.id}>
                 <div class="line">

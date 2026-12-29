@@ -1,0 +1,129 @@
+.archive header {
+  padding: 20px 18px 12px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.age {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+  color: var(--muted);
+}
+.age select {
+  font-size: 16px;
+  padding: 0 4px;
+  appearance: auto;
+  min-height: 44px;
+  font-weight: 550;
+  color: var(--accent);
+}
+.archive-filters {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+  gap: 8px;
+  padding: 8px 18px 15px;
+  background: var(--paper);
+  position: sticky;
+  top: var(--top);
+  z-index: 1;
+  border-bottom: 1px solid var(--line);
+}
+.archive-filters label,
+.archive-filters select {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  font-size: 16px;
+  padding: 0 10px;
+  border-radius: 10px;
+  background: var(--bg);
+}
+.archive-filters label:focus-within {
+  outline: 2px solid var(--accent);
+}
+.archive-filters input {
+  width: 100%;
+  outline: none;
+}
+.archive-filters svg {
+  color: var(--muted);
+}
+.find {
+  grid-column: 1/-1;
+}
+.archive-entry {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px 0 18px;
+}
+.archive-entry + .archive-entry {
+  border-top: 1px solid var(--line);
+}
+.archive-entry a {
+  flex: 1;
+  min-width: 0;
+  padding: 16px 0;
+}
+.archive-entry a:hover h3 {
+  color: var(--accent);
+}
+.archive-entry h3 {
+  margin: 7px 0;
+}
+.archive-entry .line,
+.archived {
+  font-size: 13px;
+  color: var(--muted);
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.archived {
+  display: flex;
+  align-items: center;
+}
+.archive-entry time {
+  margin-right: 5px;
+}
+.archive-entry .project {
+  max-width: 70%;
+}
+.archive .more,
+.archive .loading {
+  display: block;
+  text-align: center;
+  margin: auto;
+  padding: 16px 0;
+  color: var(--accent);
+}
+@media (max-width: 500px) {
+  .age {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .archive header {
+    padding-bottom: 0;
+  }
+  .archive-entry .line:last-child {
+    row-gap: 5px;
+  }
+}
+@media (min-width: 850px) {
+  .archive header {
+    padding: 22px 32px 10px;
+  }
+  .archive-filters {
+    top: 68px;
+    grid-template-columns: 1.55fr 1fr 0.85fr;
+    padding: 10px 32px 20px;
+  }
+  .find {
+    grid-column: auto;
+  }
+  .archive-entry {
+    padding: 0 26px 0 32px;
+  }
+}
