@@ -267,11 +267,13 @@ The command finds the project from the T3 thread or from the current folder, als
 
 ## Skill for agents
 
-The skill in `skills/kanban/SKILL.md` tells agents how to use the board. It works with Claude Code and Codex. Link it after the installation:
+The skill in `skills/kanban/SKILL.md` tells agents how to use the board. The skill in `skills/orchestrator/SKILL.md` tells the top-level chat of a project how to run agents with little token use. Both work with Claude Code and Codex. Link them after the installation:
 
 ```sh
 ln -s ~/.kanban/app/skills/kanban ~/.claude/skills/kanban
 ln -s ~/.kanban/app/skills/kanban ~/.codex/skills/kanban
+ln -s ~/.kanban/app/skills/orchestrator ~/.claude/skills/orchestrator
+ln -s ~/.kanban/app/skills/orchestrator ~/.codex/skills/orchestrator
 ```
 
 ## Data and backups

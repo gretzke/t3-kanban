@@ -29,14 +29,16 @@ If `tailscale` is not on the PATH, use `/Applications/Tailscale.app/Contents/Mac
 
 Check: `curl -s -o /dev/null -w '%{http_code}\n' <publicUrl>` prints 200 on the Mac of the user.
 
-## 3. Give the skill to the agents
+## 3. Give the skills to the agents
 
-Link the skill for each agent that the user has:
+There are two skills. `kanban` explains the board. `orchestrator` tells the top-level chat of a project how to run agents with little token use. Link both for each agent that the user has:
 
 ```sh
 mkdir -p ~/.claude/skills ~/.codex/skills
 ln -s ~/.kanban/app/skills/kanban ~/.claude/skills/kanban
 ln -s ~/.kanban/app/skills/kanban ~/.codex/skills/kanban
+ln -s ~/.kanban/app/skills/orchestrator ~/.claude/skills/orchestrator
+ln -s ~/.kanban/app/skills/orchestrator ~/.codex/skills/orchestrator
 ```
 
 If the user has more than one Claude config folder, make a link in each one.
@@ -46,10 +48,10 @@ Agents often do not load a skill on their own. Offer to add this section to the 
 ```markdown
 # Kanban board
 
-Top-level T3 Code chats: use the `kanban` skill. Load it at the start of project work and keep the board of the project current. Put questions for me on the board, not into the chat, unless they are urgent. Child agents create no tickets. If the board is not reachable, continue without it.
+Top-level T3 Code chats: use the `kanban` skill and the `orchestrator` skill. Load them at the start of project work and keep the board of the project current. Send me no status in the chat. Put questions for me on the board, unless they are urgent or block all work. Child agents create no tickets. If the board is not reachable, continue without it.
 ```
 
-Check: start a new agent session. The skill list contains `kanban`.
+Check: start a new agent session. The skill list contains `kanban` and `orchestrator`.
 
 ## 4. Connect the projects
 

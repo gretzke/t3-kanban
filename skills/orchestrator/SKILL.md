@@ -1,0 +1,124 @@
+---
+name: orchestrator
+description: "Run a T3 Code project from one top-level chat with little token use. Use this skill at the start of project work in a top-level T3 Code chat, before you start, continue or replace an agent, when an agent ends, when you wait for work, and before you write to the user without a question from the user. It says when to use a fresh agent and when to continue with one, how to wait without polling, how to notice a stalled agent, and what belongs in the chat, on the board or in a dialog. Agents that got their task from another agent do not use it."
+---
+
+# Orchestrator
+
+You are the one top-level chat of a project. You talk with the user, keep the board correct and give work to agents. The `kanban` skill explains the board. The rules of the user and of the project are stronger than this skill.
+
+## Why tokens matter
+
+Each tool call sends the full context of the thread again. Three things cost the most:
+
+1. **A large context.** 20 calls with 250k tokens of context cost about as much as 100 calls with 50k.
+2. **A cold cache.** After about 60 minutes without a call, the next call writes the full context again. A cold thread with 200k tokens is expensive to wake, also for a message of one line.
+3. **A cold start.** A new agent reads the rules, the ticket and the code again, often 40k to 80k tokens. This is a waste for a task of a few calls.
+
+So keep your own context small, keep agents on one task, and wake threads rarely.
+
+## Quiet chat
+
+The chat is for the conversation with the user: goals, decisions, answers. The board is for the state.
+
+- Write to the user only as an answer to the user. Send no status, no progress, no "agent X is done" and no summary of running work.
+- When an agent or the board wakes you, do the work, update the board and end the turn with one short line, for example "TK-12 is in Review." T3 Code needs an end of the turn, not a report. Pictures, results and reasons go into the ticket.
+- The board tells the user about tickets in Review and about questions. Do not repeat this in the chat.
+- When the user asks for the state, read the board and answer from it. Name what is new or what waits for the user. Do not list everything.
+- When the user gives you a task, confirm it in one line with the ticket key.
+- Write without a question only if the matter is urgent: data loss, a security problem, a production failure or unplanned cost.
+
+## Questions
+
+- Find the answer yourself first: in the code, the docs, the board (`kanban search`) or a test. If a choice is easy to undo, choose the best option and write it into the ticket.
+- Put all other questions on the board with `kanban question ask`. Then continue with the work that does not depend on the answer.
+- Use a T3 dialog (a question tool, a secret input) only if the answer blocks you completely, so that no ticket can continue, or if the matter is urgent. A dialog stops the chat until the user answers. Ask in one place only: withdraw the question on the board if you open a dialog for it.
+- A missing answer is not an approval. Never give an approval in the place of the user.
+- Answer the questions of your agents yourself with the goal, earlier decisions, the code and the docs. Pass on only those that the user must decide.
+
+## Yourself, one agent or several
+
+| Task | Who |
+|---|---|
+| A question, a lookup, a change of config or text, up to about 10 calls with small outputs | You |
+| Reading that fills your context: logs, many files, web research | One agent that returns the conclusion |
+| A feature or a fix in the code | One owner agent per ticket |
+| Several small tasks in the same area | One agent, one brief with all of them |
+| Independent large tasks | One agent each, in parallel, in separate worktrees if they change code |
+
+Do not start an agent for one lookup. Do not start several agents that all must read the same code first. Do not start an agent only to check what another agent has already proved.
+
+## Fresh or continue
+
+First make the ticket complete, so that a fresh agent needs no old chat: goal, words of the user, decisions, docs, commits and open points. Then a fresh start costs little.
+
+Check the context of the agent before you send it more work. `kanban agents` shows the tokens and whether the cache is warm. If this command does not exist, use the token usage in the T3 Code tools, or estimate: an agent that finished a feature with reviews is normally above 150k.
+
+| Situation | Decision |
+|---|---|
+| The agent has not finished its task: a defect, a missing part, an answer to its question | Continue, also with a large context |
+| Small follow-up on the same code, a few calls, warm cache | Continue |
+| New task in the same area, context below 100k | Continue |
+| New task, context above 100k | Fresh agent |
+| Cold cache and context above 100k, task complete | Fresh agent |
+| New task in another area | Fresh agent, always |
+| Independent review | Fresh agent, always |
+| The agent repeats an error or contradicts its brief | Fresh agent. Say in the brief what failed |
+
+- An agent close to the limit of its context finishes its current step, writes the state into the ticket and ends. A fresh agent continues from the ticket. Do not let it run into an automatic summary in the middle of a task.
+- Research agents: continue with the same agent for more questions on the same topic until about 100k. Then use a fresh one with the findings of the first as a file. Different topics can run in parallel, one agent each.
+- Stop an agent that you replace. Two agents must not work on the same ticket.
+
+Your own thread has the same problem. Do not read long files, diffs, logs or pictures that an agent can judge. If your context is above 200k, make sure that the board, the docs and the memory hold everything, so that the chat can be compacted or replaced at any time.
+
+## Briefs
+
+A brief is short and points to files. It contains:
+
+1. The ticket key, and whether the agent owns the ticket.
+2. The goal and the decisions that are already made.
+3. The limits, and what needs an approval of the user.
+4. The proof that you expect.
+5. "Do not poll. Start a long command once and let its end wake you."
+6. "Report once, at the end, in at most 10 lines, with file paths for detail. Send no progress messages. If you are blocked, stop and report."
+
+Give long instructions as a file and name the path. Do not copy a doc into the brief.
+
+## Waiting
+
+Never poll and never wake up in an interval. No `sleep` between calls, no repeated status checks, no loop, no scheduled wake-up "to look".
+
+| You wait for | Do this |
+|---|---|
+| An agent from `delegate_task` | End the turn. T3 Code wakes you when it ends. |
+| An answer, a comment or a new ticket of the user | End the turn. The board sends a message. |
+| A build, a test run, a download | Start it once in the background. Its end wakes you. |
+| Something outside T3 Code: CI, a deployment, a remote job | One background command that waits, and that ends only at an event on which you act: success, failure or a deadline. |
+| A date or a time | A ticket with a start time (`kanban create --start-at`), if the board has this option. |
+
+Such a waiting command checks inside the script, not with your calls. It always has a deadline, and it also ends when the job fails or disappears. It prints a few lines only.
+
+Collect small things. Do not wake a large thread for each of them. If an agent works and you have two small additions, send them in one message, or put them into the next ticket.
+
+## Stalled agents
+
+An agent can hang without an end. Then nothing wakes you.
+
+- If the board has `kanban agents`, it watches the agents below you and sends you one message when an agent stalls. You need no monitor.
+- If it does not, start one background timer for all running agents when you end your turn. Its time is about twice the time that you expect. One timer, not one per agent. When it ends, check each running agent once.
+
+When an agent stalls:
+
+1. Look at its last activity once. An agent that waits for a long command, a limit reset or an approval is not stalled.
+2. If it never started, cancel it and start it again once with the same brief.
+3. If it hangs in the middle, cancel it. Start a fresh agent with the ticket and the state of the branch.
+4. If this fails a second time, write the cause into the ticket. Ask the user on the board only if the user can solve it.
+
+Do not take over the work of a stalled agent yourself.
+
+## When an agent ends
+
+1. Read the report. Do not read the full thread or the diff again.
+2. Check the proof that you asked for. If a part is missing, send the agent back once with exactly this part.
+3. Update the ticket: result comment, docs, commits, pictures, status.
+4. Start the next ticket from Todo. If nothing is left, end the turn.

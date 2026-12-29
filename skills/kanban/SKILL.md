@@ -132,7 +132,7 @@ Rules:
 - A missing answer is not an approval. Only the user can answer. To check an answer, run `kanban question show <Q-KEY>`.
 - If the question is not open any more, run `kanban question withdraw <Q-KEY> --reason "..."`.
 - Never ask for a password, a token or another secret on the board.
-- Ask in the chat only if waiting causes data loss, a security problem, a production failure or unplanned cost.
+- Ask in the chat or in a dialog only if no ticket can continue without the answer, or if waiting causes data loss, a security problem, a production failure or unplanned cost.
 
 ## Design docs and rationale
 
@@ -153,7 +153,7 @@ Before you change code that looks strange or that you do not know, run `kanban l
 
 ## Chat
 
-The board holds the state, so do not repeat it in the chat. Do not list running work, finished work or open questions that are already on the board. In the chat, write only what is new since your last message, and name the ticket key.
+The board holds the state, so send no status to the chat. Do not list running work, finished work or open questions. Write to the user when the user asks something, and name the ticket key. The `orchestrator` skill next to this one has the rules for the chat, for agents and for waiting.
 
 ## Child agents
 
