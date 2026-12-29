@@ -1,7 +1,7 @@
 import { useState, useLayoutEffect } from 'preact/hooks'
 import { LIMITS, STATUSES, STATUS_LABELS, type TicketDetail, type Status } from '../src/shared/types.ts'
 import { act, board, go, lane, moving, project, projects, remove } from './state.ts'
-import { api, delivery, threadTitle } from './api.ts'
+import { api } from './api.ts'
 import { draft, filter, tagsOf } from './logic.ts'
 import { markdown } from './markdown.ts'
 import { Project, DeliveryState, Time, Thread, PageHeader, Dial } from './common.tsx'
@@ -279,7 +279,7 @@ export function Ticket({ item: t }: { item: TicketDetail }) {
   return (
     <article class="page ticket">
       <PageHeader title={t.key} to="/">
-        <Thread url={t.thread?.link} title={threadTitle(t)} />
+        <Thread url={t.thread?.link} title={t.thread?.title} />
         <button aria-label="Edit ticket" onClick={() => edit(true)}>
           <Icon name="edit" />
         </button>
@@ -304,7 +304,7 @@ export function Ticket({ item: t }: { item: TicketDetail }) {
               <span class="tag">{tag}</span>
             ))}
           </div>
-          <DeliveryState item={delivery(t)} projectId={t.projectId} />
+          <DeliveryState item={t.delivery} projectId={t.projectId} />
           <div class="markdown">{markdown(t.description)}</div>
           <Gallery files={t.media} />
           {t.questions.map((q) => (

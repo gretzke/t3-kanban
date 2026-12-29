@@ -35,7 +35,7 @@ test('drop finds the next visible key after removing the dragged ticket', () => 
 })
 
 test('normal delivery stays quiet and blocked or unclear messages stay visible', () => {
-  const pending = { id: 1, state: 'pending', error: null } as const
+  const pending = { id: 1, state: 'pending', error: null, reason: null } as const
   assert.equal(deliveryIssue(pending), null)
   assert.equal(deliveryIssue({ ...pending, state: 'sent' }), null)
   assert.equal(deliveryIssue({ ...pending, reason: 'no_orchestrator' }), 'No orchestrator')

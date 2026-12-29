@@ -1,8 +1,6 @@
-import { STATUSES, type TicketSummary, type CreateTicketBody, type Media } from '../src/shared/types.ts'
+import { STATUSES, type TicketSummary, type CreateTicketBody, type Media, type Delivery } from '../src/shared/types.ts'
 
-import type { Message } from './api.ts'
-
-export function deliveryIssue(item?: Message | null) {
+export function deliveryIssue(item?: Delivery | null) {
   if (!item) return null
   if (item.state === 'uncertain') return 'Delivery unknown'
   if (item.state === 'failed') return 'Delivery failed'

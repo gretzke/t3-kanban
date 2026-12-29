@@ -1,10 +1,10 @@
 import type { ComponentChildren } from 'preact'
 import { useEffect, useRef } from 'preact/hooks'
-import { STATUSES, STATUS_LABELS, type Status } from '../src/shared/types.ts'
+import { STATUSES, STATUS_LABELS, type Status, type Delivery } from '../src/shared/types.ts'
 import { chatProject, act, board, ticket, back, moving, move, projects } from './state.ts'
 import { deliveryIssue } from './logic.ts'
 import { Icon } from './icons.tsx'
-import { api, type Message } from './api.ts'
+import { api } from './api.ts'
 
 export function Sheet({ title, close, children }: { title: string; close: () => void; children: ComponentChildren }) {
   const dialog = useRef<HTMLDialogElement>(null)
@@ -98,7 +98,7 @@ export function MoveSheet() {
   )
 }
 
-export function DeliveryState({ item, projectId }: { item?: Message | null; projectId?: string }) {
+export function DeliveryState({ item, projectId }: { item?: Delivery | null; projectId?: string }) {
   const issue = deliveryIssue(item)
   if (!item) return null
   if (!issue) return !projectId && item.state === 'sent' ? <div class="delivery">Sent</div> : null
@@ -113,7 +113,7 @@ export function DeliveryState({ item, projectId }: { item?: Message | null; proj
           <button onClick={() => (chatProject.value = projectId)}>Choose chat</button>
         ) : (
           <>
-            {(item.state !== 'pending' || item.error) && (
+            {(item.state !== 'pending' || item.error || item.reason === 'thread_input') && (
               <button
                 onClick={() => {
                   if (!unclear || confirm('The message may arrive twice. Send it again?'))

@@ -58,7 +58,7 @@ export function QuestionPage({ item: q }: { item: Question }) {
   return (
     <article class="page">
       <PageHeader title={q.key} to="/q">
-        <Thread url={q.thread.link} />
+        <Thread url={q.thread.link} title={q.thread.title} />
         <button aria-label="Delete question" onClick={() => remove('questions', q.key)}>
           <Icon name="trash" />
         </button>

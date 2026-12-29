@@ -4,7 +4,6 @@ import { board, chatProject, project, projects, selectProject, tag, grouped, lan
 import { deliveryIssue, filter, groups, tagsOf, place } from './logic.ts'
 import { Project, Sheet, Dial } from './common.tsx'
 import { ChatRow } from './chat.tsx'
-import { delivery } from './api.ts'
 import { Icon } from './icons.tsx'
 
 function ProjectPicker({ close }: { close: () => void }) {
@@ -42,7 +41,7 @@ function ProjectPicker({ close }: { close: () => void }) {
 }
 
 function Filters({ tickets }: { tickets: TicketSummary[] }) {
-  const waiting = tickets.filter((t) => delivery(t)?.reason === 'no_orchestrator')
+  const waiting = tickets.filter((t) => t.delivery?.reason === 'no_orchestrator')
   const [dialog, open] = useState('')
   const close = () => open('')
   return (
@@ -118,7 +117,7 @@ function Filters({ tickets }: { tickets: TicketSummary[] }) {
 function Card({ item }: { item: TicketSummary }) {
   const touch = useRef<Touch | null>(null)
   const cover = item.cover
-  const issue = deliveryIssue(delivery(item))
+  const issue = deliveryIssue(item.delivery)
   return (
     <article
       class="card"

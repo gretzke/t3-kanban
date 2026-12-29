@@ -1,7 +1,5 @@
 import type {
-  Delivery,
-  Project,
-  TicketSummary,
+  ProjectThread,
   BoardState,
   Media,
   Notification,
@@ -14,21 +12,6 @@ import type {
   AnswerBody,
   ApiError,
 } from '../src/shared/types.ts'
-
-// The current server omits these fields until it supports project chats.
-interface ThreadRef {
-  id: string
-  link: string | null
-  title: string | null
-}
-export interface ProjectThread extends ThreadRef {
-  status: string
-  updatedAt: string
-}
-export type Message = Delivery & { reason?: 'no_orchestrator' | 'thread_input' | null }
-export const orchestrator = (p: Project) => (p as Project & { orchestrator?: ThreadRef | null }).orchestrator
-export const delivery = (t: TicketSummary) => (t as TicketSummary & { delivery?: Message | null }).delivery
-export const threadTitle = (t: TicketSummary) => (t.thread as ThreadRef | null)?.title
 
 export class Failure extends Error {
   status: number

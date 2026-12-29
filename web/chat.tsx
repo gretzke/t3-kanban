@@ -1,15 +1,14 @@
 import { useState, useEffect } from 'preact/hooks'
-import type { Project } from '../src/shared/types.ts'
-import { api, delivery, orchestrator, type ProjectThread } from './api.ts'
+import type { Project, ProjectThread } from '../src/shared/types.ts'
+import { api } from './api.ts'
 import { board, chatProject, projects, refresh } from './state.ts'
 import { Sheet, Thread, Time } from './common.tsx'
 import { Icon } from './icons.tsx'
 
 export function ChatRow({ item, close }: { item: Project; close: () => void }) {
-  const chat = orchestrator(item)
-  if (chat === undefined) return null
+  const chat = item.orchestrator
   const waiting = board.value!.tickets.filter(
-    (t) => t.projectId === item.id && delivery(t)?.reason === 'no_orchestrator',
+    (t) => t.projectId === item.id && t.delivery?.reason === 'no_orchestrator',
   ).length
   return (
     <div class="chat-row">
@@ -39,7 +38,7 @@ export function ChatPicker() {
 }
 
 function Chooser({ item }: { item: Project }) {
-  const chat = orchestrator(item)
+  const chat = item.orchestrator
   const [threads, list] = useState<ProjectThread[] | null>(null)
   const [error, setError] = useState('')
   const [attempt, retry] = useState(0)
