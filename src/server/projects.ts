@@ -203,23 +203,26 @@ function activeProjects(app: App): ProjectRow[] {
   return app.db.all<ProjectRow>('SELECT * FROM projects WHERE hidden = 0')
 }
 
-/** A project that is gone in T3 Code is found too if it has tickets, but an active one comes first. */
+/** A project that is gone in T3 Code is found too if it has tickets, but an active one comes first among equal matches. */
 function selectProject(app: App, selector: string): ProjectRow {
-  const gone = app.db.all<ProjectRow>(
-    'SELECT * FROM projects WHERE hidden = 1 AND EXISTS (SELECT 1 FROM tickets WHERE project_id = projects.id)',
+  const projects = app.db.all<ProjectRow>(
+    `SELECT * FROM projects WHERE hidden = 0 OR EXISTS (SELECT 1 FROM tickets WHERE project_id = projects.id)
+     ORDER BY hidden, prefix`,
   )
-  const project = matchingProject(activeProjects(app), selector) ?? matchingProject(gone, selector)
+  const project = matchingProject(projects, selector)
   if (!project) throw notFound(`No project matches "${selector}"`, '"kanban projects" lists the projects.')
   return project
 }
 
+/** Expects the active projects first. */
 function matchingProject(projects: ProjectRow[], selector: string): ProjectRow | undefined {
   const wanted = selector.toLowerCase()
   const exact = projects.find((project) => project.id === selector || project.prefix === selector)
   if (exact) return exact
   const byPath = isAbsolute(selector) && projectOfPaths(projects, [selector])
   if (byPath) return byPath
-  const byTitle = projects.filter((project) => project.title.toLowerCase() === wanted)
+  const titled = projects.filter((project) => project.title.toLowerCase() === wanted)
+  const byTitle = titled.filter((project) => project.hidden === titled[0]!.hidden)
   if (byTitle.length === 1) return byTitle[0]!
   if (byTitle.length > 1) {
     const list = byTitle.map((project) => `${project.prefix} (${project.root})`).join(', ')

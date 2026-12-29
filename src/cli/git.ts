@@ -78,7 +78,7 @@ async function hashesOfRange(range: string): Promise<(string | null)[]> {
   // An empty end means HEAD. With a tree as an end, git would list the whole history.
   const ends = range.split(range.includes('...') ? '...' : '..').filter((end) => end !== '')
   for (const end of ends) if ((await resolveCommit(end)) === null) return [null]
-  const { code, output } = await run(['rev-list', '--no-merges', '--end-of-options', range])
+  const { code, output } = await run(['rev-list', '--no-merges', '--end-of-options', range, '--'])
   if (code !== 0) return [null]
   const hashes = output.split('\n').filter((line) => FULL_HASH.test(line))
   if (hashes.length === 0) throw usageError(`The range "${range}" has no commits`)

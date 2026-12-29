@@ -3,15 +3,18 @@ import { useMemo } from 'preact/hooks'
 import { decodeHTMLStrict } from 'entities'
 import { lexer, type Token, type Tokens } from 'marked'
 
-function webLink(href: string, label: ComponentChildren) {
+/** Null for relative, malformed and other URLs. Their label stays text. */
+function webUrl(href: string) {
   try {
     const url = new URL(href)
-    if (url.protocol === 'https:' || url.protocol === 'http:')
-      return h('a', { href: url.href, target: '_blank', rel: 'noopener noreferrer' }, label)
+    return /^https?:$/.test(url.protocol) ? url.href : null
   } catch {
-    // Relative and malformed URLs stay text.
+    return null
   }
-  return label
+}
+
+function webLink(href: string | null, label: ComponentChildren) {
+  return href ? h('a', { href, target: '_blank', rel: 'noopener noreferrer' }, label) : label
 }
 
 function elements(tokens: Token[], depth = 0, inLink = false): ComponentChildren {
@@ -60,14 +63,15 @@ function elements(tokens: Token[], depth = 0, inLink = false): ComponentChildren
         const language = /^[a-z0-9-]+$/.test(token.lang ?? '') ? 'language-' + token.lang : undefined
         return h('pre', null, h('code', { class: language }, token.text))
       }
-      case 'link':
-        return inLink ? children(token.tokens) : webLink(token.href, elements(token.tokens ?? [], depth + 1, true))
+      case 'link': {
+        const href = inLink ? null : webUrl(token.href)
+        return webLink(href, elements(token.tokens ?? [], depth + 1, inLink || !!href))
+      }
       case 'image': {
         const alt = decodeHTMLStrict(token.text)
-        return inLink ? alt : webLink(token.href, alt || token.href)
+        return inLink ? alt : webLink(webUrl(token.href), alt || token.href)
       }
       case 'table':
-        if (token.header.length * (token.rows.length + 1) > 5000) return h('div', { class: 'plain' }, token.raw)
         return h(
           'div',
           { class: 'table-scroll' },
@@ -88,12 +92,50 @@ function elements(tokens: Token[], depth = 0, inLink = false): ComponentChildren
   })
 }
 
-// Bound expensive nesting before the lexer descends into quotes and lists.
+// After raw HTML, a link definition or a fence in the line of a list marker, a later fence can be text.
+const HIDES_FENCE = /^(?:[ \t>]|(?:[-+*]|\d{1,9}[.)])[ \t])*(?:<|\[(?![ xX]\] +[^ `~<])|```|~~~)/
+
+/** Leaves out the lines in a code fence, but only while it is certain that Marked sees the same fence. */
+function* linesOutsideFences(text: string) {
+  let fence: { lead: string; mark: string } | null = null
+  let isCertain = true
+  for (const line of text.split(/\r\n?|\n/)) {
+    const [, lead, mark, info] = line.match(/^([ \t>]*)(?:(`{3,}(?=[^`]*$)|~{3,})(.*))?/)!
+    if (fence) {
+      const isInside = line.startsWith(fence.lead) || line.trimEnd() === fence.lead.trimEnd()
+      const isEnd = mark?.startsWith(fence.mark) && !info.trim()
+      if (isInside && !isEnd) continue
+      isCertain = isInside && lead === fence.lead
+      fence = null
+      if (isCertain) continue
+    } else if (isCertain && mark) {
+      fence = { lead, mark }
+      continue
+    }
+    if (HIDES_FENCE.test(line)) isCertain = false
+    yield line
+  }
+}
+
+const count = (text: string, pattern: RegExp) => text.match(pattern)?.length ?? 0
+
+// Bound nesting, lists and tables before the lexer. It fills short table rows with empty cells.
 function withinLimits(text: string) {
-  if (/(?:>[ \t]*){51}/.test(text)) return false
   let items = 0
-  for (const [, indent] of text.matchAll(/^([ \t]*)(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)/gm)) {
-    if (++items > 3000 || indent.replace(/\t/g, '    ').length > 40) return false
+  let columns = 0
+  let cells = 0
+  for (const line of linesOutsideFences(text)) {
+    const [markers] = line.match(/^(?:[ \t]*(?:>|(?:[-+*]|\d{1,9}[.)])(?=[ \t]|$)))*/)!
+    const lists = count(markers, /[-+*.)]/g)
+    items += lists
+    // A list nests two elements, the list and its item.
+    if (items > 3000 || 2 * lists + count(markers, />/g) > 50) return false
+    if (/ {41}/.test(markers.replace(/\t/g, '    '))) return false
+    const row = line.replace(/^[ \t>]+/, '')
+    if (!row) columns = cells = 0
+    else if (/^[ \t|:-]+$/.test(row) && row.includes('|')) columns = Math.max(columns, count(row, /-+/g))
+    else cells += columns
+    if (cells > 5000) return false
   }
   return true
 }

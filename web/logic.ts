@@ -80,7 +80,7 @@ export function shouldLoadDoc(ticketKey: string | undefined, change?: ChangeEven
   if (!change) return true
   return (
     change.topics.includes('tickets') &&
-    (!change.ticketKeys?.length || (!!ticketKey && change.ticketKeys.includes(ticketKey)))
+    (!ticketKey || !change.ticketKeys?.length || change.ticketKeys.includes(ticketKey))
   )
 }
 

@@ -87,6 +87,12 @@ test('a linked image uses the outer link and shows only its alt text', () => {
   assert.doesNotMatch(result, /<img|\/image/)
 })
 
+test('a linked image keeps its own link if the outer address is not a web address', () => {
+  const result = html('[![alt](https://example.org/pic.png)](relative/path)')
+  assert.match(result, /<a href="https:\/\/example.org\/pic.png"[^>]*>alt<\/a>/)
+  assert.doesNotMatch(result, /relative/)
+})
+
 test('ordered lists keep the first number and reference definitions stay hidden', () => {
   assert.match(html('17. One\n18. Two'), /<ol start="17">/)
   assert.match(html('0) Zero'), /<ol start="0">/)
@@ -107,11 +113,55 @@ test('list indentation and item count are bounded before lexing', () => {
   assert.match(html(nested.slice(0, 500000)), /markdown plain/)
 })
 
-test('oversized padded tables stay raw while surrounding prose still renders', () => {
-  const table = '|cell'.repeat(100) + '|\n' + '|---'.repeat(100) + '|\n' + '|x|\n'.repeat(50)
-  const result = html('**Before**\n\n' + table + '\n**After**')
-  assert.doesNotMatch(result, /<table/)
-  assert.ok(result.includes(table.trim()))
-  assert.match(result, /<strong>After<\/strong>/)
-  assert.match(html(table.trimEnd().slice(0, -4)), /<table>/)
+const isPlain = (text: string) => html(text).startsWith('<div class="markdown plain">')
+
+test('markers after quotes and other markers count too', () => {
+  for (const line of ['> - x\n', '> > 1. x\n']) {
+    assert.ok(isPlain(line.repeat(3001)), line)
+    assert.ok(!isPlain(line.repeat(3000)), line)
+  }
+  assert.ok(isPlain('- - x\n'.repeat(1501)))
+  assert.ok(isPlain('- '.repeat(26) + 'x'))
+})
+
+const table = (columns: number, rows: number) =>
+  '|cell'.repeat(columns) + '|\n' + '|---'.repeat(columns) + '|\n' + '|x|\n'.repeat(rows)
+
+test('a table with too many cells shows the document as plain text', () => {
+  assert.ok(isPlain('**Before**\n\n' + table(100, 51)))
+  assert.match(html(table(100, 50) + '\n' + table(100, 50)), /<table>/)
+  assert.ok(isPlain(table(100, 51).replace(/^/gm, '> ')))
+  const start = performance.now()
+  assert.ok(isPlain(table(1000, 1000)))
+  assert.ok(isPlain(table(1000, 150_000)))
+  assert.ok(performance.now() - start < 2000)
+})
+
+test('lines in a code fence do not count as lists and tables', () => {
+  const code = '- x\n'.repeat(3001) + ' '.repeat(50) + '- y\n' + table(100, 51)
+  const indented = (text: string, lead: string) => text.replace(/^(?=.)/gm, lead)
+  for (const text of [
+    '```yaml\n' + code + '```',
+    'Text\n~~~\n' + code + '```\n' + code + '~~~~\n- After',
+    '- [ ] Step\n\n' + indented('```\n' + code + '```', '  '),
+    indented('```\n' + code + '```', '> '),
+  ]) {
+    assert.ok(!isPlain(text), text.slice(0, 20))
+    assert.match(html(text), /<pre><code/)
+  }
+})
+
+test('text that only looks like a fence hides no lists', () => {
+  const items = '- x\n'.repeat(3001)
+  for (const text of [
+    '<!--\n```\n-->\n\n',
+    '<div>\n```\n\n',
+    '[a]: /x "t\n```\n"\n\n',
+    '- ```\n  ```\n',
+    '> ```\n\n',
+    '- a\n\n  ```\n',
+    '``` a`\n',
+    '```\ncode\n```\n',
+  ])
+    assert.ok(isPlain(text + items), text)
 })

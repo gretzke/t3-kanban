@@ -41,6 +41,7 @@ test('commit add records HEAD, revisions and ranges, and the lookup finds them b
   repo.commit('Mail colors', 'src/mail.ts')
   repo.commit('Mail footer', 'src/mail.ts', 'src/cart.ts')
   assert.deepEqual(await add('DEMO-2', `${start}..HEAD`, 'HEAD~1'), { added: 2, replaced: 0, known: 0 })
+  repo.write(`${start}..HEAD`, 'a file with the name of the range')
   assert.deepEqual(await add('DEMO-2', `${start}..HEAD`), { added: 0, replaced: 0, known: 2 })
   const commits = (await board.ticket('DEMO-2')).commits
   assert.deepEqual(commits.map(({ subject, fileCount }) => [subject, fileCount]).sort(), [['Mail colors', 1], ['Mail footer', 2]])

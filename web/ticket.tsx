@@ -231,7 +231,8 @@ export function TicketForm({ item, cancel }: { item?: TicketDetail; cancel?: () 
             ref={titleField}
             rows={1}
             onKeyDown={(e) => {
-              if (e.key !== 'Enter' || e.isComposing) return
+              // Safari ends the composition before this event and sets only the key code.
+              if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229) return
               e.preventDefault()
               e.currentTarget.form?.requestSubmit()
             }}

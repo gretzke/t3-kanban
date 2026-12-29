@@ -142,6 +142,22 @@ test('a project that is gone in T3 Code: listed with open work, and found while 
   assert.doesNotMatch((await kanban('projects')).text, /INNE/)
 })
 
+test('--project: an exact prefix of a gone project comes before the title of an active one', async (t) => {
+  const { board, roots, find } = await boardWithProjects(t)
+  const root = join(roots, 'outer')
+  await board.kill()
+  board.t3.setProjects([{ id: 'gone', title: 'Demo', root }])
+  await board.start()
+  await board.createTicket('Open', { projectId: 'gone' })
+  await board.kill()
+  board.t3.setProjects([{ id: 'active', title: 'Demo', root }])
+  await board.start()
+  assert.equal(await find({ project: 'DEMO' }), 'gone')
+  assert.equal(await find({ project: 'DEMO2' }), 'active')
+  assert.equal(await find({ project: root }), 'active')
+  assert.equal(await find({ project: 'demo' }), 'active')
+})
+
 test('counts per project', async (t) => {
   const { board } = await boardWithProjects(t)
   await board.createTicket('A', { projectId: 'outer', status: 'backlog' })

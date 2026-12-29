@@ -100,7 +100,8 @@ test('hidden projects with only done or archived tickets stay off the board', ()
 
 test('doc reloads follow its parent ticket, unscoped ticket events and reconnects', () => {
   assert.equal(shouldLoadDoc('A-1'), true)
-  assert.equal(shouldLoadDoc(undefined, { topics: ['tickets'], ticketKeys: ['B-1'] }), false)
+  assert.equal(shouldLoadDoc(undefined, { topics: ['tickets'], ticketKeys: ['B-1'] }), true)
+  assert.equal(shouldLoadDoc(undefined, { topics: ['questions'] }), false)
   assert.equal(shouldLoadDoc('A-1', { topics: ['tickets'] }), true)
   assert.equal(shouldLoadDoc('A-1', { topics: ['tickets'], ticketKeys: [] }), true)
   assert.equal(shouldLoadDoc('A-1', { topics: ['tickets'], ticketKeys: ['B-1', 'A-1'] }), true)

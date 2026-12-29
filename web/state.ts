@@ -180,7 +180,7 @@ export async function act(run: () => Promise<unknown>, done?: () => void) {
 }
 
 export function move(key: string, status: Status, before?: string | null) {
-  if (!onBoard(key)) return
+  if (board.value && !onBoard(key)) return
   void act(
     () => api.move(key, { status, before }),
     () => {
