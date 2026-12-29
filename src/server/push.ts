@@ -369,12 +369,13 @@ function textOf(app: App, notificationId: number): PushText | null {
   const row = app.db.get<{
     kind: NotificationKind
     project_id: string
+    is_start: number
     question_number: number | null
     question: string | null
     ticket_key: string | null
     ticket_title: string | null
   }>(
-    `SELECT n.kind, n.project_id, n.question_number, q.question, p.prefix || '-' || t.number AS ticket_key,
+    `SELECT n.kind, n.project_id, n.dedupe_key GLOB 'start:*' AS is_start, n.question_number, q.question, p.prefix || '-' || t.number AS ticket_key,
        t.title AS ticket_title
      FROM notifications n
      LEFT JOIN questions q ON q.number = n.question_number
@@ -390,7 +391,7 @@ function textOf(app: App, notificationId: number): PushText | null {
   const title = {
     question: `${key} ${shorten(projectLabel(app, row.project_id), 40)}`,
     review: `${key} ready for review`,
-    delivery_failed: `${key} not delivered`,
+    delivery_failed: `${key} not ${row.is_start ? 'started' : 'delivered'}`,
   }[row.kind]
   return {
     title,

@@ -12,7 +12,7 @@ import { HUMAN, type Actor, type App } from '../src/server/app.ts'
 import { loadConfig } from '../src/server/config.ts'
 import { openDatabase } from '../src/server/db.ts'
 import { createLog } from '../src/server/log.ts'
-import { notifyNotDelivered, readNotifications } from '../src/server/notifications.ts'
+import { notifyNotDelivered, notifyNotStarted, readNotifications } from '../src/server/notifications.ts'
 import { projectById, refreshProjects } from '../src/server/projects.ts'
 import { createVapid, encrypt, newKeyPair, publicKeyOf } from '../src/server/push-crypto.ts'
 import { isPushEndpoint } from '../src/server/push-endpoint.ts'
@@ -292,11 +292,12 @@ test('each notification goes to each device, with the address of its own origin'
   const long = '👩‍🌾'.repeat(200)
   const question = ask(app, long)
   moveTicket(app, AGENT, key, { status: 'review' })
+  notifyNotStarted(app, { ...ticketByKey(app, key), due_at: '2030-01-01T00:00:00.000Z' })
   const about = { messageId: 1, retries: 0, projectId: DEMO, error: 'SECRET-ERROR' }
   notifyNotDelivered(app, { ...about, ticketId: ticketByKey(app, key).id, title: 'x' })
   notifyNotDelivered(app, { ...about, messageId: 2, questionNumber: 1, title: 'x' })
   notifyNotDelivered(app, { ...about, messageId: 2, questionNumber: 1, title: 'x' })
-  assert.equal(jobs(app).length, 8)
+  assert.equal(jobs(app).length, 10)
   push.pump()
   await tried(app, 1)
   assert.ok(jobs(app).every((job) => job.state === 'sent' && job.next_try_at === null))
@@ -307,6 +308,7 @@ test('each notification goes to each device, with the address of its own origin'
   const texts: [string, string, string][] = [
     [`${question} Demo`, cutQuestion, `/q/${question}`],
     [`${key} ready for review`, cutTitle, `/t/${key}`],
+    [`${key} not started`, cutTitle, `/t/${key}`],
     [`${key} not delivered`, cutTitle, `/t/${key}`],
     [`${question} not delivered`, cutQuestion, `/q/${question}`],
   ]
@@ -320,7 +322,7 @@ test('each notification goes to each device, with the address of its own origin'
       texts.map(([title, body, path], index) => ({
         web_push: 8030,
         notification: { title, body, navigate: origin + path, tag: `n${index + 1}` },
-        app_badge: '4',
+        app_badge: '5',
       })),
     )
     const { headers } = messages[0]!
