@@ -11,7 +11,19 @@ export function Gallery({ files }: { files: Media[] }) {
   const [full, setFull] = useState<Media | null>(null)
   if (!files.length) return null
   return (
-    <div class="gallery">
+    <div
+      class="gallery"
+      role="group"
+      aria-label="Attachments"
+      tabIndex={files.length > 1 ? 0 : undefined}
+      onKeyDown={(e) => {
+        const list = e.currentTarget
+        if (full || list.scrollWidth <= list.clientWidth || e.target instanceof HTMLMediaElement) return
+        if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
+        e.preventDefault()
+        list.scrollBy({ left: (e.key === 'ArrowRight' ? 1 : -1) * list.clientWidth * 0.9 })
+      }}
+    >
       {files.map((file) => (
         <div key={file.id}>
           {file.kind === 'audio' && <audio controls preload="metadata" src={file.url} />}

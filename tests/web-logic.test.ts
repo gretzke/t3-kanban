@@ -7,13 +7,14 @@ import {
   filter,
   groups,
   place,
+  movedBoard,
   deliveryIssue,
   currentRequest,
   routePath,
   visibleOnBoard,
   shouldUploadPaste,
 } from '../web/logic.ts'
-import type { ArchiveQuery, TicketSummary } from '../src/shared/types.ts'
+import type { ArchiveQuery, BoardState, TicketSummary } from '../src/shared/types.ts'
 
 const tickets = [['A-1', 'red'], ['B-1', 'red', 'green'], ['A-2'], ['B-2', 'green']].map(
   ([key, ...tags]) => ({ key, tags, projectId: key[0] }) as TicketSummary,
@@ -150,4 +151,32 @@ test('archive refresh uses the shifted boundary after restoring the old cursor',
   const result = await archivePages(fetchPage, { tag: 'red' }, previous, false)
   assert.deepEqual(result, { items, more: false })
   assert.deepEqual(cursors, [undefined, 'A-51'])
+})
+
+test('a confirmed move uses the server position and updates project counts without changing the prior snapshot', () => {
+  const initial = {
+    projects: [{ id: 'A', counts: { review: 1, todo: 2 } }],
+    tickets: tickets
+      .slice(0, 3)
+      .map((t, i) => ({ ...t, projectId: 'A', position: i, status: i === 0 ? 'review' : 'todo' })),
+  } as BoardState
+  const moved = { ...initial.tickets[0], position: 1.5, status: 'todo' as const }
+  const board = movedBoard(initial, moved)
+  assert.deepEqual(
+    board.tickets.map((t) => t.key),
+    ['B-1', 'A-1', 'A-2'],
+  )
+  assert.deepEqual(board.projects[0].counts, { review: 0, todo: 3 })
+  assert.deepEqual(initial.projects[0].counts, { review: 1, todo: 2 })
+  assert.equal(initial.tickets[0].status, 'review')
+  assert.equal(board.tickets[0], initial.tickets[1])
+  assert.deepEqual(
+    movedBoard(board, moved, 'B-1').tickets.map((t) => t.key),
+    ['A-1', 'B-1', 'A-2'],
+  )
+  assert.deepEqual(
+    movedBoard(board, moved, null).tickets.map((t) => t.key),
+    ['B-1', 'A-2', 'A-1'],
+  )
+  assert.equal(movedBoard(board, { ...moved, key: 'gone' }), board)
 })

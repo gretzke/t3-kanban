@@ -32,6 +32,8 @@
 .ticket .content > section {
   min-width: 0;
 }
+.ticket .references h2,
+.ticket .history summary,
 .ticket .conversation h2 {
   display: flex;
   align-items: center;
@@ -39,7 +41,7 @@
   font-size: 19px;
   margin: 12px 0;
 }
-.conversation h2 span {
+.ticket .content :is(h2, summary) > span {
   font-size: 15px;
   color: var(--muted);
   font-weight: 500;
@@ -231,6 +233,22 @@
   gap: 10px;
   margin: 14px 0;
 }
+@media (max-width: 849px) {
+  .gallery:has(> div + div) {
+    display: flex;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+  }
+  .gallery:has(> div + div) > div {
+    flex: 0 0 88%;
+    scroll-snap-align: start;
+  }
+  .gallery :focus-visible {
+    outline-offset: -3px;
+  }
+}
 .gallery > div {
   min-width: 0;
 }
@@ -322,6 +340,7 @@ time,
   border-radius: 10px;
 }
 .composer {
+  z-index: 3;
   position: sticky;
   bottom: var(--nav);
   background: var(--paper);
@@ -526,7 +545,7 @@ time,
 }
 .recommended {
   display: inline-flex;
-  vertical-align: -1px;
+  vertical-align: -0.1em;
 }
 .recommended svg {
   fill: currentColor;
@@ -538,6 +557,28 @@ time,
 .confirm {
   width: 100%;
   min-height: 48px;
+}
+.receipt {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: var(--active);
+  color: var(--accent);
+  font-size: 16px;
+  font-weight: 620;
+}
+.receipt span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.page .answer-body.sent {
+  display: block;
 }
 .answer-body h1 {
   line-height: 1.16;
@@ -566,12 +607,18 @@ dialog .answer-scroll {
 .answer-body :focus-visible {
   outline-offset: -3px;
 }
+.answer-actions .error {
+  margin-bottom: 8px;
+  max-height: 12dvh;
+  overflow: auto;
+}
 .answer-actions {
   flex: none;
   padding-top: 12px;
   background: var(--paper);
 }
 .decision-pane .answer-actions {
+  z-index: 1;
   position: sticky;
   bottom: -24px;
   padding-bottom: 24px;
@@ -689,6 +736,15 @@ dialog .answer-body .gallery {
   background: color-mix(in srgb, var(--bad) 10%, var(--paper));
   color: var(--bad);
 }
+.notice:not(.unread) .event {
+  background: transparent;
+  color: var(--muted);
+}
+.notice:not(.unread) h3 {
+  color: var(--muted);
+  font-weight: 400;
+  letter-spacing: -0.01em;
+}
 .notice.unread .event:after {
   content: '';
   position: absolute;
@@ -796,7 +852,7 @@ dialog .answer-body .gallery {
     font-size: 32px;
   }
   .editor textarea.title {
-    font-size: 30px;
+    font-size: 32px;
   }
   .page.editor .selects label {
     max-width: 230px;
@@ -965,21 +1021,31 @@ dialog .answer-body .gallery {
   }
 }
 @media (min-width: 850px) {
-  .discussion .conversation {
+  .discussion {
+    min-width: 0;
+  }
+  .discussion .conversation,
+  .discussion .history {
     background: var(--paper);
-    border-radius: 22px;
+    border-radius: 24px;
   }
   .discussion .history {
-    margin: 15px 8px;
-  }
-  .discussion .history section {
     margin-top: 16px;
+    padding: 14px 24px;
   }
-  .discussion .history details {
-    border-top: none;
+  .ticket .discussion .history section {
+    margin: 10px 0 0;
   }
-  .discussion .history summary {
-    font-size: 18px;
+  .ticket .discussion .history details {
+    margin: 0;
+    border: 0;
+  }
+  .ticket .discussion .history details:has(+ section) {
+    border-bottom: 1px solid var(--line);
+    padding-bottom: 8px;
+  }
+  .ticket .discussion .history summary {
+    margin: 0;
     letter-spacing: -0.02em;
   }
   .inbox.page,
@@ -1061,7 +1127,7 @@ dialog .answer-body .gallery {
   }
   .decision-pane h1 {
     margin: 4px 0 0;
-    font-size: 26px;
+    font-size: 27px;
     text-wrap: pretty;
   }
   .decision-pane .markdown {
@@ -1105,21 +1171,6 @@ dialog .answer-body .gallery {
   .stream .event {
     width: 38px;
     height: 38px;
-  }
-  .stream .notice:not(.unread):before {
-    content: '';
-    position: absolute;
-    top: 52px;
-    bottom: -24px;
-    left: 18px;
-    border-left: 2px solid var(--line);
-  }
-  .stream .notice:last-child:before {
-    display: none;
-  }
-  .stream .notice:not(.unread) .event {
-    background: var(--bg);
-    box-shadow: 0 0 0 2px var(--line);
   }
   .stream:only-child {
     grid-column: 1/-1;
@@ -1181,24 +1232,6 @@ dialog .answer-body .gallery {
     padding: 8px 16px;
     background: var(--bg);
   }
-  .stream .notice:not(.unread):before {
-    content: '';
-    position: absolute;
-    top: 50px;
-    bottom: -17px;
-    left: 32px;
-    border-left: 2px solid var(--line);
-  }
-  .stream .notice:not(.unread):last-child:before {
-    display: none;
-  }
-  .stream .notice:not(.unread) .event {
-    background: var(--paper);
-    box-shadow: 0 0 0 2px var(--line);
-  }
-  .stream .notice:not(.unread) {
-    border: 0;
-  }
   .question-row.urgent {
     background: var(--yellow);
     color: #302504;
@@ -1258,21 +1291,6 @@ dialog .answer-body .gallery {
 .push [role='switch'] {
   min-width: 52px;
 }
-.push .switch {
-  background: var(--muted);
-  width: 42px;
-  height: 26px;
-}
-.push .switch:before {
-  width: 20px;
-  height: 20px;
-}
-.push [aria-checked='true'] .switch {
-  background: var(--accent);
-}
-.push [aria-checked='true'] .switch:before {
-  background: var(--paper);
-}
 @media (min-width: 850px) {
   .push {
     margin: 0 0 28px;
@@ -1331,9 +1349,6 @@ dialog .answer-body .gallery {
     min-height: calc(100dvh - var(--top));
   }
 
-  .question-row .open-question {
-    display: none;
-  }
   .question-page .answer-actions {
     position: fixed;
     inset: auto 0 var(--keyboard, 0px);

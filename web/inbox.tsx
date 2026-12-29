@@ -1,6 +1,6 @@
-import { useState, useEffect } from 'preact/hooks'
+import { useState, useEffect, useRef } from 'preact/hooks'
 import { LIMITS, type Question, type AnswerBody } from '../src/shared/types.ts'
-import { act, notices, question, questions, remove } from './state.ts'
+import { act, notices, question, questions, remove, refresh } from './state.ts'
 import { api } from './api.ts'
 import {
   blocked,
@@ -18,12 +18,12 @@ import { Icon } from './icons.tsx'
 import { Gallery } from './media.tsx'
 import { deliveryIssue } from './logic.ts'
 import { Markdown } from './markdown.ts'
-import { Project, DeliveryState, Time, Thread, PageHeader, Sheet } from './common.tsx'
+import { Project, DeliveryState, Time, Thread, PageHeader, Sheet, Switch } from './common.tsx'
 
 function Status({ item: q }: { item: Question }) {
   if (deliveryIssue(q.delivery)) return <span class="failed">Delivery issue</span>
   if (q.status !== 'open') return <span>{q.status === 'answered' ? 'Answered' : 'Withdrawn'}</span>
-  return q.blocking ? <span class="waiting">Work blocked</span> : <span class="open-question">Open</span>
+  return q.blocking ? <span class="waiting">Work blocked</span> : null
 }
 
 export function Questions() {
@@ -107,12 +107,58 @@ export function Questions() {
   )
 }
 
-export function sendAnswer(key: string, body: AnswerBody) {
-  return act(async () => {
-    const result = await api.answer(key, body)
-    if (questions.value) questions.value = questions.value.map((item) => (item.key === key ? result : item))
-    if (question.value?.key === key && question.value.status === 'open') question.value = result
-  })
+// Keep the submitted question in place if its live update arrives before
+// the POST resolves. The lock also covers the confirmation interval.
+export function useAnswer(close?: () => void) {
+  const [submitted, setSubmitted] = useState<Question | null>(null)
+  const [receipt, setReceipt] = useState('')
+  const [failure, setFailure] = useState<{ key: string; message: string } | null>(null)
+  const locked = useRef(false)
+  const timer = useRef<number | undefined>(undefined)
+  const mounted = useRef(true)
+  useEffect(
+    () => () => {
+      mounted.current = false
+      window.clearTimeout(timer.current)
+    },
+    [],
+  )
+  async function send(item: Question, body: AnswerBody) {
+    if (locked.current) return
+    locked.current = true
+    setFailure(null)
+    setSubmitted(item)
+    let result: Question
+    try {
+      result = await api.answer(item.key, body)
+    } catch (e) {
+      locked.current = false
+      setSubmitted(null)
+      setFailure({ key: item.key, message: (e as Error).message || 'Answer could not be sent' })
+      return
+    }
+    if (questions.value) questions.value = questions.value.map((q) => (q.key === item.key ? result : q))
+    if (question.value?.key === item.key && question.value.status === 'open') question.value = result
+    void refresh()
+    if (!mounted.current) return
+    setReceipt(result.answer?.text ?? (body.option != null ? item.options[body.option] : body.text!))
+    timer.current = window.setTimeout(() => {
+      locked.current = false
+      setSubmitted(null)
+      setReceipt('')
+      close?.()
+    }, 1050)
+  }
+  return { submitted, receipt, failure, send }
+}
+
+export function Receipt({ text }: { text: string }) {
+  return (
+    <div class="receipt" role="status">
+      <Icon name="check" size={22} />
+      <span>{text}</span>
+    </div>
+  )
 }
 
 export function choices(item: Question) {
@@ -154,17 +200,17 @@ export function Recommended() {
 function Answer({ item: q, close, pane }: { item: Question; close?: () => void; pane?: boolean }) {
   const [selected, setSelected] = useState<number | null>(null)
   const [text, setText] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [retry, setRetry] = useState(false)
-  const open = q.status === 'open'
-  async function answer() {
-    if (busy || (selected === null && !text.trim())) return
-    setBusy(true)
-    const sent = await sendAnswer(q.key, selected === null ? { text } : { option: selected })
-    setBusy(false)
-    setRetry(!sent)
-    if (sent) close?.()
-  }
+  const { submitted, receipt, failure, send } = useAnswer(close)
+  const error = failure?.message
+  const busy = !!submitted
+  const open = busy || q.status === 'open'
+  if (receipt)
+    return (
+      <div class="content answer-body sent">
+        <h1>{q.question}</h1>
+        <Receipt text={receipt} />
+      </div>
+    )
   return (
     <div class="content answer-body">
       <div class="answer-scroll">
@@ -225,11 +271,6 @@ function Answer({ item: q, close, pane }: { item: Question; close?: () => void; 
                 }}
                 disabled={busy}
               />
-              {retry && close && (
-                <div class="error" role="alert">
-                  Answer could not be sent
-                </div>
-              )}
             </>
           ) : (
             <>
@@ -247,12 +288,17 @@ function Answer({ item: q, close, pane }: { item: Question; close?: () => void; 
       </div>
       {open && (
         <div class="answer-actions">
+          {error && (
+            <div class="error" role="alert">
+              {error}
+            </div>
+          )}
           <button
             class="primary confirm"
             disabled={busy || (selected === null && !text.trim())}
-            onClick={() => void answer()}
+            onClick={() => void send(q, selected === null ? { text } : { option: selected })}
           >
-            {retry ? 'Retry' : 'Send answer'}
+            {error ? 'Retry' : 'Send answer'}
           </button>
         </div>
       )}
@@ -298,15 +344,13 @@ function Push() {
           {blocked.value && !own ? (
             <span class="blocked">Blocked in the system settings</span>
           ) : (
-            <button
-              role="switch"
-              aria-label="Push"
-              aria-checked={!!own}
-              disabled={busy.value}
-              onClick={() => void (own ? turnOff(own.endpointHash) : turnOn())}
-            >
-              <i class="switch" />
-            </button>
+            <Switch
+              inline
+              label="Push"
+              checked={!!own}
+              disabled={busy.value || testing}
+              onChange={() => void (own ? turnOff(own.endpointHash) : turnOn())}
+            />
           )}
         </div>
       )}

@@ -1,6 +1,7 @@
 import {
   LIMITS,
   type ChangeEvent,
+  type BoardState,
   type ArchiveQuery,
   type Project,
   type TicketSummary,
@@ -69,6 +70,27 @@ export function place(column: TicketSummary[], key: string, target: string, afte
   const rest = column.filter((t) => t.key !== key)
   const index = rest.findIndex((t) => t.key === target)
   return index === -1 ? null : (rest[index + Number(after)]?.key ?? null)
+}
+
+// The move response already contains the new position. Show it while the
+// complete board refresh is in flight. A drag can also renumber neighbors.
+export function movedBoard(board: BoardState, moved: TicketSummary, before?: string | null): BoardState {
+  const prior = board.tickets.find((t) => t.key === moved.key)
+  if (!prior) return board
+  const tickets = board.tickets.filter((t) => t !== prior)
+  const index = tickets.findIndex((t) =>
+    before === undefined ? t.status === moved.status && t.position > moved.position : t.key === before,
+  )
+  tickets.splice(index === -1 ? tickets.length : index, 0, moved)
+  if (prior.status === moved.status) return { ...board, tickets }
+  const projects = board.projects.map((project) => {
+    if (project.id !== moved.projectId) return project
+    const counts = { ...project.counts }
+    counts[prior.status]--
+    counts[moved.status]++
+    return { ...project, counts }
+  })
+  return { ...board, tickets, projects }
 }
 
 /** Expects the tickets of the board state. The counts of a project leave out its sub-tickets. */

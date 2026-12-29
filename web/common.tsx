@@ -1,23 +1,95 @@
 import type { ComponentChildren } from 'preact'
-import { useEffect, useRef } from 'preact/hooks'
+import { useLayoutEffect, useRef } from 'preact/hooks'
 import { STATUSES, STATUS_LABELS, type Status, type Delivery } from '../src/shared/types.ts'
 import { chatProject, act, board, ticket, back, moving, move, projects } from './state.ts'
 import { deliveryIssue } from './logic.ts'
 import { Icon, hasIcon } from './icons.tsx'
 import { api } from './api.ts'
 
+export function Switch({
+  label,
+  checked,
+  onChange,
+  disabled,
+  inline,
+}: {
+  label: string
+  checked: boolean
+  onChange: () => void
+  disabled?: boolean
+  inline?: boolean
+}) {
+  return (
+    <button
+      class={inline ? undefined : 'row'}
+      role="switch"
+      aria-label={label}
+      aria-checked={checked}
+      disabled={disabled}
+      onClick={onChange}
+    >
+      {!inline && (
+        <>
+          {label}
+          <span class="grow" />
+        </>
+      )}
+      <i class="switch" />
+    </button>
+  )
+}
+
+// Safari does not focus a button when it is tapped. Remember that opener too.
+let pointerOpener: HTMLElement | null = null
+document.addEventListener(
+  'pointerdown',
+  (event) => {
+    pointerOpener = (event.target as Element).closest<HTMLElement>('button, a, [tabindex]')
+  },
+  true,
+)
+document.addEventListener(
+  'keydown',
+  () => {
+    pointerOpener = null
+  },
+  true,
+)
+
 export function Sheet({ title, close, children }: { title: string; close: () => void; children: ComponentChildren }) {
   const dialog = useRef<HTMLDialogElement>(null)
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = dialog.current!
+    const opener = pointerOpener ?? document.activeElement
+    pointerOpener = null
     el.showModal()
-    return () => el.close()
+    el.focus({ preventScroll: true })
+    return () => {
+      el.close()
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true })
+    }
   }, [])
   return (
     <dialog
       ref={dialog}
+      tabIndex={-1}
       aria-label={title}
       onCancel={close}
+      onKeyDown={(e) => {
+        if (e.key !== 'Tab' || e.defaultPrevented) return
+        const controls = Array.from(
+          e.currentTarget.querySelectorAll<HTMLElement>(
+            'button, a[href], input, textarea, select, summary, [tabindex="0"], video[controls], audio[controls]',
+          ),
+        ).filter((el) => !el.matches(':disabled') && el.getClientRects().length)
+        const first = controls[0],
+          last = controls.at(-1)
+        if (e.target === e.currentTarget || (e.shiftKey ? e.target === first : e.target === last)) {
+          e.preventDefault()
+          const target = e.shiftKey ? last : first
+          target?.focus()
+        }
+      }}
       onClick={(e) => {
         if (e.target === e.currentTarget) close()
       }}

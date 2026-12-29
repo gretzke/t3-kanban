@@ -1,4 +1,6 @@
 import { render } from 'preact'
+import { useLayoutEffect, useRef } from 'preact/hooks'
+import { enter } from './motion.ts'
 import {
   doc,
   board,
@@ -101,13 +103,22 @@ function Content() {
 }
 
 function App() {
+  const route = path.value
+  const previous = useRef(route)
+  const main = useRef<HTMLElement>(null)
+  useLayoutEffect(() => {
+    if (previous.current !== route && ['/', '/q', '/n', '/archive', '/new'].includes(route)) {
+      enter(main.current!, { opacity: 0.4 })
+    }
+    previous.current = route
+  }, [route])
   return (
     <>
       <Navigation />
-      <main>
+      <main ref={main}>
         <Content />
       </main>
-      {(problem.value || loadError.value || offline.value) && (
+      {(problem.value || loadError.value || (offline.value && (route !== '/' || !board.value))) && (
         <div class="alert" role="alert">
           {problem.value || loadError.value || 'Reconnecting…'}
           {problem.value ? (

@@ -2,9 +2,10 @@ import { signal, computed, effect } from '@preact/signals'
 import type { BoardState, Doc, ChangeEvent, Question, Notification, TicketDetail, Status } from '../src/shared/types.ts'
 import type { ArchiveQuery, TicketSummary, Settings } from '../src/shared/types.ts'
 import { api, Failure } from './api.ts'
+import { enter } from './motion.ts'
 import { prepareGallery } from './media-size.ts'
 import { resourceRequests } from './requests.ts'
-import { archivePages, currentRequest, routePath, shouldLoadDoc, visibleOnBoard } from './logic.ts'
+import { archivePages, currentRequest, movedBoard, routePath, shouldLoadDoc, visibleOnBoard } from './logic.ts'
 
 export const path = signal(routePath(location.pathname, location.search))
 export const board = signal<BoardState | null>(null)
@@ -179,23 +180,21 @@ export async function act(run: () => Promise<unknown>, done?: () => void) {
 }
 
 export function move(key: string, status: Status, before?: string | null) {
-  if (board.value && !onBoard(key)) return
-  void act(
-    () => api.move(key, { status, before }),
-    () => {
-      moving.value = null
-    },
-  ).then((ok) => {
-    if (!ok || matchMedia('(prefers-reduced-motion: reduce)').matches) return
+  const initial = board.value
+  if (initial && !onBoard(key)) return
+  void act(async () => {
+    const result = await api.move(key, { status, before })
+    // Never overwrite a newer board received over the event stream.
+    if (initial && board.value === initial && path.value === '/') {
+      board.value = movedBoard(initial, result, before)
+    }
+    if (moving.value === key) moving.value = null
+    if (path.value !== '/' || matchMedia('(prefers-reduced-motion: reduce)').matches) return
     requestAnimationFrame(() => {
-      for (const row of document.querySelectorAll('.column.' + status + ' [data-key="' + CSS.escape(key) + '"]')) {
-        row.animate(
-          [
-            { transform: 'translateY(-8px)', opacity: 0.45 },
-            { transform: 'none', opacity: 1 },
-          ],
-          { duration: 240, easing: 'ease-out' },
-        )
+      for (const row of document.querySelectorAll<HTMLElement>(
+        '.column.' + status + ' [data-key="' + CSS.escape(key) + '"]',
+      )) {
+        enter(row, { transform: 'translateY(-10px)', opacity: 0.4 })
       }
     })
   })

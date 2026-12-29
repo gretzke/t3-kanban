@@ -46,7 +46,9 @@ export function References({ item }: { item: TicketDetail }) {
         ))}
       {!!docs.length && (
         <section id="docs">
-          <h2>Docs</h2>
+          <h2>
+            Docs <span>{docs.length}</span>
+          </h2>
           {(allDocs ? docs : docs.slice(0, 3)).map((d) => (
             <a key={d.key} class="reference doc-link" href={'/d/' + d.key}>
               <Icon name="document" size={18} />
@@ -75,8 +77,8 @@ export function History({ item }: { item: TicketDetail }) {
       {!!commits.length && (
         <details id="commits" open={commits.length <= 3}>
           <summary>
-            <Icon name="commit" size={19} />
-            Commits ({commits.length})<Icon name="down" size={16} />
+            Commits <span>{commits.length}</span>
+            <Icon name="down" size={16} />
           </summary>
           {commits.map((c) => (
             <div key={c.hash} class="reference commit">
@@ -88,7 +90,9 @@ export function History({ item }: { item: TicketDetail }) {
       )}
       {!!answers.length && (
         <section id="answers">
-          <h2>Answers</h2>
+          <h2>
+            Answers <span>{answers.length}</span>
+          </h2>
           {(allAnswers ? answers : answers.slice(0, 2)).map((q) => (
             <a key={q.key} class="response" href={'/q/' + q.key}>
               <strong>{q.question}</strong>
