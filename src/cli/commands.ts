@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { parse } from 'node:path'
 import type { ParseArgsConfig } from 'node:util'
 import { cutToLine } from '../server/input.ts'
+import { parseTime } from '../shared/time.ts'
 import {
   LIMITS,
   STATUSES,
@@ -86,12 +87,18 @@ const ticketOutput = (ticket: TicketDetail): Output => ({ json: ticket, text: ti
 
 export const COMMANDS: Record<string, Command> = {
   list: {
-    usage: 'list [--all] [--archived] [--parent KEY] [--status S]... [--tag T]... [--limit N]',
-    options: { all: flag, archived: flag, parent: text, status: list, tag: list, limit: text },
+    usage: 'list [--all] [--archived] [--scheduled] [--parent KEY] [--status S]... [--tag T]... [--limit N]',
+    options: { all: flag, archived: flag, scheduled: flag, parent: text, status: list, tag: list, limit: text },
     args: [0, 0],
     async run({ client, values }) {
       const query = new URLSearchParams()
       const parent = values.text('parent')
+      if (values.flag('scheduled')) {
+        if (parent !== undefined || values.flag('archived') || values.list('status').length > 0) {
+          throw usageError('Use --scheduled without --parent, --archived and --status')
+        }
+        query.set('scheduled', '1')
+      }
       if (parent !== undefined) {
         if (values.flag('all') || values.flag('archived')) throw usageError('Use --parent without --all and --archived')
         query.set('parent', parent)
@@ -116,16 +123,29 @@ export const COMMANDS: Record<string, Command> = {
   },
   create: {
     usage:
-      'create TITLE [--parent KEY] [--description TEXT|-] [--status S] [--tag T]... [--attach FILE]... [--claim]',
-    options: { parent: text, description: text, status: text, tag: list, attach: list, claim: flag },
+      'create TITLE [--parent KEY] [--description TEXT|-] [--status S] [--start-at WHEN] [--tag T]... [--attach FILE]... [--claim]',
+    options: {
+      parent: text,
+      description: text,
+      status: text,
+      'start-at': text,
+      tag: list,
+      attach: list,
+      claim: flag,
+    },
     args: [1, 1],
     async run({ client, args, values }) {
       const status = values.text('status')
+      const newStatus = status === undefined ? undefined : statusOf(status)
+      const when = values.text('start-at')
+      const startAt = when === undefined ? undefined : startTimeOf(when)
+      if (startAt !== undefined) checkNewStart(startAt, newStatus, values.flag('claim'))
       const body = {
         title: args[0],
         parentKey: values.text('parent'),
         description: await textOrInput(values.text('description')),
-        status: status === undefined ? 'todo' : statusOf(status),
+        status: newStatus,
+        startAt,
         tags: values.list('tag'),
         claim: values.flag('claim'),
         mediaIds: await client.upload(values.list('attach')),
@@ -134,18 +154,20 @@ export const COMMANDS: Record<string, Command> = {
     },
   },
   edit: {
-    usage: 'edit KEY [--title T] [--description TEXT|-] [--parent KEY|none]',
-    options: { title: text, description: text, parent: text },
+    usage: 'edit KEY [--title T] [--description TEXT|-] [--parent KEY|none] [--start-at WHEN|none]',
+    options: { title: text, description: text, parent: text, 'start-at': text },
     args: [1, 1],
     async run({ client, args, values }) {
       const title = values.text('title')
-      const description = await textOrInput(values.text('description'))
       const parent = values.text('parent')
-      if (title === undefined && description === undefined && parent === undefined) {
-        throw usageError('Add --title, --description or --parent')
+      const when = values.text('start-at')
+      if ([title, values.text('description'), parent, when].every((value) => value === undefined)) {
+        throw usageError('Add --title, --description, --parent or --start-at')
       }
-      const parentKey = parent?.toLowerCase() === 'none' ? null : parent
-      return ticketOutput(await client.send('PATCH', ticketPath(args[0]!), { title, description, parentKey }))
+      const parentKey = isNone(parent) ? null : parent
+      const startAt = when === undefined ? undefined : isNone(when) ? null : startTimeOf(when)
+      const description = await textOrInput(values.text('description'))
+      return ticketOutput(await client.send('PATCH', ticketPath(args[0]!), { title, description, parentKey, startAt }))
     },
   },
   claim: {
@@ -441,6 +463,32 @@ function statusOf(value: string): Status {
   const known = STATUSES.find((candidate) => candidate === status)
   if (!known) throw usageError(`"${value}" is not a status. Use one of ${STATUSES.join(', ')}.`)
   return known
+}
+
+function isNone(value: string | undefined): boolean {
+  return value?.toLowerCase() === 'none'
+}
+
+/** The command knows the time zone of this Mac, so the server gets an instant. */
+function startTimeOf(value: string): string {
+  const time = parseTime(value)
+  if (!time) {
+    throw usageError(
+      `"${value}" is not a date and time`,
+      'Use for example 2030-01-04T01:00, in the local time of this Mac, or add an offset such as +01:00 or Z. ' +
+        'A time that the clock change skips does not exist.',
+    )
+  }
+  return time.toISOString()
+}
+
+/** The checks of the server, before a file is uploaded. */
+function checkNewStart(startAt: string, status: Status | undefined, claim: boolean): void {
+  if (claim) throw usageError('A ticket with a start time cannot be claimed now')
+  if (status !== undefined && status !== 'backlog') {
+    throw usageError('A ticket with a start time must be in Backlog until then')
+  }
+  if (Date.parse(startAt) <= Date.now()) throw usageError('The start time is in the past')
 }
 
 function numberOf(name: string, value: string): number {

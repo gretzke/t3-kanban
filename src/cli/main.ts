@@ -17,6 +17,7 @@ const GLOBAL_HELP = `Options for all commands:
   --help          Show help
 
 STATUS is one of backlog, todo, in-progress, review, done.
+WHEN is a date and time such as 2030-01-04T01:00. Without an offset it is the local time of this Mac.
 "-" as TEXT or FILE reads the standard input. "--" ends the options.
 Exit codes: 0 ok, 1 server error, 2 wrong usage, 3 conflict, 4 not found, 5 server not reachable.`
 

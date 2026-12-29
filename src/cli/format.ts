@@ -1,3 +1,4 @@
+import { localTime } from '../shared/time.ts'
 import type {
   AddTagsResult,
   Comment,
@@ -31,7 +32,12 @@ function lineOf(ticket: TicketSummary, parent: string): string {
   const { key, status, title, progress, archivedAt } = ticket
   const tags = ticket.tags.map((tag) => `#${tag}`).join(' ')
   const done = progress ? `${progress.done}/${progress.total} sub-tickets done` : ''
-  return line(key, status, title, tags, done, parent, archivedMark(archivedAt !== null))
+  return line(key, status, title, tags, startMark(ticket), done, parent, archivedMark(archivedAt !== null))
+}
+
+function startMark({ startAt, lateSince }: TicketSummary): string {
+  if (startAt !== null) return `starts ${localTime(new Date(startAt))}`
+  return lateSince === null ? '' : `not started since ${localTime(new Date(lateSince))}`
 }
 
 function parentMark(parentKey: string | null | undefined): string {
