@@ -222,7 +222,11 @@ export function dropStaleItems(app: App, messageId: number, arrivalChecked = fal
     messageId,
   )
   if (cancelled > 0) readDeliveryNotifications(app, messageId)
-  else if (isOnlyArchived(app, messageId)) closeDeliveryNotifications(app, messageId)
+  else if (isOnlyArchived(app, messageId)) {
+    closeDeliveryNotifications(app, messageId)
+    // After a restore the count to the next notification starts again.
+    app.db.run('UPDATE messages SET failures = 0 WHERE id = ?', messageId)
+  }
 }
 
 /** A new orchestrator chat gets the waiting messages without a further wait. */
@@ -521,7 +525,7 @@ function postpone(app: App, message: MessageRow, error: string): void {
     message.id,
   )
   dropStaleItems(app, message.id)
-  if (failures >= FAILURES_BEFORE_NOTIFICATION) notifyUser(app, message.id)
+  if (failures === FAILURES_BEFORE_NOTIFICATION) notifyUser(app, message.id)
   reportChange(app, message)
   app.log('info', 'message.pending', { id: message.id, kind: message.kind, error })
 }

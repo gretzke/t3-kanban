@@ -271,6 +271,22 @@ test('while t3 fails the message waits with one notification, and arrives later'
   assert.notEqual((await board.notifications())[0]!.readAt, null)
 })
 
+test('a notification that the user deleted does not come back while t3 fails', async (t) => {
+  const board = await Board.create(t)
+  await board.registerChat()
+  board.t3.behave({ show: { fail: 'before' } })
+  await board.createTicket('Patient')
+  const [notification] = await waitFor('notification', async () => {
+    const list = await board.notifications()
+    return list.length > 0 ? list : null
+  })
+  await board.web('DELETE', `/api/notifications/${notification!.id}`)
+  const shows = board.t3.calls('show').length
+  await waitFor('three more tries', () => board.t3.calls('show').length >= shows + 4)
+  assert.deepEqual(await board.notifications(), [])
+  assert.equal(board.row<{ count: number }>('SELECT COUNT(*) AS count FROM notifications').count, 1)
+})
+
 test('a new ticket does not end the wait after a failure, and joins the message', async (t) => {
   const board = await Board.create(t, { timing: { retry1Ms: 3000 } })
   await board.registerChat()
