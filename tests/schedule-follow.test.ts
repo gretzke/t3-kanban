@@ -7,6 +7,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { HUMAN } from '../src/server/app.ts'
+import { archiveTicket, restoreTicket } from '../src/server/archive.ts'
 import type { Config } from '../src/server/config.ts'
 import { createConnection } from '../src/server/connection.ts'
 import { setOrchestrator } from '../src/server/orchestrator.ts'
@@ -44,11 +45,11 @@ test('the turn decides what happens next', () => {
     [turn({ status: 'rolled_back' }), 'decided'],
     [turn({ status: 'cancelled' }), 'decided'],
     [turn({ status: 'interrupted', isStopped: true }), 'decided'],
-    ...['queued', 'preparing', 'starting', 'running', 'waiting'].flatMap((status): [Partial<StartFacts>, string][] => [
     [turn({ isStopped: true }), 'decided'],
     [{ ...turn({ isStopped: true, willResume: true }), sends: 5 }, 'decided'],
     [{ ...turn({ isStopped: true }), chat: 'gone' }, 'decided'],
     [turn({ status: 'running', isStopped: true }), 'wait'],
+    ...['queued', 'preparing', 'starting', 'running', 'waiting'].flatMap((status): [Partial<StartFacts>, string][] => [
       [turn({ status }), 'wait'],
       [{ ...turn({ status }), chat: 'gone' }, 'wait'],
       [{ ...turn({ status }), sends: 5 }, 'wait'],
@@ -236,8 +237,8 @@ test('a failed turn on a board where nothing else happens', async (t) => {
 const quiet: Record<string, (world: ScheduleApp) => void> = {
   'the turn completed without a claim': (world) => world.endTurn('completed'),
   'the user stopped the turn': (world) => world.endTurn('interrupted', { stopped: true }),
-  'the user cancelled the turn': (world) => world.endTurn('cancelled'),
   'the user stopped the turn, and it failed': (world) => world.endTurn('failed', { stopped: true }),
+  'the user cancelled the turn': (world) => world.endTurn('cancelled'),
   'the turn runs': () => {},
   'the turn waits in the queue': (world) => world.t3.setTurn(CHAT, { status: 'queued' }),
   'T3 Code plans to resume after a usage limit': (world) => world.endTurn('failed', { resetAt: world.now(), willResume: true }),
@@ -1019,6 +1020,93 @@ test('a started ticket that the user moves out and in again is an ordinary one',
   const messages = world.t3.messages(CHAT)
   assert.equal(messages.length, 1)
   assert.doesNotMatch(messages[0]!, /start time/)
+})
+
+/* The archive while a message with started tickets has no clear result. */
+
+async function afterFailedSend(t: TestContext, titles: string[]) {
+  const world = await ScheduleApp.open(t)
+  world.registerChat()
+  world.t3.behave({ send: { fail: 'before' } })
+  const keys = titles.map((title) => world.scheduled(title))
+  await world.run(MINUTE)
+  assert.equal(world.sends, 1)
+  world.t3.behave({})
+  return { world, keys }
+}
+const archiveAndRestore = (world: ScheduleApp, key: string) => {
+  archiveTicket(world.app, HUMAN, key)
+  restoreTicket(world.app, HUMAN, key)
+}
+const linesOf = (world: ScheduleApp) =>
+  world.t3.messages(CHAT).map((text) => text.split('\n').filter((line) => line.startsWith('- ')))
+
+test('a started ticket that is archived and restored after a failed send goes out once, as an ordinary one', async (t) => {
+  const { world, keys } = await afterFailedSend(t, ['Restored', 'Started'])
+  archiveAndRestore(world, keys[0]!)
+  await world.runMinutes(3)
+  const lines = linesOf(world).flat()
+  assert.equal(lines.length, 2)
+  assert.ok(lines.includes(`- ${keys[0]} Restored`), String(lines))
+  assert.ok(lines.some((line) => line.startsWith(`- ${keys[1]} Started (start time `)), String(lines))
+  assert.equal(world.ticket(keys[0]!).delivery!.state, 'sent')
+  assert.deepEqual(world.notifications(), [])
+})
+
+test('the same when the archive and the restore happen while the board checks the chat', async (t) => {
+  const { world, keys } = await afterFailedSend(t, ['Restored'])
+  world.t3.behave({ show: { beforeMs: 800 } })
+  const shows = world.t3.calls('show').length
+  const next = world.run(MINUTE)
+  await until('the check', () => world.t3.calls('show').length > shows)
+  archiveAndRestore(world, keys[0]!)
+  await next
+  await world.runMinutes(2)
+  assert.deepEqual(linesOf(world), [[`- ${keys[0]} Restored`]])
+})
+
+test('a started ticket whose message arrived late: a restore sends no second one', async (t) => {
+  const { world, keys } = await afterFailedSend(t, ['Late'])
+  const { ref } = world.app.db.get<{ ref: string }>('SELECT ref FROM messages')!
+  archiveAndRestore(world, keys[0]!)
+  world.t3.addMessage(CHAT, `Reference: ${ref}`)
+  await world.runMinutes(3)
+  assert.equal(world.sends, 1)
+  assert.equal(world.ticket(keys[0]!).delivery!.state, 'sent')
+})
+
+test('an archived ticket in a started message starts no chat', async (t) => {
+  const { world, keys } = await afterFailedSend(t, ['Archived'])
+  world.t3.allowStart()
+  world.t3.endThread(CHAT, 'archived_at')
+  archiveAndRestore(world, keys[0]!)
+  await world.runMinutes(3)
+  assert.equal(world.starts, 0)
+})
+
+test('a restored ticket has the ordinary notification, a started one only that of a late start', async (t) => {
+  const { world, keys } = await afterFailedSend(t, ['Restored', 'Started'])
+  world.t3.behave({ show: { fail: 'before' } })
+  archiveAndRestore(world, keys[0]!)
+  for (let index = 0; index < 5; index++) await world.run(6 * MINUTE)
+  assert.deepEqual(
+    world.notifications().map(({ ticketKey, body }) => [ticketKey, body.split(':')[0]]),
+    [[keys[0], 'Not delivered']],
+  )
+  assert.equal(world.ticket(keys[1]!).lateSince, null)
+})
+
+test('an unclear message: the restored ticket is not delivered, the other one is not started', async (t) => {
+  const { world, keys } = await afterFailedSend(t, ['Restored', 'Started'])
+  archiveAndRestore(world, keys[0]!)
+  const away = `${world.t3.t3Database}.away`
+  renameSync(world.t3.t3Database, away)
+  await world.run(MINUTE)
+  assert.deepEqual(
+    world.notifications().map(({ ticketKey, body }) => [ticketKey, /^Not \w+/.exec(body)![0]]).sort(),
+    [[keys[0], 'Not delivered'], [keys[1], 'Not started']],
+  )
+  renameSync(away, world.t3.t3Database)
 })
 
 test('a start tells the chat on a real server, also for a ticket of an agent', async (t) => {

@@ -89,14 +89,12 @@ function messageById(app: App, id: number): MessageRow | undefined {
 
 /** Tells the orchestrator chat that the user or its start time put the ticket into Todo. */
 export function addTicketItem(app: App, ticket: { id: number; project_id: string }): void {
-  const isStart = Number(isStarted(app, ticket.id))
   const isTold = app.db.get(
     `SELECT 1 FROM message_items JOIN messages ON messages.id = message_id
-     WHERE ticket_id = ? AND comment_id IS NULL AND is_start = ? AND ${IS_LIVE}`,
+     WHERE ticket_id = ? AND comment_id IS NULL AND ${IS_LIVE}`,
     ticket.id,
-    isStart,
   )
-  if (!isTold) addItem(app, ticket, null, isStart)
+  if (!isTold) addItem(app, ticket, null, Number(isStarted(app, ticket.id)))
 }
 
 /** The user first has to decide about the last message, or its send still runs. */
@@ -214,7 +212,7 @@ function messagesOfTicket(app: App, ticketId: number): Pick<MessageRow, 'id' | '
 }
 
 function followRemainingItems(app: App, messageId: number): void {
-  const items = itemsOf(app, messageId)
+  const items = itemsOf(app, messageId).filter((item) => !item.is_followed)
   const subject = subjectOf(items)
   if (subject) moveDeliveryNotifications(app, messageId, subject, items.filter(isNews))
 }
@@ -266,17 +264,35 @@ export function dropStaleItems(app: App, messageId: number, arrivalChecked = fal
   }
 }
 
-/** Started tickets whose message needs no send any more: nobody follows them, their chat had its turn, or no send is left. */
+/** Started tickets whose message needs no send any more: their chat had its turn, or no send is left. */
 function dropEndedStarts(app: App, message: MessageRow): void {
   if (!message.is_start) return
   const ended = app.db.all<{ ticket_id: number }>(
-    `DELETE FROM message_items WHERE message_id = :message AND ticket_id NOT IN (
-       SELECT ticket_id FROM starts WHERE :retry OR (decided = 0 AND sends < :max)) RETURNING ticket_id`,
+    `DELETE FROM message_items WHERE message_id = :message AND ticket_id IN (
+       SELECT ticket_id FROM starts WHERE NOT :retry AND (decided = 1 OR sends >= :max)) RETURNING ticket_id`,
     { message: message.id, retry: Number(isRetryOfUser(message)), max: MAX_SENDS },
   )
   for (const { ticket_id: id } of ended) {
     if (areSendsUsed(app, id)) makeLate(app, id)
     reportTicket(app, ticketById(app, id)!)
+  }
+}
+
+/**
+ * A ticket that was archived and restored since the last send is an ordinary one. Its message did not
+ * arrive, so it moves to an ordinary message. The caller has looked for the arrival and dropped stale items.
+ */
+function moveRestoredTickets(app: App, message: MessageRow): void {
+  if (!message.is_start) return
+  const restored = app.db.all<{ ticket_id: number }>(
+    `DELETE FROM message_items WHERE message_id = ? AND ticket_id NOT IN (SELECT ticket_id FROM starts)
+     RETURNING ticket_id`,
+    message.id,
+  )
+  for (const { ticket_id: id } of restored) {
+    const ticket = ticketById(app, id)!
+    addTicketItem(app, ticket)
+    reportTicket(app, ticket)
   }
 }
 
@@ -296,7 +312,7 @@ export function hasWaitingStarts(app: App, projectId: string): boolean {
       dropEndedStarts(app, message)
       dropStaleItems(app, message.id)
     }
-    return waiting.some(({ id }) => messageById(app, id)!.state === 'pending')
+    return waiting.some(({ id }) => messageById(app, id)!.state === 'pending' && startsOfMessage(app, id).length > 0)
   })
 }
 
@@ -549,7 +565,11 @@ async function checkAndSend(
 function isStillNeeded(app: App, id: number): boolean {
   return app.db.tx(() => {
     dropStaleItems(app, id, true)
-    return messageById(app, id)?.state === 'pending'
+    const message = messageById(app, id)
+    if (message?.state !== 'pending') return false
+    moveRestoredTickets(app, message)
+    dropStaleItems(app, id, true)
+    return messageById(app, id)!.state === 'pending'
   })
 }
 
@@ -595,6 +615,7 @@ function isStartReady(app: App, message: MessageRow): boolean {
   }
   for (const { start, step } of steps) if (step === 'decided') decideStart(app, start.ticket_id)
   dropEndedStarts(app, message)
+  moveRestoredTickets(app, message)
   dropStaleItems(app, message.id)
   return messageById(app, message.id)!.state === 'pending'
 }
@@ -714,8 +735,10 @@ function finish(app: App, message: MessageRow, state: 'sent' | 'failed' | 'uncer
   )
   if (state === 'failed') dropStaleItems(app, message.id)
   if (state === 'sent') readDeliveryNotifications(app, message.id)
-  else if (message.is_start) for (const start of startsOfMessage(app, message.id)) makeLate(app, start.ticket_id)
-  else notifyUser(app, message.id)
+  else {
+    if (message.is_start) for (const start of startsOfMessage(app, message.id)) makeLate(app, start.ticket_id)
+    notifyUser(app, message.id)
+  }
   reportChange(app, message)
   app.log(state === 'sent' ? 'info' : 'warn', `message.${state}`, {
     id: message.id,
@@ -726,19 +749,20 @@ function finish(app: App, message: MessageRow, state: 'sent' | 'failed' | 'uncer
 
 /**
  * Once per message, and again after a retry of the user or after the archive closed the notification.
- * A late start has its own notification.
+ * A started ticket causes none, because a late start has its own notification.
  */
 function notifyUser(app: App, id: number): void {
   const message = messageById(app, id)!
-  if (message.state === 'cancelled' || message.is_start) return
-  if (message.state !== 'uncertain' && isOnlyArchived(app, id)) return
+  if (message.state === 'cancelled') return
+  const items = itemsOf(app, id).filter((item) => !item.is_followed)
+  if (message.state !== 'uncertain' && items.length > 0 && !items.some(isNews)) return
   const about = { messageId: id, retries: message.retries, projectId: message.project_id, error: message.error! }
   if (message.question_number !== null) {
     const { number, question } = questionByNumber(app, message.question_number)
     notifyNotDelivered(app, { ...about, questionNumber: number, title: `Q-${number} ${question}` })
     return
   }
-  const ticket = subjectOf(itemsOf(app, id))
+  const ticket = subjectOf(items)
   if (ticket) notifyNotDelivered(app, { ...about, ticketId: ticket.ticket_id, title: `${ticket.key} ${ticket.title}` })
 }
 
@@ -756,13 +780,17 @@ interface ItemRow {
   comment_id: number | null
   body: string | null
   archived_at: string | null
+  /** A started ticket that nobody took yet, in a message about its start. */
+  is_followed: number
 }
 
 function itemsOf(app: App, messageId: number): ItemRow[] {
   return app.db.all<ItemRow>(
     `SELECT i.ticket_id, i.comment_id, p.prefix || '-' || t.number AS key, t.title, t.archived_at,
+       m.is_start AND i.ticket_id IN (SELECT ticket_id FROM starts) AS is_followed,
        p.prefix || '-' || parent.number AS parent_key, parent.title AS parent_title, c.body
-     FROM message_items i JOIN tickets t ON t.id = i.ticket_id JOIN projects p ON p.id = t.project_id
+     FROM message_items i JOIN messages m ON m.id = i.message_id JOIN tickets t ON t.id = i.ticket_id
+       JOIN projects p ON p.id = t.project_id
        LEFT JOIN tickets parent ON parent.id = t.parent_id LEFT JOIN comments c ON c.id = i.comment_id
      WHERE i.message_id = ? ORDER BY i.id`,
     messageId,

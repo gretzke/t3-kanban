@@ -163,7 +163,7 @@ test('what removes a start time: only what still has one starts', async (t) => {
     ['a claim', (app, key) => claimTicket(app, AGENT, key, false), false],
     ['the archive', (app, key) => archiveTicket(app, HUMAN, key), false],
     ['the archive and a restore', (app, key) => (archiveTicket(app, HUMAN, key), restoreTicket(app, HUMAN, key)), false],
-    ['a delete', (app, key) => deleteTicket(app, HUMAN, key, { force: false, subtickets: false }), false],
+    ['a delete', (app, key) => deleteTicket(app, HUMAN, key, { force: false, subtickets: [] }), false],
     ['none', (app, key) => editTicket(app, HUMAN, key, { startAt: null }), false],
     ['back to Backlog', (app, key) => {
       moveTicket(app, HUMAN, key, { status: 'review' })
@@ -205,7 +205,7 @@ test('sub-tickets have their own time, and share the archive and the delete of t
   assert.deepEqual([archived, inArchive].map((key) => ticket(key).startAt), [null, null])
   const deleted = create('Deleted', { startAt: '2040-01-01T00:00:00.000Z' })
   create('Deleted child', { startAt: '2040-01-01T00:00:00.000Z', parentKey: deleted })
-  deleteTicket(app, HUMAN, deleted, { force: false, subtickets: true })
+  deleteTicket(app, HUMAN, deleted, { force: false, subtickets: 'all' })
   assert.deepEqual(startAt2099(), [child])
 })
 
@@ -217,7 +217,7 @@ test('an end of the start removes its row: move, claim, archive, delete, but not
   moveTicket(app, AGENT, move, { status: 'backlog' })
   claimTicket(app, AGENT, claim, false)
   archiveTicket(app, HUMAN, archive)
-  deleteTicket(app, HUMAN, remove, { force: false, subtickets: false })
+  deleteTicket(app, HUMAN, remove, { force: false, subtickets: [] })
   moveTicket(app, HUMAN, order, { status: 'todo', before: null })
   const rows = app.db.all<{ title: string }>('SELECT title FROM starts JOIN tickets ON id = ticket_id')
   assert.deepEqual(rows.map(({ title }) => title), ['Order'])
