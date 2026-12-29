@@ -1,3 +1,4 @@
+import { hasOffset, parseTime } from '../shared/time.ts'
 import { LIMITS, STATUSES, STATUS_LABELS, type EditTicketBody, type QuestionStatus, type Status } from '../shared/types.ts'
 import { badRequest } from './errors.ts'
 
@@ -100,6 +101,20 @@ export function statusValue(value: unknown): Status {
   return status
 }
 
+/** A ticket with a start time waits in Backlog. */
+export function newStatusField(fields: Fields): Status {
+  return statusValue(fields.status ?? (fields.startAt === undefined ? 'todo' : 'backlog'))
+}
+
+/** An instant as toISOString() writes it. The server never guesses a time zone. */
+export function timeField(fields: Fields, name: string): string | undefined {
+  const value = optionalText(fields, name, 40)
+  if (value === undefined) return undefined
+  const time = hasOffset(value) ? parseTime(value) : null
+  if (!time) throw badRequest(`"${name}" must be a date and time with an offset, for example 2030-01-04T01:00:00+01:00`)
+  return time.toISOString()
+}
+
 export function statusLabel(status: Status): string {
   return STATUS_LABELS[status]
 }
@@ -119,6 +134,7 @@ export function ticketChanges(fields: Fields): EditTicketBody {
   if (fields.title !== undefined) changes.title = lineField(fields, 'title', LIMITS.title)
   if (fields.description !== undefined) changes.description = textField(fields, 'description', LIMITS.description)
   if (fields.parentKey !== undefined) changes.parentKey = fields.parentKey === null ? null : parentKeyField(fields)!
+  if (fields.startAt !== undefined) changes.startAt = fields.startAt === null ? null : timeField(fields, 'startAt')!
   return changes
 }
 

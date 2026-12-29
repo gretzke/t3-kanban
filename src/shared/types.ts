@@ -154,6 +154,10 @@ export interface TicketSummary {
   statusChangedAt: string
   /** Set for a ticket in the archive. Its status stays. A move or a claim gives a conflict. */
   archivedAt: string | null
+  /** When the ticket moves to Todo on its own. Only in Backlog. */
+  startAt: string | null
+  /** The start time of a ticket in Todo that nobody took in time. */
+  lateSince: string | null
 }
 
 export interface Comment {
@@ -360,8 +364,10 @@ export interface CreateTicketBody {
   parentKey?: string
   title: string
   description?: string
-  /** Default: todo. */
+  /** Default: todo, or backlog with a start time. */
   status?: Status
+  /** ISO 8601 with an offset or Z, in the future. The ticket starts in Backlog, so status must be backlog or missing. */
+  startAt?: string
   tags?: string[]
   mediaIds?: string[]
 }
@@ -372,6 +378,8 @@ export interface EditTicketBody {
   description?: string
   /** Null makes it a top-level ticket. */
   parentKey?: string | null
+  /** Null removes the start time. */
+  startAt?: string | null
 }
 
 /** POST /api/tickets/:key/move */
@@ -431,7 +439,10 @@ export interface AgentCreateTicketBody {
   parentKey?: string
   title: string
   description?: string
+  /** Default: todo, or backlog with a start time. */
   status?: Status
+  /** ISO 8601 with an offset or Z, in the future. The ticket starts in Backlog, so status must be backlog or missing. */
+  startAt?: string
   tags?: string[]
   mediaIds?: string[]
   claim?: boolean

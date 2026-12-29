@@ -107,6 +107,38 @@ export function closeDeliveryNotifications(app: App, messageId: number): void {
   if (changed > 0) app.db.changed('notifications')
 }
 
+/** A ticket with a start time that nobody took in time. */
+export function notifyNotStarted(
+  app: App,
+  start: { id: number; project_id: string; key: string; title: string; due_at: string },
+): void {
+  const time = new Date(start.due_at).toLocaleString('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+  notify(app, {
+    kind: 'delivery_failed',
+    dedupeKey: `start:${start.id}:${start.due_at}`,
+    projectId: start.project_id,
+    ticketId: start.id,
+    title: `${start.key} ${start.title}`,
+    body: `Not started since ${time}`,
+  })
+}
+
+/** Somebody took the ticket. */
+export function readStartNotification(app: App, ticketId: number): void {
+  const changed = app.db.run(
+    'UPDATE notifications SET read_at = ? WHERE dedupe_key GLOB ? AND read_at IS NULL',
+    now(),
+    `start:${ticketId}:*`,
+  )
+  if (changed > 0) app.db.changed('notifications')
+}
+
 /** A notification about a ticket that is no longer news in the message changes to the given ticket. */
 export function moveDeliveryNotifications(
   app: App,

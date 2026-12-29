@@ -1,4 +1,5 @@
 import type { Config } from './config.ts'
+import type { Connection } from './connection.ts'
 import type { Db } from './db.ts'
 import { AppError } from './errors.ts'
 import type { Log } from './log.ts'
@@ -15,6 +16,7 @@ export interface App {
   log: Log
   t3: T3Cli
   t3db: T3Db
+  connection: Connection
 }
 
 /** The listener decides who acts, never a header or a flag. */

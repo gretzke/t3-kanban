@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 import type { App } from './app.ts'
 import { archiveDue } from './archive.ts'
 import { defaultHome, kanbanHome, loadConfig } from './config.ts'
+import { createConnection } from './connection.ts'
 import { openDatabase } from './db.ts'
 import { messageOf, StartupError } from './errors.ts'
 import { Events } from './events.ts'
@@ -17,6 +18,7 @@ import { refreshProjects } from './projects.ts'
 import { createPush, requestPush } from './push.ts'
 import { agentRoutes } from './routes-agent.ts'
 import { humanRoutes } from './routes-human.ts'
+import { createSchedule } from './schedule.ts'
 import { T3Cli } from './t3-cli.ts'
 import { T3Db } from './t3-db.ts'
 
@@ -58,6 +60,7 @@ async function main(): Promise<void> {
     log,
     t3,
     t3db: new T3Db(config.t3Database, log),
+    connection: createConnection(config, log),
   }
 
   const push = createPush(app, requestPush)
@@ -86,6 +89,8 @@ async function main(): Promise<void> {
   }
   archiveDue(app, new Date())
   outbox.recover()
+  const schedule = createSchedule(app)
+  void schedule.check(new Date())
   outbox.pump()
   push.tick()
   resumePreviews(app)
@@ -96,12 +101,14 @@ async function main(): Promise<void> {
     setInterval(() => archiveDue(app, new Date()), ARCHIVE_INTERVAL_MS),
     setInterval(sweep, SWEEP_INTERVAL_MS),
     setInterval(push.tick, PUSH_INTERVAL_MS),
+    setInterval(() => void schedule.check(new Date()), config.timing.startCheckMs),
   ]
   log('info', 'server.started', { localPort: config.localPort, tailnetPort: config.tailnetPort })
   console.log(`kanban runs on http://127.0.0.1:${config.localPort}`)
 
   const stop = async () => {
     timers.forEach(clearInterval)
+    schedule.stop()
     listeners.close()
     events.close()
     stopPreviews()

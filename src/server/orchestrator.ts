@@ -75,7 +75,8 @@ function checkNotDelegated(isDelegated: boolean | null): void {
   }
 }
 
-function saveOrchestrator(app: App, projectId: string, threadId: string | null): void {
+/** In the transaction of the caller. */
+export function saveOrchestrator(app: App, projectId: string, threadId: string | null): void {
   const changed = app.db.run(
     'UPDATE projects SET orchestrator_thread_id = :thread WHERE id = :id AND orchestrator_thread_id IS NOT :thread',
     { thread: threadId, id: projectId },

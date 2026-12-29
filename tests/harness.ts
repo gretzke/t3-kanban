@@ -27,6 +27,7 @@ const FAST_TIMING = {
   retry2Ms: 150,
   retry3Ms: 150,
   inputRetryMs: 200,
+  startCheckMs: 100,
 }
 
 export interface Response {
@@ -39,6 +40,8 @@ export interface BoardOptions {
   config?: Record<string, unknown>
   timing?: Partial<typeof FAST_TIMING>
   projects?: FakeProject[]
+  /** The board may start an orchestrator chat. */
+  allowStart?: boolean
 }
 
 export async function freePorts(count: number): Promise<number[]> {
@@ -148,7 +151,7 @@ export class Board {
         }
       }
       const starts = board?.t3.calls('start').length ?? 0
-      if (starts > 0) throw new Error('The board called t3 thread start')
+      if (starts > 0 && !options.allowStart) throw new Error('The board called t3 thread start')
     })
     const roots = { demo: join(home, 'work/demo'), garden: join(home, 'work/garden') }
     Object.values(roots).forEach((root) => mkdirSync(root, { recursive: true }))
@@ -157,12 +160,14 @@ export class Board {
       { id: GARDEN, title: 'Garden planner', root: roots.garden },
     ]
     const { t3, command } = createFakeT3(join(home, 'fake-t3'), projects)
+    if (options.allowStart) t3.allowStart()
     const [port, tailnetPort] = await freePorts(2)
     const config = {
       localPort: port,
       tailnetPort,
       t3Command: command,
       t3Database: t3.t3Database,
+      connectionChecks: [],
       timing: { ...FAST_TIMING, ...options.timing },
       ...options.config,
     }

@@ -112,6 +112,7 @@ async function createApp(t: TestContext, home = temporaryFolder(t)): Promise<App
     log,
     t3: new T3Cli(config, join(home, 'run')),
     t3db: new T3Db(config.t3Database, log),
+    connection: { isOnline: async () => true },
   }
   refreshProjects(app)
   return app

@@ -5,6 +5,7 @@ import { badRequest, conflict } from './errors.ts'
 import type { Fields } from './input.ts'
 import { addTicketItem, dropTicketItem, wasAnnounced } from './outbox.ts'
 import { SEARCH_TEXTS, wordsOf } from './search.ts'
+import { endStart } from './starts.ts'
 import { normalizeTag } from './tags.ts'
 import {
   defaultPosition,
@@ -60,7 +61,8 @@ export function archiveDue(app: App, time: Date): void {
 
 function setArchived(app: App, ticket: TicketRow, time: string): void {
   for (const row of [ticket, ...subticketsOf(app, ticket.id)]) {
-    app.db.run('UPDATE tickets SET archived_at = ? WHERE id = ?', time, row.id)
+    app.db.run('UPDATE tickets SET archived_at = ?, start_at = NULL WHERE id = ?', time, row.id)
+    endStart(app, row.id)
     dropTicketItem(app, row.id)
     reportMove(app, row)
   }

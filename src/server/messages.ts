@@ -1,10 +1,18 @@
+import { localTime } from '../shared/time.ts'
 import type { TicketRef } from '../shared/types.ts'
 
 /** All texts that go to a thread, and the command in them. */
 
 export interface BoardNews {
-  tickets: { key: string; title: string; parent: TicketRef | null }[]
+  tickets: { key: string; title: string; parent: TicketRef | null; start?: TicketStart | null }[]
   comments: { key: string; parent: TicketRef | null; body: string; paths: string[] }[]
+}
+
+/** A ticket that was started by its time. */
+export interface TicketStart {
+  at: string
+  /** 1 for the first message that arrives. */
+  messageNumber: number
 }
 
 export function boardMessage(cmd: string, projectLabel: string, { tickets, comments }: BoardNews, ref: string): string {
@@ -18,14 +26,35 @@ export function boardMessage(cmd: string, projectLabel: string, { tickets, comme
     if (paths.length > 0) lines.push('Attached files:', ...paths.map((path) => `- ${path}`))
     parts.push(lines.join('\n'))
   }
+  if (tickets.some(({ start }) => start)) {
+    parts.push(
+      'A ticket with a start time is due now. Claim it before you start, or let the agent that does the work claim it. ' +
+        'If it must not run, move it to Backlog and say why in a comment.',
+    )
+  }
   parts.push(
     `Read a ticket with \`${cmd} show <KEY>\`. The kanban board sent this message for the user.\nReference: ${ref}`,
   )
   return parts.join('\n\n')
 }
 
-function ticketLine({ key, title, parent }: BoardNews['tickets'][number]): string {
-  return `- ${key} ${title}${parent ? ` (sub-ticket of ${parent.key} ${parent.title})` : ''}`
+function ticketLine({ key, title, parent, start }: BoardNews['tickets'][number]): string {
+  return `- ${key} ${title}${parent ? ` (sub-ticket of ${parent.key} ${parent.title})` : ''}${start ? ` (${startNote(start)})` : ''}`
+}
+
+function startNote({ at, messageNumber }: TicketStart): string {
+  const repeated = messageNumber > 1 ? `, message ${messageNumber} because the turn before failed` : ''
+  return `start time ${localTime(new Date(at))}${repeated}`
+}
+
+/** The first message of an orchestrator chat that the board starts. The tickets come in the next one. */
+export function newChatMessage(projectLabel: string, ref: string): string {
+  return `The kanban board started this chat, because a scheduled ticket is due and the project ${projectLabel} has no orchestrator chat. The board registers this chat as the orchestrator chat of ${projectLabel}.
+
+Do nothing yet. The board sends the tickets in the next message. If you have the skills \`kanban\` and \`orchestrator\`, load them then.
+
+The kanban board sent this message for the user.
+Reference: ${ref}`
 }
 
 export function answerMessage(

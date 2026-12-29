@@ -26,10 +26,12 @@ import {
   deliveryOfTicket,
   dropTicketItem,
   hasUndeliveredNews,
+  isArrivalUnknown,
   removeTicketItems,
 } from './outbox.ts'
 import { listProjects, projectById, threadRef } from './projects.ts'
 import { questionsOfTicket } from './questions.ts'
+import { endStart, insertStart } from './starts.ts'
 import { deleteUnusedTags, insertTags, normalizeTag, tagsOfTicket } from './tags.ts'
 
 const MIN_GAP = 1e-6
@@ -50,6 +52,8 @@ export interface TicketRow {
   updated_at: string
   status_changed_at: string
   archived_at: string | null
+  start_at: string | null
+  late_since: string | null
   parent_id: number | null
   parent_key: string | null
   parent_title: string | null
@@ -57,7 +61,8 @@ export interface TicketRow {
 
 /** A parent is always in the same project. */
 export const SELECT_TICKET = `SELECT t.*, p.prefix || '-' || t.number AS key,
-    p.prefix || '-' || parent.number AS parent_key, parent.title AS parent_title
+    p.prefix || '-' || parent.number AS parent_key, parent.title AS parent_title,
+    (SELECT due_at FROM starts WHERE ticket_id = t.id AND late_at IS NOT NULL) AS late_since
   FROM tickets t JOIN projects p ON p.id = t.project_id LEFT JOIN tickets parent ON parent.id = t.parent_id`
 
 /** All tags of the JSON list :tags. */
@@ -130,6 +135,8 @@ export function ticketSummary(app: App, actor: Actor, row: TicketRow): TicketSum
     updatedAt: row.updated_at,
     statusChangedAt: row.status_changed_at,
     archivedAt: row.archived_at,
+    startAt: row.start_at,
+    lateSince: row.late_since,
   }
 }
 
@@ -204,6 +211,25 @@ export function listTickets(app: App, actor: Actor, filter: TicketFilter): Ticke
   return rows.map((row) => ticketSummary(app, actor, row))
 }
 
+/** The tickets with a start time, also sub-tickets, the next one first. */
+export function listScheduled(
+  app: App,
+  actor: Actor,
+  filter: Pick<TicketFilter, 'projectId' | 'tags' | 'limit'>,
+): TicketSummary[] {
+  const rows = app.db.all<TicketRow>(
+    `${SELECT_TICKET}
+     WHERE t.start_at IS NOT NULL AND (:project IS NULL OR t.project_id = :project) AND ${HAS_TAGS}
+     ORDER BY t.start_at, t.id LIMIT :limit`,
+    {
+      project: filter.projectId,
+      tags: JSON.stringify([...new Set(filter.tags.map(normalizeTag))]),
+      limit: filter.limit,
+    },
+  )
+  return rows.map((row) => ticketSummary(app, actor, row))
+}
+
 export interface NewTicket {
   clientId: string | null
   projectId: string
@@ -211,6 +237,8 @@ export interface NewTicket {
   title: string
   description: string
   status: Status
+  /** An instant as toISOString() writes it. */
+  startAt?: string | null
   tags: string[]
   mediaIds: string[]
   claim: boolean
@@ -220,6 +248,12 @@ export function createTicket(app: App, actor: Actor, input: NewTicket): TicketDe
   return app.db.tx(() => {
     const earlier = input.clientId && idOfClient(app, 'tickets', input.clientId)
     if (earlier) return ticketDetail(app, actor, earlier)
+    const { startAt = null } = input
+    if (startAt !== null) {
+      if (input.claim) throw badRequest('A ticket with a start time cannot be claimed now')
+      if (input.status !== 'backlog') throw badRequest('A ticket with a start time must be in Backlog until then')
+      checkStartTime(startAt)
+    }
     const project = projectById(app, input.projectId)
     if (project.hidden) throw badRequest('The project is archived or deleted in T3 Code')
     const parent = input.parentKey == null ? null : checkParent(app, project.id, input.parentKey, null)
@@ -230,8 +264,8 @@ export function createTicket(app: App, actor: Actor, input: NewTicket): TicketDe
     const time = now()
     const id = app.db.insert(
       `INSERT INTO tickets (project_id, number, title, description, status, position, created_by, created_by_thread,
-         client_id, created_at, updated_at, status_changed_at, done_at, parent_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         client_id, created_at, updated_at, status_changed_at, done_at, parent_id, start_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       project.id,
       number,
       input.title,
@@ -246,6 +280,7 @@ export function createTicket(app: App, actor: Actor, input: NewTicket): TicketDe
       time,
       input.status === 'done' ? time : null,
       parent?.id ?? null,
+      startAt,
     )
     insertTags(app, { id, project_id: project.id }, input.tags.map(normalizeTag))
     assignMedia(app, input.mediaIds, 'ticket_id', id)
@@ -258,6 +293,10 @@ export function createTicket(app: App, actor: Actor, input: NewTicket): TicketDe
     reportMove(app, ticket)
     return ticketDetail(app, actor, id)
   })
+}
+
+function checkStartTime(time: string): void {
+  if (Date.parse(time) <= Date.now()) throw badRequest('The start time is in the past')
 }
 
 function idOfClient(app: App, table: 'tickets' | 'comments', clientId: string): number | undefined {
@@ -289,7 +328,8 @@ export function editTicket(app: App, actor: Actor, key: string, changes: EditTic
     const ticket = ticketByKey(app, key)
     const { title = ticket.title, description = ticket.description, parentKey } = changes
     const hasNewParent = parentKey !== undefined && setParent(app, ticket, parentKey)
-    if (!hasNewParent && title === ticket.title && description === ticket.description) {
+    const hasNewStart = changes.startAt !== undefined && setStartTime(app, ticket, changes.startAt)
+    if (!hasNewParent && !hasNewStart && title === ticket.title && description === ticket.description) {
       return ticketDetail(app, actor, ticket.id)
     }
     app.db.run('UPDATE tickets SET title = ?, description = ? WHERE id = ?', title, description, ticket.id)
@@ -312,6 +352,26 @@ function setParent(app: App, ticket: TicketRow, parentKey: string | null): boole
   reportTicket(app, ticket)
   app.db.run('UPDATE tickets SET parent_id = ? WHERE id = ?', parent?.id ?? null, ticket.id)
   reportMove(app, ticket)
+  return true
+}
+
+/** Returns false if the ticket already has this start time. */
+function setStartTime(app: App, ticket: TicketRow, startAt: string | null): boolean {
+  if (startAt === ticket.start_at) return false
+  checkNotArchived(ticket)
+  if (ticket.status !== 'backlog') {
+    throw conflict(`${ticket.key} is in ${statusLabel(ticket.status)}. Only a ticket in Backlog can have a start time.`)
+  }
+  if (startAt !== null) {
+    if (isArrivalUnknown(app, ticket.id)) {
+      throw conflict(
+        `It is not known yet whether the last message about ${ticket.key} arrived`,
+        'Decide on the board, then set the time again.',
+      )
+    }
+    checkStartTime(startAt)
+  }
+  app.db.run('UPDATE tickets SET start_at = ? WHERE id = ?', startAt, ticket.id)
   return true
 }
 
@@ -411,6 +471,13 @@ export function moveTicket(app: App, actor: Actor, key: string, move: Move): Tic
   })
 }
 
+/** The start time came. The ticket moves as if the user moved it, and the server follows it until somebody takes it. */
+export function startTicket(app: App, ticket: TicketRow): void {
+  setStatus(app, ticket, 'todo', defaultPosition(app, 'todo'))
+  insertStart(app, ticket.id, ticket.start_at!)
+  addTicketItem(app, ticket)
+}
+
 function checkNotArchived(ticket: TicketRow): void {
   if (ticket.archived_at !== null) throw conflict(`${ticket.key} is archived. Restore it first.`)
 }
@@ -422,10 +489,11 @@ function setStatus(app: App, ticket: TicketRow, status: Status, position: number
   } else {
     app.db.run(
       `UPDATE tickets SET status = :status, position = :position, status_changed_at = :time, updated_at = :time,
-         done_at = CASE WHEN :status = 'done' THEN :time END
+         start_at = NULL, done_at = CASE WHEN :status = 'done' THEN :time END
        WHERE id = :id`,
       { status, position, time, id: ticket.id },
     )
+    endStart(app, ticket.id)
     if (status === 'todo' || status === 'backlog') {
       // The ticket is free again. The orchestrator chat decides who works on it.
       app.db.run('UPDATE tickets SET thread_id = NULL, claimed_at = NULL WHERE id = ?', ticket.id)

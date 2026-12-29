@@ -15,6 +15,7 @@ import {
   lineField,
   listField,
   mediaIdsField,
+  newStatusField,
   numberParameter,
   optionalIndex,
   optionalText,
@@ -23,6 +24,7 @@ import {
   requiredText,
   statusValue,
   ticketChanges,
+  timeField,
 } from './input.ts'
 import { lookUp, lookupTarget } from './lookup.ts'
 import { uploadMedia } from './media.ts'
@@ -40,6 +42,7 @@ import {
   deleteTicket,
   editTicket,
   getTicket,
+  listScheduled,
   listTickets,
   moveTicket,
   ticketByKey,
@@ -53,6 +56,7 @@ const MAX_HITS = 100
 /**
  * The routes of the Unix socket. An agent can never answer a question, send a message to a
  * thread, retry one, change a notification or see the settings. Such a route must not be added here.
+ * The one exception is a start time: the server sends the ticket to the orchestrator chat when it is due.
  */
 export function agentRoutes(app: App): Route[] {
   return [
@@ -74,16 +78,23 @@ export function agentRoutes(app: App): Route[] {
 
     route('GET', '/agent/tickets', async ({ req, query }) => {
       const parentKey = parentKeyField({ parentKey: query.get('parent') ?? undefined }) ?? null
+      const isScheduled = query.get('scheduled') === '1'
+      if (isScheduled && (parentKey !== null || query.get('archived') === '1' || query.has('status'))) {
+        throw badRequest('Use scheduled without parent, archived and status')
+      }
       const needsProject = parentKey === null && query.get('all') !== '1'
       const project = needsProject ? await findProject(app, projectHints(req)) : null
+      const tags = query.getAll('tag')
+      const limit = numberParameter(query, 'limit', MAX_LIMIT) ?? DEFAULT_LIMIT
+      if (isScheduled) return ok(listScheduled(app, actorOf(req), { projectId: project?.id ?? null, tags, limit }))
       return ok(
         listTickets(app, actorOf(req), {
           projectId: project?.id ?? null,
           parentKey,
           statuses: statusFilter(query),
-          tags: query.getAll('tag'),
+          tags,
           archived: query.get('archived') === '1',
-          limit: numberParameter(query, 'limit', MAX_LIMIT) ?? DEFAULT_LIMIT,
+          limit,
         }),
       )
     }),
@@ -98,7 +109,8 @@ export function agentRoutes(app: App): Route[] {
         parentKey,
         title: lineField(fields, 'title', LIMITS.title),
         description: optionalText(fields, 'description', LIMITS.description) ?? '',
-        status: statusValue(fields.status ?? 'todo'),
+        status: newStatusField(fields),
+        startAt: timeField(fields, 'startAt') ?? null,
         tags: listField(fields, 'tags', LIMITS.tagsPerRequest),
         mediaIds: mediaIdsField(fields),
         claim: booleanField(fields, 'claim'),

@@ -25,19 +25,20 @@ test('a migration makes a backup first and keeps the newest 5', async (t) => {
   assert.throws(() => readdirSync(join(home, 'backups')))
 
   const migrations = [...MIGRATIONS]
-  for (let version = MIGRATIONS.length + 1; version <= 8; version++) {
+  const released = MIGRATIONS.length
+  for (let version = released + 1; version <= released + 5; version++) {
     migrations.push(`CREATE TABLE extra_${version} (id INTEGER)`)
     ;(await openDatabase(home, migrations)).close()
   }
   const backups = readdirSync(join(home, 'backups')).sort()
   assert.deepEqual(
     backups.map((name) => name.slice(0, 9)),
-    ['kanban-v3', 'kanban-v4', 'kanban-v5', 'kanban-v6', 'kanban-v7'],
+    [0, 1, 2, 3, 4].map((index) => `kanban-v${released + index}`),
   )
   const backup = new DatabaseSync(join(home, 'backups', backups[0]!), { readOnly: true })
-  assert.equal(backup.prepare('PRAGMA user_version').get()!.user_version, 3)
+  assert.equal(backup.prepare('PRAGMA user_version').get()!.user_version, released)
   assert.equal(backup.prepare('SELECT thread_id FROM threads').get()!.thread_id, 'kept')
-  assert.throws(() => backup.prepare('SELECT * FROM extra_4'))
+  assert.throws(() => backup.prepare(`SELECT * FROM extra_${released + 1}`))
   backup.close()
   await assert.rejects(openDatabase(home), /too old for it/)
 })

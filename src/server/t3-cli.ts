@@ -38,6 +38,9 @@ export interface ListedThread {
 export interface T3Calls {
   showThread(threadId: string): Promise<T3Result<T3Thread>>
   sendMessage(threadId: string, message: string): Promise<T3Result<null>>
+  listThreads(projectId: string): Promise<T3Result<ListedThread[]>>
+  /** Only chat.ts calls it. */
+  startThread(projectId: string, title: string, message: string): Promise<T3Result<{ threadId: string }>>
 }
 
 type Fields = Record<string, unknown>
@@ -65,12 +68,14 @@ export class T3Cli {
     await this.#enter()
     try {
       return await work({
-        showThread: async (threadId) => {
-          const shown = await this.#showThread(threadId)
-          if (this.#stopped) await this.#freeze()
-          return shown
-        },
-        sendMessage: (threadId, message) => this.#sendMessage(threadId, message),
+        showThread: (threadId) => this.#unlessStopped(this.#showThread(threadId)),
+        listThreads: (projectId) => this.#unlessStopped(this.#listThreads(projectId)),
+        sendMessage: (threadId, message) =>
+          this.#withMessage(message, (input) => this.#call(['send', threadId, '-', '--json'], null, input)),
+        startThread: (projectId, title, message) =>
+          this.#withMessage(message, (input) =>
+            this.#call(['start', '--title', title, '--json', projectId, '-'], startedThread, input),
+          ),
       })
     } finally {
       this.#leave()
@@ -82,21 +87,7 @@ export class T3Cli {
   }
 
   listThreads(projectId: string): Promise<T3Result<ListedThread[]>> {
-    return this.inOnePlace(() =>
-      this.#call(['list', '--project', projectId, '--json'], (output) => {
-        if (!Array.isArray(output)) throw new Error('not a list')
-        return output.map((item) => {
-          const thread = record(item)
-          return {
-            id: text(thread.threadId),
-            title: text(thread.title),
-            link: webLink(thread.link),
-            status: text(thread.status),
-            updatedAt: text(thread.updatedAt),
-          }
-        })
-      }),
-    )
+    return this.inOnePlace((t3) => t3.listThreads(projectId))
   }
 
   /** A server that ended between the write and the unlink of a message leaves its file behind. */
@@ -106,11 +97,19 @@ export class T3Cli {
     }
   }
 
-  /** Waits for a send that a killed server left behind. After the time of a call it stops the process. */
-  async waitForOldSend(threadId: string, startedAt: string): Promise<void> {
+  waitForOldSend(threadId: string, startedAt: string): Promise<void> {
+    return this.#waitForOld(`thread send ${threadId} - --json`, startedAt)
+  }
+
+  waitForOldStart(projectId: string, title: string, startedAt: string): Promise<void> {
+    return this.#waitForOld(`thread start --title ${title} --json ${projectId} -`, startedAt)
+  }
+
+  /** Waits for a call that a killed server left behind. After the time of a call it stops the process. */
+  async #waitForOld(commandEnd: string, startedAt: string): Promise<void> {
     const deadline = Date.parse(startedAt) + this.#config.timing.t3CallMs
     for (;;) {
-      const pids = await findProcesses(`thread send ${threadId} - --json`)
+      const pids = await findProcesses(commandEnd)
       if (pids.length === 0) return
       if (Date.now() >= deadline) pids.forEach(killProcess)
       await sleep(OLD_PROCESS_CHECK_MS)
@@ -128,7 +127,7 @@ export class T3Cli {
    * T3 reads the message from a complete file and not from a pipe. A pipe would end in the middle of a
    * long message if the server dies, and T3 would send the first part without its reference.
    */
-  async #sendMessage(threadId: string, message: string): Promise<T3Result<null>> {
+  async #withMessage<T>(message: string, call: (input: number) => Promise<T3Result<T>>): Promise<T3Result<T>> {
     let input: number
     try {
       input = this.#openMessage(message)
@@ -136,7 +135,7 @@ export class T3Cli {
       return { ok: false, error: messageOf(error) }
     }
     try {
-      return await this.#call(['send', threadId, '-', '--json'], null, input)
+      return await call(input)
     } finally {
       closeSync(input)
     }
@@ -166,6 +165,22 @@ export class T3Cli {
     })
   }
 
+  #listThreads(projectId: string): Promise<T3Result<ListedThread[]>> {
+    return this.#call(['list', '--project', projectId, '--json'], (output) => {
+      if (!Array.isArray(output)) throw new Error('not a list')
+      return output.map((item) => {
+        const thread = record(item)
+        return {
+          id: text(thread.threadId),
+          title: text(thread.title),
+          link: webLink(thread.link),
+          status: text(thread.status),
+          updatedAt: text(thread.updatedAt),
+        }
+      })
+    })
+  }
+
   /** Without a parser, exit code 0 is the whole result. */
   async #call<T>(
     args: string[],
@@ -180,6 +195,12 @@ export class T3Cli {
     } catch {
       return { ok: false, error: `Unexpected output of t3 thread ${args[0]}` }
     }
+  }
+
+  async #unlessStopped<T>(call: Promise<T>): Promise<T> {
+    const result = await call
+    if (this.#stopped) await this.#freeze()
+    return result
   }
 
   /** A stopped server sends nothing after the check of a thread. */
@@ -294,6 +315,12 @@ function killProcess(pid: number): void {
 
 function lastPart(output: string): string {
   return output.trim().split(/\n\s*\n/).at(-1)!.trim().slice(0, 500)
+}
+
+function startedThread(output: unknown): { threadId: string } {
+  const threadId = text(record(output).threadId)
+  if (!isThreadId(threadId)) throw new Error('not a thread id')
+  return { threadId }
 }
 
 function record(value: unknown): Fields {

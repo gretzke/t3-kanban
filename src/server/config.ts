@@ -16,6 +16,8 @@ const DEFAULT_TIMING = {
   retry3Ms: 300_000,
   /** Wait while the thread has an open T3 request. */
   inputRetryMs: 60_000,
+  /** Between two checks for start times. */
+  startCheckMs: 10_000,
 }
 
 export type Timing = typeof DEFAULT_TIMING
@@ -30,6 +32,8 @@ export interface Config {
   maxUploadMB: number
   /** Only for tests: a delegated thread can be the orchestrator chat. */
   allowChildOrchestrator: boolean
+  /** Asked before a due ticket goes out. One answer means that the Mac is online. Empty: always online. */
+  connectionChecks: string[]
   timing: Timing
 }
 
@@ -82,6 +86,14 @@ function logins(value: unknown): string[] {
   })
 }
 
+function webUrls(value: unknown): string[] {
+  if (!Array.isArray(value)) fail('must be a list of URLs')
+  return value.map((item) => {
+    const url = text(item)
+    return URL.canParse(url) && /^https?:$/.test(new URL(url).protocol) ? url : fail('must contain only http or https URLs')
+  })
+}
+
 function boolean(value: unknown): boolean {
   return typeof value === 'boolean' ? value : fail('must be true or false')
 }
@@ -105,6 +117,7 @@ const READERS: { [K in keyof Config]: Reader<Config[K]> } = {
   t3Database: path,
   maxUploadMB: integer(1, 1_000_000),
   allowChildOrchestrator: boolean,
+  connectionChecks: webUrls,
   timing,
 }
 
@@ -118,6 +131,7 @@ export const DEFAULT_CONFIG = {
   t3Database: '~/.t3/userdata/statev2.sqlite',
   maxUploadMB: 4096,
   allowChildOrchestrator: false,
+  connectionChecks: ['http://captive.apple.com/hotspot-detect.html', 'http://www.gstatic.com/generate_204'],
   timing: {},
 }
 

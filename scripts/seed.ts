@@ -8,6 +8,7 @@ import { archiveTicket } from '../src/server/archive.ts'
 import { addCommits } from '../src/server/commits.ts'
 import { addDoc, updateDoc } from '../src/server/docs.ts'
 import { defaultHome, loadConfig } from '../src/server/config.ts'
+import { createConnection } from '../src/server/connection.ts'
 import { openDatabase } from '../src/server/db.ts'
 import { takeLock } from '../src/server/lock.ts'
 import { createLog } from '../src/server/log.ts'
@@ -100,6 +101,7 @@ function prepareFolder(): FakeT3 {
   }
   // The board shows each message as "sending" for this time.
   t3.behave({ send: { beforeMs: 1500 } })
+  t3.allowStart()
   return t3
 }
 
@@ -109,6 +111,7 @@ async function openApp(): Promise<App> {
     tailnetPort: DEV_PORT + 1,
     t3Command: join(fake.folder, 't3'),
     t3Database: fake.t3Database,
+    connectionChecks: [],
   }
   writeFileSync(join(home, 'config.json'), `${JSON.stringify(settings, null, 2)}\n`)
   const { config } = loadConfig(home)
@@ -121,6 +124,7 @@ async function openApp(): Promise<App> {
     log,
     t3: new T3Cli(config, join(home, 'run')),
     t3db: new T3Db(config.t3Database, log),
+    connection: createConnection(config, log),
   }
   refreshProjects(created)
   return created

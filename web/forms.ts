@@ -10,7 +10,7 @@ import { api, Failure } from './api.ts'
 import { STATUSES } from '../src/shared/types.ts'
 import { normalizedTag } from '../src/shared/tags.ts'
 
-export interface Draft extends Omit<Required<CreateTicketBody>, 'mediaIds' | 'parentKey'> {
+export interface Draft extends Omit<Required<CreateTicketBody>, 'mediaIds' | 'parentKey' | 'startAt'> {
   files: Media[]
   tagInput: string
   retry?: CreateTicketBody

@@ -30,6 +30,20 @@ export interface NewFakeThread {
   /** Another thread started it as its subagent. */
   delegated?: boolean
   updatedAt?: string
+  /** A thread that is not in the T3 database. */
+  unknown?: boolean
+}
+
+/** The turn that a message gets. */
+export interface FakeTurn {
+  status: string
+  endedAt?: string | null
+  /** The user stopped it. */
+  stopped?: boolean
+  /** It failed at a usage limit that ends then. */
+  resetAt?: string
+  /** T3 Code plans to continue it after the limit. */
+  willResume?: boolean
 }
 
 export interface FakeMessage {
@@ -49,9 +63,11 @@ export interface Behavior {
   fail?: 'before' | 'after'
   /** As a T3 version that does not say whether a thread is a delegated one. */
   hidesRelationship?: boolean
+  /** The answer of a start has no thread id. */
+  hidesThreadId?: boolean
 }
 
-export type Behaviors = Partial<Record<'send' | 'show' | 'list', Behavior>>
+export type Behaviors = Partial<Record<'send' | 'show' | 'list' | 'start', Behavior>> & { turn?: FakeTurn }
 
 export class FakeT3 {
   readonly folder: string
@@ -77,7 +93,24 @@ export class FakeT3 {
       CREATE TABLE projection_projects (project_id TEXT PRIMARY KEY, title TEXT NOT NULL, workspace_root TEXT NOT NULL,
         project_icon_json TEXT, archived_at TEXT, deleted_at TEXT);
       CREATE TABLE orchestration_v2_projection_messages (message_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL,
-        role TEXT NOT NULL, created_at TEXT NOT NULL, payload_json TEXT NOT NULL);
+        run_id TEXT, role TEXT NOT NULL, created_at TEXT NOT NULL, payload_json TEXT NOT NULL);
+      CREATE INDEX orchestration_v2_projection_messages_thread_created_idx
+        ON orchestration_v2_projection_messages(thread_id, created_at, message_id);
+      CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT PRIMARY KEY, project_id TEXT NOT NULL,
+        created_at TEXT NOT NULL, updated_at TEXT NOT NULL, archived_at TEXT, deleted_at TEXT, payload_json TEXT NOT NULL);
+      CREATE INDEX orchestration_v2_projection_threads_project_updated_idx
+        ON orchestration_v2_projection_threads(project_id, updated_at);
+      CREATE TABLE orchestration_v2_projection_runs (run_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL,
+        ordinal INTEGER NOT NULL, status TEXT NOT NULL, completed_at TEXT, payload_json TEXT NOT NULL);
+      CREATE UNIQUE INDEX orchestration_v2_projection_runs_thread_ordinal_idx
+        ON orchestration_v2_projection_runs(thread_id, ordinal);
+      CREATE INDEX orchestration_v2_projection_runs_thread_status_idx
+        ON orchestration_v2_projection_runs(thread_id, status);
+      CREATE TABLE orchestration_v2_projection_turn_items (turn_item_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL,
+        run_id TEXT, ordinal INTEGER NOT NULL, type TEXT NOT NULL, status TEXT NOT NULL, updated_at TEXT NOT NULL,
+        payload_json TEXT NOT NULL);
+      CREATE INDEX orchestration_v2_projection_turn_items_thread_run_idx
+        ON orchestration_v2_projection_turn_items(thread_id, run_id);
     `)
     t3.close()
     this.setProjects(projects)
@@ -131,6 +164,85 @@ export class FakeT3 {
           thread.updatedAt ?? new Date().toISOString(),
         ),
     )
+    if (thread.unknown) return
+    const time = thread.updatedAt ?? new Date().toISOString()
+    this.#withT3((t3) =>
+      t3
+        .prepare("INSERT INTO orchestration_v2_projection_threads VALUES (?, ?, ?, ?, NULL, NULL, '{}')")
+        .run(thread.id, thread.projectId, time, time),
+    )
+  }
+
+  /** Without it the start command fails, and the harness fails the test. */
+  allowStart(): void {
+    writeFileSync(join(this.folder, 'can-start'), '')
+  }
+
+  get canStart(): boolean {
+    return existsSync(join(this.folder, 'can-start'))
+  }
+
+  /** What `t3 thread start` does. */
+  startThread(projectId: string, title: string, text: string): string {
+    const id = `started-${crypto.randomUUID()}`
+    this.addThread({ id, projectId, title })
+    this.addMessage(id, text)
+    return id
+  }
+
+  /** All threads of the T3 database that a start made, oldest first. */
+  startedThreads(projectId: string): string[] {
+    let ids: string[] = []
+    this.#withT3((t3) => {
+      const rows = t3
+        .prepare(
+          `SELECT thread_id AS id FROM orchestration_v2_projection_threads
+           WHERE project_id = ? AND thread_id GLOB 'started-*' ORDER BY created_at`,
+        )
+        .all(projectId) as { id: string }[]
+      ids = rows.map(({ id }) => id)
+    })
+    return ids
+  }
+
+  endThread(threadId: string, column: 'archived_at' | 'deleted_at', isEnded = true): void {
+    this.#withT3((t3) =>
+      t3
+        .prepare(`UPDATE orchestration_v2_projection_threads SET ${column} = ? WHERE thread_id = ?`)
+        .run(isEnded ? new Date().toISOString() : null, threadId),
+    )
+  }
+
+  /** Changes the last turn of the thread. */
+  setTurn(threadId: string, turn: FakeTurn): void {
+    this.#withT3((t3) => {
+      const { id } = t3
+        .prepare('SELECT run_id AS id FROM orchestration_v2_projection_runs WHERE thread_id = ? ORDER BY ordinal DESC')
+        .get(threadId) as { id: string }
+      writeTurn(t3, threadId, id, turn)
+    })
+  }
+
+  /** A turn without a message of the board, for example one of the user or one with which T3 Code continues the last one. */
+  addTurn(threadId: string, turn: FakeTurn, continues?: 'restart' | 'limit'): void {
+    this.#withT3((t3) => {
+      const last = t3
+        .prepare('SELECT run_id AS id FROM orchestration_v2_projection_runs WHERE thread_id = ? ORDER BY ordinal DESC')
+        .get(threadId) as { id: string } | undefined
+      const id = addRun(t3, threadId, {
+        ...(continues === 'restart' ? { restartContinuationOfRunId: last!.id } : {}),
+        userMessageId: continues === 'limit' ? `limit-resume:${threadId}:${last!.id}:${crypto.randomUUID()}` : crypto.randomUUID(),
+      })
+      writeTurn(t3, threadId, id, turn)
+    })
+  }
+
+  /** T3 Code forgets the turns of a thread. */
+  removeTurns(threadId: string): void {
+    this.#withT3((t3) => {
+      t3.prepare('DELETE FROM orchestration_v2_projection_runs WHERE thread_id = ?').run(threadId)
+      t3.prepare('DELETE FROM orchestration_v2_projection_messages WHERE thread_id = ?').run(threadId)
+    })
   }
 
   removeThread(threadId: string): void {
@@ -141,11 +253,21 @@ export class FakeT3 {
     this.#withStore((store) =>
       store.prepare('INSERT INTO messages (thread_id, text) VALUES (?, ?)').run(threadId, text),
     )
-    this.#withT3((t3) =>
-      t3
-        .prepare("INSERT INTO orchestration_v2_projection_messages VALUES (?, ?, 'user', ?, ?)")
-        .run(crypto.randomUUID(), threadId, new Date().toISOString(), JSON.stringify({ createdBy: 'agent', text })),
-    )
+    const turn = (this.behavior('turn') as Partial<FakeTurn>).status
+      ? (this.behavior('turn') as FakeTurn)
+      : { status: 'running' }
+    this.#withT3((t3) => {
+      const id = crypto.randomUUID()
+      const run = addRun(t3, threadId, { userMessageId: id })
+      writeTurn(t3, threadId, run, turn)
+      t3.prepare("INSERT INTO orchestration_v2_projection_messages VALUES (?, ?, ?, 'user', ?, ?)").run(
+        id,
+        threadId,
+        run,
+        new Date().toISOString(),
+        JSON.stringify({ createdBy: 'agent', text }),
+      )
+    })
   }
 
   /** Opens or closes a request of T3 Code that waits for the user. */
@@ -187,6 +309,45 @@ export class FakeT3 {
   #withT3(use: (t3: DatabaseSync) => void): void {
     if (existsSync(this.t3Database)) withDatabase(this.t3Database, use)
   }
+}
+
+function addRun(t3: DatabaseSync, threadId: string, payload: object): string {
+  const { ordinal } = t3
+    .prepare('SELECT COALESCE(MAX(ordinal), 0) + 1 AS ordinal FROM orchestration_v2_projection_runs WHERE thread_id = ?')
+    .get(threadId) as { ordinal: number }
+  const id = `run:thread:${threadId}:ordinal:${ordinal}`
+  t3.prepare("INSERT INTO orchestration_v2_projection_runs VALUES (?, ?, ?, 'queued', NULL, ?)").run(
+    id,
+    threadId,
+    ordinal,
+    JSON.stringify(payload),
+  )
+  return id
+}
+
+function writeTurn(t3: DatabaseSync, threadId: string, runId: string, turn: FakeTurn): void {
+  const isActive = ['queued', 'preparing', 'starting', 'running', 'waiting'].includes(turn.status)
+  const endedAt = turn.endedAt ?? new Date().toISOString()
+  t3.prepare('UPDATE orchestration_v2_projection_runs SET status = ?, completed_at = ? WHERE run_id = ?').run(
+    turn.status,
+    isActive ? null : endedAt,
+    runId,
+  )
+  const addItem = (type: string, status: string, payload: object) =>
+    t3
+      .prepare('INSERT INTO orchestration_v2_projection_turn_items VALUES (?, ?, ?, 1, ?, ?, ?, ?)')
+      .run(crypto.randomUUID(), threadId, runId, type, status, endedAt, JSON.stringify(payload))
+  if (turn.stopped) addItem('run_interrupt_request', 'completed', {})
+  if (turn.status === 'failed') {
+    addItem('error', 'failed', {
+      failure: turn.resetAt ? { class: 'usage_limit', resetAt: turn.resetAt } : { class: 'transport_error', resetAt: null },
+    })
+  }
+  const recovery = turn.willResume ? { limitRecovery: { runId, resetAt: turn.resetAt, autoResume: true } } : {}
+  t3.prepare('UPDATE orchestration_v2_projection_threads SET payload_json = ? WHERE thread_id = ?').run(
+    JSON.stringify(recovery),
+    threadId,
+  )
 }
 
 function withDatabase(file: string, use: (database: DatabaseSync) => void): void {

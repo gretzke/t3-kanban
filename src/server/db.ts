@@ -220,6 +220,31 @@ export const MIGRATIONS = [
   ALTER TABLE tickets ADD COLUMN parent_id INTEGER REFERENCES tickets(id) ON DELETE CASCADE;
   CREATE INDEX tickets_parent ON tickets(parent_id);
   `,
+  `
+  ALTER TABLE tickets ADD COLUMN start_at TEXT
+    CHECK (start_at IS NULL OR (status = 'backlog' AND archived_at IS NULL));
+  CREATE INDEX tickets_start ON tickets(start_at) WHERE start_at IS NOT NULL;
+  -- Tickets that were started by their time and that nobody took yet.
+  CREATE TABLE starts (
+    ticket_id INTEGER PRIMARY KEY REFERENCES tickets(id) ON DELETE CASCADE,
+    due_at TEXT NOT NULL,
+    sends INTEGER NOT NULL DEFAULT 0,
+    online_ms INTEGER NOT NULL DEFAULT 0,
+    decided INTEGER NOT NULL DEFAULT 0,
+    late_at TEXT
+  );
+  -- 1 for a message that has only started tickets.
+  ALTER TABLE messages ADD COLUMN is_start INTEGER NOT NULL DEFAULT 0;
+  -- Each try to start an orchestrator chat. One try at a time for each project.
+  CREATE TABLE chat_starts (
+    id INTEGER PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id),
+    ref TEXT NOT NULL UNIQUE,
+    state TEXT NOT NULL CHECK (state IN ('starting', 'started', 'failed')),
+    attempt_at TEXT NOT NULL
+  );
+  CREATE UNIQUE INDEX chat_starts_running ON chat_starts(project_id) WHERE state = 'starting';
+  `,
 ]
 
 export async function openDatabase(home: string, migrations: string[] = MIGRATIONS): Promise<Db> {

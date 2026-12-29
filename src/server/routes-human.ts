@@ -19,6 +19,7 @@ import {
   lineField,
   listField,
   mediaIdsField,
+  newStatusField,
   optionalIndex,
   optionalText,
   parentKeyField,
@@ -27,6 +28,7 @@ import {
   statusValue,
   textField,
   ticketChanges,
+  timeField,
   type Fields,
 } from './input.ts'
 import { deleteMedia, sendMedia, sendPreview, uploadMedia } from './media.ts'
@@ -76,7 +78,8 @@ export function humanRoutes(app: App, events: Events, push: Push): Route[] {
           parentKey: parentKeyField(fields) ?? null,
           title: lineField(fields, 'title', LIMITS.title),
           description: optionalText(fields, 'description', LIMITS.description) ?? '',
-          status: statusValue(fields.status ?? 'todo'),
+          status: newStatusField(fields),
+          startAt: timeField(fields, 'startAt') ?? null,
           tags: listField(fields, 'tags', LIMITS.tagsPerRequest),
           mediaIds: mediaIdsField(fields),
           claim: false,

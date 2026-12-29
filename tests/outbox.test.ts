@@ -10,13 +10,16 @@ const LONG_QUIET = { quietMs: 60_000, quietMaxMs: 60_000 }
 const agentMove = (board: Board, key: string, status: string) =>
   board.agent('agent-1', 'POST', `/agent/tickets/${key}/move`, { status })
 
-test('the board has no call that starts a thread', () => {
-  const sources = readdirSync(join(REPO, 'src'), { recursive: true, encoding: 'utf8' })
-    .filter((name) => name.endsWith('.ts'))
-    .map((name) => join(REPO, 'src', name))
-  for (const file of [...sources, join(REPO, 'dist/server.mjs')]) {
-    assert.doesNotMatch(readFileSync(file, 'utf8'), /['"`]start['"`]/, file)
-  }
+test('only chat.ts starts a thread, and only t3-cli.ts has the command', () => {
+  const sources = readdirSync(join(REPO, 'src'), { recursive: true, encoding: 'utf8' }).filter((name) => name.endsWith('.ts'))
+  const filesWith = (pattern: RegExp) =>
+    sources.filter((name) => pattern.test(readFileSync(join(REPO, 'src', name), 'utf8'))).sort()
+  assert.deepEqual(filesWith(/['"`]start['"`]/), ['server/t3-cli.ts'])
+  assert.deepEqual(filesWith(/\.startThread\b/), ['server/chat.ts'])
+  assert.equal(readFileSync(join(REPO, 'src/server/chat.ts'), 'utf8').match(/\.startThread\b/g)!.length, 1)
+  const bundle = readFileSync(join(REPO, 'dist/server.mjs'), 'utf8')
+  assert.equal(bundle.match(/['"`]start['"`]/g)!.length, 1)
+  assert.equal(bundle.match(/\.startThread\b/g)!.length, 1)
 })
 
 test('the text of a board message', () => {

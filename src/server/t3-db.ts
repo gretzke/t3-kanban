@@ -4,6 +4,8 @@ import type { Log } from './log.ts'
 
 const LOG_INTERVAL_MS = 3_600_000
 
+export const ACTIVE_STATUSES = ['queued', 'preparing', 'starting', 'running', 'waiting']
+
 export interface T3Project {
   project_id: string
   title: string
@@ -11,6 +13,26 @@ export interface T3Project {
   project_icon_json: string | null
   archived_at: string | null
   deleted_at: string | null
+}
+
+/** The turn that got a message, or the last one with which T3 Code continued it. */
+export interface Turn {
+  status: string
+  endedAt: string | null
+  /** The user stopped it. */
+  isStopped: boolean
+  /** T3 Code plans to continue it after a usage limit. */
+  willResume: boolean
+  /** End of the usage limit at which it failed. */
+  resetAt: string | null
+}
+
+interface RunRow {
+  id: string
+  status: string
+  completed_at: string | null
+  continued: string | null
+  message_id: string | null
 }
 
 /** Read-only view of the internal database of T3 Code. Null means that the database cannot be read. */
@@ -43,12 +65,87 @@ export class T3Db {
     return rows && rows[0]?.found === 1
   }
 
-  #read<T>(query: string, ...values: SQLInputValue[]): T[] | null {
+  /** Null also if the thread is not in the database. */
+  chatState(threadId: string): 'live' | 'gone' | null {
+    const row = this.#read<{ gone: number }>(
+      `SELECT archived_at IS NOT NULL OR deleted_at IS NOT NULL AS gone
+       FROM orchestration_v2_projection_threads WHERE thread_id = ?`,
+      threadId,
+    )?.[0]
+    return row ? (row.gone ? 'gone' : 'live') : null
+  }
+
+  /** The turn of the message with the reference. */
+  turnOf(threadId: string, ref: string, since: string): Turn | 'none' | null {
+    const runs = this.#read<RunRow>(
+      `SELECT run_id AS id, status, completed_at, json_extract(payload_json, '$.restartContinuationOfRunId') AS continued,
+         json_extract(payload_json, '$.userMessageId') AS message_id
+       FROM orchestration_v2_projection_runs
+       WHERE thread_id = :thread AND ordinal >= (
+         SELECT ordinal FROM orchestration_v2_projection_runs WHERE run_id = (
+           SELECT run_id FROM orchestration_v2_projection_messages
+           WHERE thread_id = :thread AND created_at >= :since AND role = 'user' AND instr(payload_json, :ref) > 0
+           ORDER BY created_at LIMIT 1))
+       ORDER BY ordinal`,
+      { thread: threadId, since, ref },
+    )
+    if (!runs) return null
+    const [first, ...later] = runs
+    if (!first) return 'none'
+    const last = later.reduce((run, next) => (continues(threadId, next, run) ? next : run), first)
+    const details = this.#read<{ stopped: number; resumes: number; reset_at: string | null }>(
+      `SELECT EXISTS (SELECT 1 FROM orchestration_v2_projection_turn_items
+           WHERE thread_id = :thread AND run_id = :run AND type = 'run_interrupt_request') AS stopped,
+         EXISTS (SELECT 1 FROM orchestration_v2_projection_threads
+           WHERE thread_id = :thread AND json_extract(payload_json, '$.limitRecovery.runId') = :run
+             AND json_extract(payload_json, '$.limitRecovery.autoResume') = 1) AS resumes,
+         (SELECT CASE WHEN json_extract(payload_json, '$.failure.class') = 'usage_limit'
+             THEN json_extract(payload_json, '$.failure.resetAt') END
+           FROM orchestration_v2_projection_turn_items
+           WHERE thread_id = :thread AND run_id = :run AND type = 'error' AND status = 'failed'
+           ORDER BY updated_at DESC, ordinal DESC LIMIT 1) AS reset_at`,
+      { thread: threadId, run: last.id },
+    )?.[0]
+    if (!details) return null
+    return {
+      status: last.status,
+      endedAt: last.completed_at,
+      isStopped: details.stopped === 1,
+      willResume: details.resumes === 1,
+      resetAt: details.reset_at,
+    }
+  }
+
+  hasActiveTurn(threadId: string): boolean | null {
+    const rows = this.#read<{ active: number }>(
+      `SELECT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs
+         WHERE thread_id = ? AND status IN (${ACTIVE_STATUSES.map((status) => `'${status}'`).join(', ')})) AS active`,
+      threadId,
+    )
+    return rows && rows[0]?.active === 1
+  }
+
+  /** The thread that a call started with this message. Null if there is none, undefined if the database cannot be read. */
+  findThread(projectId: string, ref: string, since: string): { id: string; isLive: boolean } | null | undefined {
+    const rows = this.#read<{ id: string; live: number }>(
+      `SELECT thread_id AS id, archived_at IS NULL AND deleted_at IS NULL AS live
+       FROM orchestration_v2_projection_threads AS t
+       WHERE project_id = :project AND updated_at >= :since AND created_at >= :since
+         AND EXISTS (SELECT 1 FROM orchestration_v2_projection_messages
+           WHERE thread_id = t.thread_id AND created_at >= :since AND role = 'user' AND instr(payload_json, :ref) > 0)
+       ORDER BY created_at LIMIT 1`,
+      { project: projectId, since, ref },
+    )
+    if (!rows) return undefined
+    return rows[0] ? { id: rows[0].id, isLive: rows[0].live === 1 } : null
+  }
+
+  #read<T>(query: string, ...values: SQLInputValue[] | [Record<string, SQLInputValue>]): T[] | null {
     let database: DatabaseSync | undefined
     try {
       database = new DatabaseSync(this.#file, { readOnly: true })
       database.exec('PRAGMA busy_timeout=250')
-      return database.prepare(query).all(...values) as T[]
+      return database.prepare(query).all(...(values as SQLInputValue[])) as T[]
     } catch (error) {
       this.#logOnce(messageOf(error))
       return null
@@ -62,4 +159,9 @@ export class T3Db {
     this.#lastLogAt = Date.now()
     this.#log('warn', 't3-db.unavailable', { error })
   }
+}
+
+/** T3 Code continues a turn itself after a restart and after a usage limit. */
+function continues(threadId: string, next: RunRow, run: RunRow): boolean {
+  return next.continued === run.id || next.message_id?.startsWith(`limit-resume:${threadId}:${run.id}:`) === true
 }

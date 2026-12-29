@@ -6,12 +6,15 @@ import { FakeT3 } from './fake-t3-store.ts'
 
 const args = process.argv.slice(2)
 const fake = new FakeT3(process.env.FAKE_T3_FOLDER)
+// Before the arguments are read, so that no call can stay hidden.
+fake.recordCall(args)
 const { positionals, values } = parseArgs({
   args,
   allowPositionals: true,
   options: {
     project: { type: 'string' },
     messages: { type: 'string' },
+    title: { type: 'string' },
     json: { type: 'boolean' },
   },
 })
@@ -68,6 +71,15 @@ const commands = {
       return { threadId: target, link: linkOf(target), status: 'queued', delivery: 'queued' }
     })
   },
+  async start() {
+    if (!fake.canStart) fail('The board must not call t3 thread start')
+    await sleep(behavior.readMs ?? 0)
+    const message = await readInput()
+    await runWithBehavior(() => {
+      const threadId = fake.startThread(target, values.title, message)
+      return behavior.hidesThreadId ? { threadId: '' } : { threadId, runId: `run-of-${threadId}` }
+    })
+  },
   async show() {
     await runWithBehavior(() => {
       const thread = existingThread()
@@ -83,6 +95,5 @@ const commands = {
   },
 }
 
-fake.recordCall(args)
 if (!commands[command]) fail(`The board must not call t3 thread ${command}`)
 await commands[command]()
