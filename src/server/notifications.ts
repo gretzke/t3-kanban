@@ -18,7 +18,7 @@ interface NotificationRow {
   read_at: string | null
 }
 
-/** Creates a notification once per dedupe key. It runs in the transaction of the caller. */
+/** Creates a notification and its push jobs once per dedupe key. It runs in the transaction of the caller. */
 function notify(
   app: App,
   notification: {
@@ -31,7 +31,7 @@ function notify(
     body: string
   },
 ): void {
-  app.db.run(
+  const added = app.db.run(
     `INSERT OR IGNORE INTO notifications
        (kind, dedupe_key, project_id, ticket_id, question_number, title, body, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -44,6 +44,14 @@ function notify(
     notification.body,
     now(),
   )
+  if (added > 0) {
+    app.db.run(
+      `INSERT INTO push_jobs (subscription_id, notification_id, state, next_try_at, created_at)
+       SELECT s.id, n.id, 'pending', n.created_at, n.created_at
+       FROM push_subscriptions s JOIN notifications n ON n.dedupe_key = ?`,
+      notification.dedupeKey,
+    )
+  }
   app.db.changed('notifications')
 }
 

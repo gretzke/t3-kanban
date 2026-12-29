@@ -1,0 +1,395 @@
+import { createHash } from 'node:crypto'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import type { IncomingMessage } from 'node:http'
+import { request, type RequestOptions } from 'node:https'
+import { join } from 'node:path'
+import type { NotificationKind, PushDevice, PushState, SubscribeBody } from '../shared/types.ts'
+import { requireHuman, type Actor, type App } from './app.ts'
+import { now } from './db.ts'
+import { AppError, badRequest, conflict, messageOf, notFound } from './errors.ts'
+import { boardCounts } from './notifications.ts'
+import { projectLabel } from './projects.ts'
+import { createVapid, encrypt, newKeyPair, publicKeyOf, type KeyPair } from './push-crypto.ts'
+import { isPushEndpoint, isReceiver } from './push-endpoint.ts'
+
+const MAX_SUBSCRIPTIONS = 20
+const MAX_PARALLEL = 4
+const MAX_ANSWER_BYTES = 2048
+const REQUEST_TIMEOUT_MS = 15_000
+const RETRY_MS = [10_000, 60_000, 300_000, 1_800_000]
+const MAX_RETRY_AFTER_MS = 3_600_000
+const KEPT_JOBS_MS = 7 * 24 * 3_600_000
+const TEST_PAUSE_MS = 5000
+
+interface SubscriptionRow {
+  id: number
+  endpoint: string
+  p256dh: string
+  auth: string
+  origin: string
+  label: string
+  created_at: string
+  last_success_at: string | null
+  last_error: string | null
+}
+
+interface JobRow {
+  id: number
+  subscription_id: number
+  notification_id: number
+  attempts: number
+}
+
+interface PushText {
+  title: string
+  body: string
+  path: string
+  tag: string
+}
+
+export interface PushAnswer {
+  status: number
+  /** The error word of Apple. The rest of the answer is dropped. */
+  reason: string | null
+  retryAfter: string | null
+}
+
+export type PushRequest = (endpoint: string, headers: Record<string, string>, body: Buffer) => Promise<PushAnswer>
+
+type Outcome =
+  | { state: 'sent' | 'gone'; error: null }
+  | { state: 'failed'; error: string }
+  | { state: 'retry'; error: string; retryAfterMs: number | null }
+
+/** The only request to a push service. The tests pass another address and certificate. */
+export function requestPush(
+  endpoint: string,
+  headers: Record<string, string>,
+  body: Buffer,
+  options: RequestOptions = {},
+  timeoutMs = REQUEST_TIMEOUT_MS,
+): Promise<PushAnswer> {
+  return new Promise((resolve, reject) => {
+    let answer: (() => void) | undefined
+    const signal = AbortSignal.timeout(timeoutMs)
+    const call = request(
+      endpoint,
+      { ...options, method: 'POST', agent: false, signal, headers: { ...headers, 'Content-Length': body.length } },
+      (response) => {
+        const chunks: Buffer[] = []
+        let size = 0
+        answer = () => resolve(readAnswer(response, Buffer.concat(chunks)))
+        response.on('data', (chunk: Buffer) => {
+          chunks.push(chunk.subarray(0, MAX_ANSWER_BYTES - size))
+          size += chunk.length
+          if (size >= MAX_ANSWER_BYTES) response.destroy()
+        })
+        response.on('error', () => {})
+        response.on('close', answer)
+      },
+    )
+    // The status counts, also if the rest of the answer does not come.
+    call.on('error', (error) => (answer ? answer() : reject(error)))
+    call.end(body)
+  })
+}
+
+function readAnswer(response: IncomingMessage, body: Buffer): PushAnswer {
+  let reason: unknown
+  try {
+    reason = JSON.parse(body.toString('utf8'))?.reason
+  } catch {
+    // Most push services answer with a text or nothing.
+  }
+  return {
+    status: response.statusCode!,
+    reason: typeof reason === 'string' && /^[A-Za-z]{1,40}$/.test(reason) ? reason : null,
+    retryAfter: response.headers['retry-after'] ?? null,
+  }
+}
+
+export type Push = ReturnType<typeof createPush>
+
+export function createPush(app: App, send: PushRequest) {
+  const keys = loadKeys(app)
+  const authorization = keys && createVapid(keys)
+  /** Jobs whose request runs now, so that a second start does not take them again. */
+  const onTheWay = new Set<number>()
+  const testedAt = new Map<number, number>()
+
+  /** Sends all due jobs. */
+  function pump(): void {
+    if (!keys) return
+    while (onTheWay.size < MAX_PARALLEL) {
+      const job = app.db
+        .all<JobRow>(
+          "SELECT * FROM push_jobs WHERE state = 'pending' AND next_try_at <= ? ORDER BY id LIMIT ?",
+          now(),
+          MAX_PARALLEL,
+        )
+        .find(({ id }) => !onTheWay.has(id))
+      if (!job) return
+      onTheWay.add(job.id)
+      run(job)
+        .finally(() => onTheWay.delete(job.id))
+        .then(pump, (error: unknown) => app.log('error', 'push.job', { id: job.id, error: messageOf(error) }))
+    }
+  }
+
+  async function run(job: JobRow): Promise<void> {
+    const subscription = subscriptionById(app, job.subscription_id)
+    const text = textOf(app, job.notification_id)
+    if (!subscription || !text) {
+      saveJob(app, job, { state: 'skipped' })
+      return
+    }
+    let outcome: Outcome
+    try {
+      outcome = await deliver(subscription, text)
+    } catch (error) {
+      app.log('error', 'push.job', { id: job.id, error: messageOf(error) })
+      outcome = { state: 'failed', error: 'Internal error' }
+    }
+    app.db.tx(() => {
+      saveOutcome(app, subscription, outcome)
+      if (outcome.state === 'gone') return
+      const waitMs = outcome.state === 'retry' ? RETRY_MS[job.attempts] : undefined
+      if (outcome.state !== 'retry') saveJob(app, job, { state: outcome.state })
+      else if (waitMs === undefined) saveJob(app, job, { state: 'failed' })
+      else saveJob(app, job, { state: 'pending', waitMs: outcome.retryAfterMs ?? waitMs })
+    })
+  }
+
+  async function deliver(subscription: SubscriptionRow, text: PushText): Promise<Outcome> {
+    const payload = JSON.stringify({
+      web_push: 8030,
+      notification: {
+        title: text.title,
+        body: text.body,
+        navigate: subscription.origin + text.path,
+        tag: text.tag,
+      },
+      app_badge: String(boardCounts(app).unreadNotifications),
+    })
+    const body = encrypt(payload, subscription)
+    if (!isPushEndpoint(subscription.endpoint)) return { state: 'failed', error: 'This push service is not allowed' }
+    const headers = {
+      TTL: '86400',
+      Urgency: 'high',
+      'Content-Type': 'application/octet-stream',
+      'Content-Encoding': 'aes128gcm',
+      Authorization: authorization!(new URL(subscription.endpoint).origin),
+    }
+    let answer: PushAnswer
+    try {
+      answer = await send(subscription.endpoint, headers, body)
+    } catch {
+      return { state: 'retry', error: 'No answer from the push service', retryAfterMs: null }
+    }
+    return outcomeOf(answer)
+  }
+
+  return {
+    pump,
+
+    /** Runs at the start and at an interval, because no change of the board tells that a retry is due. */
+    tick(): void {
+      const limit = new Date(Date.now() - KEPT_JOBS_MS).toISOString()
+      app.db.run("DELETE FROM push_jobs WHERE state != 'pending' AND created_at < ?", limit)
+      pump()
+    },
+
+    state(): PushState {
+      const rows = app.db.all<SubscriptionRow>('SELECT * FROM push_subscriptions ORDER BY id')
+      return { available: keys !== null, publicKey: keys?.publicKey ?? null, subscriptions: rows.map(toDevice) }
+    },
+
+    /** The same endpoint updates its row. */
+    subscribe(actor: Actor, origin: string, { endpoint, keys: receiver, label }: SubscribeBody): PushDevice {
+      requireHuman(actor)
+      requireKeys(keys)
+      if (!isPushEndpoint(endpoint)) throw badRequest('This push service is not allowed')
+      if (!isReceiver(receiver)) throw badRequest('The keys of the subscription are not valid')
+      return app.db.tx(() => {
+        const known = app.db.get('SELECT id FROM push_subscriptions WHERE endpoint = ?', endpoint)
+        const { count } = app.db.get<{ count: number }>('SELECT COUNT(*) AS count FROM push_subscriptions')!
+        if (!known && count >= MAX_SUBSCRIPTIONS) {
+          throw conflict(`Push is on for ${MAX_SUBSCRIPTIONS} devices`, 'Delete a device first.')
+        }
+        app.db.run(
+          `INSERT INTO push_subscriptions (endpoint, p256dh, auth, origin, label, created_at) VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT (endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth,
+             origin = excluded.origin, label = excluded.label, last_error = NULL`,
+          endpoint,
+          receiver.p256dh,
+          receiver.auth,
+          origin,
+          label,
+          now(),
+        )
+        app.db.changed('notifications')
+        return toDevice(
+          app.db.get<SubscriptionRow>('SELECT * FROM push_subscriptions WHERE endpoint = ?', endpoint)!,
+        )
+      })
+    },
+
+    unsubscribe(actor: Actor, id: number): void {
+      requireHuman(actor)
+      app.db.tx(() => {
+        if (app.db.run('DELETE FROM push_subscriptions WHERE id = ?', id) === 0) throw unknownDevice()
+        app.db.changed('notifications')
+      })
+    },
+
+    async sendTest(actor: Actor, id: number): Promise<void> {
+      requireHuman(actor)
+      requireKeys(keys)
+      const subscription = subscriptionById(app, id)
+      if (!subscription) throw unknownDevice()
+      if (Date.now() - (testedAt.get(id) ?? 0) < TEST_PAUSE_MS) throw conflict('Wait 5 seconds before the next test')
+      testedAt.set(id, Date.now())
+      const outcome = await deliver(subscription, { title: 'Kanban', body: 'Push works', path: '/n', tag: 'test' })
+      app.db.tx(() => saveOutcome(app, subscription, outcome))
+      if (outcome.state === 'gone') throw new AppError('bad_gateway', 'The subscription of this device has expired')
+      if (outcome.state !== 'sent') throw new AppError('bad_gateway', `Push failed: ${outcome.error}`)
+    },
+  }
+}
+
+function requireKeys(keys: KeyPair | null): void {
+  if (!keys) throw new AppError('unavailable', 'The push key cannot be used. See logs/server.log.')
+}
+
+const unknownDevice = () => notFound('This device does not exist')
+
+/** Null means that push is off. */
+function loadKeys(app: App): KeyPair | null {
+  const file = join(app.home, 'push-key.json')
+  try {
+    if (!existsSync(file)) {
+      // The subscriptions belong to the old key. They go first, so that a crash in between leaves none of them.
+      app.db.run('DELETE FROM push_subscriptions')
+      writeFileSync(file, `${JSON.stringify(newKeyPair())}\n`, { flag: 'wx', mode: 0o600 })
+    }
+    return readKeys(file)
+  } catch (error) {
+    // The error of the JSON parser has a part of the content, so it stays out of the log.
+    app.log('error', 'push.key', { file, code: (error as NodeJS.ErrnoException).code ?? 'invalid' })
+    return null
+  }
+}
+
+function readKeys(file: string): KeyPair {
+  const { publicKey, privateKey } = JSON.parse(readFileSync(file, 'utf8')) as KeyPair
+  if (Buffer.from(privateKey, 'base64url').length !== 32 || publicKeyOf(privateKey) !== publicKey) {
+    throw new Error('The keys do not match')
+  }
+  return { publicKey, privateKey }
+}
+
+function subscriptionById(app: App, id: number): SubscriptionRow | undefined {
+  return app.db.get<SubscriptionRow>('SELECT * FROM push_subscriptions WHERE id = ?', id)
+}
+
+function toDevice(row: SubscriptionRow): PushDevice {
+  return {
+    id: row.id,
+    label: row.label,
+    endpointHash: createHash('sha256').update(row.endpoint).digest('hex'),
+    createdAt: row.created_at,
+    lastSuccessAt: row.last_success_at,
+    lastError: row.last_error,
+  }
+}
+
+function outcomeOf({ status, reason, retryAfter }: PushAnswer): Outcome {
+  if (status >= 200 && status <= 202) return { state: 'sent', error: null }
+  if (status === 404 || status === 410) return { state: 'gone', error: null }
+  const error = reason ? `${status} ${reason}` : String(status)
+  if (status !== 429 && status < 500) return { state: 'failed', error }
+  return { state: 'retry', error, retryAfterMs: retryAfterMs(retryAfter) }
+}
+
+/** The header has seconds or a date. */
+function retryAfterMs(value: string | null): number | null {
+  if (value === null) return null
+  const ms = /^\d+$/.test(value) ? Number(value) * 1000 : Date.parse(value) - Date.now()
+  return Number.isNaN(ms) ? null : Math.min(Math.max(ms, 0), MAX_RETRY_AFTER_MS)
+}
+
+/** An id can belong to a new device after a delete, so the endpoint must match too. */
+function saveOutcome(app: App, { id, endpoint }: SubscriptionRow, { state, error }: Outcome): void {
+  if (state === 'sent') {
+    app.db.run('UPDATE push_subscriptions SET last_success_at = ? WHERE id = ? AND endpoint = ?', now(), id, endpoint)
+  } else {
+    app.log('warn', `push.${state}`, { subscription: id, error })
+  }
+  const changed =
+    state === 'gone'
+      ? app.db.run('DELETE FROM push_subscriptions WHERE id = ? AND endpoint = ?', id, endpoint)
+      : app.db.run(
+          'UPDATE push_subscriptions SET last_error = :error WHERE id = :id AND endpoint = :endpoint AND last_error IS NOT :error',
+          { error, id, endpoint },
+        )
+  if (changed > 0) app.db.changed('notifications')
+}
+
+/** An id can belong to a new job after a delete, so the notification must match too. */
+function saveJob(
+  app: App,
+  job: JobRow,
+  next: { state: 'sent' | 'failed' | 'skipped' } | { state: 'pending'; waitMs: number },
+): void {
+  app.db.run(
+    'UPDATE push_jobs SET state = ?, attempts = ?, next_try_at = ? WHERE id = ? AND notification_id = ?',
+    next.state,
+    next.state === 'skipped' ? job.attempts : job.attempts + 1,
+    'waitMs' in next ? new Date(Date.now() + next.waitMs).toISOString() : null,
+    job.id,
+    job.notification_id,
+  )
+}
+
+/**
+ * The lock screen shows this text, so it has no context, no answer and no error.
+ * Null means that the notification is read or gone.
+ */
+function textOf(app: App, notificationId: number): PushText | null {
+  const row = app.db.get<{
+    kind: NotificationKind
+    project_id: string
+    question_number: number | null
+    question: string | null
+    ticket_key: string | null
+    ticket_title: string | null
+  }>(
+    `SELECT n.kind, n.project_id, n.question_number, q.question, p.prefix || '-' || t.number AS ticket_key,
+       t.title AS ticket_title
+     FROM notifications n
+     LEFT JOIN questions q ON q.number = n.question_number
+     LEFT JOIN tickets t ON t.id = n.ticket_id
+     LEFT JOIN projects p ON p.id = t.project_id
+     WHERE n.id = ? AND n.read_at IS NULL AND n.deleted_at IS NULL`,
+    notificationId,
+  )
+  if (!row) return null
+  const isQuestion = row.question_number !== null
+  const key = isQuestion ? `Q-${row.question_number}` : row.ticket_key!
+  const title = {
+    question: `${key} ${shorten(projectLabel(app, row.project_id), 40)}`,
+    review: `${key} ready for review`,
+    delivery_failed: `${key} not delivered`,
+  }[row.kind]
+  return {
+    title,
+    body: isQuestion ? shorten(row.question!, 120) : shorten(row.ticket_title!, 80),
+    path: `/${isQuestion ? 'q' : 't'}/${key}`,
+    tag: `n${notificationId}`,
+  }
+}
+
+function shorten(text: string, max: number): string {
+  const characters = [...text]
+  return characters.length <= max ? text : `${characters.slice(0, max - 1).join('').trimEnd()}…`
+}

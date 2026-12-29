@@ -1,4 +1,4 @@
-import { LIMITS } from '../shared/types.ts'
+import { LIMITS, type SubscribeBody } from '../shared/types.ts'
 import { HUMAN, type App } from './app.ts'
 import { badRequest, notFound } from './errors.ts'
 import type { Events } from './events.ts'
@@ -27,6 +27,8 @@ import {
 import { projectThreads, setOrchestrator } from './orchestrator.ts'
 import { resolveDelivery, retryDelivery } from './outbox.ts'
 import { answerQuestion, deleteQuestion, getQuestion, listQuestions } from './questions.ts'
+import { MAX_ENDPOINT } from './push-endpoint.ts'
+import type { Push } from './push.ts'
 import { isThreadId } from './t3-cli.ts'
 import { setTags } from './tags.ts'
 import {
@@ -40,8 +42,11 @@ import {
   moveTicket,
 } from './tickets.ts'
 
+const MAX_KEY = 100
+const MAX_LABEL = 60
+
 /** The routes of the two web listeners. Access is checked before, in access.ts. */
-export function humanRoutes(app: App, events: Events): Route[] {
+export function humanRoutes(app: App, events: Events, push: Push): Route[] {
   return [
     route('GET', '/api/state', () => ok(boardState(app, HUMAN))),
     route('GET', '/api/events', ({ req, res }) => {
@@ -133,6 +138,20 @@ export function humanRoutes(app: App, events: Events): Route[] {
     route('DELETE', '/api/notifications', () => ok(deleteAllNotifications(app, HUMAN))),
     route('DELETE', '/api/notifications/:id', (call) => ok(deleteNotification(app, HUMAN, numberParam(call)))),
 
+    route('GET', '/api/push', () => ok(push.state())),
+    // The access check allows a change only with the one origin of this listener.
+    route('POST', '/api/push/subscriptions', async ({ req, body }) =>
+      created(push.subscribe(HUMAN, req.headers.origin!, subscriptionField(await body()))),
+    ),
+    route('DELETE', '/api/push/subscriptions/:id', (call) => {
+      push.unsubscribe(HUMAN, numberParam(call))
+      return noContent()
+    }),
+    route('POST', '/api/push/subscriptions/:id/test', async (call) => {
+      await push.sendTest(HUMAN, numberParam(call))
+      return noContent()
+    }),
+
     route('POST', '/api/deliveries/:id/retry', (call) => ok(retryDelivery(app, HUMAN, numberParam(call)))),
     route('POST', '/api/deliveries/:id/resolve', (call) => ok(resolveDelivery(app, HUMAN, numberParam(call)))),
   ]
@@ -150,6 +169,19 @@ function answerField(fields: Fields): { option: number } | { text: string } {
   const hasText = fields.text !== undefined
   if ((option === undefined) === !hasText) throw badRequest('Send exactly one of "option" and "text"')
   return option === undefined ? { text: requiredText(fields, 'text', LIMITS.answer) } : { option }
+}
+
+function subscriptionField(fields: Fields): SubscribeBody {
+  const keys = fields.keys
+  if (typeof keys !== 'object' || keys === null) throw badRequest('"keys" must be an object')
+  return {
+    endpoint: textField(fields, 'endpoint', MAX_ENDPOINT),
+    keys: {
+      p256dh: textField(keys as Fields, 'p256dh', MAX_KEY),
+      auth: textField(keys as Fields, 'auth', MAX_KEY),
+    },
+    label: lineField(fields, 'label', MAX_LABEL),
+  }
 }
 
 function notificationIds(fields: Fields): number[] | 'all' {

@@ -13,6 +13,7 @@ import { resumePreviews, stopPreviews, sweepMedia } from './media.ts'
 import { shellWord } from './messages.ts'
 import { createOutboxWorker } from './outbox.ts'
 import { refreshProjects } from './projects.ts'
+import { createPush, requestPush } from './push.ts'
 import { agentRoutes } from './routes-agent.ts'
 import { humanRoutes } from './routes-human.ts'
 import { T3Cli } from './t3-cli.ts'
@@ -21,6 +22,7 @@ import { T3Db } from './t3-db.ts'
 const MAX_SOCKET_PATH_BYTES = 100
 const PROJECTS_INTERVAL_MS = 60_000
 const SWEEP_INTERVAL_MS = 3_600_000
+const PUSH_INTERVAL_MS = 30_000
 const STOP_TIMEOUT_MS = 5000
 
 async function main(): Promise<void> {
@@ -56,12 +58,13 @@ async function main(): Promise<void> {
     t3db: new T3Db(config.t3Database, log),
   }
 
+  const push = createPush(app, requestPush)
   const events = new Events()
   const listeners = await listen({
     config,
     webFolder: webFolder(),
     socketPath,
-    humanRoutes: humanRoutes(app, events),
+    humanRoutes: humanRoutes(app, events, push),
     agentRoutes: agentRoutes(app),
     log,
   })
@@ -76,16 +79,19 @@ async function main(): Promise<void> {
     setImmediate(() => {
       isPlanned = false
       outbox.pump()
+      push.pump()
     })
   }
   outbox.recover()
   outbox.pump()
+  push.tick()
   resumePreviews(app)
   const sweep = () => void sweepMedia(app).catch((error) => log('error', 'media.sweep', { error: messageOf(error) }))
   sweep()
   const timers = [
     setInterval(() => refreshProjects(app), PROJECTS_INTERVAL_MS),
     setInterval(sweep, SWEEP_INTERVAL_MS),
+    setInterval(push.tick, PUSH_INTERVAL_MS),
   ]
   log('info', 'server.started', { localPort: config.localPort, tailnetPort: config.tailnetPort })
   console.log(`kanban runs on http://127.0.0.1:${config.localPort}`)

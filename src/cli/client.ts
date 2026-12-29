@@ -12,6 +12,7 @@ const EXIT_CODES: Record<ErrorCode, number> = {
   forbidden: 1,
   internal: 1,
   unavailable: 5,
+  bad_gateway: 1,
 }
 
 export class CliError extends Error {

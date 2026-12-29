@@ -207,6 +207,25 @@ export interface ProjectThread extends ThreadRef {
   updatedAt: string
 }
 
+/** A device that gets push notifications. */
+export interface PushDevice {
+  id: number
+  label: string
+  /** SHA-256 of the endpoint in hex, so that a device finds itself. */
+  endpointHash: string
+  createdAt: string
+  lastSuccessAt: string | null
+  lastError: string | null
+}
+
+/** GET /api/push */
+export interface PushState {
+  /** False if the server cannot use its push key. */
+  available: boolean
+  publicKey: string | null
+  subscriptions: PushDevice[]
+}
+
 export type ErrorCode =
   | 'bad_request'
   | 'forbidden'
@@ -214,6 +233,7 @@ export type ErrorCode =
   | 'conflict'
   | 'too_large'
   | 'unavailable'
+  | 'bad_gateway'
   | 'internal'
 
 export interface ApiError {
@@ -294,6 +314,14 @@ export interface AnswerBody {
 export interface ReadNotificationsBody {
   ids?: number[]
   all?: true
+}
+
+/** POST /api/push/subscriptions. The result is the PushDevice. */
+export interface SubscribeBody {
+  endpoint: string
+  /** Base64url. */
+  keys: { p256dh: string; auth: string }
+  label: string
 }
 
 /* Bodies and results of the agent routes. */
