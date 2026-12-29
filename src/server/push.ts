@@ -16,6 +16,8 @@ const MAX_SUBSCRIPTIONS = 20
 const MAX_PARALLEL = 4
 const MAX_ANSWER_BYTES = 2048
 const REQUEST_TIMEOUT_MS = 15_000
+/** An older notification is no longer news, also for the push service. */
+const MAX_AGE_MS = 24 * 3_600_000
 const RETRY_MS = [10_000, 60_000, 300_000, 1_800_000]
 const MAX_RETRY_AFTER_MS = 3_600_000
 const KEPT_JOBS_MS = 7 * 24 * 3_600_000
@@ -59,7 +61,7 @@ export type PushRequest = (endpoint: string, headers: Record<string, string>, bo
 type Outcome =
   | { state: 'sent' | 'gone'; error: null }
   | { state: 'failed'; error: string }
-  | { state: 'retry'; error: string; retryAfterMs: number | null }
+  | { state: 'retry'; error: string; retryAfterMs: number }
 
 /** The only request to a push service. The tests pass another address and certificate. */
 export function requestPush(
@@ -115,7 +117,8 @@ export function createPush(app: App, send: PushRequest) {
   const authorization = keys && createVapid(keys)
   /** Jobs whose request runs now, so that a second start does not take them again. */
   const onTheWay = new Set<number>()
-  const testedAt = new Map<number, number>()
+  /** By endpoint hash. */
+  const testedAt = new Map<string, number>()
 
   /** Sends all due jobs. */
   function pump(): void {
@@ -137,26 +140,24 @@ export function createPush(app: App, send: PushRequest) {
   }
 
   async function run(job: JobRow): Promise<void> {
-    const subscription = subscriptionById(app, job.subscription_id)
-    const text = textOf(app, job.notification_id)
-    if (!subscription || !text) {
-      saveJob(app, job, { state: 'skipped' })
-      return
-    }
+    let subscription: SubscriptionRow | undefined
     let outcome: Outcome
     try {
+      subscription = subscriptionById(app, job.subscription_id)
+      const text = textOf(app, job.notification_id)
+      if (!subscription || !text) return saveJob(app, job, { state: 'skipped' })
       outcome = await deliver(subscription, text)
     } catch (error) {
       app.log('error', 'push.job', { id: job.id, error: messageOf(error) })
       outcome = { state: 'failed', error: 'Internal error' }
     }
     app.db.tx(() => {
-      saveOutcome(app, subscription, outcome)
+      if (subscription) saveOutcome(app, subscription, outcome)
       if (outcome.state === 'gone') return
       const waitMs = outcome.state === 'retry' ? RETRY_MS[job.attempts] : undefined
       if (outcome.state !== 'retry') saveJob(app, job, { state: outcome.state })
       else if (waitMs === undefined) saveJob(app, job, { state: 'failed' })
-      else saveJob(app, job, { state: 'pending', waitMs: outcome.retryAfterMs ?? waitMs })
+      else saveJob(app, job, { state: 'pending', waitMs: Math.max(waitMs, outcome.retryAfterMs) })
     })
   }
 
@@ -174,7 +175,7 @@ export function createPush(app: App, send: PushRequest) {
     const body = encrypt(payload, subscription)
     if (!isPushEndpoint(subscription.endpoint)) return { state: 'failed', error: 'This push service is not allowed' }
     const headers = {
-      TTL: '86400',
+      TTL: String(MAX_AGE_MS / 1000),
       Urgency: 'high',
       'Content-Type': 'application/octet-stream',
       'Content-Encoding': 'aes128gcm',
@@ -184,7 +185,7 @@ export function createPush(app: App, send: PushRequest) {
     try {
       answer = await send(subscription.endpoint, headers, body)
     } catch {
-      return { state: 'retry', error: 'No answer from the push service', retryAfterMs: null }
+      return { state: 'retry', error: 'No answer from the push service', retryAfterMs: 0 }
     }
     return outcomeOf(answer)
   }
@@ -195,7 +196,7 @@ export function createPush(app: App, send: PushRequest) {
     /** Runs at the start and at an interval, because no change of the board tells that a retry is due. */
     tick(): void {
       const limit = new Date(Date.now() - KEPT_JOBS_MS).toISOString()
-      app.db.run("DELETE FROM push_jobs WHERE state != 'pending' AND created_at < ?", limit)
+      app.db.run("DELETE FROM push_jobs WHERE created_at < ?", limit)
       pump()
     },
 
@@ -234,21 +235,22 @@ export function createPush(app: App, send: PushRequest) {
       })
     },
 
-    unsubscribe(actor: Actor, id: number): void {
+    unsubscribe(actor: Actor, endpointHash: string): void {
       requireHuman(actor)
       app.db.tx(() => {
-        if (app.db.run('DELETE FROM push_subscriptions WHERE id = ?', id) === 0) throw unknownDevice()
+        app.db.run('DELETE FROM push_subscriptions WHERE id = ?', subscriptionByHash(app, endpointHash).id)
         app.db.changed('notifications')
       })
     },
 
-    async sendTest(actor: Actor, id: number): Promise<void> {
+    async sendTest(actor: Actor, endpointHash: string): Promise<void> {
       requireHuman(actor)
       requireKeys(keys)
-      const subscription = subscriptionById(app, id)
-      if (!subscription) throw unknownDevice()
-      if (Date.now() - (testedAt.get(id) ?? 0) < TEST_PAUSE_MS) throw conflict('Wait 5 seconds before the next test')
-      testedAt.set(id, Date.now())
+      const subscription = subscriptionByHash(app, endpointHash)
+      if (Date.now() - (testedAt.get(endpointHash) ?? 0) < TEST_PAUSE_MS) {
+        throw conflict('Wait 5 seconds before the next test')
+      }
+      testedAt.set(endpointHash, Date.now())
       const outcome = await deliver(subscription, { title: 'Kanban', body: 'Push works', path: '/n', tag: 'test' })
       app.db.tx(() => saveOutcome(app, subscription, outcome))
       if (outcome.state === 'gone') throw new AppError('bad_gateway', 'The subscription of this device has expired')
@@ -260,8 +262,6 @@ export function createPush(app: App, send: PushRequest) {
 function requireKeys(keys: KeyPair | null): void {
   if (!keys) throw new AppError('unavailable', 'The push key cannot be used. See logs/server.log.')
 }
-
-const unknownDevice = () => notFound('This device does not exist')
 
 /** Null means that push is off. */
 function loadKeys(app: App): KeyPair | null {
@@ -292,11 +292,22 @@ function subscriptionById(app: App, id: number): SubscriptionRow | undefined {
   return app.db.get<SubscriptionRow>('SELECT * FROM push_subscriptions WHERE id = ?', id)
 }
 
+/** A device is known by its hash, because the id of a deleted row can belong to a new device. */
+function subscriptionByHash(app: App, endpointHash: string): SubscriptionRow {
+  const rows = app.db.all<SubscriptionRow>('SELECT * FROM push_subscriptions')
+  const row = rows.find(({ endpoint }) => hashOf(endpoint) === endpointHash)
+  if (!row) throw notFound('This device does not exist')
+  return row
+}
+
+function hashOf(endpoint: string): string {
+  return createHash('sha256').update(endpoint).digest('hex')
+}
+
 function toDevice(row: SubscriptionRow): PushDevice {
   return {
-    id: row.id,
     label: row.label,
-    endpointHash: createHash('sha256').update(row.endpoint).digest('hex'),
+    endpointHash: hashOf(row.endpoint),
     createdAt: row.created_at,
     lastSuccessAt: row.last_success_at,
     lastError: row.last_error,
@@ -312,10 +323,10 @@ function outcomeOf({ status, reason, retryAfter }: PushAnswer): Outcome {
 }
 
 /** The header has seconds or a date. */
-function retryAfterMs(value: string | null): number | null {
-  if (value === null) return null
+function retryAfterMs(value: string | null): number {
+  if (value === null) return 0
   const ms = /^\d+$/.test(value) ? Number(value) * 1000 : Date.parse(value) - Date.now()
-  return Number.isNaN(ms) ? null : Math.min(Math.max(ms, 0), MAX_RETRY_AFTER_MS)
+  return Number.isNaN(ms) ? 0 : Math.min(ms, MAX_RETRY_AFTER_MS)
 }
 
 /** An id can belong to a new device after a delete, so the endpoint must match too. */
@@ -353,7 +364,7 @@ function saveJob(
 
 /**
  * The lock screen shows this text, so it has no context, no answer and no error.
- * Null means that the notification is read or gone.
+ * Null means that the notification is read, gone or too old.
  */
 function textOf(app: App, notificationId: number): PushText | null {
   const row = app.db.get<{
@@ -370,8 +381,9 @@ function textOf(app: App, notificationId: number): PushText | null {
      LEFT JOIN questions q ON q.number = n.question_number
      LEFT JOIN tickets t ON t.id = n.ticket_id
      LEFT JOIN projects p ON p.id = t.project_id
-     WHERE n.id = ? AND n.read_at IS NULL AND n.deleted_at IS NULL`,
+     WHERE n.id = ? AND n.read_at IS NULL AND n.deleted_at IS NULL AND n.created_at > ?`,
     notificationId,
+    new Date(Date.now() - MAX_AGE_MS).toISOString(),
   )
   if (!row) return null
   const isQuestion = row.question_number !== null

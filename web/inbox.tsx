@@ -150,7 +150,7 @@ function Push() {
           Push
           <span class="grow" />
           {own && (
-            <button class="action" disabled={busy.value} onClick={() => void act(() => api.testPush(own.id))}>
+            <button class="action" disabled={busy.value} onClick={() => void act(() => api.testPush(own.endpointHash))}>
               Send test
             </button>
           )}
@@ -162,7 +162,7 @@ function Push() {
               aria-label="Push"
               aria-checked={!!own}
               disabled={busy.value}
-              onClick={() => void (own ? turnOff(own.id) : turnOn())}
+              onClick={() => void (own ? turnOff(own.endpointHash) : turnOn())}
             >
               <i class="switch" />
             </button>
@@ -170,14 +170,14 @@ function Push() {
         </div>
       )}
       {others.map((device) => (
-        <div class="line device" key={device.id}>
+        <div class="line device" key={device.endpointHash}>
           {device.label}
           {device.lastError && <span class="error">{device.lastError}</span>}
           <span class="grow" />
           <button
             aria-label={'Remove ' + device.label}
             onClick={() => {
-              if (confirm('Remove ' + device.label + '?')) void act(() => removeDevice(device.id))
+              if (confirm('Remove ' + device.label + '?')) void act(() => removeDevice(device.endpointHash))
             }}
           >
             <Icon name="close" size={17} />

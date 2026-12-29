@@ -141,6 +141,7 @@ interface Job {
 
 const jobs = (app: App) =>
   app.db.all<Job>('SELECT state, attempts, next_try_at FROM push_jobs ORDER BY id').map((job) => ({ ...job }))
+const hashOf = (endpoint: string) => createHash('sha256').update(endpoint).digest('hex')
 const errorsOf = (app: App) => app.db.all<{ last_error: string | null }>('SELECT last_error FROM push_subscriptions')
 const makeDue = (app: App) => app.db.run("UPDATE push_jobs SET next_try_at = '2000' WHERE state = 'pending'")
 
@@ -271,7 +272,7 @@ test('the worker checks the address again before a request', async (t) => {
   push.pump()
   await tried(app, 1)
   assert.equal(jobs(app)[0]!.state, 'failed')
-  await assert.rejects(push.sendTest(HUMAN, 1), /This push service is not allowed/)
+  await assert.rejects(push.sendTest(HUMAN, hashOf('https://localhost/abc')), /This push service is not allowed/)
   assert.equal(service.received.length, 0)
 })
 
@@ -391,6 +392,52 @@ test('a temporary error is tried again, and then the job fails', async (t) => {
   assert.equal(errorsOf(app)[0]!.last_error, null)
 })
 
+test('a short Retry-After does not shorten the normal wait', async (t) => {
+  const { app, service, push } = await setUp(t)
+  push.subscribe(HUMAN, LOCAL, new Device('https://web.push.apple.com/abc').body())
+  const values = ['0', '5', new Date(Date.now() - 60_000).toUTCString(), 'soon']
+  for (const [index, value] of values.entries()) {
+    service.answer = (response) => response.writeHead(429, { 'Retry-After': value }).end()
+    ask(app)
+    push.pump()
+    await waitFor(value, () => jobs(app)[index]!.attempts === 1)
+    const wait = Date.parse(jobs(app)[index]!.next_try_at!) - Date.now()
+    assert.ok(wait > 5000 && wait <= 10_000, `${value}: ${wait}`)
+  }
+  assert.equal(service.received.length, values.length)
+})
+
+test('an old notification is not sent, and an old job is removed in each state', async (t) => {
+  const { app, service, push } = await setUp(t)
+  push.subscribe(HUMAN, LOCAL, new Device('https://web.push.apple.com/abc').body())
+  const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString()
+  for (let index = 0; index < 4; index++) ask(app)
+  app.db.run('UPDATE notifications SET created_at = ? WHERE id = 1', hoursAgo(25))
+  app.db.run('UPDATE notifications SET created_at = ? WHERE id = 2', hoursAgo(23))
+  app.db.run('UPDATE push_jobs SET created_at = ? WHERE id IN (3, 4)', hoursAgo(7 * 24 + 1))
+  app.db.run("UPDATE push_jobs SET state = 'failed' WHERE id = 4")
+  push.tick()
+  await waitFor('send', () => jobs(app).every((job) => job.state !== 'pending'))
+  assert.deepEqual(jobs(app).map(({ state }) => state), ['skipped', 'sent'])
+  assert.equal(service.received.length, 1)
+})
+
+test('an error before the send ends the job', async (t) => {
+  const { app, service, push } = await setUp(t)
+  push.subscribe(HUMAN, LOCAL, new Device('https://web.push.apple.com/abc').body())
+  ask(app)
+  const get = app.db.get.bind(app.db)
+  t.mock.method(app.db, 'get', (query: string, ...values: []) => {
+    if (query.includes('FROM notifications n')) throw new Error('No text')
+    return get(query, ...values)
+  })
+  push.pump()
+  await tried(app, 1)
+  assert.equal(jobs(app)[0]!.state, 'failed')
+  assert.equal(errorsOf(app)[0]!.last_error, 'Internal error')
+  assert.equal(service.received.length, 0)
+})
+
 test('other answers of a push service', async (t) => {
   const { app, service, push } = await setUp(t)
   push.subscribe(HUMAN, LOCAL, new Device('https://web.push.apple.com/abc').body())
@@ -472,8 +519,9 @@ test('a request for a deleted device does not change the device that has its id 
   ask(app)
   push.pump()
   await waitFor('request', () => slow)
-  push.unsubscribe(HUMAN, 1)
-  assert.equal(push.subscribe(HUMAN, LOCAL, new Device('https://web.push.apple.com/new').body()).id, 1)
+  push.unsubscribe(HUMAN, hashOf('https://web.push.apple.com/old'))
+  push.subscribe(HUMAN, LOCAL, new Device('https://web.push.apple.com/new').body())
+  assert.equal(app.db.get<{ id: number }>('SELECT id FROM push_subscriptions')!.id, 1)
   service.answer = (response) => response.writeHead(201).end()
   ask(app)
   push.pump()
@@ -486,21 +534,29 @@ test('a request for a deleted device does not change the device that has its id 
 test('a test push', async (t) => {
   const { app, service, push } = await setUp(t)
   const device = new Device('https://web.push.apple.com/abc')
-  const { id } = push.subscribe(HUMAN, PUBLIC, device.body())
+  const { endpointHash: hash } = push.subscribe(HUMAN, PUBLIC, device.body())
   ask(app)
-  await push.sendTest(HUMAN, id)
+  await push.sendTest(HUMAN, hash)
   assert.deepEqual(device.read(service.received[0]!.body), {
     web_push: 8030,
     notification: { title: 'Kanban', body: 'Push works', navigate: `${PUBLIC}/n`, tag: 'test' },
     app_badge: '1',
   })
-  await assert.rejects(push.sendTest(HUMAN, id), { code: 'conflict' })
-  await assert.rejects(push.sendTest(HUMAN, 99), { code: 'not_found' })
-  await assert.rejects(push.sendTest(AGENT, id), { code: 'forbidden' })
+  await assert.rejects(push.sendTest(HUMAN, hash), { code: 'conflict' })
+  await assert.rejects(push.sendTest(HUMAN, hashOf('other')), { code: 'not_found' })
+  await assert.rejects(push.sendTest(AGENT, hash), { code: 'forbidden' })
+
+  // The next device gets the id of the deleted one, but not its pause.
+  push.unsubscribe(HUMAN, hash)
+  const next = push.subscribe(HUMAN, PUBLIC, new Device('https://web.push.apple.com/next').body())
+  assert.equal(app.db.get<{ id: number }>('SELECT id FROM push_subscriptions')!.id, 1)
+  await push.sendTest(HUMAN, next.endpointHash)
+  assert.throws(() => push.unsubscribe(HUMAN, hash), { code: 'not_found' })
+  assert.equal(push.state().subscriptions.length, 1)
 
   service.answer = (response) => response.writeHead(403).end('{"reason":"BadJwtToken"}')
   const other = push.subscribe(HUMAN, PUBLIC, new Device('https://web.push.apple.com/other').body())
-  await assert.rejects(push.sendTest(HUMAN, other.id), { code: 'bad_gateway', message: 'Push failed: 403 BadJwtToken' })
+  await assert.rejects(push.sendTest(HUMAN, other.endpointHash), { code: 'bad_gateway', message: 'Push failed: 403 BadJwtToken' })
 })
 
 test('the list of devices', async (t) => {
@@ -513,15 +569,16 @@ test('the list of devices', async (t) => {
   assert.throws(() => push.subscribe(HUMAN, LOCAL, new Device('https://web.push.apple.com/20').body()), {
     code: 'conflict',
   })
-  assert.equal(push.subscribe(HUMAN, PUBLIC, first.body('iPad')).id, 1)
+  push.subscribe(HUMAN, PUBLIC, first.body('iPad'))
   const { subscriptions } = push.state()
   assert.equal(subscriptions.length, 20)
   assert.equal(subscriptions[0]!.label, 'iPad')
-  assert.equal(subscriptions[0]!.endpointHash, createHash('sha256').update(first.endpoint).digest('hex'))
+  assert.equal(subscriptions[0]!.endpointHash, hashOf(first.endpoint))
   assert.equal(app.db.get<{ origin: string }>('SELECT origin FROM push_subscriptions WHERE id = 1')!.origin, PUBLIC)
-  push.unsubscribe(HUMAN, 1)
-  assert.throws(() => push.unsubscribe(HUMAN, 1), { code: 'not_found' })
-  assert.throws(() => push.unsubscribe(AGENT, 2), { code: 'forbidden' })
+  const [one, two] = subscriptions.map((device) => device.endpointHash)
+  push.unsubscribe(HUMAN, one!)
+  assert.throws(() => push.unsubscribe(HUMAN, one!), { code: 'not_found' })
+  assert.throws(() => push.unsubscribe(AGENT, two!), { code: 'forbidden' })
 })
 
 test('a new key removes the subscriptions, and a broken key turns push off', async (t) => {
@@ -541,7 +598,7 @@ test('a new key removes the subscriptions, and a broken key turns push off', asy
     ask(app)
     off.tick()
     assert.throws(() => off.subscribe(HUMAN, LOCAL, device.body()), { code: 'unavailable' })
-    await assert.rejects(off.sendTest(HUMAN, 1), { code: 'unavailable' })
+    await assert.rejects(off.sendTest(HUMAN, hashOf(device.endpoint)), { code: 'unavailable' })
     assert.equal(readFileSync(file, 'utf8'), content)
   }
   assert.equal(service.received.length, 0)
@@ -591,9 +648,16 @@ test('the routes, the key file and the service worker of a real server', async (
   const state = await board.web<PushState>('GET', '/api/push')
   assert.equal(state.publicKey, publicKey)
   assert.deepEqual(state.subscriptions.map(({ label }) => label), ['iPhone', 'Mac Safari'])
-  assert.equal((await board.webRaw('DELETE', '/api/push/subscriptions/1')).status, 204)
-  assert.equal((await board.webRaw('DELETE', '/api/push/subscriptions/1')).status, 404)
-  assert.equal((await board.webRaw('POST', '/api/push/subscriptions/1/test')).status, 404)
+  assert.ok(state.subscriptions.every((device) => !('id' in device)))
+  const path = (endpoint: string) => `/api/push/subscriptions/${hashOf(endpoint)}`
+  for (const wrong of ['1', hashOf(mac.endpoint).toUpperCase(), `${hashOf(mac.endpoint)}0`, hashOf('other')]) {
+    assert.equal((await board.webRaw('DELETE', `/api/push/subscriptions/${wrong}`)).status, 404)
+    assert.equal((await board.webRaw('POST', `/api/push/subscriptions/${wrong}/test`)).status, 404)
+  }
+  assert.equal((await board.webRaw('DELETE', path(phone.endpoint))).status, 204)
+  assert.equal((await board.webRaw('DELETE', path(phone.endpoint))).status, 404)
+  assert.equal((await board.webRaw('POST', `${path(phone.endpoint)}/test`)).status, 404)
+  assert.equal((await board.web<PushState>('GET', '/api/push')).subscriptions.length, 1)
 
   const answers = [await board.webRaw('GET', '/api/push'), await board.webRaw('GET', '/api/state')]
   for (const { body } of answers) {

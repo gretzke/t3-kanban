@@ -143,12 +143,12 @@ export function humanRoutes(app: App, events: Events, push: Push): Route[] {
     route('POST', '/api/push/subscriptions', async ({ req, body }) =>
       created(push.subscribe(HUMAN, req.headers.origin!, subscriptionField(await body()))),
     ),
-    route('DELETE', '/api/push/subscriptions/:id', (call) => {
-      push.unsubscribe(HUMAN, numberParam(call))
+    route('DELETE', '/api/push/subscriptions/:hash', (call) => {
+      push.unsubscribe(HUMAN, hashParam(call))
       return noContent()
     }),
-    route('POST', '/api/push/subscriptions/:id/test', async (call) => {
-      await push.sendTest(HUMAN, numberParam(call))
+    route('POST', '/api/push/subscriptions/:hash/test', async (call) => {
+      await push.sendTest(HUMAN, hashParam(call))
       return noContent()
     }),
 
@@ -198,3 +198,7 @@ function numberParam({ params }: Call): number {
   return Number(params[0])
 }
 
+function hashParam({ params }: Call): string {
+  if (!/^[0-9a-f]{64}$/.test(params[0]!)) throw notFound('Not found')
+  return params[0]!
+}

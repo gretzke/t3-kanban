@@ -209,10 +209,9 @@ export interface ProjectThread extends ThreadRef {
 
 /** A device that gets push notifications. */
 export interface PushDevice {
-  id: number
-  label: string
-  /** SHA-256 of the endpoint in hex, so that a device finds itself. */
+  /** SHA-256 of the endpoint in hex. It identifies the device, and a device finds itself with it. */
   endpointHash: string
+  label: string
   createdAt: string
   lastSuccessAt: string | null
   lastError: string | null

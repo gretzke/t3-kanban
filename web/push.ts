@@ -2,7 +2,7 @@ import { effect, signal } from '@preact/signals'
 import type { PushState } from '../src/shared/types.ts'
 import { api, Failure } from './api.ts'
 import { deviceLabel, isIos } from './device.ts'
-import { currentRequest } from './logic.ts'
+import { currentRequest, isStaleSubscription } from './logic.ts'
 import { act, board, go } from './state.ts'
 
 export const push = signal<PushState | null>(null)
@@ -36,24 +36,27 @@ export async function startPush() {
   await loadPush()
 }
 
+/** One change or check at a time, also over all tabs. Else a check removes a subscription that another tab still saves. */
+function locked(run: () => Promise<void>): Promise<void> {
+  return navigator.locks ? navigator.locks.request('push', run) : run()
+}
+
 /** A device that is no longer in the list of the server stays off until the next tap. */
 export async function loadPush() {
   if (busy.value) return
   const isLatest = beginLoad()
-  const manager = registration?.pushManager
-  let state: PushState
-  let subscription: PushSubscription | null
-  let hash: string | null
-  try {
-    state = await api.push()
-    subscription = (await manager?.getSubscription()) ?? null
-    hash = subscription && (await hashOf(subscription.endpoint))
-  } catch {
-    // The list loads again with the next change.
-    return
-  }
+  // The list loads again with the next change, so an error here needs no message.
+  await locked(() => check(isLatest)).catch(() => {})
+}
+
+async function check(isLatest: () => boolean) {
   if (!isLatest()) return
-  if (subscription && !(isListed(state, hash) && keyOf(subscription) === state.publicKey)) {
+  const manager = registration?.pushManager
+  const state = await api.push()
+  const subscription = (await manager?.getSubscription()) ?? null
+  let hash = subscription && (await hashOf(subscription.endpoint))
+  if (!isLatest()) return
+  if (subscription && isStaleSubscription(state, hash!, keyOf(subscription))) {
     busy.value = true
     await subscription.unsubscribe().catch(() => {})
     busy.value = false
@@ -65,12 +68,9 @@ export async function loadPush() {
   canPush.value = !!manager
 }
 
-function isListed(state: PushState, hash: string | null) {
-  return state.subscriptions.some((device) => device.endpointHash === hash)
-}
-
 function keyOf({ options }: PushSubscription) {
-  const bytes = new Uint8Array(options.applicationServerKey ?? new ArrayBuffer())
+  if (!options?.applicationServerKey) return null
+  const bytes = new Uint8Array(options.applicationServerKey)
   return btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '')
 }
 
@@ -80,15 +80,18 @@ async function hashOf(endpoint: string) {
 }
 
 export function turnOn() {
+  const manager = registration!.pushManager
+  const options = { userVisibleOnly: true, applicationServerKey: push.value!.publicKey! }
   // Safari asks for the permission only if this is the first call after the tap.
-  const subscribing = registration!.pushManager.subscribe({
-    userVisibleOnly: true,
-    applicationServerKey: push.value!.publicKey!,
-  })
+  const subscribing = manager.subscribe(options)
+  // The error shows when the change has the lock.
+  subscribing.catch(() => {})
   return change(async () => {
     let subscription: PushSubscription
     try {
-      subscription = await subscribing
+      await subscribing
+      // A check that had the lock at the tap can have removed the subscription.
+      subscription = (await manager.getSubscription()) ?? (await manager.subscribe(options))
     } catch (error) {
       if ((error as Error).name === 'NotAllowedError') return
       throw error
@@ -107,26 +110,25 @@ export function turnOn() {
   })
 }
 
-export function turnOff(id: number) {
+export function turnOff(hash: string) {
   return change(async () => {
-    await removeDevice(id)
+    await removeDevice(hash)
     await (await registration!.pushManager.getSubscription())?.unsubscribe()
   })
 }
 
-export async function removeDevice(id: number) {
+export async function removeDevice(hash: string) {
   try {
-    await api.unsubscribe(id)
+    await api.unsubscribe(hash)
   } catch (error) {
     if (!(error instanceof Failure && error.status === 404)) throw error
   }
 }
 
-/** A load during the change would see a subscription that the server does not know yet, and remove it. */
 async function change(run: () => Promise<void>) {
   busy.value = true
   beginLoad()
-  await act(run)
+  await act(() => locked(run))
   busy.value = false
   await loadPush()
 }

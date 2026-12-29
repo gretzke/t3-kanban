@@ -1,4 +1,4 @@
-import type { TicketSummary, Delivery } from '../src/shared/types.ts'
+import type { TicketSummary, Delivery, PushState } from '../src/shared/types.ts'
 
 export function shouldUploadPaste(text: string, files: ArrayLike<{ name: string }>) {
   if (!files.length) return false
@@ -29,6 +29,12 @@ export function deliveryIssue(item?: Delivery | null) {
   if (item.reason === 'no_orchestrator') return 'No orchestrator'
   if (item.reason === 'thread_input') return 'Waiting for input in T3'
   return item.error ? 'Not delivered' : null
+}
+
+/** The key is null if the browser does not tell it. */
+export function isStaleSubscription(state: PushState, hash: string, key: string | null) {
+  if (!state.subscriptions.some((device) => device.endpointHash === hash)) return true
+  return state.available && state.publicKey !== null && key !== null && key !== state.publicKey
 }
 
 export function filter(tickets: TicketSummary[], project: string, tag: string) {
