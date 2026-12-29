@@ -4,10 +4,21 @@ import {
   type BoardState,
   type ArchiveQuery,
   type Project,
+  type Question,
   type TicketSummary,
   type Delivery,
   type PushState,
 } from '../src/shared/types.ts'
+
+export function openQuestionsByTicket(items: Pick<Question, 'ticketKey' | 'blocking' | 'status'>[]) {
+  const result = new Map<string, { count: number; blocking: boolean }>()
+  for (const { ticketKey, blocking, status } of items) {
+    if (!ticketKey || status !== 'open') continue
+    const prior = result.get(ticketKey)
+    result.set(ticketKey, { count: (prior?.count ?? 0) + 1, blocking: blocking || !!prior?.blocking })
+  }
+  return result
+}
 
 export function shouldUploadPaste(text: string, files: ArrayLike<{ name: string }>) {
   if (!files.length) return false

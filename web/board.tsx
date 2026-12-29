@@ -1,4 +1,4 @@
-import { signal } from '@preact/signals'
+import { signal, computed } from '@preact/signals'
 import { useState, useRef, useEffect, useLayoutEffect, useMemo } from 'preact/hooks'
 import {
   STATUSES,
@@ -23,7 +23,7 @@ import {
   problem,
   loadError,
 } from './state.ts'
-import { deliveryIssue, filter, groups, tagsOf, place } from './logic.ts'
+import { deliveryIssue, filter, groups, tagsOf, place, openQuestionsByTicket } from './logic.ts'
 import { Project, Sheet, Dial, Switch } from './common.tsx'
 import { api } from './api.ts'
 import { AnswerSheet, Recommended, choices, useAnswer, Receipt } from './inbox.tsx'
@@ -234,6 +234,24 @@ function Elapsed({ date }: { date: string }) {
   )
 }
 
+const ticketQuestions = computed(() => openQuestionsByTicket(questions.value ?? []))
+
+function QuestionIndicator({ item }: { item: TicketSummary }) {
+  const entry = ticketQuestions.value.get(item.key)
+  if (!entry) return null
+  const { count, blocking: blocked } = entry
+  return (
+    <span
+      class={blocked ? 'has-question paused' : 'has-question waiting'}
+      role="img"
+      aria-label={blocked ? 'Work blocked' : count === 1 ? 'Open question' : count + ' open questions'}
+    >
+      <Icon name={blocked ? 'pause' : 'questions'} size={18} />
+      {item.status !== 'in_progress' && count}
+    </span>
+  )
+}
+
 interface CardProps {
   item: TicketSummary
   sparse: boolean
@@ -337,17 +355,7 @@ function TicketCard({ item, sparse }: CardProps) {
           )}
           <span>{item.key}</span>
           {!overview && item.tags.map((name) => <span class="tag">{name}</span>)}
-          {running && !!item.openQuestions && (
-            <span class="waiting has-question" role="img" aria-label="Open question">
-              <Icon name="questions" size={18} />
-            </span>
-          )}
-          {!running && !!item.openQuestions && (
-            <span class="waiting">
-              <Icon name="questions" size={16} />
-              {item.openQuestions}
-            </span>
-          )}
+          <QuestionIndicator item={item} />
           {!running && !!item.docCount && (
             <span aria-label={item.docCount + ' docs'}>
               <Icon name="document" size={15} />
@@ -695,11 +703,9 @@ function Decisions({ items, reply }: { items: Question[]; reply: Reply }) {
                   <Project id={current.projectId} />
                 )}
                 {!reply.receipt && current.blocking && (
-                  <span class="block">
+                  <span class="block" role="img" aria-label="Work blocked">
                     <Icon name="pause" size={16} />
-                    <span>
-                      <span class="work">Work </span>blocked
-                    </span>
+                    <span>Work blocked</span>
                   </span>
                 )}
                 {items.length > 1 && !reply.submitted && (
@@ -707,9 +713,9 @@ function Decisions({ items, reply }: { items: Question[]; reply: Reply }) {
                     <button aria-label="Previous question" onClick={() => turn(-1)}>
                       <Icon name="prev" size={14} />
                     </button>
-                    <span>
+                    <a href="/q" aria-label={'Questions, ' + (index + 1) + ' of ' + items.length}>
                       {index + 1} / {items.length}
-                    </span>
+                    </a>
                     <button aria-label="Next question" onClick={() => turn(1)}>
                       <Icon name="next" size={14} />
                     </button>
@@ -795,7 +801,7 @@ export function Board() {
   const lanes = Number(hasDecisions) + Number(statuses.has('in_progress')) + Number(hasQueue)
   // Keep the board in the same layout until the answer receipt clears.
   const showingReceipt = reply.submitted && !open.some((q) => q.key === reply.submitted?.key)
-  const sparse = !grouped.value && !query && !tag.value && visible.length + open.length + (showingReceipt ? 1 : 0) <= 3
+  const sparse = !grouped.value && !query && !tag.value && visible.length + open.length + (showingReceipt ? 1 : 0) <= 4
   const sideReview = single || (!grouped.value && lanes < 3)
   const empty = STATUSES.filter((status) => !statuses.has(status))
   return (

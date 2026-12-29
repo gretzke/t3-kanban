@@ -90,16 +90,19 @@ function Filters() {
           </button>
         ))}
       </div>
-      <select
-        aria-label="Project"
-        value={values.projectId ?? ''}
-        onChange={(e) => setValues({ ...values, projectId: e.currentTarget.value })}
-      >
-        <option value="">All projects</option>
-        {projects.value.map((p) => (
-          <option value={p.id}>{p.label}</option>
-        ))}
-      </select>
+      <label class="archive-project">
+        <select
+          aria-label="Project"
+          value={values.projectId ?? ''}
+          onChange={(e) => setValues({ ...values, projectId: e.currentTarget.value })}
+        >
+          <option value="">All projects</option>
+          {projects.value.map((p) => (
+            <option value={p.id}>{p.label}</option>
+          ))}
+        </select>
+        <Icon name="down" size={16} />
+      </label>
       <label>
         <Icon name="tag" size={17} />
         <input

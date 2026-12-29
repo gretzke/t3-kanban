@@ -46,12 +46,12 @@ export function Questions() {
     if (active && active.key !== key) setKey(active.key)
   }, [active?.key])
   return (
-    <article class="page inbox question-list">
+    <article class="page inbox">
       <header>
         <h1>Questions</h1>
       </header>
       <div class="question-browser">
-        <div class="question-rows">
+        <div>
           {sorted.map((q) => (
             <div
               class={'question-row ' + (q.blocking && q.status === 'open' ? 'urgent' : '')}
@@ -222,6 +222,7 @@ function Answer({ item: q, close, pane }: { item: Question; close?: () => void; 
                 {q.ticketKey}
               </a>
             )}
+            {!pane && !close && <Thread compact url={q.thread.link} title={q.thread.title} />}
             <span class="grow" />
             {pane ? <Thread url={q.thread.link} title={q.thread.title} /> : <Status item={q} />}
           </div>
@@ -430,8 +431,7 @@ export function Notifications() {
                       </span>
                       <div class="line">
                         <Project id={n.projectId} />
-                        <span class="kind">{n.questionKey || n.ticketKey}</span>
-                        <span class="grow" />
+                        <span>{n.questionKey || n.ticketKey}</span>
                         <Time date={n.createdAt} />
                       </div>
                       <h3>{n.title.replace((n.questionKey || n.ticketKey) + ' ', '')}</h3>

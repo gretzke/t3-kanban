@@ -75,18 +75,15 @@
   margin-left: auto;
   font-size: 12px;
 }
-.ticket .question-link span {
-  text-transform: capitalize;
+.action.chat-link {
+  display: none;
 }
 .status {
+  font-size: 14px;
+  flex: none;
   padding: 0 12px;
   border-radius: 22px;
   background: var(--bg);
-}
-.editor .suggestions button {
-  gap: 0;
-  color: var(--accent);
-  font-weight: 500;
 }
 ::placeholder {
   opacity: 1;
@@ -113,9 +110,6 @@
   .ticket .conversation h2 {
     border-top: 1px solid var(--line);
     padding-top: 18px;
-  }
-  .ticket .composer {
-    margin-top: auto;
   }
 }
 @media (min-width: 850px) {
@@ -182,10 +176,6 @@
 }
 .content h2 {
   margin: 22px 0 12px;
-}
-.status {
-  font-size: 14px;
-  flex: none;
 }
 .details {
   color: var(--muted);
@@ -321,6 +311,7 @@ dialog:has(.full) {
   font-weight: 600;
 }
 .question-link span {
+  text-transform: capitalize;
   margin-left: auto;
   white-space: nowrap;
   font-size: 13px;
@@ -447,10 +438,6 @@ time,
   padding: 6px 0;
   min-height: 100px;
 }
-.editor .attach {
-  color: var(--accent);
-  margin-bottom: 10px;
-}
 .tag-editor {
   border-top: 1px solid var(--line);
   padding-top: 10px;
@@ -468,14 +455,18 @@ time,
 .suggestions {
   display: flex;
   gap: 4px;
-  overflow-x: auto;
+  flex-wrap: wrap;
 }
 .suggestions button {
   font-size: 14px;
-  white-space: nowrap;
-  flex: none;
-  color: var(--muted);
-  padding: 0 8px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  color: var(--accent);
+  gap: 0;
+  font-weight: 500;
+  padding: 0 12px;
+  background: var(--bg);
+  border-radius: 12px;
 }
 .form-actions {
   display: flex;
@@ -498,6 +489,8 @@ time,
   padding-left: 36px;
 }
 .editor .attach {
+  color: var(--accent);
+  margin-bottom: 10px;
   background: var(--active);
   border-radius: 24px;
   padding: 0 14px;
@@ -526,6 +519,7 @@ time,
   border-radius: 12px;
 }
 .options strong {
+  min-width: 0;
   font-weight: 570;
   line-height: 1.3;
 }
@@ -642,9 +636,6 @@ dialog:has(.answer-actions) header {
 .answer-body textarea {
   min-height: 52px;
 }
-.options strong {
-  min-width: 0;
-}
 dialog .answer-body h1 {
   font-size: 23px;
 }
@@ -678,6 +669,9 @@ dialog .answer-body .gallery {
   font-size: 13px;
   color: var(--muted);
   border-top: 1px solid var(--line);
+}
+.question-row {
+  padding-right: 16px;
 }
 .question-row a,
 .notice a {
@@ -745,16 +739,10 @@ dialog .answer-body .gallery {
   font-weight: 400;
   letter-spacing: -0.01em;
 }
-.notice.unread .event:after {
-  content: '';
-  position: absolute;
-  top: -2px;
-  right: -2px;
-  width: 9px;
-  height: 9px;
-  background: var(--accent);
-  border: 2px solid var(--paper);
-  border-radius: 50%;
+.notice time {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  margin-left: auto;
 }
 .notice a > div:last-child:not(.line) {
   margin-top: 4px;
@@ -782,14 +770,13 @@ dialog .answer-body .gallery {
   }
   .question-row {
     display: block;
-    padding: 0 18px;
   }
   .question-row .line {
     flex-wrap: wrap;
   }
   .question-row .answer {
     position: absolute;
-    right: 8px;
+    right: 16px;
     top: calc(50% - 22px);
     padding: 0 14px;
   }
@@ -799,10 +786,6 @@ dialog .answer-body .gallery {
   .question-row .line .grow {
     display: none;
   }
-  .notice,
-  .question-row {
-    padding-left: 16px;
-  }
   .notice {
     gap: 4px;
   }
@@ -810,7 +793,7 @@ dialog .answer-body .gallery {
     padding-left: 42px;
   }
   .question-row:has(.answer) {
-    padding-right: 104px;
+    padding-right: 112px;
   }
   .inbox h3 {
     font-size: 16px;
@@ -842,8 +825,7 @@ dialog .answer-body .gallery {
     border-radius: 24px 24px 0 0;
   }
   .page .content,
-  .page.editor .fields,
-  .inbox header {
+  .page.editor .fields {
     padding: 24px 32px;
   }
   .content h1,
@@ -862,19 +844,13 @@ dialog .answer-body .gallery {
   }
   .notice,
   .question-row {
-    padding: 0 24px 0 32px;
     gap: 16px;
   }
-  .question-row a,
   .notice a {
     padding-block: 20px;
   }
   .event {
     top: 20px;
-  }
-  .notice:last-child,
-  .question-row:last-child {
-    border-radius: 0 0 24px 24px;
   }
   .notice a:hover h3,
   .question-row a:hover h3 {
@@ -1242,9 +1218,6 @@ dialog .answer-body .gallery {
   .question-row.urgent .waiting {
     background: #ffffff60;
   }
-  .inbox h3 {
-    text-wrap: pretty;
-  }
 }
 
 .push:empty {
@@ -1299,24 +1272,58 @@ dialog .answer-body .gallery {
   }
 }
 @media (max-width: 849px) {
-  .ticket .thread {
-    margin-left: 12px;
-    flex: 0 1 auto;
-    min-width: 44px;
-    gap: 4px;
-    padding-inline: 4px;
+  .page-head .thread {
+    display: none;
+  }
+  .content .chat-link {
+    display: inline-flex;
+    color: var(--accent);
     font-size: 13px;
+    flex: none;
+    padding: 0 6px;
+    gap: 3px;
+  }
+  .ticket .content > section:first-child > .line:first-child,
+  .question-page .prompt > .line {
+    flex-wrap: nowrap;
+    gap: 6px;
+  }
+  .question-page .prompt .waiting {
     white-space: nowrap;
   }
-  .ticket .thread span {
-    display: block;
-    min-width: 0;
+  .question-page .prompt .action {
+    flex: none;
+  }
+  .ticket .content > section:first-child > .line:has(.archived) {
+    flex-wrap: wrap;
+  }
+  @media (max-width: 370px) {
+    .content .chat-link {
+      padding: 0 2px;
+    }
+    .ticket .content .project {
+      font-size: 13px;
+      gap: 4px;
+    }
+    .ticket .status {
+      font-size: 13px;
+      gap: 4px;
+      padding-inline: 8px;
+    }
+    .ticket .content > section:first-child > .line:first-child,
+    .question-page .prompt > .line {
+      gap: 4px;
+    }
+    .question-page .prompt .waiting {
+      font-size: 11px;
+      padding: 4px;
+    }
   }
   .ticket .page-head h2 {
     margin-right: auto;
     flex: none;
     min-width: 0;
-    max-width: calc(100% - 190px);
+    max-width: calc(100% - 132px);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -1326,7 +1333,9 @@ dialog .answer-body .gallery {
     flex-wrap: nowrap;
   }
   .ticket .composer {
+    margin-top: auto;
     bottom: var(--keyboard, 0px);
+    padding-right: 16px;
     padding-bottom: max(10px, var(--bottom));
   }
   .editor .form-actions {

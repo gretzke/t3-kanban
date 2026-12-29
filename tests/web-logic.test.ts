@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import { draft } from '../web/forms.ts'
 import {
   archivePages,
+  openQuestionsByTicket,
   shouldLoadDoc,
   filter,
   groups,
@@ -179,4 +180,28 @@ test('a confirmed move uses the server position and updates project counts witho
     ['B-1', 'A-2', 'A-1'],
   )
   assert.equal(movedBoard(board, { ...moved, key: 'gone' }), board)
+})
+
+test('only open linked questions count and a blocking question takes priority in either order', () => {
+  const open = { ticketKey: 'A-1', blocking: false, status: 'open' } as const
+  const blocked = { ...open, blocking: true }
+  for (const mixed of [
+    [open, blocked],
+    [blocked, open],
+  ]) {
+    const byTicket = openQuestionsByTicket([
+      ...mixed,
+      { ...open, ticketKey: 'B-1' },
+      { ...blocked, ticketKey: 'B-1', status: 'answered' },
+      { ...blocked, ticketKey: 'C-1', status: 'withdrawn' },
+      { ...blocked, ticketKey: null },
+    ])
+    assert.deepEqual(
+      [...byTicket],
+      [
+        ['A-1', { count: 2, blocking: true }],
+        ['B-1', { count: 1, blocking: false }],
+      ],
+    )
+  }
 })

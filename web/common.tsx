@@ -145,18 +145,26 @@ export function PageHeader({ title, to, children }: { title: string; to: string;
   )
 }
 
-export function Thread({ url, title }: { url?: string | null; title?: string | null }) {
+export function Thread({
+  url,
+  title,
+  compact = false,
+}: {
+  url?: string | null
+  title?: string | null
+  compact?: boolean
+}) {
   if (!url || !/^https?:\/\//i.test(url)) return null
   return (
     <a
-      class="action thread"
-      aria-label={title || 'Thread'}
+      class={compact ? 'action thread chat-link' : 'action thread'}
+      aria-label={compact ? (title ? 'Chat, ' + title : 'Chat') : title || 'Thread'}
       title={title || 'Thread'}
       target="_blank"
       rel="noopener noreferrer"
       href={url}
     >
-      <span>{title || 'Thread'}</span>
+      <span>{compact ? 'Chat' : title || 'Thread'}</span>
       <Icon name="link" size={16} />
     </a>
   )

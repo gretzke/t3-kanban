@@ -441,6 +441,7 @@ export function Ticket({ item: t }: { item: TicketDetail }) {
           <section>
             <div class="line">
               <Project id={t.projectId} />
+              <Thread compact url={t.thread?.link} title={t.thread?.title} />
               <span class="grow" />
               {t.archivedAt ? (
                 <>
