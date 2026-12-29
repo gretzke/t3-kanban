@@ -25,6 +25,8 @@ export function startChange(value: string, initial = '', now = Date.now()) {
 
 interface StartEdit {
   original: string | null
+  // The text of the original when the sheet opened. The time zone of the device can change after that.
+  initial: string
   live: string | null
   uncertain: boolean
   badInput: boolean
@@ -32,9 +34,8 @@ interface StartEdit {
 
 // Only the Remove button sends null. A retry of the original wall time must keep
 // the exact instant, including any seconds and the offset of a repeated hour.
-export function editStart(value: string, { original, live, uncertain, badInput }: StartEdit, now = Date.now()) {
+export function editStart(value: string, { original, initial, live, uncertain, badInput }: StartEdit, now = Date.now()) {
   if (badInput || !value) return { error: incompleteStart }
-  const initial = startInput(original)
   if (original && value === initial && (uncertain || live !== original)) {
     if (Date.parse(original) <= now) return { error: 'The start time must be in the future.' }
     return { startAt: original }

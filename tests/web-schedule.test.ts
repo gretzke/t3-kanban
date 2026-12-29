@@ -99,7 +99,7 @@ test('incomplete input cannot create a ticket, remove a start or close the sheet
   const data = draft('A', null)
   assert.deepEqual(createRequest(data, 'A', undefined, [], true), { error: incompleteStart })
   for (const original of [null, '2030-07-08T12:15:00.000Z']) {
-    const state = { original, live: original, uncertain: false, badInput: true }
+    const state = { original, initial: startInput(original), live: original, uncertain: false, badInput: true }
     assert.deepEqual(editStart('', state), { error: incompleteStart })
     assert.deepEqual(editStart(startInput(original), state), { error: incompleteStart })
   }
@@ -109,8 +109,8 @@ test('incomplete input cannot create a ticket, remove a start or close the sheet
 test('after a lost edit answer or a live change, Save can restore the exact original instant', (t) => {
   inBerlin(t)
   const original = '2030-10-27T01:30:18.000Z'
-  const state = { original, live: original, uncertain: false, badInput: false }
   const value = startInput(original)
+  const state = { original, initial: value, live: original, uncertain: false, badInput: false }
   assert.deepEqual(editStart(value, state, winter), {})
   const changed = editStart('2030-10-27T04:30', state, winter)
   assert.equal(changed.startAt, '2030-10-27T03:30:00.000Z')
@@ -119,6 +119,19 @@ test('after a lost edit answer or a live change, Save can restore the exact orig
   for (const live of [changed.startAt, null, '2030-10-27T00:30:18.000Z']) {
     assert.deepEqual(editStart(value, { ...state, live }, winter), { startAt: original })
   }
+})
+
+test('an unchanged time keeps its instant when the time zone changes while the sheet is open', (t) => {
+  inBerlin(t)
+  const original = '2030-07-08T12:15:00.000Z'
+  const initial = startInput(original)
+  const state = { original, initial, live: original, uncertain: false, badInput: false }
+  process.env.TZ = 'America/New_York'
+  assert.notEqual(startInput(original), initial)
+  assert.deepEqual(editStart(initial, state, winter), {})
+  assert.deepEqual(editStart(initial, { ...state, uncertain: true }, winter), { startAt: original })
+  assert.deepEqual(editStart(initial, { ...state, live: null }, winter), { startAt: original })
+  assert.deepEqual(editStart('2030-07-08T08:15', state, winter), { startAt: original })
 })
 
 test('only start time rejections go beside the field', () => {

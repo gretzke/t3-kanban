@@ -135,7 +135,8 @@ function startUpdate(item: TicketSummary, original: string | null) {
 function StartSheet({ item, close }: { item: TicketSummary; close: () => void }) {
   // Keep the original value and the edit together when a live update replaces the ticket.
   const [original] = useState(item.startAt)
-  const [value, setValue] = useState(() => startInput(original))
+  const [initial] = useState(() => startInput(original))
+  const [value, setValue] = useState(initial)
   const [error, setError] = useState('')
   const [alert, setAlert] = useState('')
   const [busy, setBusy] = useState(false)
@@ -146,7 +147,7 @@ function StartSheet({ item, close }: { item: TicketSummary; close: () => void })
   async function save(remove = false) {
     if (busy || !editable) return
     const badInput = !!form.current?.querySelector('input')?.validity.badInput
-    const change = remove ? { startAt: null } : editStart(value, { original, live, uncertain, badInput })
+    const change = remove ? { startAt: null } : editStart(value, { original, initial, live, uncertain, badInput })
     if (change.error) return setError(change.error)
     if (change.startAt === undefined) return close()
     const startAt = change.startAt
