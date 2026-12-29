@@ -417,15 +417,18 @@ time,
   font-weight: 550;
 }
 .push {
-  padding: 0 8px;
+  padding: 0 0 8px 18px;
 }
+.push .line {
+  min-height: 44px;
+}
+.push .line:not(.device) {
+  padding-right: 15px;
+}
+.push .device button,
+.push .blocked,
 .push p {
-  padding: 0 10px 14px;
   color: var(--muted);
-}
-.push .device {
-  padding-left: 10px;
-  font-size: 14px;
 }
 .notice {
   padding: 0;
@@ -476,7 +479,10 @@ time,
     border-radius: 0 0 18px 18px;
   }
   .push {
-    padding: 0 22px 8px;
+    padding: 0 0 16px 32px;
+  }
+  .push .line:not(.device) {
+    padding-right: 29px;
   }
   .notice a {
     padding: 20px 10px 20px 32px;

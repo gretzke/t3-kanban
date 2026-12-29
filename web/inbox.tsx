@@ -147,20 +147,24 @@ function Push() {
       {needsHomeScreen && <p>Add to Home Screen to turn on push</p>}
       {available && canPush.value && (
         <div class="line">
-          <button
-            class="row"
-            role="switch"
-            aria-checked={!!own}
-            disabled={busy.value || (blocked.value && !own)}
-            onClick={() => void (own ? turnOff(own.id) : turnOn())}
-          >
-            Push
-            <span class="grow" />
-            {blocked.value && !own ? 'Blocked in the system settings' : <i class="switch" />}
-          </button>
+          Push
+          <span class="grow" />
           {own && (
             <button class="action" disabled={busy.value} onClick={() => void act(() => api.testPush(own.id))}>
               Send test
+            </button>
+          )}
+          {blocked.value && !own ? (
+            <span class="blocked">Blocked in the system settings</span>
+          ) : (
+            <button
+              role="switch"
+              aria-label="Push"
+              aria-checked={!!own}
+              disabled={busy.value}
+              onClick={() => void (own ? turnOff(own.id) : turnOn())}
+            >
+              <i class="switch" />
             </button>
           )}
         </div>
