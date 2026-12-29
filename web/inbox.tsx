@@ -6,7 +6,7 @@ import { blocked, busy, canPush, loadPush, needsHomeScreen, ownHash, push, remov
 import { Icon } from './icons.tsx'
 import { Gallery } from './media.tsx'
 import { deliveryIssue } from './logic.ts'
-import { markdown } from './markdown.ts'
+import { Markdown } from './markdown.ts'
 import { Project, DeliveryState, Time, Thread, PageHeader } from './common.tsx'
 
 function Status({ item: q }: { item: Question }) {
@@ -79,7 +79,7 @@ export function QuestionPage({ item: q }: { item: Question }) {
           <Status item={q} />
         </div>
         <h1>{q.question}</h1>
-        <div class="markdown">{markdown(q.context)}</div>
+        <Markdown text={q.context} />
         <Gallery files={q.media} />
         <div class="options">
           {q.options.map((option, i) => (
@@ -124,7 +124,7 @@ export function QuestionPage({ item: q }: { item: Question }) {
             {q.answer && (
               <>
                 <h2>Your answer</h2>
-                <div class="markdown">{markdown(q.answer.text)}</div>
+                <Markdown text={q.answer.text} />
               </>
             )}
             {q.withdrawReason && <p>{q.withdrawReason}</p>}

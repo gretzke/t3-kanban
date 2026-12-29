@@ -1,0 +1,222 @@
+.markdown {
+  min-width: 0;
+}
+.markdown pre,
+.table-scroll {
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  max-width: 100%;
+  margin: 16px 0;
+  background: var(--bg);
+  border-radius: 9px;
+}
+.markdown pre {
+  white-space: pre;
+  padding: 14px 16px;
+}
+.markdown pre code {
+  padding: 0;
+}
+.markdown table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 0.92em;
+  text-align: left;
+}
+.markdown th,
+.markdown td {
+  padding: 10px 14px;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--line);
+}
+.markdown tr:last-child td {
+  border: 0;
+}
+.markdown th {
+  background: var(--active);
+}
+.markdown blockquote {
+  margin: 18px 0;
+  border-left: 3px solid var(--accent);
+  padding-left: 16px;
+  color: var(--muted);
+}
+.markdown hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 24px 0;
+}
+.markdown li + li {
+  margin-top: 5px;
+}
+.markdown li:has(> input) {
+  list-style: none;
+}
+.markdown input[type='checkbox'] {
+  margin: 0 6px 0 -19px;
+  min-height: 0;
+  width: 14px;
+  height: 14px;
+  vertical-align: middle;
+  padding: 0;
+  accent-color: var(--accent);
+}
+.document .content {
+  padding: 20px 21px 60px;
+}
+.document .content h1 {
+  margin: 4px 0 8px;
+  line-height: 1.2;
+}
+.document .byline {
+  color: var(--muted);
+  font-size: 13px;
+  margin-bottom: 22px;
+}
+.document .markdown {
+  font-size: 16px;
+  line-height: 1.65;
+}
+.document .markdown h2 {
+  margin: 30px 0 12px;
+  font-size: 22px;
+}
+.document .markdown h3 {
+  margin: 26px 0 8px;
+  font-size: 19px;
+}
+.document .markdown h4 {
+  margin: 22px 0 6px;
+  font-size: 17px;
+}
+.document .markdown p + p {
+  margin-top: 14px;
+}
+.document .markdown ul,
+.document .markdown ol {
+  margin: 14px 0;
+}
+.version {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.version svg {
+  position: absolute;
+  right: 6px;
+  pointer-events: none;
+}
+.version select {
+  appearance: none;
+  padding: 0 26px 0 8px;
+  min-height: 44px;
+  font-weight: 550;
+  font-size: 14px;
+  text-overflow: ellipsis;
+}
+.references section {
+  margin: 20px 0;
+}
+.ticket .references h2 {
+  margin: 0 0 5px;
+}
+.reference,
+.references summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  font-size: 14px;
+}
+.doc-link {
+  color: var(--accent);
+  font-weight: 550;
+  padding: 7px 0;
+}
+.doc-link time {
+  margin-left: auto;
+  white-space: nowrap;
+}
+.reference + .reference,
+.response + .response {
+  border-top: 1px solid var(--line);
+}
+.references details {
+  border-block: 1px solid var(--line);
+  margin: 16px 0 0;
+}
+.references summary {
+  cursor: pointer;
+  font-weight: 600;
+  list-style: none;
+  min-height: 50px;
+  font-size: 15px;
+}
+.references summary::-webkit-details-marker {
+  display: none;
+}
+.references summary svg:last-child {
+  margin-left: auto;
+}
+.references details[open] summary svg:last-child {
+  transform: rotate(180deg);
+}
+.commit {
+  align-items: baseline;
+  padding: 10px 0;
+}
+.commit code {
+  font-size: 13px;
+  color: var(--muted);
+  flex: none;
+}
+.response {
+  display: grid;
+  gap: 4px;
+  padding: 10px 0;
+  font-size: 14px;
+}
+.response strong {
+  font-weight: 550;
+  color: var(--accent);
+}
+.response span {
+  white-space: pre-wrap;
+}
+.more {
+  color: var(--accent);
+  font-size: 14px;
+}
+@media (min-width: 850px) {
+  .document .content {
+    padding: 36px 52px 72px;
+  }
+  .document .markdown {
+    font-size: 17px;
+    line-height: 1.7;
+  }
+  .document .content h1 {
+    font-size: 34px;
+  }
+  .document .markdown h2 {
+    font-size: 25px;
+  }
+  .document .markdown h3 {
+    font-size: 21px;
+  }
+}
+.document h1,
+.document .markdown :is(h2, h3, h4),
+.ticket h1 {
+  text-wrap: balance;
+}
+@media (max-width: 849px) {
+  .markdown th,
+  .markdown td {
+    padding: 10px;
+  }
+  .ticket .content > section {
+    min-width: 0;
+  }
+}

@@ -9,8 +9,9 @@ export function shouldUploadPaste(text: string, files: ArrayLike<{ name: string 
   return lines.length === names.length && lines.every((line, i) => line === names[i])
 }
 
-export function routePath(path: string) {
-  return path.replace(/^\/(t|q)\/([^/]+)$/, (_, kind, key) => '/' + kind + '/' + key.toUpperCase())
+export function routePath(path: string, search = '') {
+  const page = path.replace(/^\/(t|q|d)\/([^/]+)$/, (_, kind, key) => '/' + kind + '/' + key.toUpperCase())
+  return page.startsWith('/d/') ? page + search : page
 }
 
 export function currentRequest() {

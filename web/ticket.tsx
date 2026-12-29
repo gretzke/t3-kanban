@@ -13,7 +13,8 @@ import {
 } from './forms.ts'
 import { api } from './api.ts'
 import { filter, tagsOf } from './logic.ts'
-import { markdown } from './markdown.ts'
+import { References } from './references.tsx'
+import { Markdown } from './markdown.ts'
 import { Project, DeliveryState, Time, Thread, PageHeader, Dial } from './common.tsx'
 import { Gallery, useFiles } from './media.tsx'
 import { Icon } from './icons.tsx'
@@ -86,6 +87,7 @@ export function TicketForm({ item, cancel }: { item?: TicketDetail; cancel?: () 
   const fallback =
     available.find((p) => p.id === last) ??
     [...available].sort((a, b) => (b.lastUsedAt || '').localeCompare(a.lastUsedAt || ''))[0]
+  const titleField = useRef<HTMLTextAreaElement>(null)
   const form = useRef<HTMLFormElement>(null)
   const baseline = useRef(item && editBaseline(item))
   const [data, setData] = useState(() => {
@@ -105,6 +107,17 @@ export function TicketForm({ item, cancel }: { item?: TicketDetail; cancel?: () 
       localStorage.setItem('draft', JSON.stringify({ ...data, files }))
     else clearIntent('draft', data.clientId)
   }, [data, files])
+
+  useLayoutEffect(() => {
+    const field = titleField.current!
+    function grow() {
+      field.style.height = 'auto'
+      field.style.height = field.scrollHeight + 'px'
+    }
+    grow()
+    window.addEventListener('resize', grow)
+    return () => window.removeEventListener('resize', grow)
+  }, [data.title])
 
   function cancelEdit() {
     const base = baseline.current!
@@ -214,14 +227,19 @@ export function TicketForm({ item, cancel }: { item?: TicketDetail; cancel?: () 
               </label>
             </div>
           )}
-          <input
+          <textarea
+            ref={titleField}
+            rows={1}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.isComposing) e.preventDefault()
+            }}
             class="title"
             placeholder="Title"
             aria-label="Title"
             value={data.title}
             required
             maxLength={LIMITS.title}
-            onInput={(e) => setData({ ...data, title: e.currentTarget.value })}
+            onInput={(e) => setData({ ...data, title: e.currentTarget.value.replace(/[\r\n]+/g, ' ') })}
           />
           <textarea
             aria-label="Description"
@@ -373,15 +391,9 @@ export function Ticket({ item: t }: { item: TicketDetail }) {
               ))}
             </div>
             <DeliveryState item={t.delivery} projectId={t.projectId} />
-            <div class="markdown">{markdown(t.description)}</div>
+            <Markdown text={t.description} />
             <Gallery files={t.media} />
-            {t.questions.map((q) => (
-              <a class="question-link" href={'/q/' + q.key}>
-                <Icon name="questions" />
-                {q.question}
-                <span>{q.status}</span>
-              </a>
-            ))}
+            <References item={t} />
           </section>
           <section class="conversation">
             <h2>Comments ({t.comments.length})</h2>
@@ -391,7 +403,7 @@ export function Ticket({ item: t }: { item: TicketDetail }) {
                   <strong>{c.author === 'human' ? 'You' : 'Agent'}</strong>
                   <Time date={c.createdAt} />
                 </div>
-                <div class="markdown">{markdown(c.body)}</div>
+                <Markdown text={c.body} />
                 <Gallery files={c.media} />
                 <DeliveryState item={c.delivery} projectId={t.projectId} />
               </section>

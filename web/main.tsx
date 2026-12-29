@@ -1,5 +1,6 @@
 import { render } from 'preact'
-import { board, connect, go, loadError, offline, path, problem, question, reconnect, ticket } from './state.ts'
+import { doc, board, connect, go, loadError, offline, path, problem, question, reconnect, ticket } from './state.ts'
+import { DocumentPage } from './document.tsx'
 import { Board } from './board.tsx'
 import { ChatPicker } from './chat.tsx'
 import { MoveSheet } from './common.tsx'
@@ -18,13 +19,16 @@ function Navigation() {
         <img src="/icon.svg" width={32} height={32} alt="" />
         T3 Kanban
       </a>
-      <a href="/" aria-current={route === '/' || route.startsWith('/t/') ? 'page' : undefined}>
+      <a
+        href="/"
+        aria-current={route === '/' || route.startsWith('/t/') || route.startsWith('/d/') ? 'page' : undefined}
+      >
         <Icon name="board" />
         Board
       </a>
       <a href="/q" aria-current={route.startsWith('/q') ? 'page' : undefined}>
         <Icon name="questions" />
-        Questions<b>{counts?.openQuestions ?? 0}</b>
+        Questions{!!counts?.openQuestions && <b>{counts.openQuestions}</b>}
       </a>
       <a href="/n" aria-current={route === '/n' ? 'page' : undefined}>
         <Icon name="bell" />
@@ -45,6 +49,7 @@ function Content() {
   if (route === '/new') return <TicketForm />
   if (route === '/q') return <Questions />
   if (route === '/n') return <Notifications />
+  if (doc.value && route.startsWith('/d/')) return <DocumentPage item={doc.value} />
   if (ticket.value && route === '/t/' + ticket.value.key) return <Ticket key={route} item={ticket.value} />
   if (question.value && route === '/q/' + question.value.key) return <QuestionPage key={route} item={question.value} />
   return loadError.value ? (
@@ -99,7 +104,7 @@ document.addEventListener('click', (event) => {
     return
   if (link.origin === location.origin) {
     event.preventDefault()
-    go(link.pathname)
+    go(link.pathname + link.search)
   }
 })
 connect()

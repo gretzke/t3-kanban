@@ -1,5 +1,6 @@
 @import './board.css';
 @import './pages.css';
+@import './documents.css';
 :root {
   color-scheme: light dark;
   --bg: #f4f5f8;

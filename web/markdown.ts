@@ -1,60 +1,90 @@
 import { h, type ComponentChildren } from 'preact'
+import { lexer, type Token, type Tokens } from 'marked'
 
-// Text stays in text nodes. Only explicit web links produce an element with a URL.
-function inline(text: string): ComponentChildren[] {
-  const parts: ComponentChildren[] = []
-  const pattern = /`([^`\n]+)`|\*\*([^*\n]+)\*\*|\*([^*\n]+)\*|\[([^\[\]\n]+)\]\((https?:\/\/[^\s)]+)\)/gi
-  let start = 0
-  for (const match of text.matchAll(pattern)) {
-    parts.push(text.slice(start, match.index))
-    const [raw, code, bold, italic, label, url] = match
-    if (url) parts.push(h('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, label))
-    else parts.push(h(code ? 'code' : bold ? 'strong' : 'em', null, code || bold || italic))
-    start = match.index + raw.length
+function webLink(href: string, label: ComponentChildren) {
+  try {
+    const url = new URL(href)
+    if (url.protocol === 'https:' || url.protocol === 'http:')
+      return h('a', { href: url.href, target: '_blank', rel: 'noopener noreferrer' }, label)
+  } catch {
+    // Relative and malformed URLs stay text.
   }
-  parts.push(text.slice(start))
-  return parts
+  return label
 }
 
-export function markdown(text: string) {
-  const blocks: ComponentChildren[] = []
-  const lines = text.replace(/\r\n?/g, '\n').split('\n')
-  const item = /^\s*([-*+]|\d+\.)\s+(.+)/
-  const heading = /^(#{1,6})\s+(.+)/
-  let i = 0
-  while (i < lines.length) {
-    const line = lines[i++]
-    if (!line.trim()) continue
-    const title = line.match(heading)
-    const bullet = line.match(item)
-    if (line.startsWith('```')) {
-      const start = i
-      while (i < lines.length && !lines[i].startsWith('```')) i++
-      blocks.push(h('pre', null, h('code', null, lines.slice(start, i++).join('\n'))))
-    } else if (title) {
-      blocks.push(h('h' + Math.min(6, title[1].length + 1), null, inline(title[2])))
-    } else if (bullet) {
-      const ordered = bullet[1].endsWith('.')
-      const items = [h('li', null, inline(bullet[2]))]
-      while (i < lines.length) {
-        const next = lines[i].match(item)
-        if (!next || next[1].endsWith('.') !== ordered) break
-        items.push(h('li', null, inline(next[2])))
-        i++
+function elements(tokens: Token[], depth = 0): ComponentChildren {
+  if (depth > 50) throw new RangeError('Markdown nesting limit')
+  const children = (items: Token[] = []) => elements(items, depth + 1)
+  const row = (cells: Tokens.TableCell[], tag: 'th' | 'td') =>
+    h(
+      'tr',
+      null,
+      cells.map((cell) => h(tag, null, children(cell.tokens))),
+    )
+
+  return tokens.map((token): ComponentChildren => {
+    switch (token.type) {
+      case 'space':
+        return null
+      case 'text':
+        return token.tokens ? children(token.tokens) : token.text
+      case 'escape':
+        return token.text
+      case 'paragraph':
+        return h('p', null, children(token.tokens))
+      case 'heading':
+        return h('h' + Math.min(token.depth + 1, 6), null, children(token.tokens))
+      case 'strong':
+      case 'em':
+      case 'del':
+      case 'blockquote':
+        return h(token.type, null, children(token.tokens))
+      case 'br':
+      case 'hr':
+        return h(token.type, null)
+      case 'list':
+        return h(token.ordered ? 'ol' : 'ul', null, children(token.items))
+      case 'list_item':
+        return h('li', null, children(token.tokens))
+      case 'checkbox':
+        return h('input', { type: 'checkbox', disabled: true, checked: !!token.checked })
+      case 'codespan':
+        return h('code', null, token.text)
+      case 'code': {
+        const language = /^[a-z0-9-]+$/.test(token.lang ?? '') ? 'language-' + token.lang : undefined
+        return h('pre', null, h('code', { class: language }, token.text))
       }
-      blocks.push(h(ordered ? 'ol' : 'ul', null, items))
-    } else {
-      const start = i - 1
-      while (
-        i < lines.length &&
-        lines[i].trim() &&
-        !item.test(lines[i]) &&
-        !heading.test(lines[i]) &&
-        !lines[i].startsWith('```')
-      )
-        i++
-      blocks.push(h('p', null, inline(lines.slice(start, i).join('\n'))))
+      case 'link':
+        return webLink(token.href, children(token.tokens))
+      case 'image':
+        return webLink(token.href, token.text || token.href)
+      case 'table':
+        return h(
+          'div',
+          { class: 'table-scroll' },
+          h(
+            'table',
+            null,
+            h('thead', null, row(token.header, 'th')),
+            h(
+              'tbody',
+              null,
+              token.rows.map((cells: Tokens.TableCell[]) => row(cells, 'td')),
+            ),
+          ),
+        )
+      default:
+        return token.raw
     }
+  })
+}
+
+export function Markdown({ text }: { text: string }) {
+  try {
+    // Bound repeated quote markers before the lexer descends into them.
+    if (!/(?:>[ \t]*){51}/.test(text)) return h('div', { class: 'markdown' }, elements(lexer(text)))
+  } catch {
+    // Preserve the entire source if lexing or mapping fails.
   }
-  return blocks
+  return h('div', { class: 'markdown plain' }, text)
 }

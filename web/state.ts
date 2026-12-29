@@ -1,12 +1,13 @@
 import { signal, computed } from '@preact/signals'
-import type { BoardState, ChangeEvent, Question, Notification, TicketDetail, Status } from '../src/shared/types.ts'
+import type { BoardState, Doc, ChangeEvent, Question, Notification, TicketDetail, Status } from '../src/shared/types.ts'
 import { api, Failure } from './api.ts'
 import { resourceRequests } from './requests.ts'
 import { currentRequest, routePath } from './logic.ts'
 
-export const path = signal(routePath(location.pathname))
+export const path = signal(routePath(location.pathname, location.search))
 export const board = signal<BoardState | null>(null)
 export const projects = computed(() => board.value?.projects ?? [])
+export const doc = signal<Doc | null>(null)
 export const ticket = signal<TicketDetail | null>(null)
 export const questions = signal<Question[] | null>(null)
 export const question = signal<Question | null>(null)
@@ -43,7 +44,8 @@ const beginAction = currentRequest()
 
 function navigate() {
   chatProject.value = null
-  path.value = routePath(location.pathname)
+  doc.value = null
+  path.value = routePath(location.pathname, location.search)
   moving.value = null
   problem.value = ''
   beginAction()
@@ -54,7 +56,8 @@ function navigate() {
 
 export async function refresh(change?: ChangeEvent) {
   const route = path.value
-  const key = encodeURIComponent(route.split('/')[2] ?? '')
+  const [page, search] = route.split('?')
+  const key = encodeURIComponent(page.split('/')[2] ?? '')
   const changed = (type: 'tickets' | 'questions', keys?: string[]) =>
     !change || (change.topics.includes(type) && (!keys || keys.includes(key)))
   const work = [requests.load(api.state(), board)]
@@ -66,6 +69,9 @@ export async function refresh(change?: ChangeEvent) {
       change?.topics.includes('projects'))
   )
     work.push(requests.load(api.ticket(key), ticket))
+  if (route.startsWith('/d/') && (!doc.value || changed('tickets'))) {
+    work.push(requests.load(api.doc(key, new URLSearchParams(search).get('version')), doc))
+  }
   if (route === '/q' && (!questions.value || changed('questions'))) work.push(requests.load(api.questions(), questions))
   if (route.startsWith('/q/') && (question.value?.key !== key || changed('questions', change?.questionKeys)))
     work.push(requests.load(api.question(key), question))

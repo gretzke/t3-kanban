@@ -1,4 +1,9 @@
 const paths: Record<string, string> = {
+  document: 'M6 2h8l5 5v15H5V2z M14 2v6h5 M9 12h6 M9 16h6',
+  commit: 'M2 12h5m10 0h5 M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0',
+  image: 'M3 3h18v18H3z M9 8a1 1 0 1 1-2 0 1 1 0 1 1 2 0 M3 18l5-5 3 3 5-6 5 6',
+  archive: 'M3 4h18v5H3z M5 9v11h14V9 M10 13h4',
+  search: 'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0 M15 15l6 6',
   board: 'M3 4h18v16H3z M9 4v16 M15 4v16',
   questions: 'M9 9a3 3 0 1 1 4 2.8q-1 .4-1 1.7 M12 16.5h.01 M21 11.5a9 9 0 0 1-12 8.6L3 21l1.2-5A9 9 0 1 1 21 11.5Z',
   bell: 'M5 10a7 7 0 0 1 14 0c0 4 2 5 2 7H3c0-2 2-3 2-7 M10 20q2 2 4 0',

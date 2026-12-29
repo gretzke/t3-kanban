@@ -127,7 +127,7 @@
   line-height: 1.55;
 }
 .markdown p,
-.markdown pre {
+.markdown.plain {
   white-space: pre-wrap;
 }
 .markdown p + p,
@@ -306,7 +306,11 @@ time,
   height: 44px;
   text-overflow: ellipsis;
 }
-.editor input.title {
+.editor textarea.title {
+  line-height: 1.25;
+  overflow: hidden;
+  max-height: none;
+  min-height: 0;
   font-size: 24px;
   font-weight: 650;
   letter-spacing: -0.02em;

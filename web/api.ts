@@ -1,6 +1,7 @@
 import type {
   ProjectThread,
   BoardState,
+  Doc,
   Media,
   Notification,
   Question,
@@ -36,6 +37,9 @@ async function request<T>(path: string, method = 'GET', body?: unknown): Promise
 
 export const api = {
   state: () => request<BoardState>('state'),
+  doc: (key: string, version: string | null) =>
+    request<Doc>('docs/' + key + (version === null ? '' : '?version=' + encodeURIComponent(version))),
+  deleteDoc: (key: string) => request('docs/' + key, 'DELETE'),
   ticket: (key: string) => request<TicketDetail>('tickets/' + key),
   questions: () => request<Question[]>('questions'),
   question: (key: string) => request<Question>('questions/' + key),
