@@ -16,7 +16,7 @@ function Navigation() {
     <nav>
       <a class="brand" href="/">
         <img src="/icon.svg" width={32} height={32} alt="" />
-        Kanban
+        T3 Kanban
       </a>
       <a href="/" aria-current={route === '/' || route.startsWith('/t/') ? 'page' : undefined}>
         <Icon name="board" />

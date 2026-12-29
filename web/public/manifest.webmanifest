@@ -1,6 +1,6 @@
 {
-  "name":"Kanban",
-  "short_name":"Kanban",
+  "name":"T3 Kanban",
+  "short_name":"T3 Kanban",
   "display":"standalone",
   "start_url":"/",
   "background_color":"#f4f5f8",
