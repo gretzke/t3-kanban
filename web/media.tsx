@@ -174,17 +174,19 @@ function UploadPreview({ file }: { file: Media }) {
   const needsPreview = /^image\/hei[cf]$/.test(file.mime)
   useEffect(() => {
     if (!needsPreview || file.previewUrl) return
-    const delays = [350, 700, 1400, 2800, 5000]
+    const deadline = Date.now() + 10 * 60_000
+    let delay = 350
     let stopped = false
     let timer: number
     function next() {
-      const ms = delays.shift()
-      if (ms === undefined || stopped) return
+      if (stopped || Date.now() + delay > deadline) return
       timer = window.setTimeout(async () => {
+        if (stopped || Date.now() >= deadline) return
+        delay = Math.min(delay * 2, 10_000)
         const url = await api.preview(file.id)
         if (!stopped && url) setPreview(url)
         else next()
-      }, ms)
+      }, delay)
     }
     next()
     return () => {

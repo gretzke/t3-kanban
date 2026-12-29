@@ -231,7 +231,9 @@ export function TicketForm({ item, cancel }: { item?: TicketDetail; cancel?: () 
             ref={titleField}
             rows={1}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.isComposing) e.preventDefault()
+              if (e.key !== 'Enter' || e.isComposing) return
+              e.preventDefault()
+              e.currentTarget.form?.requestSubmit()
             }}
             class="title"
             placeholder="Title"
