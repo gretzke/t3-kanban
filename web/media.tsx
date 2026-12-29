@@ -1,6 +1,7 @@
 import { useRef, useState, useEffect } from 'preact/hooks'
 import type { Media } from '../src/shared/types.ts'
 import { api } from './api.ts'
+import { shouldUploadPaste } from './logic.ts'
 import { board } from './state.ts'
 import { Icon } from './icons.tsx'
 import { Sheet } from './common.tsx'
@@ -85,10 +86,11 @@ export function useFiles(initial: Media[] = []) {
   }
   useEffect(() => {
     function paste(e: ClipboardEvent) {
-      if (!input.current || input.current.matches(':disabled') || e.clipboardData?.getData('text/plain')) return
-      if (e.clipboardData?.files.length) {
+      const clipboard = e.clipboardData
+      if (!input.current || input.current.matches(':disabled') || !clipboard) return
+      if (shouldUploadPaste(clipboard.getData('text/plain'), clipboard.files)) {
         e.preventDefault()
-        add(e.clipboardData.files)
+        add(clipboard.files)
       }
     }
     function drag(e: DragEvent) {

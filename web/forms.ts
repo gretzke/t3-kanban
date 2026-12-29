@@ -28,7 +28,12 @@ export function draft(projectId: string, saved: string | null): Draft {
         Array.isArray(value.tags) &&
         Array.isArray(value.files)
       )
-        return { ...value, files: recentFiles(value.files), tagInput: value.tagInput ?? '' }
+        return {
+          ...value,
+          clientId: value.retry?.clientId ?? crypto.randomUUID(),
+          files: recentFiles(value.files),
+          tagInput: value.tagInput ?? '',
+        }
     } catch {
       /* Ignore incomplete storage. */
     }
@@ -65,14 +70,17 @@ export function clearIntent(key: string, clientId: string) {
   if (sameIntent(localStorage.getItem(key), clientId)) localStorage.removeItem(key)
 }
 
-export function needsExactRetry(error: unknown) {
-  return !(error instanceof Failure && error.status >= 400 && error.status < 500)
+export function needsExactRetry(error: unknown, locked = false) {
+  if (!(error instanceof Failure)) return true
+  // An upstream rejection of a retry says nothing about the original write.
+  if (locked) return ![400, 404, 409, 413].includes(error.status)
+  return error.status < 400 || error.status >= 500
 }
 
 // Store the exact request before sending. A reload can interrupt the response just like a lost connection.
 export async function postIntent<T extends CreateTicketBody | CreateCommentBody, R>(
   key: string,
-  draft: { clientId: string; files: Media[] },
+  draft: { clientId: string; files: Media[]; retry?: T },
   request: T,
   send: (request: T) => Promise<R>,
   setRetry: (request: T | undefined) => void,
@@ -84,7 +92,7 @@ export async function postIntent<T extends CreateTicketBody | CreateCommentBody,
     clearIntent(key, request.clientId)
     return result
   } catch (error) {
-    if (!needsExactRetry(error)) {
+    if (!needsExactRetry(error, !!draft.retry)) {
       if (sameIntent(localStorage.getItem(key), request.clientId)) {
         localStorage.setItem(key, JSON.stringify({ ...draft, retry: undefined }))
       }
@@ -101,7 +109,7 @@ export function commentDraft(saved: string | null) {
       const retry: CreateCommentBody | undefined = data.retry
       if (typeof data.clientId === 'string' && Array.isArray(data.files))
         return {
-          clientId: data.clientId as string,
+          clientId: retry?.clientId ?? crypto.randomUUID(),
           body: String(retry?.body ?? data.body ?? ''),
           files: recentFiles(data.files),
           retry,

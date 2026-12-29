@@ -271,6 +271,13 @@ function Composer({ id, hidden }: { id: string; hidden: boolean }) {
   const [failed, setFailed] = useState(false)
   const locked = !!data.retry
   const canSend = !busy && !pending && !!(data.body.trim() || files.length || locked)
+
+  useLayoutEffect(() => {
+    if (data.retry) return
+    if (data.body || files.length) localStorage.setItem(key, JSON.stringify({ ...data, files }))
+    else clearIntent(key, data.clientId)
+  }, [key, data, files])
+
   function reset() {
     clearIntent(key, data.clientId)
     setData(commentDraft(null))

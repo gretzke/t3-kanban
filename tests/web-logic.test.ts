@@ -1,18 +1,32 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { draft } from '../web/forms.ts'
-import { filter, groups, place, deliveryIssue, currentRequest, routePath } from '../web/logic.ts'
+import { filter, groups, place, deliveryIssue, currentRequest, routePath, shouldUploadPaste } from '../web/logic.ts'
 import type { TicketSummary } from '../src/shared/types.ts'
 
 const tickets = [['A-1', 'red'], ['B-1', 'red', 'green'], ['A-2'], ['B-2', 'green']].map(
   ([key, ...tags]) => ({ key, tags, projectId: key[0] }) as TicketSummary,
 )
 
-test('draft keeps one intent and restores edits and uploaded files', () => {
+test('paste uploads files with no text or only the names copied by Finder', () => {
+  const files = [{ name: 'Cart preview.jpg' }, { name: 'demo.png' }]
+  assert.equal(shouldUploadPaste('', []), false)
+  assert.equal(shouldUploadPaste('', files), true)
+  assert.equal(shouldUploadPaste('demo.png', files.slice(1)), true)
+  assert.equal(shouldUploadPaste('demo.png\r\nCart preview.jpg\n', files), true)
+  assert.equal(shouldUploadPaste('demo.png', files), false)
+  assert.equal(shouldUploadPaste('Office text', files), false)
+  assert.equal(shouldUploadPaste('See demo.png', files.slice(1)), false)
+})
+
+test('editable drafts restore edits and uploaded files with an independent id per tab', () => {
   const first = draft('A', null)
   assert.equal(first.status, 'todo')
   const saved = { ...first, tags: ['red'], title: 'Fix', files: [{ id: 'one', createdAt: new Date().toISOString() }] }
-  assert.deepEqual(draft('B', JSON.stringify(saved)), saved)
+  const restored = draft('B', JSON.stringify(saved))
+  assert.notEqual(restored.clientId, first.clientId)
+  assert.notEqual(restored.clientId, draft('B', JSON.stringify(saved)).clientId)
+  assert.deepEqual(restored, { ...saved, clientId: restored.clientId })
   assert.notEqual(draft('A', null).clientId, first.clientId)
   assert.equal(draft('A', '{').title, '')
 })

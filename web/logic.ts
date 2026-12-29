@@ -1,5 +1,14 @@
 import type { TicketSummary, Delivery } from '../src/shared/types.ts'
 
+export function shouldUploadPaste(text: string, files: ArrayLike<{ name: string }>) {
+  if (!files.length) return false
+  if (!text.trim()) return true
+  // Finder also copies file names as plain text, one per line.
+  const names = Array.from(files, (file) => file.name).sort()
+  const lines = text.trim().split(/[\r\n]+/).sort()
+  return lines.length === names.length && lines.every((line, i) => line === names[i])
+}
+
 export function routePath(path: string) {
   return path.replace(/^\/(t|q)\/([^/]+)$/, (_, kind, key) => '/' + kind + '/' + key.toUpperCase())
 }

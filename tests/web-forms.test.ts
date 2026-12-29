@@ -25,12 +25,32 @@ test('ambiguous submissions lock the exact request, rejected ones stay editable'
   const { clientId, title, projectId } = data
   const retry = { clientId, title, projectId, mediaIds: ['photo'] }
   const saved = JSON.stringify({ ...data, retry })
+  assert.equal(draft('B', saved).clientId, clientId)
   assert.deepEqual(draft('B', saved).retry, retry)
   const comment = { clientId, body: 'My comment', mediaIds: ['clip'] }
+  assert.equal(commentDraft(JSON.stringify({ clientId, files: [], retry: comment })).clientId, clientId)
   assert.deepEqual(commentDraft(JSON.stringify({ clientId, files: [], retry: comment })).retry, comment)
   assert.equal(sameIntent(saved, clientId), true)
   assert.equal(sameIntent(saved, draft('B', null).clientId), false)
   assert.equal(sameIntent(null, clientId), false)
+})
+
+test('editable comments restore with a separate id in each tab', () => {
+  const saved = JSON.stringify({ clientId: 'original', files: [], body: 'Draft' })
+  const first = commentDraft(saved)
+  assert.equal(first.body, 'Draft')
+  assert.notEqual(first.clientId, 'original')
+  assert.notEqual(first.clientId, commentDraft(saved).clientId)
+})
+
+test('only a definitive rejection can unlock a previously ambiguous request', () => {
+  for (const status of [400, 404, 409, 413]) assert.equal(needsExactRetry(new Failure(status), true), false)
+  for (const status of [401, 403, 422, 429]) {
+    assert.equal(needsExactRetry(new Failure(status), true), true)
+    assert.equal(needsExactRetry(new Failure(status)), false)
+  }
+  assert.equal(needsExactRetry(new Failure(503), true), true)
+  assert.equal(needsExactRetry(new TypeError('Offline'), true), true)
 })
 
 test('an unavailable project requires an explicit choice', () => {
