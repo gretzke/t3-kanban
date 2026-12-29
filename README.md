@@ -166,7 +166,9 @@ ln -s ~/.kanban/app/skills/kanban ~/.codex/skills/kanban
 
 ## Data and backups
 
-All data is in `~/.kanban`: the config, the database `kanban.db`, the original files in `media`, and the logs. An update that changes the database first saves a copy in `backups`. The newest 5 copies stay. There is no other backup, so include the folder in the backup of your Mac.
+The server stores the config, the database `kanban.db`, the original files in `media` and the logs in `~/.kanban`. An update that changes the database first saves a copy in `backups`. The newest 5 copies stay. There is no other backup, so include the folder in the backup of your Mac.
+
+Your browser stores drafts of new tickets and comments on the device where you write them.
 
 ## Update and uninstall
 
