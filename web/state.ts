@@ -8,7 +8,7 @@ import { archivePages, currentRequest, routePath, shouldLoadDoc, visibleOnBoard 
 export const path = signal(routePath(location.pathname, location.search))
 export const board = signal<BoardState | null>(null)
 export const projects = computed(() => board.value?.projects ?? [])
-export const boardProjects = computed(() => projects.value.filter(visibleOnBoard))
+export const boardProjects = computed(() => projects.value.filter((p) => visibleOnBoard(p, board.value!.tickets)))
 export const doc = signal<Doc | null>(null)
 export const ticket = signal<TicketDetail | null>(null)
 export const questions = signal<Question[] | null>(null)

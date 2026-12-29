@@ -92,10 +92,13 @@ test('direct links accept mixed case ticket and question keys', () => {
 })
 
 test('hidden projects with only done or archived tickets stay off the board', () => {
-  const counts = { backlog: 0, todo: 0, in_progress: 0, review: 0, done: 100 }
-  assert.equal(visibleOnBoard({ hidden: true, counts }), false)
-  assert.equal(visibleOnBoard({ hidden: false, counts }), true)
-  assert.equal(visibleOnBoard({ hidden: true, counts: { ...counts, review: 1 } }), true)
+  const done = { projectId: 'gone', status: 'done' } as const
+  const elsewhere = { projectId: 'other', status: 'todo' } as const
+  const gone = { id: 'gone', hidden: true }
+  assert.equal(visibleOnBoard(gone, []), false)
+  assert.equal(visibleOnBoard(gone, [done, elsewhere]), false)
+  assert.equal(visibleOnBoard({ ...gone, hidden: false }, [done]), true)
+  assert.equal(visibleOnBoard(gone, [done, { ...done, status: 'review' }]), true)
 })
 
 test('doc reloads follow its parent ticket, unscoped ticket events and reconnects', () => {

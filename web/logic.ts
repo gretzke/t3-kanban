@@ -1,6 +1,5 @@
 import {
   LIMITS,
-  STATUSES,
   type ChangeEvent,
   type ArchiveQuery,
   type Project,
@@ -72,8 +71,9 @@ export function place(column: TicketSummary[], key: string, target: string, afte
   return index === -1 ? null : (rest[index + Number(after)]?.key ?? null)
 }
 
-export function visibleOnBoard(p: Pick<Project, 'hidden' | 'counts'>) {
-  return !p.hidden || STATUSES.some((status) => status !== 'done' && p.counts[status] > 0)
+/** Expects the tickets of the board state. The counts of a project leave out its sub-tickets. */
+export function visibleOnBoard(p: Pick<Project, 'hidden' | 'id'>, tickets: Pick<TicketSummary, 'projectId' | 'status'>[]) {
+  return !p.hidden || tickets.some((t) => t.projectId === p.id && t.status !== 'done')
 }
 
 export function shouldLoadDoc(ticketKey: string | undefined, change?: ChangeEvent) {
