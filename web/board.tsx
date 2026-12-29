@@ -1,0 +1,87 @@
+import { useState,useRef } from 'preact/hooks'
+import { STATUSES, STATUS_LABELS, type TicketSummary, type Status } from '../src/shared/types.ts'
+import { board,project,projects,selectProject,tag,grouped,lane,moving,move } from './state.ts'
+import { filter,groups,tagsOf,place } from './logic.ts'
+import { Project,Activity,Sheet,Dial } from './common.tsx'
+import { Icon } from './icons.tsx'
+
+function Filters({tickets}:{tickets:TicketSummary[]}){
+  const [dialog,open]=useState('')
+  const close=()=>open('')
+  return <header class="filters">
+    <button class="project-menu" onClick={()=>open('Projects')}>{project.value?<Project id={project.value}/>:'All projects'}<Icon name="down"/></button>
+    <div class="grow"/>
+    {(tag.value||grouped.value)&&<button class="reset" onClick={()=>{tag.value='';grouped.value=false}}><span>{tag.value||'By tag'}</span><Icon name="close" size={16}/></button>}
+    <button aria-label="Filter" class="filter" onClick={()=>open('Filter')}><Icon name="filter"/><span>Filter</span></button>
+    {dialog==='Projects'&&<Sheet title={dialog} close={close}>{['',...projects.value.map(p=>p.id)].map(id=>
+      <button class="row" aria-pressed={id===project.value} onClick={()=>{selectProject(id);close()}}>{id?<Project id={id}/>:'All projects'}<span class="grow"/>{id===project.value&&<Icon name="check"/>}</button>)}</Sheet>}
+    {dialog==='Filter'&&<Sheet title={dialog} close={close}>
+      <button class="row" role="switch" aria-checked={grouped.value} onClick={()=>grouped.value=!grouped.value}>Group by tag<span class="grow"/><i class="switch"/></button>
+      {['',...tagsOf(tickets)].map(name=><button aria-pressed={name===tag.value} class="row" onClick={()=>{tag.value=name;close()}}><Icon name="tag" size={16}/>{name||'All tags'}<span class="grow"/>{name===tag.value&&<Icon name="check"/>}</button>)}
+    </Sheet>}
+  </header>
+}
+
+function Card({item}:{item:TicketSummary}){
+  const touch=useRef<Touch|null>(null)
+  const cover=item.cover
+  return <article class="card" data-key={item.key} draggable onDragStart={e=>{
+    e.dataTransfer!.setData('application/x-ticket',item.key)
+    e.dataTransfer!.effectAllowed='move'
+  }} onTouchStart={e=>touch.current=e.touches[0]} onTouchEnd={e=>{
+    const a=touch.current,b=e.changedTouches[0]
+    if(a&&a.clientX-b.clientX>65&&Math.abs(a.clientY-b.clientY)<35){e.preventDefault();moving.value=item.key}
+  }}>
+    <a class="open-card" draggable={false} href={'/t/'+item.key}>
+      <div class="identity">{!project.value&&<Project id={item.projectId}/>}<span>{item.key}</span></div>
+      <h3>{item.title}</h3>
+      {cover && <div class="cover">{(cover.previewUrl||cover.kind==='image')&&<img loading="lazy" decoding="async" src={cover.previewUrl||cover.url} alt={cover.name}/>}
+        {cover.kind==='video'&&<Icon name="play"/>}</div>}
+      {item.tags.length>0&&<div class="tags">{item.tags.map(name=><span>{name}</span>)}</div>}
+      <div class="meta"><Activity ticket={item}/><span class="grow"/>
+        {!!item.openQuestions&&<span class="waiting_answer"><Icon name="questions" size={16}/>{item.openQuestions}</span>}
+        {!!item.commentCount&&<span><Icon name="comment" size={15}/>{item.commentCount}</span>}
+      </div>
+    </a>
+    <button class="move" aria-label={'Move '+item.key} onClick={()=>moving.value=item.key}><Icon name="move" size={17}/></button>
+  </article>
+}
+
+function Column({status,tickets}:{status:Status,tickets:TicketSummary[]}){
+  const [hover,setHover]=useState<{target:string,after:boolean}|null>(null)
+  return <section class={'column '+(status===lane.value?'current ':'')+(hover?'drop':'')}
+    onDragOver={e=>{
+      if(!e.dataTransfer?.types.includes('application/x-ticket'))return
+      e.preventDefault()
+      const card=(e.target as Element).closest<HTMLElement>('.card')
+      const box=card?.getBoundingClientRect()
+      const target=card?.dataset.key??''
+      const after=!!box&&e.clientY>box.top+box.height/2
+      if(hover?.target!==target||hover.after!==after)setHover({target,after})
+    }}
+    onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node|null))setHover(null)}}
+    onDrop={e=>{
+      e.preventDefault()
+      const key=e.dataTransfer?.getData('application/x-ticket')
+      if(key&&hover&&key!==hover.target)move(key,status,place(tickets,key,hover.target,hover.after))
+      setHover(null)
+    }}>
+    <h2><Dial status={status}/>{STATUS_LABELS[status]}<span>{tickets.length}</span></h2>
+    {tickets.map(item=><div key={item.key} class={hover?.target===item.key?(hover.after?'after':'before'):''}><Card item={item}/></div>)}
+    {!tickets.length&&<div class="vacant">No tickets</div>}
+  </section>
+}
+
+export function Board(){
+  const all=filter(board.value!.tickets,project.value,'')
+  const visible=filter(all,'',tag.value)
+  return <div class="board">
+    <div class="controls"><Filters tickets={all}/>
+    <div class="lanes">{STATUSES.map(s=><button aria-pressed={lane.value===s} onClick={()=>{lane.value=s;window.scrollTo(0,0)}}><span><Dial status={s}/>{visible.filter(t=>t.status===s).length}</span>{STATUS_LABELS[s]}</button>)}</div></div>
+    {groups(visible,grouped.value).map(group=><div key={group.label}>
+      {group.label&&<h2 class="group"><Icon name="tag" size={17}/>{group.label}</h2>}
+      <div class="columns">{STATUSES.map(status=><Column key={status} status={status} tickets={group.tickets.filter(t=>t.status===status)}/>)}</div>
+    </div>)}
+    {!visible.length&&grouped.value&&<div class="empty">No tickets</div>}
+  </div>
+}

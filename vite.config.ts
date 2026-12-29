@@ -11,5 +11,5 @@ export default defineConfig({
   root: 'web',
   plugins: [preact()],
   build: { outDir: '../dist/web', emptyOutDir: true },
-  server: { host: '127.0.0.1', port: 5180, strictPort: true, proxy: { '/api': proxy, '/media': proxy } },
+  server: { host: '127.0.0.1', port: 5180, strictPort: true, proxy: { '/api/': proxy, '/media/': proxy } },
 })

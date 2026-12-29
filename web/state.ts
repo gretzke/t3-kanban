@@ -1,0 +1,102 @@
+import { signal,computed } from '@preact/signals'
+import type { BoardState, ChangeEvent, Question, Notification, TicketDetail, Status } from '../src/shared/types.ts'
+import { api,Failure } from './api.ts'
+
+export const path=signal(location.pathname)
+export const board=signal<BoardState|null>(null)
+export const projects=computed(()=>board.value?.projects??[])
+export const ticket=signal<TicketDetail|null>(null)
+export const questions=signal<Question[]|null>(null)
+export const question=signal<Question|null>(null)
+export const notices=signal<Notification[]|null>(null)
+export const project=signal('')
+export const tag=signal('')
+export const grouped=signal(false)
+export const lane=signal<Status>('in_progress')
+export const loadError=signal('')
+export const offline=signal(false)
+export const problem=signal('')
+export const moving=signal<string|null>(null)
+
+export function selectProject(id:string){
+  project.value=id
+  tag.value=''
+  if(id) localStorage.setItem('project',id)
+}
+
+export function go(url:string,replace=false){
+  if(url===path.value)return
+  if(replace)history.replaceState(history.state,'',url)
+  else history.pushState({from:path.value},'',url)
+  navigate()
+}
+export function back(fallback:string){
+  if(history.state?.from)history.back()
+  else go(fallback,true)
+}
+
+function navigate(){
+  path.value=location.pathname
+  moving.value=null
+  problem.value=''
+  loadError.value=''
+  window.scrollTo(0,0)
+  void refresh()
+}
+
+let generation=0
+export async function refresh(change?:ChangeEvent){
+  const current=++generation
+  const route=path.value
+  const key=encodeURIComponent(route.split('/')[2]??'')
+  const changed=(type:'tickets'|'questions',keys?:string[])=>!change||change.topics.includes(type)&&(!keys||keys.includes(key))
+  const work:Promise<unknown>[]=[]
+  function load<T>(get:Promise<T>,dest:{value:T|null}){
+    work.push(get.then(data=>{if(generation===current) dest.value=data}))
+  }
+  load(api.state(),board)
+  if(route.startsWith('/t/') && (ticket.value?.key!==key||changed('tickets',change?.ticketKeys)||changed('questions',change?.questionKeys)))load(api.ticket(key),ticket)
+  if(route==='/q' && (!questions.value||changed('questions')))load(api.questions(),questions)
+  if(route.startsWith('/q/') && (question.value?.key!==key||changed('questions',change?.questionKeys)))load(api.question(key),question)
+  if(route==='/n' && (!notices.value||!change||change.topics.includes('notifications')))load(api.notifications(),notices)
+  try {
+    await Promise.all(work)
+    if(current===generation)loadError.value=''
+  }catch(error){
+    if(current===generation)loadError.value=(error as Error).message
+  }
+}
+
+export function connect(){
+  window.addEventListener('popstate',navigate)
+  const events=api.events()
+  events.onopen=()=>{offline.value=false;void refresh()}
+  events.onerror=()=>{offline.value=true}
+  events.addEventListener('change',event=>void refresh(JSON.parse(event.data)))
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)void refresh()})
+  window.addEventListener('pageshow',()=>void refresh())
+  void refresh()
+}
+
+export async function act(run:()=>Promise<unknown>,done?:()=>void){
+  problem.value=''
+  try{
+    await run()
+    done?.()
+    await refresh()
+  }catch(error){problem.value=(error as Error).message}
+}
+export function move(key:string,status:Status,before?:string|null){
+  void act(()=>api.move(key,{status,before}),()=>{moving.value=null;lane.value=status})
+}
+export function remove(kind:'tickets'|'questions',key:string){
+  if(!confirm('Delete '+key+'?'))return
+  void act(async()=>{
+    try{await api.remove(kind,key)}
+    catch(error){
+      if(!(error instanceof Failure && error.status===409))throw error
+      if(!confirm(error.message+' Delete anyway?'))throw new Error('Deletion cancelled')
+      await api.remove(kind,key,true)
+    }
+  },()=>go(kind==='tickets'?'/':'/q',true))
+}
