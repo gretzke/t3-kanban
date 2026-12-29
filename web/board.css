@@ -192,7 +192,7 @@
 }
 .row:has(.counts) {
   display: grid;
-  grid-template-columns: 1fr auto 20px;
+  grid-template-columns: minmax(0, 1fr) auto 20px;
   gap: 4px;
 }
 
@@ -423,16 +423,18 @@
 }
 .thread {
   min-width: 0;
-  max-width: 45%;
-  overflow: hidden;
+  max-width: 50%;
+  line-height: 1.28;
 }
 .chat-row .thread {
-  max-width: 68%;
+  max-width: none;
+  padding-left: 0;
 }
 .thread span {
-  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   overflow: hidden;
-  white-space: nowrap;
 }
 .blocked {
   color: var(--amber);

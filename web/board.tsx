@@ -165,7 +165,7 @@ function Card({ item }: { item: TicketSummary }) {
         )}
         <div class="meta">
           {issue && (
-            <span class="failed">
+            <span class={item.delivery?.reason ? 'waiting' : 'failed'}>
               <Icon name="failed" size={16} />
               {issue}
             </span>

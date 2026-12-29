@@ -101,7 +101,10 @@ export function MoveSheet() {
 export function DeliveryState({ item, projectId }: { item?: Delivery | null; projectId?: string }) {
   const issue = deliveryIssue(item)
   if (!item) return null
-  if (!issue) return !projectId && item.state === 'sent' ? <div class="delivery">Sent</div> : null
+  if (!issue) {
+    if (projectId) return null
+    return <div class="delivery">{item.state[0].toUpperCase() + item.state.slice(1)}</div>
+  }
   const unclear = item.state === 'uncertain'
   const missing = item.reason === 'no_orchestrator'
   return (

@@ -4,12 +4,12 @@ import { act, notices, questions, remove } from './state.ts'
 import { api } from './api.ts'
 import { Icon } from './icons.tsx'
 import { Gallery } from './media.tsx'
+import { deliveryIssue } from './logic.ts'
 import { markdown } from './markdown.ts'
 import { Project, DeliveryState, Time, Thread, PageHeader } from './common.tsx'
 
 function Status({ item: q }: { item: Question }) {
-  if (q.delivery?.error || q.delivery?.state === 'uncertain' || q.delivery?.state === 'failed')
-    return <span class="failed">Delivery issue</span>
+  if (deliveryIssue(q.delivery)) return <span class="failed">Delivery issue</span>
   if (q.status !== 'open') return <span>{q.status === 'answered' ? 'Answered' : 'Withdrawn'}</span>
   return q.blocking ? <span class="waiting">Work blocked</span> : <span class="open-question">Open</span>
 }
@@ -100,7 +100,7 @@ export function QuestionPage({ item: q }: { item: Question }) {
               rows={2}
               maxLength={LIMITS.answer}
               value={text}
-              onFocus={() => select(null)}
+              onClick={() => select(null)}
               onInput={(e) => {
                 select(null)
                 write(e.currentTarget.value)

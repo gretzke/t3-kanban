@@ -16,6 +16,7 @@
 }
 .page-head h2 {
   flex: 1;
+  min-width: max-content;
   color: var(--text);
   font-size: 17px;
 }
@@ -63,6 +64,15 @@
 }
 .ticket .content .line time {
   font-weight: 500;
+}
+@media (max-width: 849px) {
+  .ticket {
+    display: flex;
+    flex-direction: column;
+  }
+  .ticket .content {
+    flex: 1;
+  }
 }
 @media (min-width: 850px) {
   .ticket.page {
@@ -203,6 +213,9 @@ time,
   color: var(--muted);
   font-size: 13px;
   font-weight: 400;
+}
+.details + .delivery.error {
+  margin-top: 16px;
 }
 .delivery.error {
   padding: 10px 12px;

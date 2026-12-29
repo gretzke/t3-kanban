@@ -255,8 +255,13 @@ nav .primary {
   min-height: 46dvh;
   color: var(--muted);
 }
+body:has(.composer) .alert {
+  bottom: calc(var(--nav) + 82px);
+}
 .alert {
   position: fixed;
+  max-height: 35dvh;
+  overflow-y: auto;
   bottom: calc(var(--nav) + 10px);
   left: 50%;
   transform: translateX(-50%);
