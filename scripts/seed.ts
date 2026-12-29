@@ -119,7 +119,7 @@ async function openApp(): Promise<App> {
     config,
     db: await openDatabase(home),
     log,
-    t3: new T3Cli(config),
+    t3: new T3Cli(config, join(home, 'run')),
     t3db: new T3Db(config.t3Database, log),
   }
   refreshProjects(created)

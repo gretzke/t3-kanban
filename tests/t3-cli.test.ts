@@ -12,7 +12,7 @@ function t3With(t: TestContext, script: string, t3CallMs = 60_000): T3Cli {
   writeFileSync(t3Command, `#!/bin/sh\n${script}\n`)
   chmodSync(t3Command, 0o755)
   writeFileSync(join(folder, 'config.json'), JSON.stringify({ t3Command, timing: { t3CallMs } }))
-  return new T3Cli(loadConfig(folder).config)
+  return new T3Cli(loadConfig(folder).config, folder)
 }
 
 test('a child of t3 that keeps the output open does not keep the call open', async (t) => {

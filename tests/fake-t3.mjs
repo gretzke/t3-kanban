@@ -49,7 +49,7 @@ function describe(thread) {
     title: thread.title,
     link: linkOf(thread.thread_id),
     status: thread.status,
-    relationshipToParent: thread.delegated ? 'subagent' : null,
+    ...(behavior.hidesRelationship ? {} : { relationshipToParent: thread.delegated ? 'subagent' : null }),
     updatedAt: thread.updated_at,
   }
 }
@@ -60,6 +60,7 @@ function existingThread() {
 
 const commands = {
   async send() {
+    await sleep(behavior.readMs ?? 0)
     const message = await readInput()
     existingThread()
     await runWithBehavior(() => {

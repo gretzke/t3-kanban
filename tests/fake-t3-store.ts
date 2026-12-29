@@ -39,12 +39,16 @@ export interface FakeMessage {
 
 /** How the next calls of one t3 command behave. */
 export interface Behavior {
+  /** Wait before the message is read. */
+  readMs?: number
   /** Wait before the effect. */
   beforeMs?: number
   /** Wait between the effect and the end of the process. */
   afterMs?: number
   /** Ends with an error before or after the effect. */
   fail?: 'before' | 'after'
+  /** As a T3 version that does not say whether a thread is a delegated one. */
+  hidesRelationship?: boolean
 }
 
 export type Behaviors = Partial<Record<'send' | 'show' | 'list', Behavior>>
@@ -155,10 +159,10 @@ export class FakeT3 {
     return this.#rows<FakeThread>('SELECT * FROM threads WHERE thread_id = ?', threadId)[0]
   }
 
-  /** Newest first, without delegated threads, as the real command. */
+  /** Without delegated threads, as the real command. Oldest first, because the board must not trust the order. */
   threads(projectId: string): FakeThread[] {
     return this.#rows<FakeThread>(
-      'SELECT * FROM threads WHERE project_id = ? AND delegated = 0 ORDER BY updated_at DESC',
+      'SELECT * FROM threads WHERE project_id = ? AND delegated = 0 ORDER BY updated_at',
       projectId,
     )
   }

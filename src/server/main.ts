@@ -41,6 +41,8 @@ async function main(): Promise<void> {
     chmodSync(folder, 0o700)
   }
   const lock = takeLock(home)
+  const t3 = new T3Cli(config, join(home, 'run'))
+  t3.removeLeftMessages()
   const log = createLog(home)
   for (const warning of warnings) log('warn', 'config', { warning })
   const db = await openDatabase(home)
@@ -50,7 +52,7 @@ async function main(): Promise<void> {
     config,
     db,
     log,
-    t3: new T3Cli(config),
+    t3,
     t3db: new T3Db(config.t3Database, log),
   }
 

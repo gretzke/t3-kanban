@@ -51,16 +51,26 @@ export async function setOrchestrator(
 async function checkOrchestrator(app: App, project: ProjectRow, threadId: string): Promise<void> {
   const shown = await showThread(app, threadId)
   if (!shown.ok) throw new AppError('unavailable', `T3 Code cannot show this chat: ${shown.error}`)
-  if (shown.data.isDelegated && !app.config.allowChildOrchestrator) {
-    throw new AppError(
-      'forbidden',
-      'A delegated thread cannot be the orchestrator chat. Run this in the main chat of the project.',
-    )
-  }
+  if (!app.config.allowChildOrchestrator) checkNotDelegated(shown.data.isDelegated)
   if (shown.data.projectId !== project.id) {
     throw badRequest(
       `This chat belongs to ${projectLabel(app, shown.data.projectId)}. ` +
         'A chat can only be the orchestrator chat of its own project.',
+    )
+  }
+}
+
+function checkNotDelegated(isDelegated: boolean | null): void {
+  if (isDelegated === null) {
+    throw new AppError(
+      'unavailable',
+      'This T3 Code version does not say whether the chat is a delegated thread. The board cannot register it.',
+    )
+  }
+  if (isDelegated) {
+    throw new AppError(
+      'forbidden',
+      'A delegated thread cannot be the orchestrator chat. Run this in the main chat of the project.',
     )
   }
 }
@@ -78,9 +88,9 @@ function saveOrchestrator(app: App, projectId: string, threadId: string | null):
   app.log('info', 'orchestrator.changed', { project: projectId, thread: threadId })
 }
 
-/** The threads that the user can choose as the orchestrator chat. */
+/** The threads that the user can choose as the orchestrator chat, newest first. */
 export async function projectThreads(app: App, projectId: string): Promise<ProjectThread[]> {
   const listed = await app.t3.listThreads(projectById(app, projectId).id)
   if (!listed.ok) throw new AppError('unavailable', `T3 Code cannot list the chats: ${listed.error}`)
-  return listed.data.slice(0, MAX_LISTED)
+  return listed.data.sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)).slice(0, MAX_LISTED)
 }

@@ -1,4 +1,7 @@
 import { execFile, spawn } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import { closeSync, openSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import type { Config } from './config.ts'
@@ -9,6 +12,7 @@ const MAX_OUTPUT_BYTES = 4 * 1024 * 1024
 const KILL_DELAY_MS = 3000
 const CLOSE_DELAY_MS = 3000
 const OLD_PROCESS_CHECK_MS = 1000
+const MESSAGE_FILE = /^message-.+\.txt$/
 const PASSED_VARIABLES = ['HOME', 'USER', 'LOGNAME', 'TMPDIR', 'LANG']
 
 export type T3Result<T> = { ok: true; data: T } | { ok: false; error: string }
@@ -17,8 +21,8 @@ export interface T3Thread {
   projectId: string
   title: string
   link: string | null
-  /** Another thread started it as its subagent. */
-  isDelegated: boolean
+  /** Another thread started it as its subagent. Null if this T3 Code version does not say it. */
+  isDelegated: boolean | null
   pendingRequestCount: number
 }
 
@@ -45,13 +49,15 @@ export function isThreadId(value: string): boolean {
 
 export class T3Cli {
   readonly #config: Config
+  readonly #runFolder: string
   #running = 0
   readonly #waiting: (() => void)[] = []
   #stopped = false
   #onIdle: () => void = () => {}
 
-  constructor(config: Config) {
+  constructor(config: Config, runFolder: string) {
     this.#config = config
+    this.#runFolder = runFolder
   }
 
   /** Runs several calls without a wait for a free place between them. */
@@ -64,7 +70,7 @@ export class T3Cli {
           if (this.#stopped) await this.#freeze()
           return shown
         },
-        sendMessage: (threadId, message) => this.#call(['send', threadId, '-', '--json'], message, null),
+        sendMessage: (threadId, message) => this.#sendMessage(threadId, message),
       })
     } finally {
       this.#leave()
@@ -77,7 +83,7 @@ export class T3Cli {
 
   listThreads(projectId: string): Promise<T3Result<ListedThread[]>> {
     return this.inOnePlace(() =>
-      this.#call(['list', '--project', projectId, '--json'], '', (output) => {
+      this.#call(['list', '--project', projectId, '--json'], (output) => {
         if (!Array.isArray(output)) throw new Error('not a list')
         return output.map((item) => {
           const thread = record(item)
@@ -91,6 +97,13 @@ export class T3Cli {
         })
       }),
     )
+  }
+
+  /** A server that ended between the write and the unlink of a message leaves its file behind. */
+  removeLeftMessages(): void {
+    for (const name of readdirSync(this.#runFolder)) {
+      if (MESSAGE_FILE.test(name)) rmSync(join(this.#runFolder, name))
+    }
   }
 
   /** Waits for a send that a killed server left behind. After the time of a call it stops the process. */
@@ -111,21 +124,54 @@ export class T3Cli {
     await new Promise((resolve) => setImmediate(resolve))
   }
 
+  /**
+   * T3 reads the message from a complete file and not from a pipe. A pipe would end in the middle of a
+   * long message if the server dies, and T3 would send the first part without its reference.
+   */
+  async #sendMessage(threadId: string, message: string): Promise<T3Result<null>> {
+    let input: number
+    try {
+      input = this.#openMessage(message)
+    } catch (error) {
+      return { ok: false, error: messageOf(error) }
+    }
+    try {
+      return await this.#call(['send', threadId, '-', '--json'], null, input)
+    } finally {
+      closeSync(input)
+    }
+  }
+
+  #openMessage(message: string): number {
+    const file = join(this.#runFolder, `message-${randomUUID()}.txt`)
+    try {
+      writeFileSync(file, message, { mode: 0o600, flag: 'wx' })
+      return openSync(file, 'r')
+    } finally {
+      rmSync(file, { force: true })
+    }
+  }
+
   #showThread(threadId: string): Promise<T3Result<T3Thread>> {
-    return this.#call(['show', threadId, '--json', '--messages', '0'], '', (output) => {
+    return this.#call(['show', threadId, '--json', '--messages', '0'], (output) => {
       const thread = record(record(output).thread)
       return {
         projectId: text(thread.projectId),
         title: text(thread.title),
         link: webLink(thread.link),
-        isDelegated: thread.relationshipToParent === 'subagent',
+        isDelegated:
+          thread.relationshipToParent === undefined ? null : thread.relationshipToParent === 'subagent',
         pendingRequestCount: count(thread.pendingRequestCount),
       }
     })
   }
 
   /** Without a parser, exit code 0 is the whole result. */
-  async #call<T>(args: string[], input: string, parse: ((output: unknown) => T) | null): Promise<T3Result<T>> {
+  async #call<T>(
+    args: string[],
+    parse: ((output: unknown) => T) | null,
+    input: number | 'ignore' = 'ignore',
+  ): Promise<T3Result<T>> {
     const result = await this.#spawn(args, input)
     if (!result.ok) return result
     if (!parse) return { ok: true, data: null as T }
@@ -164,9 +210,15 @@ export class T3Cli {
    * It ends with `close`, when all output is read. A child of t3 can keep the output open after the end
    * of t3, so after `exit` the call waits only a short time for that.
    */
-  #spawn(args: string[], input: string): Promise<T3Result<string>> {
+  #spawn(args: string[], input: number | 'ignore'): Promise<T3Result<string>> {
     return new Promise((resolve) => {
-      const child = spawn(this.#config.t3Command, ['thread', ...args], { shell: false, env: childEnvironment() })
+      const child = spawn(this.#config.t3Command, ['thread', ...args], {
+        shell: false,
+        env: childEnvironment(),
+        stdio: [input, 'pipe', 'pipe'],
+      })
+      const stdout = child.stdout!
+      const stderr = child.stderr!
       const output: Buffer[] = []
       let size = 0
       let errorOutput = ''
@@ -188,8 +240,8 @@ export class T3Cli {
         resolve(result)
       }
       const end = (exitCode: number | null) => {
-        child.stdout.destroy()
-        child.stderr.destroy()
+        stdout.destroy()
+        stderr.destroy()
         if (exitCode === 0 && size <= MAX_OUTPUT_BYTES) {
           finish({ ok: true, data: Buffer.concat(output).toString('utf8') })
           return
@@ -198,15 +250,12 @@ export class T3Cli {
         finish({ ok: false, error: lastPart(errorOutput) || fallback })
       }
 
-      child.stdout.on('data', (chunk: Buffer) => {
+      stdout.on('data', (chunk: Buffer) => {
         size += chunk.length
         if (size <= MAX_OUTPUT_BYTES) output.push(chunk)
         else if (!killTimer) kill()
       })
-      child.stderr.on('data', (chunk: Buffer) => (errorOutput = (errorOutput + chunk.toString('utf8')).slice(-8000)))
-      // The child can end before it reads all input. The exit code tells the result.
-      child.stdin.on('error', () => {})
-      child.stdin.end(input)
+      stderr.on('data', (chunk: Buffer) => (errorOutput = (errorOutput + chunk.toString('utf8')).slice(-8000)))
       child.on('error', (error) => finish({ ok: false, error: messageOf(error) }))
       child.on('exit', (exitCode) => {
         exitTimer = setTimeout(() => end(exitCode), CLOSE_DELAY_MS)

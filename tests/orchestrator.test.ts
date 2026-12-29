@@ -63,6 +63,19 @@ test('a delegated, a foreign and an unknown thread are refused on both ways', as
   assert.ok((await board.state()).projects.every(({ orchestrator }) => orchestrator === null))
 })
 
+test('a T3 version that does not say whether a chat is delegated: no registration, but messages go out', async (t) => {
+  const board = await Board.create(t)
+  await board.registerChat()
+  board.t3.addThread({ id: 'other', projectId: DEMO, title: 'Other' })
+  board.t3.behave({ show: { hidesRelationship: true } })
+  for (const response of [await register(board, 'other', { replace: true }), await choose(board, 'other')]) {
+    assert.equal(response.status, 503)
+    assert.match(errorOf(response).message, /^This T3 Code version does not say whether the chat is a delegated thread\./)
+  }
+  await board.createTicket('Still works')
+  await board.messages(1)
+})
+
 test('the test key lets a delegated thread register', async (t) => {
   const board = await Board.create(t, { config: { allowChildOrchestrator: true } })
   board.t3.addThread({ id: 'child', projectId: DEMO, title: 'Child', delegated: true })
