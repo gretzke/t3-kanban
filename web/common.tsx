@@ -34,6 +34,7 @@ export function Switch({
 }) {
   return (
     <button
+      type="button"
       class={inline ? undefined : 'row'}
       role="switch"
       aria-label={label}

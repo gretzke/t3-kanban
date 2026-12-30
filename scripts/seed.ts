@@ -43,7 +43,7 @@ import {
   ticketByKey,
   type NewTicket,
 } from '../src/server/tickets.ts'
-import type { Comment, Delivery } from '../src/shared/types.ts'
+import type { Comment, Delivery, StandingCheck } from '../src/shared/types.ts'
 import type { FakeT3 } from '../tests/fake-t3-store.ts'
 import { createFakeT3 } from '../tests/harness.ts'
 import { DEV_PORT, devHome } from './dev-home.ts'
@@ -549,15 +549,21 @@ function seedMany(count: number) {
   }
 }
 
-// These checks and workers only print invented data, including after a user starts a draft.
+// The demo workers only print invented data.
 function seedStanding() {
   const at = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString()
-  function task(project: string, name: string, instructions: string, permissions: string[] = []) {
+  function task(
+    project: string,
+    name: string,
+    instructions: string,
+    permissions: string[] = [],
+    check: StandingCheck = { kind: 'script', script: "#!/bin/sh\necho 'New sample report'" },
+  ) {
     const item = createStanding(app, chatOf(project), project, {
       name,
       instructions,
       permissions,
-      check: { kind: 'script', script: "#!/bin/sh\necho 'New sample report'" },
+      check,
       workerCommand: ['/usr/bin/printf', '%s', JSON.stringify({ result: 'done', log: 'Checked the sample report.' })],
       env: { PATH: '/bin:/usr/bin' },
       model: 'demo',
@@ -642,4 +648,11 @@ function seedStanding() {
   const ended = task('sideband', 'Check the beta release', 'Report errors in the beta release.')
   startStanding(app, HUMAN, ended.key, 1)
   endStanding(app, ended.key)
+  task(
+    'switchpath',
+    'Watch shop reviews',
+    'Report new reviews and failed checks. Ask before you merge a change.',
+    ['Bash(gh pr view * --repo acme/shop)'],
+    { kind: 'prs', repos: ['acme/shop'], author: '@me', events: ['approval', 'comments', 'checks'], withBots: false },
+  )
 }

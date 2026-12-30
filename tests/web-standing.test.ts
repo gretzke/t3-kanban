@@ -106,15 +106,31 @@ test('a change shows every field, including argument boundaries and embedded new
 
 const pulls: StandingContent = {
   ...content,
-  check: { kind: 'prs', repos: ['acme/shop', 'acme/garden'], author: '@me', events: ['approval', 'closed'], withBots: false },
+  check: {
+    kind: 'prs',
+    repos: ['acme/shop', 'acme/garden'],
+    author: '@me',
+    events: ['approval', 'closed'],
+    withBots: false,
+  },
 }
-const pullLines = ['Repositories: acme/shop, acme/garden', 'Author: @me', 'Events: approval, closed', 'Bots: do not count']
+const pullLines = [
+  'Repositories: acme/shop, acme/garden',
+  'Author: @me',
+  'Events: approval, closed',
+  'Bots: do not count',
+]
 
 test('the check for pull requests shows all its fields', () => {
   const shown = values(pulls)
   assert.deepEqual([shown['Check script'], shown['Open pull requests on GitHub']], [[], pullLines])
   const all = values({ ...pulls, check: { kind: 'prs', repos: [], author: null, events: ['checks'], withBots: true } })
-  assert.deepEqual(all['Open pull requests on GitHub'], ['Repositories: all', 'Author: all', 'Events: checks', 'Bots: count'])
+  assert.deepEqual(all['Open pull requests on GitHub'], [
+    'Repositories: all',
+    'Author: all',
+    'Events: checks',
+    'Bots: count',
+  ])
   assert.deepEqual(values(content)['Open pull requests on GitHub'], [])
 })
 
@@ -131,15 +147,77 @@ test('a change between a script and the check for pull requests shows both compl
   assert.deepEqual(changes(pulls, structuredClone(pulls)), [])
 })
 
-test('the form leaves a check for pull requests as it is', () => {
-  const draft = editFields({ version: 2, content: pulls })
-  const restored = readStandingDraft(JSON.stringify({ ...draft, name: 'Other' }))!
-  const body = editBody(restored)
-  assert.deepEqual([body.name, body.baseVersion, 'check' in body], ['Other', 2, false])
-  const { script, ...withoutScript } = draft
-  assert.equal(script, null)
-  assert.equal(readStandingDraft(JSON.stringify(withoutScript)), null)
-  assert.deepEqual(editBody(editFields({ version: 2, content })).check, content.check)
+test('the comparison names only the repositories and events added or removed', () => {
+  const next: StandingContent = {
+    ...pulls,
+    check: {
+      kind: 'prs',
+      repos: ['acme/delivery', 'acme/shop'],
+      author: '@me',
+      events: ['checks', 'closed'],
+      withBots: false,
+    },
+  }
+  const [diff] = changes(pulls, next)
+  assert.deepEqual(
+    diff!.lines.map(({ added, text }) => [added, text]),
+    [
+      [false, 'Repository: acme/garden'],
+      [true, 'Repository: acme/delivery'],
+      [false, 'Event: approval'],
+      [true, 'Event: checks'],
+    ],
+  )
+  assert.equal(next.check.kind, 'prs')
+  next.check.repos = ['acme/garden', 'acme/shop']
+  next.check.events = ['approval', 'closed']
+  assert.deepEqual(changes(pulls, next), [])
+})
+
+test('the form restores incomplete pull request choices and sends the edited check', () => {
+  const task = { version: 2, content: pulls }
+  const draft = editFields(task)
+  assert.equal(draft.script, null)
+  assert.deepEqual(editBody(draft).check, pulls.check)
+  const partial = { ...draft, prs: { repos: '', author: ' ', events: [], withBots: true } }
+  const restored = readStandingDraft(JSON.stringify(partial), task)!
+  assert.deepEqual(partial, restored)
+  assert.equal(editBody(restored).check?.kind, 'prs')
+  restored.prs!.repos = ' acme/shop, acme/delivery \n\nacme/checkout'
+  restored.prs!.events = ['checks', 'conflict']
+  assert.deepEqual(editBody(restored).check, {
+    kind: 'prs',
+    repos: ['acme/shop', 'acme/delivery', 'acme/checkout'],
+    author: null,
+    events: ['checks', 'conflict'],
+    withBots: true,
+  })
+  restored.prs!.repos = ''
+  restored.prs!.author = ' alex '
+  assert.deepEqual(editBody(restored).check, {
+    kind: 'prs',
+    repos: [],
+    author: 'alex',
+    events: ['checks', 'conflict'],
+    withBots: true,
+  })
+})
+
+test('old drafts keep their fields and use only a check from the same version', () => {
+  for (const source of [pulls, content]) {
+    const task = { version: 2, content: source }
+    const { prs, ...old } = editFields(task)
+    old.name = 'Saved name'
+    const restored = readStandingDraft(JSON.stringify(old), task)!
+    assert.equal(restored.name, old.name)
+    assert.deepEqual(editBody(restored).check, source.check)
+    assert.equal(readStandingDraft(JSON.stringify(old), { ...task, version: 3 })?.prs, null)
+    assert.equal(readStandingDraft(JSON.stringify({ ...old, prs: { ...prs, events: ['unknown'] } }), task), null)
+    assert.equal(
+      readStandingDraft(JSON.stringify(old), { ...task, content: source === content ? pulls : content }),
+      null,
+    )
+  }
 })
 
 test('line changes keep their position around duplicate lines and large replacements', () => {

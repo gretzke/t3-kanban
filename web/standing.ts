@@ -1,11 +1,13 @@
 import { h } from 'preact'
 import type {
+  PrCheck,
   StandingContent,
   StandingSummary,
   StandingDetail,
   EditStandingBody,
   StandingRun,
 } from '../src/shared/types.ts'
+import { PR_EVENTS } from '../src/shared/types.ts'
 import { prCheckLines } from '../src/shared/checks.ts'
 import { api, Failure } from './api.ts'
 
@@ -68,9 +70,24 @@ export function values(content: StandingContent) {
   }
 }
 
+// Repository order does not affect the search. Keep each choice on its own
+// line so the comparison shows exactly which repositories and events changed.
+function pullRequestChoices(check: PrCheck) {
+  return [
+    ...(check.repos.length ? [...check.repos].sort().map((repo) => 'Repository: ' + repo) : ['Repositories: all']),
+    'Author: ' + (check.author ?? 'all'),
+    ...check.events.map((event) => 'Event: ' + event),
+    check.withBots ? 'Bots: count' : 'Bots: do not count',
+  ]
+}
+
 export function changes(before: StandingContent, after: StandingContent) {
   const prior = values(before)
   const next = values(after)
+  if (before.check.kind === 'prs' && after.check.kind === 'prs') {
+    prior['Open pull requests on GitHub'] = pullRequestChoices(before.check)
+    next['Open pull requests on GitHub'] = pullRequestChoices(after.check)
+  }
   return (Object.keys(next) as (keyof typeof next)[]).flatMap((field) => {
     const a = prior[field],
       b = next[field]
@@ -121,8 +138,16 @@ export function editFields(task: Pick<StandingDetail, 'version' | 'content'>) {
     name: c.name,
     instructions: c.instructions,
     permissions: c.permissions.join('\n'),
-    // Null for another kind of check. The form does not change it.
     script: c.check.kind === 'script' ? c.check.script : null,
+    prs:
+      c.check.kind === 'prs'
+        ? {
+            repos: c.check.repos.join('\n'),
+            author: c.check.author ?? '',
+            events: c.check.events,
+            withBots: c.check.withBots,
+          }
+        : null,
     model: c.model,
     intervalMinutes: String(c.intervalMinutes),
     maxStartsPerDay: String(c.maxStartsPerDay),
@@ -132,7 +157,19 @@ export function editFields(task: Pick<StandingDetail, 'version' | 'content'>) {
 }
 export type StandingDraft = ReturnType<typeof editFields>
 
-export function readStandingDraft(raw: string | null): StandingDraft | null {
+export type PullRequestDraft = NonNullable<StandingDraft['prs']>
+
+export function repositories(text: string) {
+  return text
+    .split(/[,\n]/)
+    .map((repo) => repo.trim())
+    .filter(Boolean)
+}
+
+export function readStandingDraft(
+  raw: string | null,
+  task?: Pick<StandingDetail, 'version' | 'content'>,
+): StandingDraft | null {
   if (!raw) return null
   try {
     const data = JSON.parse(raw)
@@ -150,8 +187,26 @@ export function readStandingDraft(raw: string | null): StandingDraft | null {
         'workerLimitMinutes',
       ].every((k) => typeof data[k] === 'string') &&
       (data.script === null || typeof data.script === 'string')
-    )
-      return data
+    ) {
+      // Older drafts kept only the script. Fill in the check from the same
+      // version, never from a later edit that the user has not reviewed.
+      if (task && task.version === data.baseVersion) {
+        if ((data.script === null) !== (task.content.check.kind === 'prs')) return null
+        data.prs ??= editFields(task).prs
+      }
+      const prs = data.prs
+      if (
+        prs != null &&
+        (data.script !== null ||
+          typeof prs.repos !== 'string' ||
+          typeof prs.author !== 'string' ||
+          typeof prs.withBots !== 'boolean' ||
+          !Array.isArray(prs.events) ||
+          !prs.events.every((event: unknown) => PR_EVENTS.some((known) => known === event)))
+      )
+        return null
+      return { ...data, prs: prs ?? null }
+    }
   } catch {
     /* An incomplete draft cannot be used. */
   }
@@ -159,6 +214,18 @@ export function readStandingDraft(raw: string | null): StandingDraft | null {
 }
 
 export function editBody(data: StandingDraft): EditStandingBody {
+  const { prs, script } = data
+  const check = prs
+    ? {
+        kind: 'prs' as const,
+        repos: repositories(prs.repos),
+        author: prs.author.trim() || null,
+        events: prs.events,
+        withBots: prs.withBots,
+      }
+    : script !== null
+      ? { kind: 'script' as const, script }
+      : null
   return {
     baseVersion: data.baseVersion,
     name: data.name,
@@ -167,7 +234,7 @@ export function editBody(data: StandingDraft): EditStandingBody {
       .split('\n')
       .map((s) => s.trim())
       .filter(Boolean),
-    ...(data.script === null ? {} : { check: { kind: 'script', script: data.script } }),
+    ...(check && { check }),
     model: data.model,
     intervalMinutes: Number(data.intervalMinutes),
     maxStartsPerDay: Number(data.maxStartsPerDay),

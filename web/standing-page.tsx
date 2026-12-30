@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
-import type { StandingDetail, StandingContent } from '../src/shared/types.ts'
+import type { PrCheck, StandingDetail, StandingContent } from '../src/shared/types.ts'
 import { PageHeader, Project, Sheet, Time, useMediaQuery } from './common.tsx'
 import { Icon } from './icons.tsx'
 import { api } from './api.ts'
@@ -83,6 +83,24 @@ function Comparison({ task }: { task: StandingDetail }) {
   )
 }
 
+function PullRequests({ check }: { check: PrCheck }) {
+  return (
+    <section class="task-prs">
+      <h2>Open pull requests on GitHub</h2>
+      <dl>
+        <dt>Repositories</dt>
+        <dd>{check.repos.length ? check.repos.map((repo) => <code class="task-code">{repo}</code>) : 'All'}</dd>
+        <dt>Author</dt>
+        <dd>{check.author ?? 'All'}</dd>
+        <dt>Events</dt>
+        <dd>{check.events.join(', ')}</dd>
+        <dt>Bots</dt>
+        <dd>{check.withBots ? 'Count' : 'Do not count'}</dd>
+      </dl>
+    </section>
+  )
+}
+
 function Settings({ content }: { content: StandingContent }) {
   const fields = values(content)
   return (
@@ -98,7 +116,7 @@ function Settings({ content }: { content: StandingContent }) {
           ),
         )}
       </dl>
-      {(['Check script', 'Open pull requests on GitHub', 'Worker command', 'Environment'] as const)
+      {(['Check script', 'Worker command', 'Environment'] as const)
         .filter((field) => fields[field].length > 0 || field === 'Environment')
         .map((field) => (
           <details>
@@ -421,6 +439,7 @@ export function StandingPage({ live }: { live: StandingDetail }) {
                 <p>None</p>
               )}
             </section>
+            {content.check.kind === 'prs' && <PullRequests check={content.check} />}
             <section class="task-instructions">
               <h2>Instructions</h2>
               <InstructionSource text={content.instructions} />

@@ -297,6 +297,19 @@
   padding-top: 7px;
   margin-top: 7px;
 }
+.task-prs dl {
+  margin: 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 7px 20px;
+}
+.task-prs dt {
+  color: var(--muted);
+}
+.task-prs dd {
+  margin: 0;
+  font-weight: 550;
+}
 .task-settings dl {
   margin: 0 0 10px;
 }
@@ -458,6 +471,65 @@ dialog .task-form {
   padding: 10px 12px;
   min-height: 44px;
   margin-top: 5px;
+}
+.task-pr-fields {
+  margin: 22px 0 16px;
+  padding: 14px 0 6px;
+  border-bottom: 1px solid var(--line);
+}
+.task-pr-fields legend {
+  padding: 0;
+  font-size: 14px;
+  font-weight: 610;
+}
+.task-pr-fields > legend {
+  font-size: 18px;
+  letter-spacing: -0.03em;
+  font-weight: 660;
+}
+.task-events {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 0 8px;
+}
+.task-events label {
+  display: flex;
+  position: relative;
+  align-items: center;
+  min-height: 44px;
+  gap: 7px;
+  margin: 0;
+  font-weight: 500;
+}
+.task-events input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  cursor: pointer;
+  height: 100%;
+  opacity: 0;
+}
+.task-events span {
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--muted);
+  border-radius: 5px;
+  width: 20px;
+  height: 20px;
+  color: transparent;
+}
+.task-events :checked + span {
+  color: var(--paper);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.task-events :focus-visible + span {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+.task-pr-fields .row {
+  padding-inline: 0;
+  font-size: 14px;
 }
 .task-numbers {
   display: grid;
