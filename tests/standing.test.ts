@@ -7,6 +7,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { HUMAN } from '../src/server/app.ts'
 import { MIGRATIONS, openDatabase } from '../src/server/db.ts'
 import { AppError } from '../src/server/errors.ts'
+import { standingChanges, standingFields } from '../src/server/input.ts'
 import { listNotifications } from '../src/server/notifications.ts'
 import { answerQuestion, askStandingQuestion, getQuestion } from '../src/server/questions.ts'
 import {
@@ -22,7 +23,7 @@ import {
   startStanding,
 } from '../src/server/standing.ts'
 import type { StandingBody, StandingDetail } from '../src/shared/types.ts'
-import { Board, DEMO, errorOf, GARDEN, REPO, temporaryFolder } from './harness.ts'
+import { Board, DEMO, errorOf, GARDEN, REPO, send, temporaryFolder } from './harness.ts'
 import { HOUR, until } from './schedule-app.ts'
 import { AGENT, gone, StandingApp } from './standing-app.ts'
 
@@ -413,7 +414,8 @@ test('an agent cannot start a task', async (t) => {
 })
 
 test('no request of an agent starts a task', async (t) => {
-  const board = await Board.create(t)
+  const host = 'my-mac.example.ts.net:8443'
+  const board = await Board.create(t, { config: { publicUrl: `https://${host}`, allowedLogins: ['you@example.com'] } })
   const body = { name: 'Watch', instructions: 'Do it.', check: { kind: 'script', script: 'true' } }
   await board.agent('agent-1', 'POST', '/agent/standing', { ...body, state: 'active', approvedVersion: 1 })
   const state = async () => shown(await board.agent<StandingDetail>(null, 'GET', '/agent/standing/S-1'))
@@ -432,6 +434,19 @@ test('no request of an agent starts a task', async (t) => {
   for (const headers of forbidden) {
     assert.equal((await board.webRaw('POST', '/api/standing/S-1/start', { version: 1 }, headers)).status, 403)
   }
+  const onTailnet = async (headers: Record<string, string>, version = 1) => {
+    const path = '/api/standing/S-1/start'
+    const all = { Host: host, 'Content-Type': 'application/json', ...headers }
+    const target = { host: '127.0.0.1', port: board.tailnetPort, method: 'POST', path, headers: all }
+    return (await send(target, JSON.stringify({ version }))).status
+  }
+  const login = { 'Tailscale-User-Login': 'you@example.com' }
+  const browser = { Origin: `https://${host}`, 'X-Kanban': '1' }
+  for (const headers of [{}, login, browser, { ...browser, 'Tailscale-User-Login': 'other@example.com' }]) {
+    assert.equal(await onTailnet(headers), 403)
+  }
+  // With all of them the request reaches the route.
+  assert.equal(await onTailnet({ ...login, ...browser }, 2), 409)
   assert.equal(await state(), 'draft 1/null')
 
   for (const wrong of [{}, { version: 0 }, { version: '1' }]) {
@@ -484,6 +499,35 @@ test('a wrong field of a request is refused', async (t) => {
     assert.equal(response.status, 400, JSON.stringify(fields).slice(0, 80))
   }
   assert.deepEqual((await board.state()).standing, [])
+})
+
+test('no text of a task can hide or reorder something', () => {
+  const good = { name: 'Watch', instructions: 'Do it.', check: { kind: 'script', script: 'true' } }
+  const fields: Record<string, (text: string) => object> = {
+    name: (name) => ({ name }),
+    instructions: (instructions) => ({ instructions }),
+    permissions: (rule) => ({ permissions: ['Read', rule] }),
+    check: (script) => ({ check: { kind: 'script', script } }),
+    workerCommand: (word) => ({ workerCommand: ['run', word] }),
+    env: (value) => ({ env: { SHOP: value } }),
+    model: (model) => ({ model }),
+  }
+  const ranges = [[0x202a, 0x202e], [0x2066, 0x2069], [0x2060, 0x2064], [0xe0000, 0xe007f], [0x01, 0x08], [0x0b, 0x0c], [0x0e, 0x1f], [0x7f, 0x9f]]
+  const codes = [0x200e, 0x200f, 0x061c, 0x200b, 0xfeff, 0xad, ...ranges.flatMap(([first, last]) => [first!, last!])]
+  for (const bodyWith of Object.values(fields)) {
+    for (const code of codes) {
+      const body = bodyWith(`a${String.fromCodePoint(code)}b`)
+      for (const read of [() => standingFields({ ...good, ...body }), () => standingChanges(body as Record<string, unknown>)]) {
+        assert.match(errorIn(read, 'bad_request'), /^"(\w+)" must not contain (the hidden character U\+|line breaks or control)/, code.toString(16))
+      }
+    }
+    standingChanges(bodyWith('Grüße 👩\u200d🌾 “ok” – 日本') as Record<string, unknown>)
+  }
+  assert.throws(() => standingChanges({ env: { 'A\u200b': 'x' } }), /"env" has a wrong name/)
+  for (const name of ['instructions', 'check']) {
+    standingChanges(fields[name]!('one\r\n\ttwo\nthree') as Record<string, unknown>)
+    assert.throws(() => standingChanges(fields[name]!('true\rfalse') as Record<string, unknown>), /U\+000D/)
+  }
 })
 
 test('only startStanding writes the approval', () => {
