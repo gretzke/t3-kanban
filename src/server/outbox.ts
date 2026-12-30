@@ -463,12 +463,16 @@ export function factsOf(app: App, start: StartRow): (StartFacts & { threadId: st
  */
 export function deliveryOfTicket(app: App, { id, status }: Pick<TicketRow, 'id' | 'status'>): Delivery | null {
   const newest = (kind: string) =>
-    deliveryWhere(app, `m.id = (SELECT MAX(message_id) FROM message_items WHERE ticket_id = ? AND ${kind})`, id)
+    deliveryWhere(
+      app,
+      `m.id = (SELECT MAX(message_id) FROM message_items JOIN messages ON messages.id = message_id
+         WHERE ticket_id = ? AND ${kind})`,
+      id,
+    )
   const last = newest(IS_ANNOUNCEMENT)
   const announcement = status === 'todo' || last?.state === 'uncertain' ? last : null
   if (announcement && announcement.state !== 'sent') return announcement
-  const change = newest('is_change = 1')
-  return change && change.state !== 'sent' && change.state !== 'cancelled' ? change : announcement
+  return newest(`is_change = 1 AND ${IS_LIVE}`) ?? announcement
 }
 
 export function deliveryOfComment(app: App, commentId: number): Delivery | null {
