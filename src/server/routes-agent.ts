@@ -25,6 +25,8 @@ import {
   priorityValue,
   questionStatus,
   requiredText,
+  standingChanges,
+  standingFields,
   statusValue,
   ticketChanges,
   timeField,
@@ -35,6 +37,16 @@ import { orchestratorInfo, registerOrchestrator } from './orchestrator.ts'
 import { agentContext, findProject, listProjectsForAgent, showThread, threadRef, type ProjectHints } from './projects.ts'
 import { askQuestion, getQuestion, listQuestions, withdrawQuestion } from './questions.ts'
 import { search } from './search.ts'
+import {
+  createStanding,
+  editStanding,
+  endStanding,
+  getStanding,
+  listStanding,
+  pauseStanding,
+  resumeStanding,
+  runStanding,
+} from './standing.ts'
 import { isThreadId } from './t3-cli.ts'
 import { addTags, removeTag, tagsOfProject } from './tags.ts'
 import {
@@ -59,7 +71,9 @@ const MAX_HITS = 100
 /**
  * The routes of the Unix socket. An agent can never answer a question, send a message to a
  * thread, retry one, change a notification or see the settings. Such a route must not be added here.
- * The one exception is a start time: the server sends the ticket to the orchestrator chat when it is due.
+ * There are two exceptions. A start time: the server sends the ticket to the orchestrator chat when it is due.
+ * A standing task: its worker can make a ticket that goes to that chat, but only for a version that the user
+ * approved on the board. A route that starts a standing task or approves a version must never be added here.
  */
 export function agentRoutes(app: App): Route[] {
   return [
@@ -259,6 +273,30 @@ export function agentRoutes(app: App): Route[] {
       const reason = optionalText(await body(), 'reason', LIMITS.comment) ?? null
       return ok(await withdrawQuestion(app, actorOf(req), params[0]!, reason))
     }),
+
+    route('GET', '/agent/standing', async ({ req, query }) => {
+      const project = query.get('all') === '1' ? null : await findProject(app, projectHints(req))
+      return ok(listStanding(app, { projectId: project?.id ?? null, ended: query.get('ended') === '1' }))
+    }),
+    route('POST', '/agent/standing', async ({ req, body }) => {
+      const input = standingFields(await body())
+      const { id } = await findProject(app, projectHints(req))
+      const task = createStanding(app, actorOf(req), id, input)
+      fillThreadLink(app, threadOf(req))
+      return created(task)
+    }),
+    route('GET', '/agent/standing/:key', ({ params, query }) => ok(getStanding(app, params[0]!, docVersion(query)))),
+    route('PATCH', '/agent/standing/:key', async ({ req, params, body }) => {
+      const task = editStanding(app, actorOf(req), params[0]!, standingChanges(await body()))
+      fillThreadLink(app, threadOf(req))
+      return ok(task)
+    }),
+    route('POST', '/agent/standing/:key/pause', async ({ req, params, body }) =>
+      ok(pauseStanding(app, actorOf(req), params[0]!, timeField(await body(), 'until'))),
+    ),
+    route('POST', '/agent/standing/:key/resume', ({ params }) => ok(resumeStanding(app, params[0]!))),
+    route('POST', '/agent/standing/:key/run', ({ params }) => ok(runStanding(app, params[0]!))),
+    route('POST', '/agent/standing/:key/end', ({ params }) => ok(endStanding(app, params[0]!))),
   ]
 }
 

@@ -35,6 +35,7 @@ import {
 } from './outbox.ts'
 import { listProjects, projectById, threadRef } from './projects.ts'
 import { questionsOfTicket } from './questions.ts'
+import { standingKey, standingSummaries } from './standing.ts'
 import { endStart, insertStart } from './starts.ts'
 import { deleteUnusedTags, insertTags, normalizeTag, tagsOfTicket } from './tags.ts'
 
@@ -62,12 +63,20 @@ export interface TicketRow {
   parent_id: number | null
   parent_key: string | null
   parent_title: string | null
+  standing_id: number | null
+  standing_version: number | null
+  standing_name: string | null
 }
+
+/** The name of the standing task in the version whose worker made the ticket t. */
+export const STANDING_NAME = `(SELECT json_extract(content_json, '$.name') FROM standing_versions
+    WHERE standing_id = t.standing_id AND version = t.standing_version) AS standing_name`
 
 /** A parent is always in the same project. */
 export const SELECT_TICKET = `SELECT t.*, p.prefix || '-' || t.number AS key,
     p.prefix || '-' || parent.number AS parent_key, parent.title AS parent_title,
-    (SELECT due_at FROM starts WHERE ticket_id = t.id AND late_at IS NOT NULL) AS late_since
+    (SELECT due_at FROM starts WHERE ticket_id = t.id AND late_at IS NOT NULL) AS late_since,
+    ${STANDING_NAME}
   FROM tickets t JOIN projects p ON p.id = t.project_id LEFT JOIN tickets parent ON parent.id = t.parent_id`
 
 /** All tags of the JSON list :tags. */
@@ -107,6 +116,13 @@ export function subticketsOf(app: App, id: number): TicketRow[] {
 
 export function parentOf(row: Pick<TicketRow, 'parent_key' | 'parent_title'>): TicketRef | null {
   return row.parent_key === null ? null : { key: row.parent_key, title: row.parent_title! }
+}
+
+export function standingOf(
+  row: Pick<TicketRow, 'standing_id' | 'standing_version' | 'standing_name'>,
+): TicketSummary['standing'] {
+  if (row.standing_id === null) return null
+  return { key: standingKey(row.standing_id), name: row.standing_name!, version: row.standing_version! }
 }
 
 function progressOf(app: App, id: number): Progress | null {
@@ -150,6 +166,7 @@ export function ticketSummary(app: App, actor: Actor, row: TicketRow): TicketSum
     archivedAt: row.archived_at,
     startAt: row.start_at,
     lateSince: row.late_since,
+    standing: standingOf(row),
   }
 }
 
@@ -180,6 +197,7 @@ export function boardState(app: App, actor: Actor): BoardState {
   return {
     projects: listProjects(app),
     tickets: rows.map((row) => ticketSummary(app, actor, row)),
+    standing: standingSummaries(app),
     counts: boardCounts(app),
     maxUploadBytes: app.config.maxUploadMB * 1024 * 1024,
   }
@@ -263,6 +281,8 @@ export interface NewTicket {
   tags: string[]
   mediaIds: string[]
   claim: boolean
+  /** The standing task whose worker makes the ticket, with its approved version. */
+  standing?: { id: number; version: number }
 }
 
 export function createTicket(app: App, actor: Actor, input: NewTicket): TicketDetail {
@@ -285,8 +305,9 @@ export function createTicket(app: App, actor: Actor, input: NewTicket): TicketDe
     const time = now()
     const id = app.db.insert(
       `INSERT INTO tickets (project_id, number, title, description, status, position, created_by, created_by_thread,
-         client_id, created_at, updated_at, status_changed_at, done_at, parent_id, start_at, priority)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         client_id, created_at, updated_at, status_changed_at, done_at, parent_id, start_at, priority,
+         standing_id, standing_version)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       project.id,
       number,
       input.title,
@@ -303,6 +324,8 @@ export function createTicket(app: App, actor: Actor, input: NewTicket): TicketDe
       parent?.id ?? null,
       startAt,
       input.priority ?? 'medium',
+      input.standing?.id ?? null,
+      input.standing?.version ?? null,
     )
     insertTags(app, { id, project_id: project.id }, input.tags.map(normalizeTag))
     assignMedia(app, input.mediaIds, 'ticket_id', id)

@@ -4,11 +4,15 @@ import {
   PRIORITIES,
   STATUSES,
   STATUS_LABELS,
+  type EditStandingBody,
   type EditTicketBody,
   type Priority,
   type QuestionStatus,
+  type StandingBody,
+  type StandingCheck,
   type Status,
 } from '../shared/types.ts'
+import { environmentProblem } from './config.ts'
 import { badRequest } from './errors.ts'
 
 /** Turns values of a request into checked values. */
@@ -156,6 +160,81 @@ export function ticketChanges(fields: Fields): EditTicketBody {
   if (fields.startAt !== undefined) changes.startAt = fields.startAt === null ? null : timeField(fields, 'startAt')!
   if (fields.priority !== undefined) changes.priority = priorityValue(fields.priority)
   return changes
+}
+
+/** A new standing task. */
+export function standingFields(fields: Fields): StandingBody {
+  return {
+    ...standingChanges(fields),
+    name: lineField(fields, 'name', LIMITS.standingName),
+    instructions: requiredText(fields, 'instructions', LIMITS.instructions),
+    check: checkField(fields),
+  }
+}
+
+export function standingChanges(fields: Fields): EditStandingBody {
+  const changes: EditStandingBody = {}
+  if (fields.name !== undefined) changes.name = lineField(fields, 'name', LIMITS.standingName)
+  if (fields.instructions !== undefined) {
+    changes.instructions = requiredText(fields, 'instructions', LIMITS.instructions)
+  }
+  if (fields.permissions !== undefined) {
+    changes.permissions = listField(fields, 'permissions', LIMITS.permissions).map((permission) =>
+      lineField({ permission }, 'permission', LIMITS.permission),
+    )
+  }
+  if (fields.check !== undefined) changes.check = checkField(fields)
+  if (fields.workerCommand !== undefined) changes.workerCommand = commandField(fields)
+  if (fields.env !== undefined) changes.env = environmentField(fields)
+  if (fields.model !== undefined) changes.model = lineField(fields, 'model', LIMITS.standingName)
+  const numbers = {
+    intervalMinutes: LIMITS.intervalMinutes,
+    maxStartsPerDay: LIMITS.startsPerDay,
+    checkLimitMinutes: LIMITS.checkLimitMinutes,
+    workerLimitMinutes: LIMITS.workerLimitMinutes,
+  } as const
+  for (const [name, max] of Object.entries(numbers) as [keyof typeof numbers, number][]) {
+    if (fields[name] !== undefined) changes[name] = countField(fields, name, max)
+  }
+  if (fields.baseVersion !== undefined) changes.baseVersion = versionField(fields, 'baseVersion')
+  return changes
+}
+
+export function versionField(fields: Fields, name: string): number {
+  return countField(fields, name, Number.MAX_SAFE_INTEGER)
+}
+
+function countField(fields: Fields, name: string, max: number): number {
+  const value = fields[name]
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > max) {
+    throw badRequest(`"${name}" must be a whole number from 1 to ${max}`)
+  }
+  return value
+}
+
+function checkField(fields: Fields): StandingCheck {
+  const check = fields.check
+  if (typeof check !== 'object' || check === null || (check as Fields).kind !== 'script') {
+    throw badRequest('"check" must have the kind "script"')
+  }
+  const script = textField(check as Fields, 'script', LIMITS.checkScript)
+  if (script.trim() === '') throw badRequest('"script" must not be empty')
+  return { kind: 'script', script }
+}
+
+function commandField(fields: Fields): string[] {
+  const command = listField(fields, 'workerCommand', LIMITS.workerCommand)
+  if (!command[0]) throw badRequest('"workerCommand" must start with a program')
+  for (const word of command) textField({ workerCommand: word }, 'workerCommand', LIMITS.workerArgument)
+  return command
+}
+
+function environmentField(fields: Fields): Record<string, string> {
+  const { env } = fields
+  if (typeof env !== 'object' || env === null || Array.isArray(env)) throw badRequest('"env" must be an object with texts')
+  const problem = environmentProblem(env as Fields)
+  if (problem) throw badRequest(`"env" ${problem}`)
+  return env as Record<string, string>
 }
 
 export interface DeleteOptions {

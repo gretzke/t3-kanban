@@ -47,6 +47,27 @@ export const LIMITS = {
   /** Tickets in one answer of GET /api/archive. Fewer mean that it is the last page. */
   archivePage: 50,
   archiveDays: 3650,
+  standingName: 100,
+  instructions: 20_000,
+  checkScript: 100_000,
+  permissions: 50,
+  permission: 300,
+  workerCommand: 40,
+  workerArgument: 2000,
+  env: 20,
+  envValue: 2000,
+  intervalMinutes: 10_080,
+  startsPerDay: 500,
+  checkLimitMinutes: 10,
+  workerLimitMinutes: 120,
+} as const
+
+/** For the fields that a new standing task does not name. The config has the others. */
+export const STANDING_DEFAULTS = {
+  intervalMinutes: 15,
+  maxStartsPerDay: 20,
+  checkLimitMinutes: 2,
+  workerLimitMinutes: 30,
 } as const
 
 export type Author = 'human' | 'agent'
@@ -171,6 +192,8 @@ export interface TicketSummary {
   startAt: string | null
   /** The start time of a ticket in Todo that nobody took in time. */
   lateSince: string | null
+  /** The standing task whose worker made the ticket. The name is the one of that version. */
+  standing: { key: string; name: string; version: number } | null
 }
 
 export interface Comment {
@@ -197,7 +220,10 @@ export interface Question {
   key: string
   projectId: string
   ticketKey: string | null
-  thread: ThreadRef
+  /** Null for a question of a standing task. */
+  thread: ThreadRef | null
+  /** The standing task whose worker asked. Its next worker gets the answer. */
+  standing: { key: string; name: string } | null
   question: string
   context: string
   options: string[]
@@ -268,6 +294,103 @@ export interface Commit {
   fileCount: number
 }
 
+/* Standing tasks: a check that runs at an interval, and a worker that handles its news. */
+
+export type StandingState = 'draft' | 'active' | 'paused' | 'ended'
+
+/** What the user approves. */
+export interface StandingContent {
+  name: string
+  /** Markdown. The only instructions of the worker. */
+  instructions: string
+  /** Permission rules of Claude Code, for example "Bash(gh pr merge * --repo acme/shop *)". */
+  permissions: string[]
+  check: StandingCheck
+  intervalMinutes: number
+  /** Program and arguments. {model}, {tools}, {settings} and {schema} are replaced at each start. */
+  workerCommand: string[]
+  /** Of the check and of the worker. */
+  env: Record<string, string>
+  model: string
+  maxStartsPerDay: number
+  checkLimitMinutes: number
+  workerLimitMinutes: number
+}
+
+export type StandingCheck = { kind: 'script'; script: string }
+
+/** Of input, without the part that came from the cache. */
+export interface Tokens {
+  input: number
+  cached: number
+  output: number
+}
+
+/** login is the first try before the one retry, and limited stopped at a usage limit. Both do not count as a start. */
+export type StandingOutcome = 'nothing' | 'done' | 'ticket' | 'question' | 'failed' | 'stopped' | 'limited' | 'login'
+
+export interface StandingRun {
+  id: number
+  kind: 'check' | 'worker'
+  version: number
+  startedAt: string
+  endedAt: string | null
+  /** Null while it runs. */
+  outcome: StandingOutcome | null
+  log: string
+  error: string | null
+  /** Tool calls of the worker that its permissions did not allow. */
+  denied: string[]
+  ticketKey: string | null
+  questionKey: string | null
+  tokens: Tokens | null
+}
+
+export interface StandingSummary {
+  /** For example S-3. */
+  key: string
+  projectId: string
+  name: string
+  state: StandingState
+  pausedBy: 'human' | 'agent' | 'board' | null
+  /** Null for a pause that somebody ordered. */
+  pauseReason: 'change' | 'failures' | null
+  /** Checks go on, and the worker starts at this time. */
+  heldUntil: string | null
+  heldBy: Author | null
+  /** The newest version waits for the start of the user. */
+  needsApproval: boolean
+  version: number
+  approvedVersion: number | null
+  intervalMinutes: number
+  running: 'check' | 'worker' | null
+  /** Why an active task does not run a worker, although there can be news. */
+  waitsFor: 'usage_limit' | 'daily_limit' | null
+  lastCheckAt: string | null
+  /** Null if the task is not active. */
+  nextCheckAt: string | null
+  /** The last failure. Null after a good run. */
+  error: string | null
+  /** The newest 3, without the outcome nothing. */
+  lastRuns: StandingRun[]
+  /** Of the last 7 days. */
+  tokens: Tokens
+  createdAt: string
+  updatedAt: string
+}
+
+export interface StandingDetail extends StandingSummary {
+  content: StandingContent
+  /** The approved version, if it is not the newest one. Its content shows what changed. */
+  approved: { version: number; content: StandingContent } | null
+  /** Set only for ?version=N. That content, and whether the user approved it. */
+  shown: { version: number; content: StandingContent; approvedAt: string | null } | null
+  author: Author
+  thread: ThreadRef | null
+  /** The newest 50. */
+  runs: StandingRun[]
+}
+
 export type NotificationKind = 'question' | 'review' | 'delivery_failed'
 
 export interface Notification {
@@ -276,6 +399,7 @@ export interface Notification {
   projectId: string
   ticketKey: string | null
   questionKey: string | null
+  standingKey: string | null
   title: string
   body: string
   createdAt: string
@@ -292,6 +416,8 @@ export interface BoardState {
   projects: Project[]
   /** All tickets that are not archived, also sub-tickets. The columns show only those without a parent. */
   tickets: TicketSummary[]
+  /** All that did not end. */
+  standing: StandingSummary[]
   counts: Counts
   maxUploadBytes: number
 }
@@ -353,13 +479,14 @@ export interface ApiError {
   error: { code: ErrorCode; message: string; hint?: string }
 }
 
-export type Topic = 'projects' | 'tickets' | 'questions' | 'notifications' | 'settings'
+export type Topic = 'projects' | 'tickets' | 'questions' | 'notifications' | 'settings' | 'standing'
 
 /** Data of the SSE event "change" on GET /api/events. Missing keys mean: load all of that topic. */
 export interface ChangeEvent {
   topics: Topic[]
   ticketKeys?: string[]
   questionKeys?: string[]
+  standingKeys?: string[]
 }
 
 /*
@@ -435,6 +562,30 @@ export interface AnswerBody {
   /** Zero-based index in options. */
   option?: number
   text?: string
+}
+
+/** POST /agent/standing. The missing fields get the defaults of the board. The board stores the script itself. */
+export interface StandingBody extends Partial<StandingContent> {
+  name: string
+  instructions: string
+  check: StandingCheck
+}
+
+/** PATCH /api/standing/:key and /agent/standing/:key. An env replaces the values that were given before. */
+export interface EditStandingBody extends Partial<StandingContent> {
+  /** The version that the change starts from. A newer one gives a conflict. */
+  baseVersion?: number
+}
+
+/** POST /api/standing/:key/start. The version that the user saw. */
+export interface StartStandingBody {
+  version: number
+}
+
+/** POST /api/standing/:key/pause and /agent/standing/:key/pause */
+export interface PauseStandingBody {
+  /** ISO 8601 with an offset or Z, in the future. Until then checks go on, and no worker starts. */
+  until?: string
 }
 
 /** POST /api/notifications/read. Exactly one of the two. */

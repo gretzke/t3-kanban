@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { LIMITS } from '../shared/types.ts'
 import { StartupError } from './errors.ts'
 
 const DEFAULT_TIMING = {
@@ -28,6 +29,10 @@ const DEFAULT_TIMING = {
   agentBusyMs: 21_600_000,
   /** or it lost the background task for which it ended its turn. */
   agentLostMs: 300_000,
+  /** Between two looks at the standing tasks. */
+  standingMs: 10_000,
+  /** Wait before the one retry after a login problem of a check or a worker. */
+  loginRetryMs: 60_000,
 }
 
 export type Timing = typeof DEFAULT_TIMING
@@ -44,6 +49,10 @@ export interface Config {
   allowChildOrchestrator: boolean
   /** Asked before a due ticket goes out. One answer means that the Mac is online. Empty: always online. */
   connectionChecks: string[]
+  /** For new standing tasks. A version keeps the values that it got. */
+  workerCommand: string[]
+  workerModel: string
+  workerEnv: Record<string, string>
   timing: Timing
 }
 
@@ -108,6 +117,34 @@ function webUrls(value: unknown): string[] {
   })
 }
 
+function command(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length === 0) fail('must be a list with a program and its arguments')
+  if (value.length > LIMITS.workerCommand) fail(`must not have more than ${LIMITS.workerCommand} entries`)
+  const words = value.map((word) => {
+    if (typeof word !== 'string' || word.includes('\0')) fail('must contain only texts')
+    return word.length > LIMITS.workerArgument ? fail(`must not contain a text above ${LIMITS.workerArgument} characters`) : word
+  })
+  return words[0] === '' ? fail('must start with a program') : words
+}
+
+function environment(value: unknown): Record<string, string> {
+  if (!isRecord(value)) fail('must be an object with texts')
+  const problem = environmentProblem(value)
+  return problem ? fail(problem) : (value as Record<string, string>)
+}
+
+/** Null if the names and values can be an environment. */
+export function environmentProblem(values: Record<string, unknown>): string | null {
+  const entries = Object.entries(values)
+  if (entries.length > LIMITS.env) return `must not have more than ${LIMITS.env} entries`
+  for (const [name, value] of entries) {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) return `has a wrong name "${name.slice(0, 40)}"`
+    if (typeof value !== 'string' || value.includes('\0')) return `must have a text for ${name}`
+    if (value.length > LIMITS.envValue) return `has a value for ${name} above ${LIMITS.envValue} characters`
+  }
+  return null
+}
+
 function boolean(value: unknown): boolean {
   return typeof value === 'boolean' ? value : fail('must be true or false')
 }
@@ -132,6 +169,9 @@ const READERS: { [K in keyof Config]: Reader<Config[K]> } = {
   maxUploadMB: integer(1, 1_000_000),
   allowChildOrchestrator: boolean,
   connectionChecks: webUrls,
+  workerCommand: command,
+  workerModel: text,
+  workerEnv: environment,
   timing,
 }
 
@@ -146,6 +186,13 @@ export const DEFAULT_CONFIG = {
   maxUploadMB: 4096,
   allowChildOrchestrator: false,
   connectionChecks: ['http://captive.apple.com/hotspot-detect.html', 'http://www.gstatic.com/generate_204'],
+  workerCommand: [
+    ...['claude', '-p', '--safe-mode', '--restricted', '--strict-mcp-config', '--no-session-persistence'],
+    ...['--permission-mode', 'dontAsk', '--model', '{model}', '--tools', '{tools}', '--settings', '{settings}'],
+    ...['--output-format', 'json', '--json-schema', '{schema}'],
+  ],
+  workerModel: 'sonnet',
+  workerEnv: {},
   timing: {},
 }
 

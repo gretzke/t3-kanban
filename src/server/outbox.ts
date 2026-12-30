@@ -28,7 +28,7 @@ import {
 import { SchemaError, type T3Agent } from './t3-agents.ts'
 import type { T3Calls } from './t3-cli.ts'
 import { agentsSince, searchStart } from './t3-db.ts'
-import { parentOf, reportTicket, ticketById, type TicketRow } from './tickets.ts'
+import { parentOf, reportTicket, STANDING_NAME, standingOf, ticketById, type TicketRow } from './tickets.ts'
 
 /*
  * The messages of the board to T3 threads. A message is saved in the transaction that makes the
@@ -1022,6 +1022,9 @@ interface ItemRow {
   position: number
   parent_key: string | null
   parent_title: string | null
+  standing_id: number | null
+  standing_version: number | null
+  standing_name: string | null
   comment_id: number | null
   is_change: number
   body: string | null
@@ -1033,7 +1036,7 @@ interface ItemRow {
 function itemsOf(app: App, messageId: number): ItemRow[] {
   return app.db.all<ItemRow>(
     `SELECT i.ticket_id, i.comment_id, i.is_change, p.prefix || '-' || t.number AS key, t.title, t.archived_at,
-       t.priority, t.status, t.position,
+       t.priority, t.status, t.position, t.standing_id, t.standing_version, ${STANDING_NAME},
        m.is_start AND i.ticket_id IN (SELECT ticket_id FROM starts) AS is_followed,
        p.prefix || '-' || parent.number AS parent_key, parent.title AS parent_title, c.body
      FROM message_items i JOIN messages m ON m.id = i.message_id JOIN tickets t ON t.id = i.ticket_id
@@ -1069,11 +1072,18 @@ function textOf(app: App, message: MessageRow): string {
   const announced = ordered.filter((item) => !item.is_change)
   const changed = ordered.filter((item) => item.is_change && !announced.some((other) => other.key === item.key))
   const news = {
-    urgent: changed.map((item) => ({ key: item.key, title: item.title, parent: parentOf(item), status: item.status })),
+    urgent: changed.map((item) => ({
+      key: item.key,
+      title: item.title,
+      parent: parentOf(item),
+      standing: standingOf(item),
+      status: item.status,
+    })),
     tickets: announced.map((item) => ({
       key: item.key,
       title: item.title,
       parent: parentOf(item),
+      standing: standingOf(item),
       priority: item.priority,
       start: startOf(item.ticket_id),
     })),

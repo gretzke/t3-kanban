@@ -443,13 +443,13 @@ test('the text of a message with both lists', () => {
     'Demo',
     {
       urgent: [
-        { key: 'DEMO-9', title: 'Move the login', parent: null, status: 'in_progress' },
-        { key: 'DEMO-8', title: 'Child', parent: release, status: 'todo' },
+        { key: 'DEMO-9', title: 'Move the login', parent: null, standing: null, status: 'in_progress' },
+        { key: 'DEMO-8', title: 'Child', parent: release, standing: null, status: 'todo' },
       ],
       tickets: [
-        { key: 'DEMO-12', title: 'Fix the crash', parent: release, priority: 'urgent', start },
-        { key: 'DEMO-14', title: 'New icon', parent: null, priority: 'high' },
-        { key: 'DEMO-13', title: 'Clean up', parent: null, priority: 'medium' },
+        { key: 'DEMO-12', title: 'Fix the crash', parent: release, standing: null, priority: 'urgent', start },
+        { key: 'DEMO-14', title: 'New icon', parent: null, standing: null, priority: 'high' },
+        { key: 'DEMO-13', title: 'Clean up', parent: null, standing: null, priority: 'medium' },
       ],
       comments: [],
     },

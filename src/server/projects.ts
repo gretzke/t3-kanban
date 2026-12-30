@@ -7,8 +7,8 @@ import { badRequest, notFound } from './errors.ts'
 import type { T3Project } from './t3-db.ts'
 import type { T3Calls, T3Result, T3Thread } from './t3-cli.ts'
 
-/** Q-1 is a question and D-1 is a doc. */
-const RESERVED_PREFIXES = ['Q', 'D']
+/** Q-1 is a question, D-1 is a doc and S-1 is a standing task. */
+const RESERVED_PREFIXES = ['Q', 'D', 'S']
 
 export interface ProjectRow {
   id: string

@@ -273,6 +273,86 @@ export const MIGRATIONS = [
   DROP INDEX message_items_todo;
   CREATE UNIQUE INDEX message_items_todo ON message_items(message_id, ticket_id, is_change) WHERE comment_id IS NULL;
   `,
+  `
+  CREATE TABLE standing_tasks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id TEXT NOT NULL REFERENCES projects(id),
+    state TEXT NOT NULL CHECK (state IN ('draft', 'active', 'paused', 'ended')),
+    version INTEGER NOT NULL,
+    approved_version INTEGER,
+    paused_by TEXT CHECK (paused_by IN ('human', 'agent', 'board')),
+    pause_reason TEXT CHECK (pause_reason IN ('change', 'failures')),
+    held_until TEXT,
+    held_by TEXT CHECK (held_by IN ('human', 'agent')),
+    check_state BLOB,
+    next_check_at TEXT,
+    last_check_at TEXT,
+    -- After a failure: nothing starts before this time.
+    retry_at TEXT,
+    -- Marks the process that runs now. Set before its start.
+    run_ref TEXT,
+    -- Its process group. Set directly after the start.
+    run_group INTEGER,
+    run_started_at TEXT,
+    failures INTEGER NOT NULL DEFAULT 0,
+    is_login_retry INTEGER NOT NULL DEFAULT 0,
+    -- A usage limit: no worker before this time.
+    limited_until TEXT,
+    error TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    CHECK (state <> 'active' OR approved_version IS version),
+    CHECK ((state = 'paused') = (paused_by IS NOT NULL)),
+    CHECK ((held_until IS NULL) = (held_by IS NULL))
+  );
+  CREATE INDEX standing_tasks_project ON standing_tasks(project_id);
+  CREATE TABLE standing_versions (
+    standing_id INTEGER NOT NULL REFERENCES standing_tasks(id),
+    version INTEGER NOT NULL,
+    content_json TEXT NOT NULL,
+    author TEXT NOT NULL CHECK (author IN ('human', 'agent')),
+    thread_id TEXT,
+    created_at TEXT NOT NULL,
+    approved_at TEXT,
+    PRIMARY KEY (standing_id, version)
+  );
+  CREATE TABLE standing_runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    standing_id INTEGER NOT NULL REFERENCES standing_tasks(id),
+    version INTEGER NOT NULL,
+    -- A check has a row only if it failed. Else the time in standing_tasks is enough.
+    kind TEXT NOT NULL CHECK (kind IN ('check', 'worker')),
+    started_at TEXT NOT NULL,
+    ended_at TEXT,
+    outcome TEXT CHECK (outcome IN ('nothing', 'done', 'ticket', 'question', 'failed', 'stopped', 'limited', 'login')),
+    log TEXT NOT NULL DEFAULT '',
+    error TEXT,
+    denied_json TEXT NOT NULL DEFAULT '[]',
+    ticket_id INTEGER REFERENCES tickets(id) ON DELETE SET NULL,
+    question_number INTEGER REFERENCES questions(number) ON DELETE SET NULL,
+    input_tokens INTEGER,
+    cached_tokens INTEGER,
+    output_tokens INTEGER
+  );
+  CREATE INDEX standing_runs_task ON standing_runs(standing_id, id);
+  CREATE INDEX standing_runs_ticket ON standing_runs(ticket_id);
+  CREATE INDEX standing_runs_question ON standing_runs(question_number);
+  -- What waits for a worker. A row disappears when a worker used it.
+  CREATE TABLE standing_news (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    standing_id INTEGER NOT NULL REFERENCES standing_tasks(id),
+    -- Null for the output of a check.
+    question_number INTEGER UNIQUE REFERENCES questions(number) ON DELETE CASCADE,
+    body TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX standing_news_task ON standing_news(standing_id, id);
+  ALTER TABLE tickets ADD COLUMN standing_id INTEGER REFERENCES standing_tasks(id);
+  -- The approved version of the run that made the ticket.
+  ALTER TABLE tickets ADD COLUMN standing_version INTEGER;
+  ALTER TABLE questions ADD COLUMN standing_id INTEGER REFERENCES standing_tasks(id);
+  ALTER TABLE notifications ADD COLUMN standing_id INTEGER REFERENCES standing_tasks(id);
+  `,
 ]
 
 export async function openDatabase(home: string, migrations: string[] = MIGRATIONS): Promise<Db> {
@@ -395,8 +475,10 @@ function mergeChanges(changes: Change[]): ChangeEvent {
   const event: ChangeEvent = { topics: [...new Set(changes.map((change) => change.topic))] }
   const ticketKeys = keysOf(changes, 'tickets')
   const questionKeys = keysOf(changes, 'questions')
+  const standingKeys = keysOf(changes, 'standing')
   if (ticketKeys) event.ticketKeys = ticketKeys
   if (questionKeys) event.questionKeys = questionKeys
+  if (standingKeys) event.standingKeys = standingKeys
   return event
 }
 

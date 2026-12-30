@@ -12,6 +12,7 @@ interface NotificationRow {
   project_id: string
   ticket_key: string | null
   question_number: number | null
+  standing_id: number | null
   title: string
   body: string
   created_at: string
@@ -27,19 +28,21 @@ function notify(
     projectId: string
     ticketId?: number
     questionNumber?: number
+    standingId?: number
     title: string
     body: string
   },
 ): void {
   const added = app.db.run(
     `INSERT OR IGNORE INTO notifications
-       (kind, dedupe_key, project_id, ticket_id, question_number, title, body, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+       (kind, dedupe_key, project_id, ticket_id, question_number, standing_id, title, body, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     notification.kind,
     notification.dedupeKey,
     notification.projectId,
     notification.ticketId ?? null,
     notification.questionNumber ?? null,
+    notification.standingId ?? null,
     notification.title,
     notification.body,
     now(),
@@ -180,6 +183,59 @@ export function readQuestionNotification(app: App, number: number): void {
   app.db.changed('notifications')
 }
 
+interface StandingRef {
+  id: number
+  project_id: string
+  name: string
+}
+
+const aboutStanding = ({ id, project_id: projectId, name }: StandingRef) => ({
+  projectId,
+  standingId: id,
+  title: `S-${id} ${name}`,
+})
+
+/** A version of an agent waits for the user. One unread notification is enough, however often the agent changes it. */
+export function notifyStandingApproval(app: App, task: StandingRef, version: number, isDraft: boolean): void {
+  const isTold = app.db.get(
+    "SELECT 1 FROM notifications WHERE standing_id = ? AND kind = 'review' AND read_at IS NULL AND deleted_at IS NULL",
+    task.id,
+  )
+  if (isTold) return
+  notify(app, {
+    ...aboutStanding(task),
+    kind: 'review',
+    dedupeKey: `standing-approval:${task.id}:${version}`,
+    body: isDraft ? 'Ready to start' : 'Changed',
+  })
+}
+
+export function notifyStandingFailed(app: App, task: StandingRef, runId: number, failures: number): void {
+  notify(app, {
+    ...aboutStanding(task),
+    kind: 'delivery_failed',
+    dedupeKey: `standing-failed:${runId}`,
+    body: `Paused after ${failures} failed runs`,
+  })
+}
+
+/** The runner asks for it at each look, so a known one must not count as a change. */
+export function notifyStandingLimit(app: App, task: StandingRef, starts: number, date: string): void {
+  const dedupeKey = `standing-limit:${task.id}:${date}`
+  if (app.db.get('SELECT 1 FROM notifications WHERE dedupe_key = ?', dedupeKey)) return
+  notify(app, {
+    ...aboutStanding(task),
+    kind: 'delivery_failed',
+    dedupeKey,
+    body: `${starts} ${starts === 1 ? 'start' : 'starts'} today, the limit of the task`,
+  })
+}
+
+export function readStandingNotifications(app: App, id: number): void {
+  const changed = app.db.run('UPDATE notifications SET read_at = ? WHERE standing_id = ? AND read_at IS NULL', now(), id)
+  if (changed > 0) app.db.changed('notifications')
+}
+
 export function listNotifications(app: App): Notification[] {
   const rows = app.db.all<NotificationRow>(
     `SELECT n.*, prefix || '-' || t.number AS ticket_key
@@ -197,6 +253,7 @@ export function listNotifications(app: App): Notification[] {
     projectId: row.project_id,
     ticketKey: row.ticket_key,
     questionKey: row.question_number === null ? null : `Q-${row.question_number}`,
+    standingKey: row.standing_id === null ? null : `S-${row.standing_id}`,
     title: row.title,
     body: row.body,
     createdAt: row.created_at,

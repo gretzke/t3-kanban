@@ -26,8 +26,8 @@ test('only chat.ts starts a thread, and only t3-cli.ts has the command', () => {
 
 test('the text of a board message', () => {
   const tickets = [
-    { key: 'DEMO-12', title: 'Fix the login', parent: null, priority: 'medium' as const },
-    { key: 'DEMO-13', title: 'Add a dark icon', parent: null, priority: 'medium' as const },
+    { key: 'DEMO-12', title: 'Fix the login', parent: null, standing: null, priority: 'medium' as const },
+    { key: 'DEMO-13', title: 'Add a dark icon', parent: null, standing: null, priority: 'medium' as const },
   ]
   const comments = [
     { key: 'DEMO-7', parent: null, body: 'Two\nlines', paths: ['/data/a.jpg'] },

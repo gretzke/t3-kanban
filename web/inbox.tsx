@@ -226,7 +226,7 @@ export function QuestionPage({ item: q }: { item: QuestionView }) {
   return (
     <article class="page question-page">
       <PageHeader title={q.key} to="/q">
-        <Thread url={q.thread.link} title={q.thread.title} />
+        <Thread url={q.thread?.link} title={q.thread?.title} />
         {!(q.notice && q.status === 'open') && (
           <button aria-label="Delete question" onClick={() => removeQuestion(q.key)}>
             <Icon name="trash" />
@@ -279,9 +279,9 @@ function Answer({ item: q, close, pane }: { item: QuestionView; close?: () => vo
                     <TicketName id={q.ticketKey} />
                   </a>
                 )}
-                {!pane && !close && <Thread compact url={q.thread.link} title={q.thread.title} />}
+                {!pane && !close && <Thread compact url={q.thread?.link} title={q.thread?.title} />}
                 <span class="grow" />
-                {pane ? <Thread url={q.thread.link} title={q.thread.title} /> : !closed && <Status item={q} />}
+                {pane ? <Thread url={q.thread?.link} title={q.thread?.title} /> : !closed && <Status item={q} />}
               </div>
               <h1>
                 {pane && !closed ? (
@@ -477,7 +477,7 @@ export function Notifications() {
                 {list.map((n) => (
                   <div class={'notice ' + (!n.readAt ? 'unread' : '')} key={n.id}>
                     <a
-                      href={n.questionKey ? '/q/' + n.questionKey : '/t/' + n.ticketKey}
+                      href={n.standingKey ? '/s/' + n.standingKey : n.questionKey ? '/q/' + n.questionKey : '/t/' + n.ticketKey}
                       onClick={() => {
                         if (!n.readAt) void act(() => api.read(n.id))
                       }}

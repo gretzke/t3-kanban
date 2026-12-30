@@ -370,13 +370,16 @@ function textOf(app: App, notificationId: number): PushText | null {
     kind: NotificationKind
     project_id: string
     is_start: number
+    standing_id: number | null
+    title: string
+    body: string
     question_number: number | null
     question: string | null
     ticket_key: string | null
     ticket_title: string | null
   }>(
-    `SELECT n.kind, n.project_id, n.dedupe_key GLOB 'start:*' AS is_start, n.question_number, q.question, p.prefix || '-' || t.number AS ticket_key,
-       t.title AS ticket_title
+    `SELECT n.kind, n.project_id, n.dedupe_key GLOB 'start:*' AS is_start, n.standing_id, n.title,
+       n.body, n.question_number, q.question, p.prefix || '-' || t.number AS ticket_key, t.title AS ticket_title
      FROM notifications n
      LEFT JOIN questions q ON q.number = n.question_number
      LEFT JOIN tickets t ON t.id = n.ticket_id
@@ -386,6 +389,9 @@ function textOf(app: App, notificationId: number): PushText | null {
     new Date(Date.now() - MAX_AGE_MS).toISOString(),
   )
   if (!row) return null
+  if (row.standing_id !== null) {
+    return { title: shorten(row.title, 80), body: row.body, path: `/s/S-${row.standing_id}`, tag: `n${notificationId}` }
+  }
   const isQuestion = row.question_number !== null
   const key = isQuestion ? `Q-${row.question_number}` : row.ticket_key!
   const title = {

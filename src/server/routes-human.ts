@@ -26,10 +26,12 @@ import {
   parentKeyField,
   questionStatus,
   requiredText,
+  standingChanges,
   statusValue,
   textField,
   ticketChanges,
   timeField,
+  versionField,
   type Fields,
 } from './input.ts'
 import { deleteMedia, sendMedia, sendPreview, uploadMedia } from './media.ts'
@@ -44,6 +46,7 @@ import { resolveDelivery, retryDelivery } from './outbox.ts'
 import { answerQuestion, deleteQuestion, getQuestion, listQuestions } from './questions.ts'
 import { MAX_ENDPOINT } from './push-endpoint.ts'
 import type { Push } from './push.ts'
+import { editStanding, endStanding, getStanding, pauseStanding, runStanding, startStanding } from './standing.ts'
 import { isThreadId } from './t3-cli.ts'
 import { setTags } from './tags.ts'
 import {
@@ -169,6 +172,21 @@ export function humanRoutes(app: App, events: Events, push: Push): Route[] {
       deleteQuestion(app, HUMAN, params[0]!, query.get('force') === '1')
       return noContent()
     }),
+
+    // The user tells a chat to create a standing task, so there is no route for that.
+    route('GET', '/api/standing/:key', ({ params, query }) => ok(getStanding(app, params[0]!, docVersion(query)))),
+    route('PATCH', '/api/standing/:key', async ({ params, body }) =>
+      ok(editStanding(app, HUMAN, params[0]!, standingChanges(await body()))),
+    ),
+    // The only way to approve a version of a standing task.
+    route('POST', '/api/standing/:key/start', async ({ params, body }) =>
+      ok(startStanding(app, HUMAN, params[0]!, versionField(await body(), 'version'))),
+    ),
+    route('POST', '/api/standing/:key/pause', async ({ params, body }) =>
+      ok(pauseStanding(app, HUMAN, params[0]!, timeField(await body(), 'until'))),
+    ),
+    route('POST', '/api/standing/:key/run', ({ params }) => ok(runStanding(app, params[0]!))),
+    route('POST', '/api/standing/:key/end', ({ params }) => ok(endStanding(app, params[0]!))),
 
     route('GET', '/api/notifications', () => ok(listNotifications(app))),
     route('POST', '/api/notifications/read', async ({ body }) =>

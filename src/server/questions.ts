@@ -6,12 +6,15 @@ import { assignMedia, mediaOf, removeFilesAfterCommit, toMedia } from './media.t
 import { notifyQuestion, readQuestionNotification } from './notifications.ts'
 import { addAnswerMessage, deliveryOfQuestion } from './outbox.ts'
 import { projectLabel, projectOfThread, threadRef, type ProjectRow } from './projects.ts'
+import { standingKey, standingName } from './standing.ts'
 import { reportTicket, ticketById, ticketByKey } from './tickets.ts'
 
-interface QuestionRow {
+export interface QuestionRow {
   number: number
   project_id: string
+  /** Empty for a question of a standing task. */
   thread_id: string
+  standing_id: number | null
   ticket_id: number | null
   question: string
   context: string
@@ -45,7 +48,7 @@ export function answerOf(row: QuestionRow): Answer | null {
   return row.answer_text === null ? null : { option: null, text: row.answer_text }
 }
 
-function optionsOf(row: QuestionRow): string[] {
+export function optionsOf(row: QuestionRow): string[] {
   return JSON.parse(row.options_json) as string[]
 }
 
@@ -54,7 +57,8 @@ function toQuestion(app: App, actor: Actor, row: QuestionRow): Question {
     key: `Q-${row.number}`,
     projectId: row.project_id,
     ticketKey: row.ticket_id === null ? null : ticketById(app, row.ticket_id)!.key,
-    thread: threadRef(app, row.thread_id),
+    thread: row.standing_id === null ? threadRef(app, row.thread_id) : null,
+    standing: row.standing_id === null ? null : { key: standingKey(row.standing_id), name: standingName(app, row.standing_id) },
     question: row.question,
     context: row.context,
     options: optionsOf(row),
@@ -113,35 +117,52 @@ export interface NewQuestion {
 
 export function askQuestion(app: App, actor: Actor, project: ProjectRow, input: NewQuestion): Question {
   const threadId = requireThread(actor)
-  if (input.options.length < LIMITS.minOptions || input.options.length > LIMITS.maxOptions) {
-    throw badRequest(`A question needs ${LIMITS.minOptions} to ${LIMITS.maxOptions} options`)
-  }
-  if (input.recommended !== null && input.recommended >= input.options.length) {
-    throw badRequest('The recommended option does not exist')
-  }
   return app.db.tx(() => {
-    const ticket = input.ticketKey === null ? null : ticketByKey(app, input.ticketKey)
-    const projectId = ticket?.project_id ?? project.id
-    const number = app.db.insert(
-      `INSERT INTO questions (project_id, thread_id, ticket_id, question, context, options_json, recommended,
-         blocking, status, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', ?)`,
-      projectId,
-      threadId,
-      ticket?.id ?? null,
-      input.question,
-      input.context,
-      JSON.stringify(input.options),
-      input.recommended,
-      input.blocking ? 1 : 0,
-      now(),
-    )
-    assignMedia(app, input.mediaIds, 'question_id', number)
-    notifyQuestion(app, { number, projectId, text: input.question }, projectLabel(app, projectId))
-    const row = questionByNumber(app, number)
-    reportChange(app, row)
+    const row = insertQuestion(app, { projectId: project.id, threadId, standingId: null }, input)
     return toQuestion(app, actor, row)
   })
+}
+
+/** A worker of a standing task asks. The answer goes to the next worker. Returns the number. */
+export function askStandingQuestion(app: App, task: { id: number; project_id: string }, input: NewQuestion): number {
+  return app.db.tx(() => insertQuestion(app, { projectId: task.project_id, threadId: '', standingId: task.id }, input).number)
+}
+
+export function checkOptions(options: string[], recommended: number | null): void {
+  if (options.length < LIMITS.minOptions || options.length > LIMITS.maxOptions) {
+    throw badRequest(`A question needs ${LIMITS.minOptions} to ${LIMITS.maxOptions} options`)
+  }
+  if (recommended !== null && recommended >= options.length) throw badRequest('The recommended option does not exist')
+}
+
+function insertQuestion(
+  app: App,
+  from: { projectId: string; threadId: string; standingId: number | null },
+  input: NewQuestion,
+): QuestionRow {
+  checkOptions(input.options, input.recommended)
+  const ticket = input.ticketKey === null ? null : ticketByKey(app, input.ticketKey)
+  const projectId = ticket?.project_id ?? from.projectId
+  const number = app.db.insert(
+    `INSERT INTO questions (project_id, thread_id, standing_id, ticket_id, question, context, options_json, recommended,
+       blocking, status, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?)`,
+    projectId,
+    from.threadId,
+    from.standingId,
+    ticket?.id ?? null,
+    input.question,
+    input.context,
+    JSON.stringify(input.options),
+    input.recommended,
+    input.blocking ? 1 : 0,
+    now(),
+  )
+  assignMedia(app, input.mediaIds, 'question_id', number)
+  notifyQuestion(app, { number, projectId, text: input.question }, projectLabel(app, projectId))
+  const row = questionByNumber(app, number)
+  reportChange(app, row)
+  return row
 }
 
 function reportChange(app: App, row: QuestionRow): void {
@@ -168,11 +189,23 @@ export function answerQuestion(
       now(),
       row.number,
     )
-    addAnswerMessage(app, row.project_id, row.number)
+    if (row.standing_id === null) addAnswerMessage(app, row.project_id, row.number)
+    else addAnswerNews(app, row.standing_id, questionByNumber(app, row.number))
     readQuestionNotification(app, row.number)
     reportChange(app, row)
     return toQuestion(app, actor, questionByNumber(app, row.number))
   })
+}
+
+/** The next worker of the standing task gets the answer. */
+function addAnswerNews(app: App, standingId: number, row: QuestionRow): void {
+  app.db.run(
+    'INSERT INTO standing_news (standing_id, question_number, body, created_at) VALUES (?, ?, ?, ?)',
+    standingId,
+    row.number,
+    answerOf(row)!.text,
+    now(),
+  )
 }
 
 export async function withdrawQuestion(
@@ -192,16 +225,26 @@ export async function withdrawQuestion(
       throw conflict(`Q-${row.number} is already answered: ${answerOf(row)!.text}`)
     }
     if (row.status === 'withdrawn') throw conflict(`Q-${row.number} is already withdrawn`)
-    app.db.run(
-      "UPDATE questions SET status = 'withdrawn', withdraw_reason = ?, closed_at = ? WHERE number = ?",
-      reason,
-      now(),
-      row.number,
-    )
-    readQuestionNotification(app, row.number)
-    reportChange(app, row)
+    withdraw(app, row, reason)
     return toQuestion(app, actor, questionByNumber(app, row.number))
   })
+}
+
+function withdraw(app: App, row: QuestionRow, reason: string | null): void {
+  app.db.run(
+    "UPDATE questions SET status = 'withdrawn', withdraw_reason = ?, closed_at = ? WHERE number = ?",
+    reason,
+    now(),
+    row.number,
+  )
+  readQuestionNotification(app, row.number)
+  reportChange(app, row)
+}
+
+/** The standing task ended, so no worker would read an answer. In the transaction of the caller. */
+export function withdrawStandingQuestions(app: App, standingId: number, reason: string): void {
+  const open = app.db.all<QuestionRow>("SELECT * FROM questions WHERE standing_id = ? AND status = 'open'", standingId)
+  for (const row of open) withdraw(app, row, reason)
 }
 
 export function deleteQuestion(app: App, actor: Actor, key: string, force: boolean): void {
@@ -209,7 +252,8 @@ export function deleteQuestion(app: App, actor: Actor, key: string, force: boole
   app.db.tx(() => {
     const row = questionByKey(app, key)
     const state = deliveryOfQuestion(app, row.number)?.state
-    if (!force && state && state !== 'sent' && state !== 'cancelled') {
+    const isWaiting = app.db.get('SELECT 1 FROM standing_news WHERE question_number = ?', row.number) !== undefined
+    if (!force && (isWaiting || (state && state !== 'sent' && state !== 'cancelled'))) {
       throw conflict(`The answer to Q-${row.number} is not delivered yet`, 'Use force to delete the question anyway.')
     }
     removeFilesAfterCommit(
