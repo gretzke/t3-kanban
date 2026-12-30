@@ -52,6 +52,17 @@ When new requests arrive during the work, add them to the ticket that they belon
 | `review` | The work is ready and the user must look at it, test it or decide. |
 | `done` | Finished. The user has nothing to do. |
 
+A ticket has a priority: `urgent`, `high`, `medium` or `low`. The default is `medium`. The board and `kanban list` sort by it.
+
+```sh
+kanban create "Fix the crash" --priority urgent
+kanban edit DEMO-12 --priority low
+```
+
+- `urgent`: start it now, before all other work, and release it alone as soon as it is ready. The `orchestrator` skill says how.
+- `high`, `medium`, `low`: the order in which you take tickets from Todo.
+- The user decides the priority. Set another one than `medium` only if the words of the user say it, or for a production failure, data loss or a security problem. Do not change a priority that the user set.
+
 A ticket in `backlog` can have a start time. The board moves it to `todo` at that time and wakes the orchestrator chat. If the Mac sleeps or is offline, the ticket starts when it is back.
 
 ```sh
@@ -88,7 +99,7 @@ For a new ticket:
 1. Run `kanban show <KEY>`. Open the attached files at their paths.
 2. Run `kanban claim <KEY>` when the work starts. If the claim fails, another agent has the ticket. Do not start it.
 3. Add tags.
-4. Do the work or delegate it, as the rules of the user say. You decide the order and how many tickets run in parallel.
+4. Do the work or delegate it, as the rules of the user say. Take the highest priority first. You decide how many tickets run in parallel.
 
 A comment of the user on a ticket changes or steers that ticket. Act on it and answer with `kanban comment`.
 
@@ -102,7 +113,7 @@ A tag names a work stream or an area of the product, for example `checkout` or `
 2. Use an existing tag if one fits.
 3. Create a new tag only for a work stream that will have several tickets.
 
-Give each ticket 1 to 3 tags. Do not use tags for the status, the priority, the type of agent or the ticket itself.
+Give each ticket 1 to 3 tags. Do not use tags for the status, the priority (use `--priority`), the type of agent or the ticket itself.
 
 ## Comments
 

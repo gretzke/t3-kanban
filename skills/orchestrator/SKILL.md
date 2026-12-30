@@ -48,6 +48,16 @@ The chat is for the conversation with the user: goals, decisions, answers. The b
 
 Do not start an agent for one lookup. Do not start several agents that all must read the same code first. Do not start an agent only to check what another agent has already proved.
 
+## Priority
+
+Take tickets from Todo from the top: the board sorts them by priority. An `urgent` ticket has these rules in addition:
+
+1. Start it at once, in the turn in which you see it. It does not wait for running work, also if this exceeds your usual number of parallel agents. If the machine or the usage limit cannot serve one more, stop the start of new work and let the least important agent wait.
+2. If running work changes the same code, the urgent ticket merges first. Tell the other agent to take in the new main before its merge.
+3. Release it alone, as soon as it is merged and its checks pass. Do not collect other tickets for the same release, and do not start another release before it.
+4. Urgent changes the order, not the rules. Reviews, checks and approvals of the user stay. If it needs an approval, ask on the board at once with `--blocking`.
+5. If a running ticket becomes urgent, apply rules 2 to 4 to it. Do not start a second agent for it.
+
 ## Fresh or continue
 
 First make the ticket complete, so that a fresh agent needs no old chat: goal, words of the user, decisions, docs, commits and open points. Then a fresh start costs little.
