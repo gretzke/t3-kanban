@@ -11,6 +11,7 @@ If you are an agent and the user wants you to install the board, follow [skills/
 - A ticket keeps its rationale: design docs with all versions, its commits and your answers. An agent finds them later from a file or a commit.
 - A ticket can have sub-tickets, one level deep.
 - A ticket can have a start time. The board then gives it to the orchestrator chat at that time.
+- `kanban agents` shows what the agents of a project do, and the board tells the orchestrator chat when one stalls.
 - Finished tickets move to an archive.
 
 ## Requirements
@@ -104,7 +105,7 @@ launchctl kickstart -k gui/$(id -u)/io.github.t3-kanban
 | `maxUploadMB` | `4096` | Largest upload |
 | `allowChildOrchestrator` | `false` | Lets a delegated thread be the orchestrator chat, only for tests |
 | `connectionChecks` | an address of Apple and one of Google | Addresses that show whether the Mac is online. The board asks them only while a ticket with a start time is due and not late, and before it sends such a ticket. The request is a `GET` without data about you, your projects or the board. The operator of the address sees the IP address of your Mac. An address must not contain a user name or a password. `[]` switches the check off, and the board then always counts as online |
-| `timing` | `{}` | Intervals in milliseconds, only for tests |
+| `timing` | `{}` | Intervals in milliseconds. You can change the values that start with `agent`, see [Agents](#agents). All others are only for tests |
 
 ## How a ticket reaches an agent
 
@@ -159,6 +160,35 @@ kanban edit DEMO-13 --parent none
 ```
 
 `kanban list` shows only the tickets without a parent, with their progress. The status of the parent never changes on its own. If an agent moves a parent with open sub-tickets to Review or Done, the command names them. A sub-ticket that moves to Review sends no notification. A Todo message or a comment about a sub-ticket names the parent in the orchestrator chat. `kanban delete` of a parent needs `--subtickets`, and it deletes the sub-tickets too.
+
+## Agents
+
+An orchestrator chat starts other threads, and these can start more. `kanban agents` lists all of them below the orchestrator chat of the project. It shows the agents at work first, then the ones that ended in the last 24 hours.
+
+```
+running  Fix the login  claude-opus-5-6  active 3 min ago  124k of 1000k tokens (12%)  cache warm for 41 min  <thread id>
+completed  Tests for search  (started by Owner: search)  claude-opus-5-6  active 2 h ago  310k of 1000k tokens (31%)  cache cold  <thread id>
+```
+
+- The state is `starting`, `running`, `completed`, `failed`, `interrupted`, `cancelled` or `rolled back`, or the agent waits for the user, for a limit, for a background task or for its agents. `lost its background task` means that the agent ended its turn to wait for a task, and the task is gone.
+- `active` is the time since the last activity of the agent or of an agent below it.
+- The tokens are the size of its context. `compacts at` is the size at which the provider makes the context shorter.
+- A warm cache means that the next message to the agent costs less. `unknown` means that T3 Code does not have the value.
+
+Once a minute the board looks for agents that stalled, and tells the orchestrator chat. An agent stalled if one of these times passed without activity:
+
+| Name in `timing` | Default | The agent |
+|---|---|---|
+| `agentStartMs` | 10 minutes | has a run that does not start |
+| `agentQuietMs` | 20 minutes | runs, but no command, tool or agent works for it |
+| `agentBusyMs` | 6 hours | runs, and a command, a tool or an agent below it still works or waits |
+| `agentLostMs` | 5 minutes | ended its turn to wait for a background task, and the task is gone |
+
+`agentCheckMs` is the time between two checks. An agent that waits for the user or for the end of a usage limit has not stalled. After a sleep of the Mac all times start again.
+
+The chat gets one message for each stall. If the agent works again before the send, there is no message. The board sends no notification to you, and it never stops or restarts an agent. If the board cannot read the T3 Code database, the message waits.
+
+If a T3 Code update changes the database, the board stops the search for stalls until its next start and writes the line `agents.off` to the log. `kanban agents` then ends with an error. All other parts of the board continue to work.
 
 ## Docs
 
@@ -264,6 +294,7 @@ kanban commit add KEY [REV|RANGE]...
 kanban lookup PATH|COMMIT [--path|--commit]
 kanban search WORDS... [--all] [--limit N]
 kanban projects
+kanban agents
 kanban orchestrator
 kanban orchestrator register [--replace]
 kanban question ask QUESTION --option TEXT --option TEXT [...] [--recommend N] [--context TEXT|-]
@@ -318,6 +349,7 @@ git pull
 
 - The board runs on one Mac. While the Mac sleeps, the board is offline and sends nothing. A ticket whose start time passes starts after the wake.
 - The board depends on the output of the `t3` command and on the internal T3 Code database. Both can change with a T3 Code update.
+- The board finds a stalled agent only below the registered orchestrator chat of a project.
 
 ## Development
 
