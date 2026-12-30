@@ -47,6 +47,9 @@ const CHAT_GONE = 'The orchestrator chat is archived or deleted.'
 const PROJECT_GONE = 'The project is archived or deleted in T3 Code.'
 const INTERNAL_ERROR = 'Internal error. See logs/server.log.'
 
+/** What a board message is about: tickets, tickets that were started by their time, or agents. The kinds never share a message. */
+type News = 'tickets' | 'starts' | 'stalls'
+
 interface MessageRow {
   id: number
   kind: 'board' | 'answer'
@@ -67,12 +70,10 @@ interface MessageRow {
   /** The user ordered a retry although it is not known whether the message arrived. */
   send_anyway: number
   waits_for_input: number
-  /** It has only tickets that were started by their time. */
-  is_start: number
+  /** Null for an answer. */
+  news: News | null
   /** It has a ticket item of an urgent ticket. Such a message has no quiet time and goes first. */
   is_urgent: number
-  /** It has only agents that stalled. */
-  is_stall: number
   /** The earliest attempt, also if the clock jumped back. Never cleared. The message can have arrived since then. */
   first_attempt_at: string | null
   attempt_at: string | null
@@ -107,12 +108,12 @@ export function addTicketItem(app: App, ticket: { id: number; project_id: string
 
 /** The ticket became urgent. Only the user causes a message, and only one that says something new. */
 export function tellUrgent(app: App, actor: Actor, ticket: TicketRow): void {
-  const waiting = app.db.get<Pick<MessageRow, 'id' | 'is_start'>>(
-    `SELECT messages.id, is_start FROM message_items JOIN messages ON messages.id = message_id
+  const waiting = app.db.get<Pick<MessageRow, 'id' | 'news'>>(
+    `SELECT messages.id, news FROM message_items JOIN messages ON messages.id = message_id
      WHERE ticket_id = ? AND ${IS_ANNOUNCEMENT} AND state = 'pending' AND first_attempt_at IS NULL`,
     ticket.id,
   )
-  if (waiting && !waiting.is_start) {
+  if (waiting?.news === 'tickets') {
     // The chat still hears of it if the ticket is claimed before the send.
     if (actor.type === 'human') insertItem(app, waiting.id, ticket.id, { isChange: true })
     return extendQuietTime(app, waiting.id)
@@ -209,20 +210,17 @@ export function addStall(app: App, projectId: string, stall: Omit<StallRow, 'id'
   extendQuietTime(app, messageId)
 }
 
-/** What a board message is about. The kinds never share a message. */
-type News = 'tickets' | 'starts' | 'stalls'
-
 /** The newest message that has never been sent and has space for one more item. */
 function openMessage(app: App, projectId: string, news: 'tickets' | 'stalls', after: number): number | undefined {
   const items = news === 'stalls' ? 'agent_stalls' : 'message_items'
   return app.db.get<{ id: number }>(
     `SELECT id FROM messages
-     WHERE kind = 'board' AND project_id = ? AND id > ? AND is_start = 0 AND is_stall = ? AND state = 'pending'
+     WHERE project_id = ? AND id > ? AND news = ? AND state = 'pending'
        AND first_attempt_at IS NULL AND (SELECT COUNT(*) FROM ${items} WHERE message_id = messages.id) < ?
      ORDER BY id DESC LIMIT 1`,
     projectId,
     after,
-    Number(news === 'stalls'),
+    news,
     MAX_ITEMS,
   )?.id
 }
@@ -234,7 +232,7 @@ function openMessage(app: App, projectId: string, news: 'tickets' | 'stalls', af
 function openStartMessage(app: App, projectId: string, sends: number, after: number): number | undefined {
   return app.db.get<{ id: number }>(
     `SELECT id FROM messages
-     WHERE project_id = :project AND id > :after AND is_start = 1 AND state = 'pending' AND first_attempt_at IS NULL
+     WHERE project_id = :project AND id > :after AND news = 'starts' AND state = 'pending' AND first_attempt_at IS NULL
        AND (SELECT COUNT(*) FROM message_items WHERE message_id = messages.id) < :max
        AND NOT EXISTS (SELECT 1 FROM message_items JOIN starts USING (ticket_id)
          WHERE message_id = messages.id AND sends <> :sends)
@@ -254,7 +252,7 @@ function extendQuietTime(app: App, messageId: number): void {
 }
 
 export function addAnswerMessage(app: App, projectId: string, questionNumber: number): void {
-  insertMessage(app, 'answer', projectId, questionNumber)
+  insertMessage(app, 'answer', projectId, questionNumber, null)
 }
 
 function insertMessage(
@@ -262,18 +260,16 @@ function insertMessage(
   kind: MessageRow['kind'],
   projectId: string,
   questionNumber: number | null,
-  news: News = 'tickets',
+  news: News | null,
 ): number {
   const time = now()
   return app.db.insert(
-    `INSERT INTO messages (kind, project_id, question_number, is_start, is_stall, ref, state, next_try_at, created_at,
-       updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`,
+    `INSERT INTO messages (kind, project_id, question_number, news, ref, state, next_try_at, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?)`,
     kind,
     projectId,
     questionNumber,
-    Number(news === 'starts'),
-    Number(news === 'stalls'),
+    news,
     newReference(),
     time,
     time,
@@ -348,7 +344,7 @@ export function dropStaleItems(app: App, messageId: number, arrivalChecked = fal
   followRemainingItems(app, messageId)
   const cancelled = app.db.run(
     `UPDATE messages SET state = 'cancelled', error = NULL, waits_for_input = 0, updated_at = ?
-     WHERE id = ? AND kind = 'board' AND is_stall = 0
+     WHERE id = ? AND news IN ('tickets', 'starts')
        AND NOT EXISTS (SELECT 1 FROM message_items WHERE message_id = messages.id)`,
     now(),
     messageId,
@@ -408,7 +404,7 @@ function stepNow(app: App, start: StartRow): Step {
  * has looked for the arrival and dropped stale items.
  */
 function moveRestoredTickets(app: App, message: MessageRow): void {
-  if (!message.is_start) return
+  if (message.news !== 'starts') return
   const restored = app.db.all<{ ticket_id: number }>(
     `DELETE FROM message_items WHERE message_id = ? AND ticket_id NOT IN (SELECT ticket_id FROM starts)
      RETURNING ticket_id`,
@@ -433,7 +429,7 @@ function isRetryOfUser(message: MessageRow): boolean {
 export function refreshWaitingStarts(app: App, projectId: string): boolean {
   return app.db.tx(() => {
     const messages = app.db.all<MessageRow>(
-      `${SELECT_MESSAGE} WHERE m.project_id = ? AND m.is_start = 1 AND m.state = 'pending'`,
+      `${SELECT_MESSAGE} WHERE m.project_id = ? AND m.news = 'starts' AND m.state = 'pending'`,
       projectId,
     )
     const waiting = messages.filter((message) => {
@@ -652,7 +648,7 @@ function openMessages(app: App): MessageRow[] {
 function nextMessages(open: MessageRow[]): MessageRow[] {
   const projects = new Set<string>()
   return open.filter((message) => {
-    if (message.kind === 'board' && !message.is_start && !message.is_stall) {
+    if (message.news === 'tickets') {
       if (projects.has(message.project_id)) return false
       projects.add(message.project_id)
     }
@@ -666,7 +662,7 @@ function nextMessages(open: MessageRow[]): MessageRow[] {
  */
 function isHeldBack(message: MessageRow, open: MessageRow[]): boolean {
   const first = open.find((other) => {
-    const canGoFirst = !other.is_start || Date.parse(other.next_try_at) <= Date.now()
+    const canGoFirst = other.news !== 'starts' || Date.parse(other.next_try_at) <= Date.now()
     const goesFirst = other.is_urgent && other.state === 'pending' && canGoFirst
     return other.id === message.id || (goesFirst && other.target === message.target)
   })
@@ -690,15 +686,15 @@ async function checkAndSend(
   if (message.first_attempt_at !== null) {
     const arrived = hasArrived(app, message)
     if (arrived) return save(app, message, (current) => finish(app, current, 'sent', null))
-    if (arrived === null && message.is_stall) return save(app, message, (current) => holdBack(app, current, UNCERTAIN))
+    if (arrived === null && message.news === 'stalls') return save(app, message, (current) => holdBack(app, current, UNCERTAIN))
     if (arrived === null && !message.send_anyway) {
       return save(app, message, (current) => finish(app, current, 'uncertain', UNCERTAIN))
     }
     if (!isStillNeeded(app, id)) return null
   }
 
-  if (message.is_stall && !app.db.tx(() => isStallReady(app, message))) return null
-  const problem = message.is_start ? startProblem(app, message) : null
+  if (message.news === 'stalls' && !app.db.tx(() => isStallReady(app, message))) return null
+  const problem = message.news === 'starts' ? startProblem(app, message) : null
   if (problem) return save(app, message, (current) => holdBack(app, current, problem))
   const shown = await showThread(app, threadId, t3)
   if (!shown.ok || shown.data.pendingRequestCount > 0) {
@@ -709,7 +705,7 @@ async function checkAndSend(
     })
   }
 
-  if (message.is_start && !(await app.connection.isOnline())) {
+  if (message.news === 'starts' && !(await app.connection.isOnline())) {
     return save(app, message, (current) => holdBack(app, current, OFFLINE))
   }
   const sending = beginSend(app, id, threadId)
@@ -747,8 +743,8 @@ function beginSend(
     const message = messageById(app, id)
     if (message?.state !== 'pending' || message.target !== threadId) return null
     if (Date.parse(message.next_try_at) > Date.now()) return null
-    if (message.is_start && !isStartReady(app, message)) return null
-    if (message.is_stall && !isStallReady(app, message)) return null
+    if (message.news === 'starts' && !isStartReady(app, message)) return null
+    if (message.news === 'stalls' && !isStallReady(app, message)) return null
     const text = textOf(app, message)
     const urgent = itemsOf(app, id).filter((item) => item.comment_id === null && item.priority === 'urgent')
     app.db.run(
@@ -758,7 +754,7 @@ function beginSend(
        WHERE id = :id`,
       { thread: threadId, time: now(), id },
     )
-    if (message.is_start) countSend(app, id)
+    if (message.news === 'starts') countSend(app, id)
     reportChange(app, message)
     return { message: messageById(app, id)!, text, urgent: urgent.map((item) => item.ticket_id) }
   })
@@ -858,7 +854,7 @@ function cancelStallMessage(app: App, id: number): void {
 export function turnOffWatch(app: App, error: SchemaError): void {
   app.db.tx(() => {
     const waiting = app.db.all<{ id: number }>(
-      "SELECT id FROM messages WHERE is_stall = 1 AND state = 'pending' AND first_attempt_at IS NULL",
+      "SELECT id FROM messages WHERE news = 'stalls' AND state = 'pending' AND first_attempt_at IS NULL",
     )
     for (const { id } of waiting) cancelStallMessage(app, id)
   })
@@ -882,7 +878,7 @@ async function settleSend(app: App, message: MessageRow, error: string, urgent: 
   }
   save(app, message, (current) => {
     if (arrived) finishSend(app, current, urgent)
-    else if (current.is_stall) postpone(app, current, arrived === null ? UNCERTAIN : error)
+    else if (current.news === 'stalls') postpone(app, current, arrived === null ? UNCERTAIN : error)
     else if (arrived === null) finish(app, current, 'uncertain', UNCERTAIN)
     else if (current.attempts >= MAX_ATTEMPTS || isLastSend(app, current)) finish(app, current, 'failed', error)
     else postpone(app, current, error)
@@ -890,7 +886,7 @@ async function settleSend(app: App, message: MessageRow, error: string, urgent: 
 }
 
 function isLastSend(app: App, message: MessageRow): boolean {
-  if (!message.is_start) return false
+  if (message.news !== 'starts') return false
   const starts = startsOfMessage(app, message.id)
   return starts.length > 0 && starts.every(({ sends }) => sends >= MAX_SENDS)
 }
@@ -956,7 +952,7 @@ function postpone(app: App, message: MessageRow, error: string): void {
     message.id,
   )
   dropStaleItems(app, message.id)
-  if (failures === FAILURES_BEFORE_NOTIFICATION && !message.is_stall) notifyUser(app, message.id)
+  if (failures === FAILURES_BEFORE_NOTIFICATION && message.news !== 'stalls') notifyUser(app, message.id)
   reportChange(app, message)
   app.log('info', 'message.pending', { id: message.id, kind: message.kind, error })
 }
@@ -978,7 +974,7 @@ function finish(app: App, message: MessageRow, state: 'sent' | 'failed' | 'uncer
   if (state === 'failed') dropStaleItems(app, message.id)
   if (state === 'sent') readDeliveryNotifications(app, message.id)
   else {
-    if (message.is_start) for (const start of startsOfMessage(app, message.id)) makeLate(app, start.ticket_id)
+    if (message.news === 'starts') for (const start of startsOfMessage(app, message.id)) makeLate(app, start.ticket_id)
     notifyUser(app, message.id)
   }
   reportChange(app, message)
@@ -1037,7 +1033,7 @@ function itemsOf(app: App, messageId: number): ItemRow[] {
   return app.db.all<ItemRow>(
     `SELECT i.ticket_id, i.comment_id, i.is_change, p.prefix || '-' || t.number AS key, t.title, t.archived_at,
        t.priority, t.status, t.position, t.standing_id, t.standing_version, ${STANDING_NAME},
-       m.is_start AND i.ticket_id IN (SELECT ticket_id FROM starts) AS is_followed,
+       m.news IS 'starts' AND i.ticket_id IN (SELECT ticket_id FROM starts) AS is_followed,
        p.prefix || '-' || parent.number AS parent_key, parent.title AS parent_title, c.body
      FROM message_items i JOIN messages m ON m.id = i.message_id JOIN tickets t ON t.id = i.ticket_id
        JOIN projects p ON p.id = t.project_id
@@ -1065,11 +1061,11 @@ function textOf(app: App, message: MessageRow): string {
       message.ref,
     )
   }
-  if (message.is_stall) return stallMessage(app.command, stallsOf(app, message.id), Date.now(), message.ref)
+  if (message.news === 'stalls') return stallMessage(app.command, stallsOf(app, message.id), Date.now(), message.ref)
   const items = itemsOf(app, message.id)
   const starts = new Map(startsOfMessage(app, message.id).map((start) => [start.ticket_id, start]))
   const startOf = (ticketId: number): TicketStart | null => {
-    const start = message.is_start ? starts.get(ticketId) : undefined
+    const start = message.news === 'starts' ? starts.get(ticketId) : undefined
     return start ? { at: start.due_at, messageNumber: (lastArrival(app, start)?.count ?? 0) + 1 } : null
   }
   const ordered = items

@@ -47,7 +47,7 @@ async function openApp(t: TestContext) {
   const messages = () =>
     app.db
       .all<{ keys: string; is_start: number }>(
-        `SELECT is_start, group_concat('DEMO-' || number, ' ') AS keys
+        `SELECT news = 'starts' AS is_start, group_concat('DEMO-' || number, ' ') AS keys
          FROM (SELECT * FROM message_items JOIN tickets ON tickets.id = ticket_id ORDER BY message_items.id)
          JOIN messages ON messages.id = message_id WHERE state <> 'cancelled' GROUP BY message_id ORDER BY message_id`,
       )
@@ -100,7 +100,7 @@ test('the update of a database of version 3 keeps all rows, and the database gua
   const [projects, tickets, messages, items] = rows(db) as Record<string, unknown>[][]
   assert.equal(tickets!.length, 20)
   assert.ok(tickets!.every(({ start_at: startAt }) => startAt === null))
-  assert.ok(messages!.every(({ is_start: isStart, is_stall: isStall }) => isStart === 0 && isStall === 0))
+  assert.ok(messages!.every(({ news }) => news === 'tickets'))
   assert.ok(tickets!.every(({ priority }) => priority === 'medium'))
   assert.ok(items!.every(({ is_change: isChange }) => isChange === 0))
   assert.ok(tickets!.every(({ standing_id: id, standing_version: version }) => id === null && version === null))
@@ -110,7 +110,7 @@ test('the update of a database of version 3 keeps all rows, and the database gua
     [
       projects,
       oldTickets,
-      without('is_stall', without('is_start', messages!)),
+      without('news', messages!),
       without('is_change', items!),
     ],
     before,
@@ -240,8 +240,8 @@ test('an end of the start removes its row: move, claim, archive, delete, but not
 
   // A new move of the user is an ordinary message.
   moveTicket(app, HUMAN, move, { status: 'todo' })
-  const message = app.db.get<{ is_start: number }>('SELECT is_start FROM messages ORDER BY id DESC')
-  assert.equal(message!.is_start, 0)
+  const message = app.db.get<{ news: string }>('SELECT news FROM messages ORDER BY id DESC')
+  assert.equal(message!.news, 'tickets')
 })
 
 test('create and edit on both routes', async (t) => {

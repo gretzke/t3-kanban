@@ -353,6 +353,14 @@ export const MIGRATIONS = [
   ALTER TABLE questions ADD COLUMN standing_id INTEGER REFERENCES standing_tasks(id);
   ALTER TABLE notifications ADD COLUMN standing_id INTEGER REFERENCES standing_tasks(id);
   `,
+  `
+  -- What a board message is about. Null for an answer.
+  ALTER TABLE messages ADD COLUMN news TEXT CHECK (news IN ('tickets', 'starts', 'stalls', 'notes', 'loss'));
+  UPDATE messages SET news = CASE WHEN is_stall THEN 'stalls' WHEN is_start THEN 'starts' ELSE 'tickets' END
+    WHERE kind = 'board';
+  ALTER TABLE messages DROP COLUMN is_start;
+  ALTER TABLE messages DROP COLUMN is_stall;
+  `,
 ]
 
 export async function openDatabase(home: string, migrations: string[] = MIGRATIONS): Promise<Db> {

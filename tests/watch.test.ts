@@ -66,7 +66,7 @@ class WatchApp {
   /** Of the messages with stalls. */
   states(): string[] {
     return this.world.app.db
-      .all<{ state: string }>('SELECT state FROM messages WHERE is_stall = 1 ORDER BY id')
+      .all<{ state: string }>("SELECT state FROM messages WHERE news = 'stalls' ORDER BY id")
       .map(({ state }) => state)
   }
 
@@ -503,7 +503,7 @@ test('a database of version 4 keeps all messages, and none of them is about stal
   old.close()
 
   const db = await openDatabase(home)
-  assert.deepEqual(rows(db), before.map((row) => ({ ...row, is_stall: 0 })))
+  assert.deepEqual(rows(db), before.map(({ is_start: isStart, ...row }) => ({ ...row, news: isStart ? 'starts' : 'tickets' })))
   assert.deepEqual(db.all('SELECT * FROM agent_stalls'), [])
   assert.match(readdirSync(`${home}/backups`).join(), /^kanban-v4-[^,]+\.db$/)
   assert.deepEqual({ ...db.get<object>('PRAGMA integrity_check') }, { integrity_check: 'ok' })
