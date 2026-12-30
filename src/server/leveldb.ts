@@ -1,6 +1,7 @@
 import { constants } from 'node:fs'
 import { open, readdir, type FileHandle } from 'node:fs/promises'
 import { join } from 'node:path'
+import { setImmediate as nextTurn } from 'node:timers/promises'
 
 /**
  * Reads the newest values of some keys from a LevelDB folder that another program uses. It opens files only for
@@ -26,6 +27,10 @@ const RECORD_HEADER_BYTES = 7
 const FOOTER_BYTES = 48
 const TABLE_MAGIC = 0xdb4775248b80fb57n
 const LEVELS = 7
+/** LevelDB writes one part of a record into each block. */
+const MAX_PARTS = MAX_BYTES / BLOCK_BYTES + 1
+/** After so many entries the server can do other work. */
+const ENTRIES_PER_TURN = 10_000
 
 /** Gives the newest value of each key that exists. The keys are Latin-1 texts. */
 export async function readLatest(folder: string, keys: string[]): Promise<Map<string, Buffer>> {
@@ -37,7 +42,7 @@ export async function readLatest(folder: string, keys: string[]): Promise<Map<st
 
   for (const name of await logNames(folder, version)) {
     await withFile(join(folder, name), MAX_BYTES, async (file) => {
-      for await (const batch of records(file, false)) readBatch(batch, wanted, found)
+      for await (const batch of records(file, false)) await readBatch(batch, wanted, found)
     })
   }
   for (const { number, smallest, largest } of version.tables.values()) {
@@ -241,7 +246,7 @@ async function* records(file: OpenFile, isStrict: boolean): AsyncGenerator<Buffe
         if (parts) drop()
         parts = type === FIRST ? [data] : null
         if (type === FULL) yield data
-      } else if (parts && (type === MIDDLE || type === LAST)) {
+      } else if (parts && parts.length < MAX_PARTS && (type === MIDDLE || type === LAST)) {
         parts.push(data)
         if (type === MIDDLE) continue
         yield Buffer.concat(parts)
@@ -263,11 +268,12 @@ async function logNames(folder: string, { logNumber, previousLogNumber }: Versio
 }
 
 /** The changes of one write. Each one has the next sequence number. */
-function readBatch(batch: Buffer, wanted: Buffer[], found: Found): void {
+async function readBatch(batch: Buffer, wanted: Buffer[], found: Found): Promise<void> {
   const entries = new Cursor(batch)
   const sequence = entries.bytes(8).readBigUInt64LE()
   const count = entries.uint(4)
   for (let index = 0; index < count; index++) {
+    if (index % ENTRIES_PER_TURN === ENTRIES_PER_TURN - 1) await nextTurn()
     const type = entries.uint(1)
     if (type !== DELETION && type !== VALUE) throw new LevelDbError('format')
     const key = entries.text()
@@ -358,17 +364,17 @@ async function readTable(file: OpenFile, wanted: Buffer[], found: Found): Promis
 
   // The key of an index entry is not below the keys of its block, and below the keys of the next block.
   let left = wanted
-  for (const { key, value } of blockEntries(await readBlock(file, handles))) {
+  for await (const { key, value } of blockEntries(await readBlock(file, handles))) {
     const last = userKey(key)
     const here = left.filter((name) => name.compare(last) <= 0)
     left = left.filter((name) => name.compare(last) >= 0)
-    if (here.length > 0) readEntries(await readBlock(file, new Cursor(value)), here, found)
+    if (here.length > 0) await readEntries(await readBlock(file, new Cursor(value)), here, found)
     if (left.length === 0) return
   }
 }
 
-function readEntries(block: Buffer, wanted: Buffer[], found: Found): void {
-  for (const { key, value } of blockEntries(block)) {
+async function readEntries(block: Buffer, wanted: Buffer[], found: Found): Promise<void> {
+  for await (const { key, value } of blockEntries(block)) {
     const name = userKey(key)
     if (!wanted.some((candidate) => candidate.equals(name))) continue
     const trailer = key.readBigUInt64LE(name.length)
@@ -392,14 +398,16 @@ async function readBlock(file: OpenFile, handle: Cursor): Promise<Buffer> {
 }
 
 /** A key is only valid until the next entry, because each one shares its start with the one before. */
-function* blockEntries(block: Buffer): Generator<{ key: Buffer; value: Buffer }> {
+async function* blockEntries(block: Buffer): AsyncGenerator<{ key: Buffer; value: Buffer }> {
   if (block.length < 4) damaged()
   const end = block.length - 4 - 4 * block.readUInt32LE(block.length - 4)
   if (end < 0) damaged()
   const entries = new Cursor(block.subarray(0, end))
   const key = Buffer.alloc(end)
   let length = 0
+  let count = 0
   while (!entries.isAtEnd) {
+    if (++count % ENTRIES_PER_TURN === 0) await nextTurn()
     const shared = entries.varint32()
     const rest = entries.varint32()
     const size = entries.varint32()

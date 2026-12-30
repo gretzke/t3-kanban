@@ -234,6 +234,12 @@ test('a damaged log gives what LevelDB would give', async (t) => {
       Buffer.concat([inBlock(Buffer.concat([one, logPart(2, Buffer.from('torn')), broken])), logPart(4, parts), two]),
       'two',
     ],
+    'an empty start at the end of a block': [Buffer.concat([one, logPart(2, Buffer.alloc(0)), logPart(3, record('two', 2)), logPart(4, Buffer.alloc(0))]), 'two'],
+    // A record has one part in each block, so a log of 32 MB never has that many.
+    'too many parts': [
+      Buffer.concat([one, logPart(2, record('two', 2)), ...Array(2000).fill(logPart(3, Buffer.alloc(0))), logPart(4, Buffer.alloc(0))]),
+      'one',
+    ],
     'an unknown type of a part': [Buffer.concat([one, logPart(6, parts), two]), 'two'],
   }
   for (const [name, [content, value]] of Object.entries(cases)) assert.equal(await read(write(content)), value, name)
@@ -380,6 +386,45 @@ test('a read changes nothing, also without write permission', async (t) => {
   } finally {
     chmodSync(folder, 0o700)
   }
+})
+
+/** Reads while other work waits for its turn. CPU time, because other programs can make each step slower. */
+async function measure(folder: string): Promise<{ total: number; longest: number }> {
+  const cpuTime = () => {
+    const { user, system } = process.cpuUsage()
+    return user + system
+  }
+  const start = cpuTime()
+  let last = start
+  let longest = 0
+  let isRunning = true
+  const turn = () => {
+    const time = cpuTime()
+    longest = Math.max(longest, time - last)
+    last = time
+    if (isRunning) setImmediate(turn)
+  }
+  setImmediate(turn)
+  assert.equal(await read(folder), 'one')
+  isRunning = false
+  return { total: cpuTime() - start, longest }
+}
+
+test('a batch or a table with very many entries does not block the server', async (t) => {
+  const count = 400_000
+  const deletion = Buffer.concat([Buffer.from([0, KEY.length]), Buffer.from(KEY)])
+  const last = Buffer.concat([Buffer.from([1, KEY.length]), Buffer.from(KEY), Buffer.from([3]), Buffer.from('one')])
+  const start = batch({ sequence: 1, changes: [] })
+  start.writeUInt32LE(count + 1, 8)
+  const log = folderOf(t, { logs: { 5: [] } })
+  writeFileSync(join(log, logName(5)), logFile([Buffer.concat([start, Buffer.alloc(count * deletion.length, deletion), last])]))
+  const inLog = await measure(log)
+  assert.ok(inLog.longest < inLog.total / 4, JSON.stringify(inLog))
+
+  const entries = Array.from({ length: count / 4 }, (_, index) => entry(`a${String(index).padStart(7, '0')}`, 1, ''))
+  const table = folderOf(t, { tables: [{ number: 7, blocks: [[...entries, entry(KEY, 1, 'one')]] }] })
+  const inTable = await measure(table)
+  assert.ok(inTable.longest < inTable.total / 3, JSON.stringify(inTable))
 })
 
 /** The same numbers in each run. */
