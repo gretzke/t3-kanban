@@ -360,7 +360,7 @@
   background: color-mix(in srgb, var(--bad) 9%, var(--paper));
   color: var(--bad);
 }
-.task-changes [aria-hidden] {
+.task-changes .change-position {
   min-width: 2ch;
   flex: none;
 }

@@ -64,8 +64,8 @@ function Comparison({ task }: { task: StandingDetail }) {
                 return (
                   <Tag>
                     <span class="change-source">{added ? 'Added ' : 'Removed '}</span>
-                    <span aria-hidden="true">
-                      {added ? '+' : '−'}
+                    <span class="change-position">
+                      <span aria-hidden="true">{added ? '+' : '−'}</span>
                       {numbered ? number : ''}
                     </span>
                     <span>
