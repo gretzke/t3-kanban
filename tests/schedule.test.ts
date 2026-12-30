@@ -100,9 +100,9 @@ test('the update of a database of version 3 keeps all rows, and the database gua
   const [projects, tickets, messages, items] = rows(db) as Record<string, unknown>[][]
   assert.equal(tickets!.length, 20)
   assert.ok(tickets!.every(({ start_at: startAt }) => startAt === null))
-  assert.ok(messages!.every(({ is_start: isStart }) => isStart === 0))
+  assert.ok(messages!.every(({ is_start: isStart, is_stall: isStall }) => isStart === 0 && isStall === 0))
   const without = (key: string, list: Record<string, unknown>[]) => list.map(({ [key]: _, ...row }) => row)
-  assert.deepEqual([projects, without('start_at', tickets!), without('is_start', messages!), items], before)
+  assert.deepEqual([projects, without('start_at', tickets!), without('is_stall', without('is_start', messages!)), items], before)
   assert.match(readdirSync(join(home, 'backups')).join(), /^kanban-v3-[^,]+\.db$/)
   assert.deepEqual({ ...db.get<object>('PRAGMA integrity_check') }, { integrity_check: 'ok' })
   assert.deepEqual(db.all('PRAGMA foreign_key_check'), [])
