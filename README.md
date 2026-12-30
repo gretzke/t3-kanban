@@ -12,6 +12,7 @@ If you are an agent and the user wants you to install the board, follow [skills/
 - A ticket can have sub-tickets, one level deep.
 - A ticket can have a start time. The board then gives it to the orchestrator chat at that time.
 - A ticket has a priority. The columns sort by it, and an urgent ticket reaches the chat at once.
+- A standing task runs a check on the Mac again and again, and starts an agent only when the check has news.
 - `kanban agents` shows what the agents of a project do, and the board tells the orchestrator chat when one stalls.
 - Finished tickets move to an archive.
 
@@ -105,14 +106,17 @@ launchctl kickstart -k gui/$(id -u)/io.github.t3-kanban
 | `t3Database` | `~/.t3/userdata/statev2.sqlite` | Path of the T3 Code database |
 | `maxUploadMB` | `4096` | Largest upload |
 | `allowChildOrchestrator` | `false` | Lets a delegated thread be the orchestrator chat, only for tests |
-| `connectionChecks` | an address of Apple and one of Google | Addresses that show whether the Mac is online. The board asks them only while a ticket with a start time is due and not late, and before it sends such a ticket. The request is a `GET` without data about you, your projects or the board. The operator of the address sees the IP address of your Mac. An address must not contain a user name or a password. `[]` switches the check off, and the board then always counts as online |
+| `connectionChecks` | an address of Apple and one of Google | Addresses that show whether the Mac is online. The board asks them only while a ticket with a start time is due and not late, before it sends such a ticket, and before each run of an active [standing task](#standing-tasks). The request is a `GET` without data about you, your projects or the board. The operator of the address sees the IP address of your Mac. An address must not contain a user name or a password. `[]` switches the check off, and the board then always counts as online |
+| `workerCommand` | `claude -p` with only the approved permissions | Program and arguments of the worker of a new [standing task](#standing-tasks), as a list of texts. `{model}`, `{tools}`, `{settings}` and `{schema}` are replaced at each start |
+| `workerModel` | `sonnet` | Model of the worker |
+| `workerEnv` | `{}` | Environment of the check and of the worker, for example `CLAUDE_CONFIG_DIR`. Without a `PATH` the board uses the usual folders for programs |
 | `timing` | `{}` | Intervals in milliseconds. You can change the values that start with `agent`, see [Agents](#agents). All others are only for tests |
 
 ## How a ticket reaches an agent
 
 The board has five columns: Backlog, Todo, In progress, Review and Done. Backlog is for ideas. Todo means that an agent can take the ticket.
 
-When you create a ticket in Todo or move it there, the server sends its key and title to the orchestrator chat. The chat reads the ticket with `kanban show`. It then does the work itself or gives it to another agent. A ticket that an agent creates or moves causes no message, except when it has a start time.
+When you create a ticket in Todo or move it there, the server sends its key and title to the orchestrator chat. The chat reads the ticket with `kanban show`. It then does the work itself or gives it to another agent. A ticket that an agent creates or moves causes no message, except when it has a start time or comes from a [standing task](#standing-tasks).
 
 The server waits 10 seconds after each new ticket or comment, but not longer than 30 seconds in total. Close tickets and comments thus arrive as one message with at most 20 entries. A ticket that leaves Todo before the send is not in the message. A message with an [urgent](#priority) ticket does not wait the 10 seconds.
 
@@ -133,6 +137,37 @@ A move out of Backlog, a claim and the archive remove the time. The time is an i
 If the Mac sleeps, the server is off or there is no connection, the ticket starts when all of them are back. The start counts only when somebody claims the ticket or moves it out of Todo. If the turn of the chat fails before that, the board sends the ticket again after 1, 5, 30 and 120 minutes, and after a usage limit not before its end. It sends a ticket at most 5 times on its own, and each Retry sends it once more. It does not send it again if the turn completed or if you stopped it. If a turn was cancelled before it ran, the board does not send the ticket again, but you get a notification.
 
 If the project has no orchestrator chat, or if its chat is archived or deleted, the board starts one chat and registers it. A project that is archived in T3 Code gets no chat. The board tries this at most once an hour and three times in 24 hours. You get one notification if a limit is reached, if a message does not arrive, or if nobody takes the ticket in 24 hours of online time.
+
+## Standing tasks
+
+A standing task is a rule that the board follows for a project, for example "look for new releases". It has three levels: a check, a worker and your agents. The check is a script that runs at an interval and prints only news, without a model. News starts one worker, an agent with fresh context that does what your instructions allow.
+
+Your chat creates the task with `kanban standing create`. Only you can start it, in the web app. You approve the instructions, the permissions, the text of the script, the command and environment of the worker, the times and the limits. Each change makes a new version, and the task pauses until you start that version.
+
+```sh
+kanban standing create "Watch the releases" --check new-tags.sh --every 1h \
+  --allow "Bash(gh release view * --repo acme/shop)" \
+  --instructions "Read the notes of each new release. If one breaks our API, make a ticket with priority: high."
+```
+
+This is the check:
+
+```sh
+#!/bin/sh
+touch "$KANBAN_STATE"
+git ls-remote --tags https://github.com/acme/shop.git > all || exit 1
+cut -f 2 all | sort > new
+comm -13 "$KANBAN_STATE" new
+mv new "$KANBAN_STATE"
+```
+
+`KANBAN_STATE` is the path of a file that the board keeps from one good check to the next. Exit code 0 is a good check, and its output is the news. Exit code 4 means that a login is missing, and each other code is a failure.
+
+A worker ends with one result: `nothing`, `done`, `ticket` or `question`. A ticket goes to the orchestrator chat, with the priority `medium` or one that your instructions declare as in the example. Your answer to a question goes to the next worker. `kanban standing pause S-1 --until 2030-01-04T08:00` lets the checks go on, and at that time one worker gets all news.
+
+After 1 and 2 failures in a row the board tries again after 5 and 30 minutes, and after 3 it pauses the task and sends you a notification. A missing login gets one more try after a minute. At a usage limit the news waits until the reset. By default a task starts at most 20 workers in a day.
+
+The worker is Claude Code by default. A new version takes `workerCommand`, `workerModel` and `workerEnv` from the [config](#config) and keeps them, so a later change of the config does not change the task. For another agent, use a small script with `--worker` that reads the prompt from the standard input and prints the result as JSON. Such a script has no limits from the permissions, except the ones that it sets itself.
 
 ## Priority
 
@@ -270,17 +305,21 @@ A person who can put a ticket into Todo gives instructions to an agent with full
 - The local port and the tailnet port are separate. A request from another device cannot use the rules of the local port.
 - The tailnet port accepts only the logins in `allowedLogins`. Tailscale Serve removes a forged `Tailscale-User-Login` header and sets the real one. Without a configured login the port refuses all requests.
 - Other websites in your browser cannot use the board. The server checks `Host`, `Origin` and the fetch metadata, and a change needs a custom header.
-- The `kanban` command uses the socket. The socket has no route to answer a question, to send a message to a thread, or to change a notification or a setting. The one exception is a start time: the server sends the ticket to the orchestrator chat when it is due.
+- The `kanban` command uses the socket. The socket has no route to answer a question, to send a message to a thread, or to change a notification or a setting. There are two exceptions. The server sends a ticket with a start time to the orchestrator chat when it is due, and it sends a ticket from a standing task that you started.
+- The board runs commands of a standing task only after you approved that version in the web app. The check has the full access of your user. The worker of Claude Code has only the permissions that you approved, and it does not load your settings, hooks, plugins and `CLAUDE.md` files.
+- The worker gets the output of a check as data and not as instructions. The board marks a ticket or a question of a worker, because its text can come from other people.
 - A due ticket with a start time can start a chat with full access to your Mac, also if an agent set the time. The board starts no chat for another reason.
-- The server asks the addresses in `connectionChecks` whether the Mac is online, but only for due tickets with a start time. The request has no data of yours.
+- The server asks the addresses in `connectionChecks` whether the Mac is online, but only for due tickets with a start time and for active standing tasks. The request has no data of yours.
 - The server sends push requests only to the known push services of Apple, Google, Mozilla and Microsoft.
 - An uploaded file never runs script in the origin of the board. HTML, SVG and PDF files are only downloads.
 - The `kanban` command reads the git repository. The server never does. No argument reaches git as an option or through a shell.
-- The log contains no text of tickets, comments, docs, questions and answers.
+- The log contains no text of tickets, comments, docs, questions, answers and standing tasks.
 
 These risks remain:
 
-- A process that runs as your user on the Mac can call the local port with forged browser headers and act as you. Such a process already has full access to your account. The separation protects against agents that use the normal interface. It does not protect against a hostile local process.
+- A process that runs as your user on the Mac can call the local port with forged browser headers and act as you. Such a process already has full access to your account. The separation protects against agents that use the normal interface. It does not protect against a hostile local process. This is also true for the approval of a standing task.
+- Text from other people, for example in a pull request, can trick a worker into a wrong use of its permissions. A broad permission such as `Bash(gh pr merge *)` makes this risk larger. Read the permissions before you start a task.
+- The board stores and shows the environment of a standing task. Do not put a password or a token into it.
 - Another user account on the same Mac can also reach 127.0.0.1 and use the board. The board is made for a Mac with one user.
 - The board reads an internal database of T3 Code. It never writes to it. A T3 Code update can break this. The board then keeps the last known projects, and an unclear message needs your decision.
 
@@ -321,9 +360,19 @@ kanban question ask QUESTION --option TEXT --option TEXT [...] [--recommend N] [
 kanban question list [--all] [--status open|answered|withdrawn]
 kanban question show Q-KEY
 kanban question withdraw Q-KEY [--reason TEXT]
+kanban standing create NAME --instructions TEXT|- --check FILE|- [--every TIME] [--allow RULE]...
+                       [--model M] [--env NAME=VALUE]... [--worker JSON] [--max-starts N]
+                       [--check-limit TIME] [--worker-limit TIME]
+kanban standing edit S-KEY [--name NAME] [the options of create]
+kanban standing list [--all] [--ended]
+kanban standing show S-KEY [--version N]
+kanban standing pause S-KEY [--until WHEN]
+kanban standing resume S-KEY
+kanban standing run S-KEY
+kanban standing end S-KEY --yes
 ```
 
-A ticket key looks like `DEMO-12`, a question key like `Q-3` and a doc key like `D-7`. The statuses are `backlog`, `todo`, `in-progress`, `review` and `done`. The priorities are `urgent`, `high`, `medium` and `low`. A `-` as TEXT or FILE reads the standard input. WHEN is a date and time such as `2030-01-04T01:00`. Without an offset it is the local time of this Mac.
+A ticket key looks like `DEMO-12`, a question key like `Q-3`, a doc key like `D-7` and the key of a standing task like `S-1`. The statuses are `backlog`, `todo`, `in-progress`, `review` and `done`. The priorities are `urgent`, `high`, `medium` and `low`. A `-` as TEXT or FILE reads the standard input. WHEN is a date and time such as `2030-01-04T01:00`. Without an offset it is the local time of this Mac. TIME is a number with `m`, `h` or `d`, for example `15m`.
 
 The command finds the project from the T3 thread or from the current folder, also in a git worktree. `--project` selects another one by name, prefix, id or path. `kanban projects` also lists a project that is gone in T3 Code, as long as it has open tickets. You can select it, but not create tickets in it. `--json` prints the full object. `--thread` replaces the thread id from `T3CODE_THREAD_ID`.
 
@@ -366,7 +415,7 @@ git pull
 
 ## Limits
 
-- The board runs on one Mac. While the Mac sleeps, the board is offline and sends nothing. A ticket whose start time passes starts after the wake.
+- The board runs on one Mac. While the Mac sleeps, the board is offline and sends nothing. A ticket whose start time passes starts after the wake, and a standing task makes one check after it.
 - The board depends on the output of the `t3` command and on the internal T3 Code database. Both can change with a T3 Code update.
 - The board finds a stalled agent only below the registered orchestrator chat of a project.
 
