@@ -33,6 +33,7 @@ for folder in "${KANBAN_BIN_DIR:-$HOME/.local/bin}" "$HOME/.local/bin" /opt/home
   fi
 done
 
-rm -rf "${HOME_FOLDER:?}/app" "${HOME_FOLDER:?}/bin" "${HOME_FOLDER:?}/runtime" "${HOME_FOLDER:?}/run"
+rm -rf "${HOME_FOLDER:?}/app" "${HOME_FOLDER:?}/bin" "${HOME_FOLDER:?}/runtime" "${HOME_FOLDER:?}/run" \
+  "${HOME_FOLDER:?}/standing"
 
 echo "Removed the board. Your data is still in $HOME_FOLDER"

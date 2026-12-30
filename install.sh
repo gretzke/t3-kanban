@@ -12,7 +12,7 @@ NODE_FLAG="--disable-warning=ExperimentalWarning"
 SERVICE="gui/$(id -u)/$LABEL"
 LOGINS=()
 PROBLEMS=()
-DATA_FOLDERS=(backups bin logs media previews run)
+DATA_FOLDERS=(backups bin logs media previews run standing)
 # What an update replaces. The new version waits next to it as .new, and the old one stays as .old until
 # the new server answers.
 REPLACED=("$HOME_FOLDER/app" "$HOME_FOLDER/runtime" "$HOME_FOLDER/bin/kanban" "$HOME_FOLDER/config.json" "$PLIST")

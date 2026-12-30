@@ -393,7 +393,7 @@ test('relative folders and files with the name of a needed folder stop both scri
 
   const { home, repo, run } = setUp(t)
   mkdirSync(home)
-  const names = ['app', 'runtime', 'backups', 'bin', 'logs', 'media', 'previews', 'run']
+  const names = ['app', 'runtime', 'backups', 'bin', 'logs', 'media', 'previews', 'run', 'standing']
   for (const name of names) writeFileSync(join(home, name), 'x')
   const blocked = run('install.sh')
   assert.equal(blocked.status, 1)

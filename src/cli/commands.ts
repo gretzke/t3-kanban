@@ -14,6 +14,7 @@ import {
   type Comment,
   type Doc,
   type DocSummary,
+  type EditStandingBody,
   type LookupBody,
   type LookupResult,
   type OrchestratorInfo,
@@ -21,6 +22,8 @@ import {
   type Project,
   type Question,
   type SearchHit,
+  type StandingDetail,
+  type StandingSummary,
   type Status,
   type Tag,
   type TicketDetail,
@@ -40,6 +43,9 @@ import {
   questionLine,
   questionList,
   questionText,
+  standingLine,
+  standingList,
+  standingText,
   subticketList,
   tagList,
   ticketLine,
@@ -84,9 +90,27 @@ const text = { type: 'string' } as const
 const list = { type: 'string', multiple: true } as const
 const flag = { type: 'boolean' } as const
 
+const CONTENT_OPTIONS = {
+  instructions: text,
+  check: text,
+  every: text,
+  allow: list,
+  model: text,
+  env: list,
+  worker: text,
+  'max-starts': text,
+  'check-limit': text,
+  'worker-limit': text,
+}
+const CONTENT_USAGE =
+  '[--every TIME] [--allow RULE]... [--model M] [--env NAME=VALUE]... [--worker JSON] [--max-starts N] ' +
+  '[--check-limit TIME] [--worker-limit TIME]'
+const ONLY_THE_USER = 'Only the user can start it, on the board.'
+
 const ticketPath = (key: string) => `/agent/tickets/${encodeURIComponent(key)}`
 const docPath = (key: string) => `/agent/docs/${encodeURIComponent(key)}`
 const questionPath = (key: string) => `/agent/questions/${encodeURIComponent(key)}`
+const standingPath = (key: string) => `/agent/standing/${encodeURIComponent(key)}`
 const ticketOutput = (ticket: TicketDetail): Output => ({ json: ticket, text: ticketLine(ticket) })
 
 export const COMMANDS: Record<string, Command> = {
@@ -478,6 +502,149 @@ export const COMMANDS: Record<string, Command> = {
       return { json: question, text: questionLine(question) }
     },
   },
+  'standing create': {
+    usage: `standing create NAME --instructions TEXT|- --check FILE|- ${CONTENT_USAGE}`,
+    options: CONTENT_OPTIONS,
+    args: [1, 1],
+    async run({ client, args, values }) {
+      for (const name of ['instructions', 'check']) if (values.text(name) === undefined) throw usageError(`Add --${name}`)
+      const body = { name: args[0], ...(await standingContent(values)) }
+      const task = await client.send<StandingDetail>('POST', '/agent/standing', body)
+      return { json: task, text: `${task.key}\n${ONLY_THE_USER}` }
+    },
+  },
+  'standing edit': {
+    usage: `standing edit S-KEY [--name NAME] [--instructions TEXT|-] [--check FILE|-] ${CONTENT_USAGE}`,
+    options: { name: text, ...CONTENT_OPTIONS },
+    args: [1, 1],
+    async run({ client, args, values }) {
+      const name = values.text('name')
+      const body = { ...(name === undefined ? {} : { name }), ...(await standingContent(values)) }
+      if (Object.keys(body).length === 0) throw usageError('Add an option with a new value')
+      const task = await client.send<StandingDetail>('PATCH', standingPath(args[0]!), body)
+      const waits = `${task.key} is paused until the user starts the new version.`
+      const note = task.needsApproval ? `\n${task.state === 'draft' ? ONLY_THE_USER : waits}` : ''
+      return { json: task, text: standingLine(task, Date.now()) + note }
+    },
+  },
+  'standing list': {
+    usage: 'standing list [--all] [--ended]',
+    options: { all: flag, ended: flag },
+    args: [0, 0],
+    async run({ client, values }) {
+      const query = ['all', 'ended'].filter((name) => values.flag(name)).map((name) => `${name}=1`).join('&')
+      const tasks = await client.get<StandingSummary[]>(`/agent/standing?${query}`)
+      return { json: tasks, text: standingList(tasks, Date.now()) }
+    },
+  },
+  'standing show': {
+    usage: 'standing show S-KEY [--version N]',
+    options: { version: text },
+    args: [1, 1],
+    async run({ client, args, values }) {
+      const version = values.text('version')
+      const query = version === undefined ? '' : `?version=${numberOf('--version', version)}`
+      const task = await client.get<StandingDetail>(standingPath(args[0]!) + query)
+      return { json: task, text: standingText(task, Date.now()) }
+    },
+  },
+  'standing pause': {
+    usage: 'standing pause S-KEY [--until WHEN]',
+    options: { until: text },
+    args: [1, 1],
+    async run({ client, args, values }) {
+      const until = values.text('until')
+      const body = until === undefined ? {} : { until: startTimeOf(until) }
+      return standingOutput(await client.send('POST', `${standingPath(args[0]!)}/pause`, body))
+    },
+  },
+  'standing resume': {
+    usage: 'standing resume S-KEY',
+    args: [1, 1],
+    async run({ client, args }) {
+      return standingOutput(await client.send('POST', `${standingPath(args[0]!)}/resume`))
+    },
+  },
+  'standing run': {
+    usage: 'standing run S-KEY',
+    args: [1, 1],
+    async run({ client, args }) {
+      return standingOutput(await client.send('POST', `${standingPath(args[0]!)}/run`))
+    },
+  },
+  'standing end': {
+    usage: 'standing end S-KEY --yes',
+    options: { yes: flag },
+    args: [1, 1],
+    async run({ client, args, values }) {
+      const key = args[0]!
+      if (!values.flag('yes')) throw usageError(`This ends ${key} for ever. Add --yes to confirm.`)
+      return standingOutput(await client.send('POST', `${standingPath(key)}/end`))
+    },
+  },
+}
+
+function standingOutput(task: StandingDetail): Output {
+  return { json: task, text: standingLine(task, Date.now()) }
+}
+
+/** Only the options that are there. */
+async function standingContent(values: Values): Promise<EditStandingBody> {
+  const instructions = values.text('instructions')
+  const file = values.text('check')
+  if (instructions === '-' && file === '-') throw usageError('Only one of --instructions and --check can read the standard input')
+  const body: EditStandingBody = {}
+  const every = values.text('every')
+  const checkLimit = values.text('check-limit')
+  const workerLimit = values.text('worker-limit')
+  const maxStarts = values.text('max-starts')
+  const model = values.text('model')
+  const worker = values.text('worker')
+  const rules = listOrNone(values, 'allow')
+  const variables = listOrNone(values, 'env')
+  if (every !== undefined) body.intervalMinutes = minutesOf('--every', every)
+  if (checkLimit !== undefined) body.checkLimitMinutes = minutesOf('--check-limit', checkLimit)
+  if (workerLimit !== undefined) body.workerLimitMinutes = minutesOf('--worker-limit', workerLimit)
+  if (maxStarts !== undefined) body.maxStartsPerDay = numberOf('--max-starts', maxStarts)
+  if (model !== undefined) body.model = model
+  if (worker !== undefined) body.workerCommand = commandOf(worker)
+  if (rules) body.permissions = rules
+  if (variables) body.env = Object.fromEntries(variables.map(variableOf))
+  if (instructions !== undefined) body.instructions = (await textOrInput(instructions))!
+  if (file !== undefined) body.check = { kind: 'script', script: await textOfFile(file, LIMITS.checkScript) }
+  return body
+}
+
+/** Null without the option. The word none alone is an empty list. */
+function listOrNone(values: Values, name: string): string[] | null {
+  const given = values.list(name)
+  if (given.length === 0) return null
+  if (!given.some(isNone)) return given
+  if (given.length > 1) throw usageError(`Use "--${name} none" alone`)
+  return []
+}
+
+function minutesOf(name: string, value: string): number {
+  const [, count, unit] = /^([1-9]\d{0,5})([mhd])$/.exec(value) ?? []
+  if (count === undefined) throw usageError(`${name} needs a number with m, h or d, for example 15m`)
+  return Number(count) * { m: 1, h: 60, d: 1440 }[unit as 'm' | 'h' | 'd']
+}
+
+function variableOf(value: string): [string, string] {
+  const end = value.indexOf('=')
+  if (end < 1) throw usageError('--env needs NAME=VALUE')
+  return [value.slice(0, end), value.slice(end + 1)]
+}
+
+function commandOf(value: string): string[] {
+  let command: unknown
+  try {
+    command = JSON.parse(value)
+  } catch {
+    command = null
+  }
+  if (Array.isArray(command) && command.every((word) => typeof word === 'string')) return command
+  throw usageError('--worker needs a JSON list of texts, for example \'["my-worker", "--model", "{model}"]\'')
 }
 
 function statusOf(value: string): Status {
@@ -535,7 +702,9 @@ async function readInput(): Promise<Buffer> {
   return Buffer.concat(chunks)
 }
 
-async function docBody(file: string): Promise<string> {
+const docBody = (file: string) => textOfFile(file, LIMITS.docBody)
+
+async function textOfFile(file: string, limit: number): Promise<string> {
   if (file !== '-' && !statSync(file, { throwIfNoEntry: false })?.isFile()) throw usageError(`${file} is not a file`)
   const content = file === '-' ? await readInput() : await readFile(file)
   let body: string
@@ -544,7 +713,7 @@ async function docBody(file: string): Promise<string> {
   } catch {
     throw usageError(`${file === '-' ? 'The input' : file} is not a UTF-8 text`)
   }
-  if (body.length > LIMITS.docBody) throw usageError(`The text is too long. The limit is ${LIMITS.docBody} characters.`)
+  if (body.length > limit) throw usageError(`The text is too long. The limit is ${limit} characters.`)
   return body
 }
 

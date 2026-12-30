@@ -23,6 +23,16 @@ WHEN is a date and time such as 2030-01-04T01:00. Without an offset it is the lo
 Exit codes: 0 ok, 1 server error, 2 wrong usage, 3 conflict, 4 not found, 5 server not reachable.`
 
 const QUESTION_NOTE = 'Only the user can answer, on the board.'
+const STANDING_NOTE = `TIME is a number with m, h or d, for example 15m, 2h or 1d.
+--check reads the script from FILE once. A later change of the file changes nothing.
+--allow is a permission rule of Claude Code, for example "Bash(git log *)". In edit it replaces the whole list, and
+"--allow none" empties it.
+--env adds to the environment of "workerEnv" in the config. In edit it builds the environment again from the config
+and the given values, and "--env none" keeps only those of the config. The board stores and shows the values, so use
+no secrets.
+--worker is a JSON list with the program and its arguments.
+
+Only the user can start a standing task or a new version, on the board.`
 
 async function main(argv: string[]): Promise<void> {
   const name = commandName(argv)
@@ -47,7 +57,7 @@ async function main(argv: string[]): Promise<void> {
   else print(output.text)
 }
 
-const COMMAND_GROUPS = ['tag', 'question', 'orchestrator', 'doc', 'commit']
+const COMMAND_GROUPS = ['tag', 'question', 'orchestrator', 'doc', 'commit', 'standing']
 
 /** The first word, or the first two for a group. Options can stand before and between them. */
 function commandName(argv: string[]): string {
@@ -85,6 +95,7 @@ function helpFor(name: string): string {
     .map(([, command]) => `  kanban ${command.usage}`)
   const lines = [name === '' ? 'Kanban board for T3 Code projects.\n' : '', 'Usage:', ...usages, '']
   if (group === 'question') lines.push(QUESTION_NOTE, '')
+  if (group === 'standing') return [...lines, GLOBAL_HELP, '', STANDING_NOTE].join('\n').trimStart()
   return [...lines.filter((line, index) => index > 0 || line !== ''), GLOBAL_HELP].join('\n')
 }
 
