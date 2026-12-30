@@ -27,6 +27,7 @@ export interface WorkerAnswer {
   error?: string
   exit?: number
   delayMs?: number
+  waitFor?: string
   isStubborn?: boolean
   child?: boolean
 }

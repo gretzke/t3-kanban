@@ -3,8 +3,7 @@ import { localTime } from '../shared/time.ts'
 import { LIMITS, PRIORITIES, type Answer, type Priority, type StandingContent, type Tokens } from '../shared/types.ts'
 import type { CommandResult } from './command.ts'
 import { AppError } from './errors.ts'
-import { cutToLine, lineField, listField, optionalIndex, requiredText, textField, type Fields } from './input.ts'
-import { checkOptions } from './questions.ts'
+import { checkOptions, cutToLine, lineField, listField, optionalIndex, requiredText, textField, type Fields } from './input.ts'
 
 /*
  * The texts between the board and the worker of a standing task: its arguments, its prompt and its result.
@@ -12,7 +11,7 @@ import { checkOptions } from './questions.ts'
  */
 
 const MAX_LOG = 300
-const MAX_ERROR = 500
+export const MAX_ERROR = 500
 const MAX_DENIED = 20
 const MAX_TOKENS = 1e12
 /** A later reset is no usage limit of a plan, so the text is wrong. */

@@ -97,6 +97,13 @@ export function optionalIndex(fields: Fields, name: string): number | undefined 
   return value
 }
 
+export function checkOptions(options: string[], recommended: number | null): void {
+  if (options.length < LIMITS.minOptions || options.length > LIMITS.maxOptions) {
+    throw badRequest(`A question needs ${LIMITS.minOptions} to ${LIMITS.maxOptions} options`)
+  }
+  if (recommended !== null && recommended >= options.length) throw badRequest('The recommended option does not exist')
+}
+
 /** A whole number in the query of a request. */
 export function numberParameter(query: URLSearchParams, name: string, max: number): number | undefined {
   const value = query.get(name)
@@ -197,7 +204,35 @@ export function standingChanges(fields: Fields): EditStandingBody {
     if (fields[name] !== undefined) changes[name] = countField(fields, name, max)
   }
   if (fields.baseVersion !== undefined) changes.baseVersion = versionField(fields, 'baseVersion')
+  checkVisible(changes)
   return changes
+}
+
+/**
+ * Characters that hide or reorder text, and control characters except a tab and a line break. Emoji use U+200D and
+ * the variation selectors U+FE00 to U+FE0F, so these are allowed.
+ */
+const HIDDEN = new RegExp(
+  [
+    '[\\u00AD\\u034F\\u061C\\u115F\\u1160\\u17B4\\u17B5\\u180B-\\u180F\\u200B\\u200C\\u200E\\u200F\\u202A-\\u202E]',
+    '[\\u2060-\\u2064\\u2066-\\u2069\\u3164\\uFEFF\\uFFA0\\u{E0000}-\\u{E007F}]',
+    '\\r(?!\\n)',
+    '[\\0-\\x08\\v\\f\\x0E-\\x1F\\x7F-\\x9F]',
+  ].join('|'),
+  'u',
+)
+
+/** The user approves what the screen shows, so no text can look different from what runs. */
+function checkVisible(changes: EditStandingBody): void {
+  for (const [name, value] of Object.entries(changes)) {
+    const texts = typeof value === 'string' ? [value] : Object.entries(value).flat()
+    for (const text of texts) {
+      const [hidden] = HIDDEN.exec(String(text)) ?? []
+      if (hidden === undefined) continue
+      const code = hidden.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')
+      throw badRequest(`"${name}" must not contain the hidden character U+${code}`)
+    }
+  }
 }
 
 export function versionField(fields: Fields, name: string): number {
