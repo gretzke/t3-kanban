@@ -5,6 +5,7 @@ import { chatProject, act, board, ticket, back, moving, move, projects, ticketsB
 import { deliveryIssue } from './logic.ts'
 import { Icon, hasIcon } from './icons.tsx'
 import { api } from './api.ts'
+import { outsideLink } from './links.ts'
 
 // Match reading and keyboard order to layouts that move interactive sections.
 export function useMediaQuery(query: string) {
@@ -227,9 +228,7 @@ export function Thread({
       class={compact ? 'action thread chat-link' : 'action thread'}
       aria-label={compact ? (title ? 'Chat, ' + title : 'Chat') : title || 'Thread'}
       title={title || 'Thread'}
-      target="_blank"
-      rel="noopener noreferrer"
-      href={url}
+      {...outsideLink(url)}
     >
       <span>{compact ? 'Chat' : title || 'Thread'}</span>
       <Icon name="link" size={16} />
