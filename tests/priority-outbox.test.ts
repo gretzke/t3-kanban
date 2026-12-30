@@ -47,6 +47,15 @@ function holdChat(board: Board): () => void {
 const failedOnce = (board: Board, key: string) =>
   board.ticketDelivery(key, 'failed once', ({ state, error }) => state === 'pending' && error !== null)
 
+/** Ends the pause after a failure. With HOLD the test decides when that is. */
+async function endPause(board: Board, key: string): Promise<void> {
+  const { id } = (await board.ticket(key)).delivery!
+  await board.web('POST', `/api/deliveries/${id}/retry`)
+}
+
+const sendCount = (board: Board, number: number) =>
+  waitFor(`send ${number}`, () => board.t3.calls('send').length === number)
+
 test('a new urgent ticket goes out without the quiet time, a normal one waits', async (t) => {
   const board = await boardWithChat(t, LONG_QUIET)
   await board.createTicket('Fix the crash', { priority: 'urgent' })
@@ -181,11 +190,12 @@ test('a claim before the send keeps the change', async (t) => {
 
 test('a change message is being sent, and the ticket goes back to Todo: the announcement goes out too', async (t) => {
   const board = await boardWithChat(t)
-  board.t3.behave({ send: { beforeMs: 1000 } })
+  board.t3.behave({ send: { isHeld: true } })
   const { key } = await inProgress(board, 'Moved')
   await setPriority(board, key, 'urgent')
-  await waitFor('send', () => board.t3.calls('send').length === 1)
+  await sendCount(board, 1)
   await board.move(key, 'todo')
+  board.t3.behave({})
   const [first, second] = await board.messages(2)
   assert.equal(newsOf(first!), changeOf(key, `${key} Moved (in progress)`))
   assert.equal(newsOf(second!), announcementOf(key, `${key} Moved (urgent)`))
@@ -234,7 +244,7 @@ const ask = (board: Board, thread: string) =>
 const answer = (board: Board, key: string) => board.web('POST', `/api/questions/${key}/answer`, { option: 0 })
 
 test('a chat with an open request: the urgent message is the first one, and other threads do not wait', async (t) => {
-  const board = await boardWithChat(t, { retry1Ms: 1500 })
+  const board = await boardWithChat(t, HOLD)
   board.t3.addThread({ id: 'other', projectId: DEMO, title: 'Other' })
   const [own, foreign] = [await ask(board, CHAT), await ask(board, 'other')]
   board.t3.behave({ send: { fail: 'before' } })
@@ -242,6 +252,7 @@ test('a chat with an open request: the urgent message is the first one, and othe
   await failedOnce(board, key)
   board.t3.behave({})
   const release = holdChat(board)
+  await endPause(board, key)
   await answer(board, own.key)
   await waitFor('the answer waits', async () => (await board.question(own.key)).delivery!.reason === 'thread_input')
   await board.ticketDelivery(key, 'waits', ({ reason }) => reason === 'thread_input')
@@ -258,12 +269,13 @@ test('a chat with an open request: the urgent message is the first one, and othe
 })
 
 test('an urgent message that waits for its next try holds back the others until it ended', async (t) => {
-  const board = await boardWithChat(t, { retry1Ms: 700 })
+  const board = await boardWithChat(t)
   const { key: question } = await ask(board, CHAT)
-  board.t3.behave({ send: { fail: 'before' } })
+  board.t3.behave({ send: { isHeld: true, fail: 'before' } })
   const urgent = await board.createTicket('Crash', { priority: 'urgent' })
-  await failedOnce(board, urgent.key)
+  await sendCount(board, 1)
   await answer(board, question)
+  board.t3.behave({ send: { fail: 'before' } })
   const { id } = await board.ticketState(urgent.key, 'failed')
   board.t3.behave({})
   const [message] = await board.messages(1)
@@ -292,7 +304,7 @@ test('an urgent ticket comes while the board checks the thread for an answer: it
   const board = await boardWithChat(t)
   const { key } = await ask(board, CHAT)
   const shows = board.t3.calls('show').length
-  board.t3.behave({ show: { beforeMs: 1000 } })
+  board.t3.behave({ show: { isHeld: true } })
   await answer(board, key)
   await waitFor('the check', () => board.t3.calls('show').length === shows + 1)
   await board.createTicket('Crash', { priority: 'urgent' })
@@ -328,13 +340,14 @@ test('an urgent message with started tickets that waits holds back no other', as
 })
 
 test('a ticket becomes urgent in the pause after a failed send: one message, and it is urgent', async (t) => {
-  const board = await boardWithChat(t, { retry1Ms: 1500 })
+  const board = await boardWithChat(t, HOLD)
   board.t3.behave({ send: { fail: 'before' } })
   const { key } = await board.createTicket('Crash')
   await failedOnce(board, key)
   board.t3.behave({})
   await setPriority(board, key, 'urgent')
   assert.equal(count(board, "state = 'pending'"), 2)
+  await endPause(board, key)
   const [message] = await board.messages(1)
   assert.equal(newsOf(message!), announcementOf(key, `${key} Crash (urgent)`))
   assert.equal(board.t3.calls('send').length, 2)
@@ -342,23 +355,25 @@ test('a ticket becomes urgent in the pause after a failed send: one message, and
 })
 
 test('the same with a send whose result is not clear: the board finds the message, and the change goes away', async (t) => {
-  const board = await boardWithChat(t, { retry1Ms: 1000 })
+  const board = await boardWithChat(t, HOLD)
   board.t3.behave({ send: { fail: 'before' } })
   const { key } = await board.createTicket('Crash')
   await failedOnce(board, key)
   board.t3.behave({ send: { fail: 'after' } })
   await setPriority(board, key, 'urgent')
+  await endPause(board, key)
   await board.messages(1)
   assert.deepEqual([count(board, "state = 'sent'"), count(board, "state = 'cancelled'")], [1, 1])
 })
 
 test('the next try fails too, and the ticket is claimed: the change goes out', async (t) => {
-  const board = await boardWithChat(t, { retry1Ms: 700, retry2Ms: 60_000 })
+  const board = await boardWithChat(t, HOLD)
   board.t3.behave({ send: { fail: 'before' } })
   const { key } = await board.createTicket('Crash')
   await failedOnce(board, key)
   await setPriority(board, key, 'urgent')
-  await waitFor('the second failure', () => count(board, 'failures = 2') === 1)
+  await endPause(board, key)
+  await waitFor('the second failure', () => count(board, 'retries = 1 AND failures = 1') === 1)
   assert.equal(board.t3.calls('send').length, 2)
   board.t3.behave({})
   await claim(board, key)
@@ -367,23 +382,25 @@ test('the next try fails too, and the ticket is claimed: the change goes out', a
 })
 
 test('the first send arrived late, so its text did not say urgent: the change goes out', async (t) => {
-  const board = await boardWithChat(t, { retry1Ms: 1000 })
+  const board = await boardWithChat(t, HOLD)
   board.t3.behave({ send: { fail: 'before' } })
   const { key } = await board.createTicket('Crash')
   await failedOnce(board, key)
   board.t3.behave({})
   board.t3.addMessage(CHAT, `Reference: ${board.firstRef()}`)
   await setPriority(board, key, 'urgent')
+  await endPause(board, key)
   const [, message] = await board.messages(2)
   assert.equal(newsOf(message!), changeOf(key, `${key} Crash (todo)`))
 })
 
 test('a ticket becomes urgent while its message is being sent: the change follows', async (t) => {
   const board = await boardWithChat(t)
-  board.t3.behave({ send: { beforeMs: 1000 } })
+  board.t3.behave({ send: { isHeld: true } })
   const { key } = await board.createTicket('Crash')
-  await waitFor('send', () => board.t3.calls('send').length === 1)
+  await sendCount(board, 1)
   await setPriority(board, key, 'urgent')
+  board.t3.behave({})
   const [first, second] = await board.messages(2)
   assert.equal(newsOf(first!), `${HEAD}\n\nTickets in Todo:\n- ${key} Crash`)
   assert.equal(newsOf(second!), changeOf(key, `${key} Crash (todo)`))

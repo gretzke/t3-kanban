@@ -34,6 +34,8 @@ function fail(message) {
 
 async function runWithBehavior(effect) {
   await sleep(behavior.beforeMs ?? 0)
+  // Without the folder of the test this ends with an error.
+  while (behavior.isHeld && fake.behavior(command).isHeld) await sleep(20)
   if (behavior.fail === 'before') fail(`fake ${command} failed before the effect`)
   const output = effect()
   await sleep(behavior.afterMs ?? 0)

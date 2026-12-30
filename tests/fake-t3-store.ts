@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 
@@ -59,6 +59,8 @@ export interface Behavior {
   readMs?: number
   /** Wait before the effect. */
   beforeMs?: number
+  /** Wait before the effect until a later behavior does not have this. */
+  isHeld?: boolean
   /** Wait between the effect and the end of the process. */
   afterMs?: number
   /** Ends with an error before or after the effect. */
@@ -135,7 +137,10 @@ export class FakeT3 {
   }
 
   behave(behaviors: Behaviors): void {
-    writeFileSync(join(this.folder, 'behavior.json'), JSON.stringify(behaviors))
+    const path = join(this.folder, 'behavior.json')
+    // A held command reads the file again and again, so it must never see a part of it.
+    writeFileSync(`${path}.new`, JSON.stringify(behaviors))
+    renameSync(`${path}.new`, path)
   }
 
   behavior(command: string): Behavior {
