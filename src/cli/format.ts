@@ -2,6 +2,7 @@ import { localTime } from '../shared/time.ts'
 import type {
   AddTagsResult,
   Agent,
+  AgentList,
   Comment,
   Commit,
   Delivery,
@@ -207,8 +208,10 @@ export function orchestratorText({ project, orchestrator, isThisThread }: Orches
   return `Orchestrator chat of ${project.label}: ${name}${isThisThread ? '  (this chat)' : ''}`
 }
 
-export function agentList(agents: Agent[], time: number): string {
-  return agents.length === 0 ? 'No agents.' : agents.map((agent) => agentLine(agent, time)).join('\n')
+export function agentList({ agents, more }: AgentList, time: number): string {
+  const lines = agents.map((agent) => agentLine(agent, time))
+  if (more > 0) lines.push(`${more} more with --all`)
+  return lines.length === 0 ? 'No agents.' : lines.join('\n')
 }
 
 function agentLine(agent: Agent, time: number): string {

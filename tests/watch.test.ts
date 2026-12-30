@@ -457,7 +457,7 @@ test('the list: states, order and parents', async (t) => {
   agents.endRun(parent, ago(30))
   agents.addRunning({ id: 'child', parent: 'parent' }, ago(28))
 
-  const { orchestrator, agents: list } = listAgents(world.app, projectById(world.app, DEMO), new Date())
+  const { orchestrator, agents: list } = listAgents(world.app, projectById(world.app, DEMO), new Date(), true)
   assert.equal(orchestrator!.id, CHAT)
   assert.deepEqual(
     list.map(({ threadId, state, waitsFor, lostTask }) => [threadId, state, waitsFor, lostTask]),

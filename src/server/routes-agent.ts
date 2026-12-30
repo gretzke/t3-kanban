@@ -79,8 +79,8 @@ export function agentRoutes(app: App): Route[] {
       return ok(await registerOrchestrator(app, actorOf(req), project, replace))
     }),
 
-    route('GET', '/agent/agents', async ({ req }) =>
-      ok(listAgents(app, await findProject(app, projectHints(req)), new Date())),
+    route('GET', '/agent/agents', async ({ req, query }) =>
+      ok(listAgents(app, await findProject(app, projectHints(req)), new Date(), query.get('all') === '1')),
     ),
 
     route('GET', '/agent/tickets', async ({ req, query }) => {

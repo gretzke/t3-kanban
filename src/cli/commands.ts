@@ -400,11 +400,12 @@ export const COMMANDS: Record<string, Command> = {
     },
   },
   agents: {
-    usage: 'agents',
+    usage: 'agents [--all]',
+    options: { all: flag },
     args: [0, 0],
-    async run({ client }) {
-      const list = await client.get<AgentList>('/agent/agents')
-      if (list.orchestrator) return { json: list, text: agentList(list.agents, Date.now()) }
+    async run({ client, values }) {
+      const list = await client.get<AgentList>(`/agent/agents${values.flag('all') ? '?all=1' : ''}`)
+      if (list.orchestrator) return { json: list, text: agentList(list, Date.now()) }
       return { json: list, text: orchestratorText(await client.get<OrchestratorInfo>('/agent/orchestrator')) }
     },
   },

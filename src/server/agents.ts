@@ -11,16 +11,26 @@ import { agentsSince } from './t3-db.ts'
 /** The agents of the orchestrator chats, and the watch that finds the ones that stalled. */
 
 const MAX_TITLE = 100
+const MAX_ENDED = 10
 const KEPT_STALLS_MS = 30 * 24 * 3_600_000
 
-export function listAgents(app: App, project: ProjectRow, time: Date): AgentList {
+/** Without all, only the agents that matter now and the last ended ones that the chat itself started. */
+export function listAgents(app: App, project: ProjectRow, time: Date, all: boolean): AgentList {
   const chatId = project.orchestrator_thread_id
-  if (chatId === null) return { orchestrator: null, agents: [] }
+  if (chatId === null) return { orchestrator: null, agents: [], more: 0 }
   const agents = agentsOrError(app, chatId, agentsSince(time))
     .map((agent) => toAgent(agent, time.getTime()))
     .filter((agent) => agent !== null)
     .sort((a, b) => Number(isAtWork(b)) - Number(isAtWork(a)) || b.lastActivityAt.localeCompare(a.lastActivityAt))
-  return { orchestrator: threadRef(app, chatId), agents }
+  const shown = all ? agents : withoutOldOnes(agents)
+  return { orchestrator: threadRef(app, chatId), agents: shown, more: agents.length - shown.length }
+}
+
+/** The agents are in the order of the list, so the newest ended ones come first. */
+function withoutOldOnes(agents: Agent[]): Agent[] {
+  const isImportant = (agent: Agent) => isAtWork(agent) || agent.lostTask
+  const ended = agents.filter((agent) => !isImportant(agent) && agent.parent === null).slice(0, MAX_ENDED)
+  return agents.filter((agent) => isImportant(agent) || ended.includes(agent))
 }
 
 function agentsOrError(app: App, chatId: string, endedSince: string): T3Agent[] {

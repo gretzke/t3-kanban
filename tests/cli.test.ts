@@ -134,7 +134,7 @@ test('agents: text and JSON for each state', async (t) => {
     await text(['agents']),
     'Demo has no orchestrator chat. Register this chat with: kanban orchestrator register',
   )
-  assert.deepEqual(await json(['agents']), { orchestrator: null, agents: [] })
+  assert.deepEqual(await json(['agents']), { orchestrator: null, agents: [], more: 0 })
   await text(['orchestrator', 'register'])
   assert.equal(await text(['agents']), 'No agents.')
 
@@ -207,6 +207,28 @@ test('agents: text and JSON for each state', async (t) => {
       'failed', 'interrupted', 'cancelled',
     ],
   )
+
+  assert.equal(list.more, 0)
+
+  // Hidden without --all: ended agents of agents, and older ones of the chat than the newest 10.
+  add('b-deep', 8, 'Helper', 'completed', { parent: 'a-tests' })
+  add('b-deep-lost', 136, 'Helper build', 'completed', { parent: 'a-tests', tasks: ['build'] })
+  agents.setTasks('b-deep-lost', [], minutesAgo(135))
+  for (let index = 1; index <= 7; index++) add(`b-${index}`, 20 + index, `Older ${index}`, 'completed')
+  const short = await json<AgentList>(['agents'])
+  const ids = short.agents.map(({ threadId }) => threadId)
+  assert.deepEqual(ids.slice(0, 7), ['a-running', 'a-starting', 'a-user', 'a-limit', 'a-background', 'a-tests', 'a-owner'])
+  assert.deepEqual(ids.slice(7), [
+    'a-lost', 'a-done', 'a-rolled', 'a-failed', 'a-interrupted', 'a-cancelled', 'b-1', 'b-2', 'b-3', 'b-4', 'b-5',
+    'b-deep-lost',
+  ])
+  assert.equal(short.more, 3)
+  const lines = (await text(['agents'])).split('\n')
+  assert.deepEqual([lines.length, lines.at(-1)], [20, '3 more with --all'])
+  const all = await json<AgentList>(['agents', '--all'])
+  assert.deepEqual([all.agents.length, all.more], [22, 0])
+  assert.equal((await text(['agents', '--all'])).split('\n').length, 22)
+  assert.match(await text(['agents', '--help']), /kanban agents \[--all\]/)
 
   renameSync(board.t3.t3Database, `${board.t3.t3Database}.away`)
   const unreadable = await run(['agents'])
