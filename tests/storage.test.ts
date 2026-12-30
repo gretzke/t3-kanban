@@ -30,10 +30,11 @@ test('a migration makes a backup first and keeps the newest 5', async (t) => {
     migrations.push(`CREATE TABLE extra_${version} (id INTEGER)`)
     ;(await openDatabase(home, migrations)).close()
   }
-  const backups = readdirSync(join(home, 'backups')).sort()
+  const versionOf = (name: string) => Number(/^kanban-v(\d+)-/.exec(name)![1])
+  const backups = readdirSync(join(home, 'backups')).sort((a, b) => versionOf(a) - versionOf(b))
   assert.deepEqual(
-    backups.map((name) => name.slice(0, 9)),
-    [0, 1, 2, 3, 4].map((index) => `kanban-v${released + index}`),
+    backups.map(versionOf),
+    [0, 1, 2, 3, 4].map((index) => released + index),
   )
   const backup = new DatabaseSync(join(home, 'backups', backups[0]!), { readOnly: true })
   assert.equal(backup.prepare('PRAGMA user_version').get()!.user_version, released)
