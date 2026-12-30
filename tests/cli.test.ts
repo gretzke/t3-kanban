@@ -393,6 +393,28 @@ test('standing tasks: the life of one, and its texts', async (t) => {
   assert.match(await text(['standing', 'list', '--ended']), /^S-1 {2}ended /)
 })
 
+test('standing tasks: the check for pull requests', async (t) => {
+  const { board, text, json } = await cliBoard(t)
+  const checkOf = async () => (await json<StandingDetail>(['standing', 'show', 'S-1'])).content.check
+  await text(['standing', 'create', 'Watch', '--instructions', 'B', '--prs', '--repo', 'acme/shop', '--repo', 'acme/garden', '--author', '@me',
+    '--on', 'closed', '--on', 'approval', '--with-bots'])
+  assert.deepEqual(await checkOf(), {
+    kind: 'prs', repos: ['acme/shop', 'acme/garden'], author: '@me', events: ['approval', 'closed'], withBots: true,
+  })
+  const shown = await text(['standing', 'show', 'S-1'])
+  const words = 'Check:\n  Open pull requests on GitHub\n  Repositories: acme/shop, acme/garden\n  Author: @me\n  Events: approval, closed\n  Bots: count'
+  assert.ok(shown.endsWith(words), shown)
+  // It replaces the whole check.
+  await text(['standing', 'edit', 'S-1', '--prs', '--repo', 'acme/shop'])
+  const all = ['approval', 'comments', 'checks', 'conflict', 'closed']
+  assert.deepEqual(await checkOf(), { kind: 'prs', repos: ['acme/shop'], author: null, events: all, withBots: false })
+  assert.match(await text(['standing', 'show', 'S-1']), /\n {2}Author: all\n {2}Events: approval, .*\n {2}Bots: do not count$/)
+  const file = join(board.home, 'check.sh')
+  writeFileSync(file, 'true')
+  await text(['standing', 'edit', 'S-1', '--check', file])
+  assert.deepEqual(await checkOf(), { kind: 'script', script: 'true' })
+})
+
 test('standing tasks: wrong usage', async (t) => {
   const { board, run } = await cliBoard(t)
   const file = join(board.home, 'check.sh')
@@ -410,6 +432,11 @@ test('standing tasks: wrong usage', async (t) => {
     [[...create, '--worker', 'claude -p'], /--worker needs a JSON list/],
     [[...create, '--worker', '[1]'], /--worker needs a JSON list/],
     [[...create, '--allow', 'none', '--allow', 'Read'], /Use "--allow none" alone/],
+    [[...create, '--prs', '--repo', 'acme/shop'], /Use --check or --prs, not both/],
+    [[...create, '--repo', 'acme/shop'], /need --prs/],
+    [['standing', 'edit', 'S-1', '--on', 'closed'], /need --prs/],
+    [['standing', 'edit', 'S-1', '--prs'], /--prs needs --repo or --author/],
+    [['standing', 'edit', 'S-1', '--prs', '--author', '@me', '--on', 'merge'], /--on must be one of approval, comments/],
     [['standing', 'edit', 'S-1'], /Add an option/],
     [['standing', 'end', 'S-1'], /Add --yes to confirm/],
     [['standing', 'pause', 'S-1', '--until', 'soon'], /is not a date and time/],

@@ -6,6 +6,8 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { HUMAN } from '../src/server/app.ts'
 import { answerQuestion, deleteQuestion, getQuestion, withdrawQuestion } from '../src/server/questions.ts'
 import { editStanding, endStanding, pauseStanding, runStanding } from '../src/server/standing.ts'
+import type { PrEvent } from '../src/shared/types.ts'
+import { FakeShop } from './fake-shop.ts'
 import { CHAT, DEMO } from './harness.ts'
 import { HOUR, MINUTE, until } from './schedule-app.ts'
 import { AGENT, dataOf, gone, StandingApp } from './standing-app.ts'
@@ -95,6 +97,39 @@ test('a folder that cannot be emptied is a failure', async (t) => {
   } finally {
     chmodSync(folder, 0o700)
   }
+})
+
+test('the check for pull requests runs with the environment of the task', async (t) => {
+  const world = await StandingApp.open(t)
+  const { app, worker } = world
+  const shop = new FakeShop(join(worker.folder, 'shop'))
+  const pull = shop.open()
+  shop.save()
+  const events: PrEvent[] = ['approval', 'comments']
+  const check = { kind: 'prs' as const, repos: ['acme/shop'], author: null, events, withBots: false }
+  const key = await world.started({ check, env: { PATH: shop.path } })
+  assert.deepEqual([world.outcomes(key), world.waiting(key), shop.calls.length], [[], [], 2])
+  shop.review(pull, 'APPROVED', { body: 'Good' })
+  shop.save()
+  await world.pass(15 * MINUTE)
+  const line = JSON.parse(dataOf(await world.called(1)).split('\n').at(-1)!)
+  assert.deepEqual([line.pr, line.news.length], ['acme/shop#1', 2])
+  assert.equal(JSON.parse(Buffer.from(world.row(key).check_state!).toString()).version, 1)
+  await world.pass(15 * MINUTE)
+  assert.equal(worker.calls.length, 1)
+
+  shop.settings.fail = { exit: 4, error: 'Please run: gh auth login\n' }
+  shop.save()
+  await world.pass(15 * MINUTE)
+  assert.deepEqual([world.outcomes(key).at(-1), world.task(key).error], ['check login', 'Please run: gh auth login'])
+  // Another repository is another check, so its first run reports what waits.
+  delete shop.settings.fail
+  shop.save()
+  editStanding(app, HUMAN, key, { check: { ...check, repos: ['acme/garden', 'acme/shop'] } })
+  world.start(key)
+  await world.called(2)
+  await world.idle()
+  assert.equal(worker.calls.length, 2)
 })
 
 /* The results */

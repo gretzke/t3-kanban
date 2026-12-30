@@ -21,7 +21,7 @@ import {
   runStanding,
   startStanding,
 } from '../src/server/standing.ts'
-import type { StandingBody, StandingDetail } from '../src/shared/types.ts'
+import type { PrCheck, StandingBody, StandingDetail } from '../src/shared/types.ts'
 import { Board, DEMO, errorOf, GARDEN, REPO, temporaryFolder } from './harness.ts'
 import { HOUR, until } from './schedule-app.ts'
 import { AGENT, gone, StandingApp } from './standing-app.ts'
@@ -459,6 +459,24 @@ test('a wrong field of a request is refused', async (t) => {
     { check: { kind: 'github' } },
     { check: { kind: 'script', script: '\n' } },
     { check: { kind: 'script', script: 'x'.repeat(100_001) } },
+    ...[
+      {},
+      { repos: [] },
+      { repos: ['acme'] },
+      { repos: ['acme/shop author:me'] },
+      { repos: ['acme/shop\nacme/x'] },
+      { repos: ['acme/a/b'] },
+      { repos: 'acme/shop' },
+      { repos: Array(21).fill('acme/shop') },
+      { repos: ['acme/shop'], events: [] },
+      { repos: ['acme/shop'], events: ['merge'] },
+      { repos: ['acme/shop'], withBots: 'yes' },
+      { author: '' },
+      { author: '@you' },
+      { author: 'app/' },
+      { author: 'dana repo:acme/x' },
+      { author: 1 },
+    ].map((fields) => ({ check: { kind: 'prs', ...fields } })),
     { permissions: 'Bash' },
     { permissions: Array(51).fill('Read') },
     { permissions: ['x'.repeat(301)] },
@@ -484,6 +502,22 @@ test('a wrong field of a request is refused', async (t) => {
     assert.equal(response.status, 400, JSON.stringify(fields).slice(0, 80))
   }
   assert.deepEqual((await board.state()).standing, [])
+})
+
+test('the check for pull requests has final values', async (t) => {
+  const board = await Board.create(t)
+  const save = async (fields: object) => {
+    const body = { name: 'Watch', instructions: 'Do it.', check: { kind: 'prs', other: 1, ...fields } }
+    return (await board.agent<StandingDetail>('agent-1', 'POST', '/agent/standing', body)).content.check
+  }
+  const all = ['approval', 'comments', 'checks', 'conflict', 'closed']
+  assert.deepEqual(await save({ repos: ['acme/shop', 'Acme/Shop', 'acme/a.b_c'] }), {
+    kind: 'prs', repos: ['Acme/Shop', 'acme/a.b_c'], author: null, events: all, withBots: false,
+  })
+  assert.deepEqual(await save({ author: 'app/helper', events: ['closed', 'approval', 'closed'], withBots: true }), {
+    kind: 'prs', repos: [], author: 'app/helper', events: ['approval', 'closed'], withBots: true,
+  })
+  for (const author of ['@me', 'dana', 'dana_corp']) assert.equal(((await save({ author })) as PrCheck).author, author)
 })
 
 test('only startStanding writes the approval', () => {

@@ -16,6 +16,7 @@ import {
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { createFakeT3, DEMO, freePorts, REPO, temporaryFolder, waitFor } from './harness.ts'
+import { FakeShop } from './fake-shop.ts'
 
 const TAILSCALE_STATUS = {
   Self: { DNSName: 'my-mac.example.ts.net.', UserID: 1 },
@@ -133,6 +134,11 @@ test('install twice, use the installed command, uninstall', async (t) => {
   const program = JSON.parse(execFileSync('/usr/bin/plutil', ['-convert', 'json', '-o', '-', plist], { encoding: 'utf8' }))
   assert.equal(program.ProgramArguments[0], join(home, 'runtime/node'))
   assert.equal(program.EnvironmentVariables.KANBAN_HOME, home)
+
+  const shop = new FakeShop(join(folder, 'shop'))
+  shop.comment(shop.open(), 'Hello')
+  const installed = [join(home, 'runtime/node'), join(home, 'app/dist/prs.mjs')] as const
+  assert.deepEqual((await shop.check({}, shop.path, installed)).lines.map(({ pr }) => pr), ['acme/shop#1'])
 
   const { command, t3 } = createFakeT3(join(folder, 'fake-t3'), [{ id: DEMO, title: 'Demo', root: '/tmp/demo' }])
   const [localPort, tailnetPort] = await freePorts(2)
