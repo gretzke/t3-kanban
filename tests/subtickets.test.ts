@@ -337,7 +337,7 @@ test('edit --parent sets and removes the parent', async (t) => {
   assert.equal((await edit('--title', 'Piece')).stdout, 'DEMO-2  backlog  Piece  (sub-ticket of DEMO-1)\n')
   assert.equal((await edit('--parent', 'NONE')).stdout, 'DEMO-2  backlog  Piece\n')
   const empty = await edit()
-  assert.deepEqual([empty.code, empty.stderr], [2, 'Error: Add --title, --description, --parent or --start-at\n'])
+  assert.deepEqual([empty.code, empty.stderr], [2, 'Error: Add --title, --description, --priority, --parent or --start-at\n'])
 })
 
 test('messages of the user name the parent, and a sub-ticket of an agent sends none', async (t) => {

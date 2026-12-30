@@ -6,6 +6,7 @@ import { cutToLine } from '../server/input.ts'
 import { parseTime } from '../shared/time.ts'
 import {
   LIMITS,
+  PRIORITIES,
   STATUSES,
   type AddCommitsResult,
   type AddTagsResult,
@@ -15,6 +16,7 @@ import {
   type LookupBody,
   type LookupResult,
   type OrchestratorInfo,
+  type Priority,
   type Project,
   type Question,
   type SearchHit,
@@ -87,8 +89,8 @@ const ticketOutput = (ticket: TicketDetail): Output => ({ json: ticket, text: ti
 
 export const COMMANDS: Record<string, Command> = {
   list: {
-    usage: 'list [--all] [--archived] [--scheduled] [--parent KEY] [--status S]... [--tag T]... [--limit N]',
-    options: { all: flag, archived: flag, scheduled: flag, parent: text, status: list, tag: list, limit: text },
+    usage: 'list [--all] [--archived] [--scheduled] [--parent KEY] [--status S]... [--priority P]... [--tag T]... [--limit N]',
+    options: { all: flag, archived: flag, scheduled: flag, parent: text, status: list, priority: list, tag: list, limit: text },
     args: [0, 0],
     async run({ client, values }) {
       const query = new URLSearchParams()
@@ -106,6 +108,7 @@ export const COMMANDS: Record<string, Command> = {
       if (values.flag('all')) query.set('all', '1')
       if (values.flag('archived')) query.set('archived', '1')
       for (const status of values.list('status')) query.append('status', statusOf(status))
+      for (const priority of values.list('priority')) query.append('priority', priorityOf(priority))
       for (const tag of values.list('tag')) query.append('tag', tag)
       const limit = values.text('limit')
       if (limit !== undefined) query.set('limit', limit)
@@ -123,11 +126,12 @@ export const COMMANDS: Record<string, Command> = {
   },
   create: {
     usage:
-      'create TITLE [--parent KEY] [--description TEXT|-] [--status S] [--start-at WHEN] [--tag T]... [--attach FILE]... [--claim]',
+      'create TITLE [--parent KEY] [--description TEXT|-] [--status S] [--priority P] [--start-at WHEN] [--tag T]... [--attach FILE]... [--claim]',
     options: {
       parent: text,
       description: text,
       status: text,
+      priority: text,
       'start-at': text,
       tag: list,
       attach: list,
@@ -137,6 +141,8 @@ export const COMMANDS: Record<string, Command> = {
     async run({ client, args, values }) {
       const status = values.text('status')
       const newStatus = status === undefined ? undefined : statusOf(status)
+      const priority = values.text('priority')
+      const newPriority = priority === undefined ? undefined : priorityOf(priority)
       const when = values.text('start-at')
       const startAt = when === undefined ? undefined : startTimeOf(when)
       if (startAt !== undefined) checkNewStart(startAt, newStatus, values.flag('claim'))
@@ -145,6 +151,7 @@ export const COMMANDS: Record<string, Command> = {
         parentKey: values.text('parent'),
         description: await textOrInput(values.text('description')),
         status: newStatus,
+        priority: newPriority,
         startAt,
         tags: values.list('tag'),
         claim: values.flag('claim'),
@@ -154,20 +161,23 @@ export const COMMANDS: Record<string, Command> = {
     },
   },
   edit: {
-    usage: 'edit KEY [--title T] [--description TEXT|-] [--parent KEY|none] [--start-at WHEN|none]',
-    options: { title: text, description: text, parent: text, 'start-at': text },
+    usage: 'edit KEY [--title T] [--description TEXT|-] [--priority P] [--parent KEY|none] [--start-at WHEN|none]',
+    options: { title: text, description: text, priority: text, parent: text, 'start-at': text },
     args: [1, 1],
     async run({ client, args, values }) {
       const title = values.text('title')
+      const level = values.text('priority')
       const parent = values.text('parent')
       const when = values.text('start-at')
-      if ([title, values.text('description'), parent, when].every((value) => value === undefined)) {
-        throw usageError('Add --title, --description, --parent or --start-at')
+      if ([title, values.text('description'), level, parent, when].every((value) => value === undefined)) {
+        throw usageError('Add --title, --description, --priority, --parent or --start-at')
       }
+      const priority = level === undefined ? undefined : priorityOf(level)
       const parentKey = isNone(parent) ? null : parent
       const startAt = when === undefined ? undefined : isNone(when) ? null : startTimeOf(when)
       const description = await textOrInput(values.text('description'))
-      return ticketOutput(await client.send('PATCH', ticketPath(args[0]!), { title, description, parentKey, startAt }))
+      const body = { title, description, priority, parentKey, startAt }
+      return ticketOutput(await client.send('PATCH', ticketPath(args[0]!), body))
     },
   },
   claim: {
@@ -462,6 +472,12 @@ function statusOf(value: string): Status {
   const status = value.toLowerCase().replace('-', '_')
   const known = STATUSES.find((candidate) => candidate === status)
   if (!known) throw usageError(`"${value}" is not a status. Use one of ${STATUSES.join(', ')}.`)
+  return known
+}
+
+function priorityOf(value: string): Priority {
+  const known = PRIORITIES.find((candidate) => candidate === value.toLowerCase())
+  if (!known) throw usageError(`"${value}" is not a priority. Use one of ${PRIORITIES.join(', ')}.`)
   return known
 }
 

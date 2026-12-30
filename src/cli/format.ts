@@ -30,9 +30,10 @@ function lineWithoutParent(ticket: TicketSummary): string {
 
 function lineOf(ticket: TicketSummary, parent: string): string {
   const { key, status, title, progress, archivedAt } = ticket
+  const priority = ticket.priority === 'medium' ? '' : ticket.priority
   const tags = ticket.tags.map((tag) => `#${tag}`).join(' ')
   const done = progress ? `${progress.done}/${progress.total} sub-tickets done` : ''
-  return line(key, status, title, tags, startMark(ticket), done, parent, archivedMark(archivedAt !== null))
+  return line(key, status, priority, title, tags, startMark(ticket), done, parent, archivedMark(archivedAt !== null))
 }
 
 function startMark({ startAt, lateSince }: TicketSummary): string {
