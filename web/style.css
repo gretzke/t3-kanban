@@ -2,6 +2,7 @@
 @import './pages.css';
 @import './documents.css';
 @import './archive.css';
+@import './standing.css';
 @font-face {
   font-family: Schibsted;
   src: url('/fonts/schibsted.woff2') format('woff2');
@@ -583,10 +584,10 @@ button:disabled:not(.primary) {
   html {
     scroll-padding-top: calc(64px + var(--top));
   }
-  body:has(.editor, .ticket, .question-page) nav {
+  body:has(.editor, .ticket, .question-page, .standing-page) nav {
     display: none;
   }
-  body:has(.editor, .ticket, .question-page) {
+  body:has(.editor, .ticket, .question-page, .standing-page) {
     --nav: 0px;
   }
   body:has(.editor) .alert {

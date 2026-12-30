@@ -13,10 +13,24 @@ import { openDatabase } from '../src/server/db.ts'
 import { takeLock } from '../src/server/lock.ts'
 import { createLog } from '../src/server/log.ts'
 import { uploadMedia } from '../src/server/media.ts'
-import { notifyNotDelivered, readNotifications } from '../src/server/notifications.ts'
+import { notifyStandingFailed, notifyNotDelivered, readNotifications } from '../src/server/notifications.ts'
 import { setOrchestrator } from '../src/server/orchestrator.ts'
 import { projectById, refreshProjects } from '../src/server/projects.ts'
-import { answerQuestion, askQuestion, withdrawQuestion, type NewQuestion } from '../src/server/questions.ts'
+import {
+  answerQuestion,
+  askStandingQuestion,
+  askQuestion,
+  withdrawQuestion,
+  type NewQuestion,
+} from '../src/server/questions.ts'
+import {
+  createStanding,
+  editStanding,
+  endStanding,
+  pause,
+  pauseStanding,
+  startStanding,
+} from '../src/server/standing.ts'
 import { newWatchState } from '../src/server/stalls.ts'
 import { T3Cli } from '../src/server/t3-cli.ts'
 import { T3Db } from '../src/server/t3-db.ts'
@@ -66,6 +80,7 @@ await seedTides()
 await seedKiln()
 await seedRoutes()
 seedLibrary()
+seedStanding()
 seedMany(Number(process.env.KANBAN_SEED_TICKETS ?? 0))
 finish()
 console.log(`Demo data is in ${home}`)
@@ -532,4 +547,99 @@ function seedMany(count: number) {
     const input = inputs[Math.floor(i / (formats.length * actions.length)) % inputs.length]
     ticket('sideband', action + ' on ' + format + ' import of ' + input, { tags: ['import'] }, chatOf('sideband'))
   }
+}
+
+// These checks and workers only print invented data, including after a user starts a draft.
+function seedStanding() {
+  const at = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString()
+  function task(project: string, name: string, instructions: string, permissions: string[] = []) {
+    const item = createStanding(app, chatOf(project), project, {
+      name,
+      instructions,
+      permissions,
+      check: { kind: 'script', script: "#!/bin/sh\necho 'New sample report'" },
+      workerCommand: ['/usr/bin/printf', '%s', JSON.stringify({ result: 'done', log: 'Checked the sample report.' })],
+      env: { PATH: '/bin:/usr/bin' },
+      model: 'demo',
+    })
+    return { id: Number(item.key.slice(2)), project_id: project, name, key: item.key }
+  }
+  task(
+    'sideband',
+    'Watch pull requests',
+    'Review new changes. Merge only when **all checks pass** and two people approve.',
+    ['Bash(review list --project sideband)', 'Bash(review merge * --project sideband)'],
+  )
+  const changed = task('kiln', 'Review firing logs', 'Read each firing log.\nReport missing temperatures.', [
+    'Read(logs/*)',
+  ])
+  startStanding(app, HUMAN, changed.key, 1)
+  editStanding(app, chatOf('kiln'), changed.key, {
+    permissions: ['Read(logs/*)', 'Read(sensors/*)'],
+    intervalMinutes: 30,
+    instructions: 'Read each firing log.\nReport missing temperatures and sensor errors.',
+  })
+
+  const active = task('tidal', 'Check tide reports', 'Check each port for missing data. Ask about late readings.', [
+    'Read(reports/*)',
+  ])
+  startStanding(app, HUMAN, active.key, 1)
+  const key = ticket(
+    'tidal',
+    'Replace the missing tide chart for West Pier',
+    {
+      standing: { id: active.id, version: 1 },
+      status: 'todo',
+      description: 'The morning report has no chart for West Pier.',
+    },
+    { type: 'agent', threadId: null },
+  )
+  const question = askStandingQuestion(app, active, {
+    question: 'Include readings that arrive after noon?',
+    context: 'The last two reports from West Pier arrived at 12:15.',
+    options: ['Include all readings', 'Keep the noon limit'],
+    recommended: 0,
+    ticketKey: null,
+    blocking: false,
+    mediaIds: [],
+  })
+  app.db.run('UPDATE standing_tasks SET last_check_at=?,next_check_at=? WHERE id=?', at(-6), at(9), active.id)
+  app.db.run(
+    `INSERT INTO standing_runs(standing_id,version,kind,started_at,ended_at,outcome,log,ticket_id,question_number,input_tokens,cached_tokens,output_tokens)
+    VALUES(?,1,'worker',?,?,'ticket','Found a missing tide chart.',?,NULL,1650,320,99),
+          (?,1,'worker',?,?,'question','Asked about late readings.',NULL,?,1520,260,116)`,
+    active.id,
+    at(-21),
+    at(-21),
+    ticketByKey(app, key).id,
+    active.id,
+    at(-6),
+    at(-6),
+    question,
+  )
+
+  const failed = task('switchpath', 'Read route updates', 'Report route changes for the weekend.')
+  startStanding(app, HUMAN, failed.key, 1)
+  const error = 'The route feed did not respond.'
+  app.db.tx(() => {
+    pause(app, failed.id, 'board', 'failures')
+    app.db.run('UPDATE standing_tasks SET failures=3,error=? WHERE id=?', error, failed.id)
+    for (const minute of [-41, -36, -6]) {
+      const run = app.db.insert(
+        `INSERT INTO standing_runs(standing_id,version,kind,started_at,ended_at,outcome,error)
+        VALUES(?,1,'check',?,?,'failed',?)`,
+        failed.id,
+        at(minute),
+        at(minute),
+        error,
+      )
+      if (minute === -6) notifyStandingFailed(app, failed, run, 3)
+    }
+  })
+  const paused = task('leaf', 'Check new entries', 'Report entries without a species name.')
+  startStanding(app, HUMAN, paused.key, 1)
+  pauseStanding(app, HUMAN, paused.key, undefined)
+  const ended = task('sideband', 'Check the beta release', 'Report errors in the beta release.')
+  startStanding(app, HUMAN, ended.key, 1)
+  endStanding(app, ended.key)
 }

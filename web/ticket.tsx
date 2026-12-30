@@ -18,7 +18,7 @@ import { filter, tagsOf } from './logic.ts'
 import { ParentLink, ParentPicker, Subtickets } from './subtickets.tsx'
 import { History, References, TicketQuestions } from './references.tsx'
 import { Markdown } from './markdown.ts'
-import { Project, DeliveryState, Time, Thread, PageHeader, Dial, Sheet } from './common.tsx'
+import { Project, DeliveryState, Time, Thread, PageHeader, Dial, Sheet, StandingLink } from './common.tsx'
 import { Gallery, useFiles } from './media.tsx'
 import { StartField, StartLabel, TicketStart } from './start.tsx'
 import { isStartError } from './schedule.ts'
@@ -611,6 +611,7 @@ export function Ticket({ item: t }: { item: TicketDetail }) {
                 </>
               )}
             </div>
+            {t.standing && <StandingLink task={t.standing} />}
             {t.parent && <ParentLink parent={t.parent} />}
             <h1>{t.title}</h1>
             <div class="details">

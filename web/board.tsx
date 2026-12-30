@@ -1,3 +1,5 @@
+import type { ComponentChildren } from 'preact'
+import { StandingList } from './standing-list.tsx'
 import { computed } from '@preact/signals'
 import { useState, useRef, useEffect, useLayoutEffect, useMemo } from 'preact/hooks'
 import {
@@ -29,7 +31,7 @@ import {
   loadError,
 } from './state.ts'
 import { boardRows, deliveryIssue, filter, groups, tagsOf, place, openQuestionsByTicket } from './logic.ts'
-import { ProgressMark, Project, Sheet, Dial, Switch } from './common.tsx'
+import { ProgressMark, Project, Sheet, Dial, Switch, useMediaQuery } from './common.tsx'
 import { api } from './api.ts'
 import { AnswerSheet, Recommended, choices, useAnswer, Receipt, useQuestionView, pendingAnswer } from './inbox.tsx'
 import { ChatRow } from './chat.tsx'
@@ -76,6 +78,7 @@ function ProjectPicker({ close }: { close: () => void }) {
 }
 
 interface FilterProps {
+  children?: ComponentChildren
   tickets: TicketSummary[]
   review: TicketSummary[]
   issues: (TicketSummary | Question)[]
@@ -83,7 +86,7 @@ interface FilterProps {
   setSearch: (q: string) => void
 }
 
-function Filters({ tickets, review, issues, search, setSearch }: FilterProps) {
+function Filters({ tickets, review, issues, search, setSearch, children }: FilterProps) {
   const [dialog, setDialog] = useState('')
   const [searching, setSearching] = useState(!!search)
   const close = () => setDialog('')
@@ -196,6 +199,7 @@ function Filters({ tickets, review, issues, search, setSearch }: FilterProps) {
           Reconnecting… <button onClick={reconnect}>Retry</button>
         </div>
       )}
+      {children}
       {(!!review.length || !!issues.length) && (
         <div class="work-buttons">
           {!!review.length && (
@@ -864,6 +868,8 @@ function Decisions({
 }
 
 export function Board() {
+  // Put the question ahead of Review in the phone's reading and tab order.
+  const phone = useMediaQuery('(max-width: 759px)')
   const search = boardSearch.value
   const setSearch = (value: string) => {
     boardSearch.value = value
@@ -913,9 +919,28 @@ export function Board() {
   const sparse = !grouped.value && !query && !tag.value && visible.length + open.length + (pinnedClosed ? 1 : 0) <= 4
   const sideReview = single || (!grouped.value && lanes < 3)
   const empty = STATUSES.filter((status) => !statuses.has(status))
+  const question = current && (
+    <Decisions
+      items={open}
+      current={current}
+      setFocus={setFocus}
+      details={() => {
+        setFocus(current.key)
+        setSheet(current.key)
+      }}
+    />
+  )
   return (
     <div class={project.value ? 'board single' : 'board'}>
-      <Filters tickets={all} review={review} issues={issues} search={search} setSearch={setSearch} />
+      <Filters tickets={all} review={review} issues={issues} search={search} setSearch={setSearch}>
+        {phone && question}
+      </Filters>
+      <StandingList
+        phone={phone}
+        key={project.value}
+        tasks={board.value!.standing.filter((t) => !project.value || t.projectId === project.value)}
+        all={!project.value}
+      />
       {!visible.length && !current ? (
         <div class="empty board-empty">
           <span class="empty-mark">
@@ -950,17 +975,7 @@ export function Board() {
           data-sparse={sparse || undefined}
         >
           <div class="decisions">
-            {current && (
-              <Decisions
-                items={open}
-                current={current}
-                setFocus={setFocus}
-                details={() => {
-                  setFocus(current.key)
-                  setSheet(current.key)
-                }}
-              />
-            )}
+            {!phone && question}
             {sideReview && !!review.length && (
               <Column status="review" tickets={review} boardTickets={visible} sparse={sparse} />
             )}

@@ -1,10 +1,23 @@
 import type { ComponentChildren } from 'preact'
-import { useLayoutEffect, useRef, useMemo } from 'preact/hooks'
+import { useLayoutEffect, useRef, useMemo, useState } from 'preact/hooks'
 import { STATUSES, STATUS_LABELS, type Status, type Delivery, type Progress } from '../src/shared/types.ts'
 import { chatProject, act, board, ticket, back, moving, move, projects, ticketsByKey } from './state.ts'
 import { deliveryIssue } from './logic.ts'
 import { Icon, hasIcon } from './icons.tsx'
 import { api } from './api.ts'
+
+// Match reading and keyboard order to layouts that move interactive sections.
+export function useMediaQuery(query: string) {
+  const media = useMemo(() => matchMedia(query), [query])
+  const [matches, setMatches] = useState(media.matches)
+  useLayoutEffect(() => {
+    const update = () => setMatches(media.matches)
+    update()
+    media.addEventListener('change', update)
+    return () => media.removeEventListener('change', update)
+  }, [media])
+  return matches
+}
 
 export function Switch({
   label,
@@ -142,6 +155,18 @@ function monogramColor(id: string) {
   return monogramColors[hash % monogramColors.length]
 }
 
+export function StandingLink({ task }: { task: { key: string; name: string } }) {
+  return (
+    <a class="standing-link" href={'/s/' + task.key}>
+      <Icon name="clock" size={17} />
+      <span>
+        {task.key} {task.name}
+      </span>
+      <Icon name="next" size={16} />
+    </a>
+  )
+}
+
 export function Project({ id }: { id: string }) {
   const p = projects.value.find((p) => p.id === id)
   // A move changes project counts but leaves the label and icon intact.
@@ -157,17 +182,27 @@ export function Project({ id }: { id: string }) {
             {p?.prefix[0] || '?'}
           </span>
         )}
-        <span>{p?.label || id}</span>
+        <span>{p?.label || 'Hidden project'}</span>
       </span>
     ),
     [id, p?.label, p?.prefix, p?.icon?.kind, p?.icon?.name, p?.icon?.color],
   )
 }
 
-export function PageHeader({ title, to, children }: { title: string; to: string; children?: ComponentChildren }) {
+export function PageHeader({
+  title,
+  to,
+  children,
+  onBack,
+}: {
+  title: string
+  to: string
+  onBack?: () => void
+  children?: ComponentChildren
+}) {
   return (
     <header class="page-head">
-      <button type="button" aria-label="Back" onClick={() => back(to)}>
+      <button type="button" aria-label="Back" onClick={onBack ?? (() => back(to))}>
         <Icon name="back" />
       </button>
       <h2>{title}</h2>

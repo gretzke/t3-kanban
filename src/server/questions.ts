@@ -1,7 +1,8 @@
-import { LIMITS, type Answer, type Question, type QuestionStatus } from '../shared/types.ts'
+import { type Answer, type Question, type QuestionStatus } from '../shared/types.ts'
 import { requireHuman, requireThread, type Actor, type App } from './app.ts'
 import { now } from './db.ts'
 import { AppError, badRequest, conflict, notFound } from './errors.ts'
+import { checkOptions } from './input.ts'
 import { assignMedia, mediaOf, removeFilesAfterCommit, toMedia } from './media.ts'
 import { notifyQuestion, readQuestionNotification } from './notifications.ts'
 import { addAnswerMessage, deliveryOfQuestion } from './outbox.ts'
@@ -126,13 +127,6 @@ export function askQuestion(app: App, actor: Actor, project: ProjectRow, input: 
 /** A worker of a standing task asks. The answer goes to the next worker. Returns the number. */
 export function askStandingQuestion(app: App, task: { id: number; project_id: string }, input: NewQuestion): number {
   return app.db.tx(() => insertQuestion(app, { projectId: task.project_id, threadId: '', standingId: task.id }, input).number)
-}
-
-export function checkOptions(options: string[], recommended: number | null): void {
-  if (options.length < LIMITS.minOptions || options.length > LIMITS.maxOptions) {
-    throw badRequest(`A question needs ${LIMITS.minOptions} to ${LIMITS.maxOptions} options`)
-  }
-  if (recommended !== null && recommended >= options.length) throw badRequest('The recommended option does not exist')
 }
 
 function insertQuestion(

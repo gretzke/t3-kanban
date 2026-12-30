@@ -1,5 +1,5 @@
 import { signal, computed, effect } from '@preact/signals'
-import type { BoardState, Doc, ChangeEvent, Question, Notification, TicketDetail, Status } from '../src/shared/types.ts'
+import type { BoardState, StandingDetail, Doc, ChangeEvent, Question, Notification, TicketDetail, Status } from '../src/shared/types.ts'
 import type { ArchiveQuery, TicketSummary, Settings } from '../src/shared/types.ts'
 import { api, Failure } from './api.ts'
 import { prepareGallery } from './media-size.ts'
@@ -23,6 +23,7 @@ export const ticketsByKey = computed(() => new Map(board.value?.tickets.map((t) 
 export const projects = computed(() => board.value?.projects ?? [])
 export const boardProjects = computed(() => projects.value.filter((p) => visibleOnBoard(p, board.value!.tickets)))
 export const doc = signal<Doc | null>(null)
+export const standing = signal<StandingDetail | null>(null)
 export const ticket = signal<TicketDetail | null>(null)
 export const drafts = signal<Answers>(new Map())
 export const questions = signal<Question[] | null>(null)
@@ -78,6 +79,7 @@ const beginAction = currentRequest()
 function navigate() {
   chatProject.value = null
   doc.value = null
+  standing.value = null
   path.value = routePath(location.pathname, location.search)
   moving.value = null
   problem.value = ''
@@ -118,7 +120,7 @@ export async function refresh(change?: ChangeEvent) {
   const route = path.value
   const [page, search] = route.split('?')
   const key = encodeURIComponent(page.split('/')[2] ?? '')
-  const changed = (type: 'tickets' | 'questions', keys?: string[]) =>
+  const changed = (type: 'tickets' | 'questions' | 'standing', keys?: string[]) =>
     !change || (change.topics.includes(type) && (!keys || keys.includes(key)))
   const work = [requests.load(api.state(), board)]
   if (
@@ -134,6 +136,8 @@ export async function refresh(change?: ChangeEvent) {
         if (detail.subtickets.length) void loadQuestions()
       }),
     )
+  if (route.startsWith('/s/') && (standing.value?.key !== key || changed('standing', change?.standingKeys)))
+    work.push(requests.load(api.standing(key), standing))
   if (route === '/archive') {
     if (!change || change.topics.includes('settings')) work.push(requests.load(api.settings(), settings))
     if (changed('tickets') || changed('questions')) work.push(loadArchive())

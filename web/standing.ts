@@ -1,0 +1,220 @@
+import { h } from 'preact'
+import type {
+  StandingContent,
+  StandingSummary,
+  StandingDetail,
+  EditStandingBody,
+  StandingRun,
+} from '../src/shared/types.ts'
+import { api, Failure } from './api.ts'
+
+// Markdown can hide link targets, definitions and fence metadata the worker reads.
+export function InstructionSource({ text }: { text: string }) {
+  return h('p', null, text)
+}
+
+type State = Pick<
+  StandingSummary,
+  'pauseReason' | 'state' | 'pausedBy' | 'heldUntil' | 'waitsFor' | 'running' | 'needsApproval'
+>
+
+export function standingState(task: State) {
+  if (task.state === 'ended') return 'Ended'
+  if (task.state === 'draft') return 'Draft'
+  if (task.pauseReason === 'failures') return 'Paused after failures'
+  if (task.needsApproval) return 'Changed'
+  if (task.state === 'paused') return task.pausedBy === 'agent' ? 'Paused by agent' : 'Paused'
+  if (task.heldUntil) return 'Worker paused'
+  if (task.running) return task.running === 'check' ? 'Checking' : 'Worker running'
+  if (task.waitsFor) return task.waitsFor === 'daily_limit' ? 'Daily limit' : 'Usage limit'
+  return 'Active'
+}
+
+export function needsReview(task: State) {
+  return task.needsApproval || task.pauseReason === 'failures'
+}
+
+export function outcome(run: StandingRun) {
+  if (!run.outcome) return 'Running'
+  return {
+    nothing: 'No action',
+    done: 'Done',
+    ticket: 'Ticket created',
+    question: 'Question asked',
+    failed: 'Failed',
+    stopped: 'Stopped',
+    limited: 'Usage limit',
+    login: 'Sign-in failed',
+  }[run.outcome]
+}
+
+export function values(content: StandingContent) {
+  return {
+    Permissions: content.permissions,
+    Name: [content.name],
+    Instructions: content.instructions.split('\n'),
+    'Check script': content.check.script.split('\n'),
+    'Check interval': [content.intervalMinutes + ' min'],
+    'Starts per day': [String(content.maxStartsPerDay)],
+    'Check time limit': [content.checkLimitMinutes + ' min'],
+    'Worker time limit': [content.workerLimitMinutes + ' min'],
+    Model: [content.model],
+    'Worker command': content.workerCommand.map((arg) => JSON.stringify(arg)),
+    Environment: Object.entries(content.env).map(([name, value]) => name + '=' + JSON.stringify(value)),
+  }
+}
+
+export function changes(before: StandingContent, after: StandingContent) {
+  const prior = values(before)
+  const next = values(after)
+  return (Object.keys(next) as (keyof typeof next)[]).flatMap((field) => {
+    const a = prior[field],
+      b = next[field]
+    return a.length === b.length && a.every((line, i) => line === b[i]) ? [] : [{ field, lines: diffLines(a, b) }]
+  })
+}
+
+// Keep line numbers for review. Limit the common subsequence table for scripts
+// with thousands of lines. A large replacement still shows every changed line.
+export function diffLines(a: string[], b: string[]) {
+  let first = 0,
+    endA = a.length,
+    endB = b.length
+  while (first < endA && a[first] === b[first]) first++
+  while (endA > first && endB > first && a[endA - 1] === b[endB - 1]) {
+    endA--
+    endB--
+  }
+  const width = endB - first + 1
+  const size = width * (endA - first + 1)
+  const table = size <= 1_000_000 ? new Uint32Array(size) : null
+  const at = (i: number, j: number) => (i - first) * width + j - first
+  if (table) {
+    for (let i = endA - 1; i >= first; i--)
+      for (let j = endB - 1; j >= first; j--) {
+        table[at(i, j)] =
+          a[i] === b[j] ? 1 + table[at(i + 1, j + 1)] : Math.max(table[at(i + 1, j)], table[at(i, j + 1)])
+      }
+  }
+  const lines: { added: boolean; number: number; text: string }[] = []
+  let i = first,
+    j = first
+  while (i < endA || j < endB) {
+    if (i < endA && j < endB && a[i] === b[j]) {
+      i++
+      j++
+    } else if (i < endA && (j === endB || !table || table[at(i + 1, j)] >= table[at(i, j + 1)])) {
+      lines.push({ added: false, number: i + 1, text: a[i++] })
+    } else lines.push({ added: true, number: j + 1, text: b[j++] })
+  }
+  return lines
+}
+
+export function editFields(task: Pick<StandingDetail, 'version' | 'content'>) {
+  const c = task.content
+  return {
+    baseVersion: task.version,
+    name: c.name,
+    instructions: c.instructions,
+    permissions: c.permissions.join('\n'),
+    script: c.check.script,
+    model: c.model,
+    intervalMinutes: String(c.intervalMinutes),
+    maxStartsPerDay: String(c.maxStartsPerDay),
+    checkLimitMinutes: String(c.checkLimitMinutes),
+    workerLimitMinutes: String(c.workerLimitMinutes),
+  }
+}
+export type StandingDraft = ReturnType<typeof editFields>
+
+export function readStandingDraft(raw: string | null): StandingDraft | null {
+  if (!raw) return null
+  try {
+    const data = JSON.parse(raw)
+    if (
+      Number.isSafeInteger(data.baseVersion) &&
+      data.baseVersion > 0 &&
+      [
+        'name',
+        'instructions',
+        'permissions',
+        'script',
+        'model',
+        'intervalMinutes',
+        'maxStartsPerDay',
+        'checkLimitMinutes',
+        'workerLimitMinutes',
+      ].every((k) => typeof data[k] === 'string')
+    )
+      return data
+  } catch {
+    /* An incomplete draft cannot be used. */
+  }
+  return null
+}
+
+export function editBody(data: StandingDraft): EditStandingBody {
+  return {
+    baseVersion: data.baseVersion,
+    name: data.name,
+    instructions: data.instructions,
+    permissions: data.permissions
+      .split('\n')
+      .map((s) => s.trim())
+      .filter(Boolean),
+    check: { kind: 'script', script: data.script },
+    model: data.model,
+    intervalMinutes: Number(data.intervalMinutes),
+    maxStartsPerDay: Number(data.maxStartsPerDay),
+    checkLimitMinutes: Number(data.checkLimitMinutes),
+    workerLimitMinutes: Number(data.workerLimitMinutes),
+  }
+}
+
+interface ReviewState {
+  reviewed: StandingDetail
+  conflict: boolean
+  editor: { key: string; version: number } | null
+}
+
+// On mount reviewed is the live task. An open editor may stay on its original
+// version during live changes, but a history entry cannot open it on a new one.
+export function standingReview(live: StandingDetail, { reviewed, conflict, editor }: ReviewState) {
+  const ended = live.state === 'ended'
+  const stale = !ended && live.version !== reviewed.version
+  const task = stale ? reviewed : live
+  const editing = !ended && editor?.key === task.key && editor.version === task.version
+  const current = !ended && !stale && !conflict
+  const canOpen = current && !editing
+  return {
+    task,
+    ended,
+    stale,
+    editing,
+    canOpen,
+    canStart: canOpen && (task.state !== 'active' || !!task.heldUntil),
+    canSave: (baseVersion: number) => current && editing && baseVersion === task.version,
+    canTakePause:
+      canOpen &&
+      task.state === 'paused' &&
+      task.pausedBy === 'agent' &&
+      task.pauseReason === null &&
+      task.version === task.approvedVersion,
+  }
+}
+
+export function clearStandingDraft(key: string, data: StandingDraft) {
+  const storage = 'standing:' + key
+  if (localStorage.getItem(storage) === JSON.stringify(data)) localStorage.removeItem(storage)
+}
+
+export async function approve(review: StandingDetail) {
+  try {
+    return { task: await api.startStanding(review.key, review.version), conflict: false }
+  } catch (error) {
+    if (!(error instanceof Failure && error.status === 409)) throw error
+    // The page refreshes its live copy after every action. Only Review may
+    // switch the approval screen to that newer version.
+    return { task: review, conflict: true }
+  }
+}

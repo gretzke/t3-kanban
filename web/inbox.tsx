@@ -19,7 +19,7 @@ import { Icon } from './icons.tsx'
 import { Gallery } from './media.tsx'
 import { deliveryIssue } from './logic.ts'
 import { Markdown } from './markdown.ts'
-import { TicketName, Project, DeliveryState, Time, Thread, PageHeader, Sheet, Switch } from './common.tsx'
+import { TicketName, Project, DeliveryState, Time, Thread, PageHeader, Sheet, Switch, StandingLink } from './common.tsx'
 
 function Status({ item: q }: { item: Question }) {
   if (deliveryIssue(q.delivery)) return <span class="failed">Delivery issue</span>
@@ -283,6 +283,7 @@ function Answer({ item: q, close, pane }: { item: QuestionView; close?: () => vo
                 <span class="grow" />
                 {pane ? <Thread url={q.thread?.link} title={q.thread?.title} /> : !closed && <Status item={q} />}
               </div>
+              {q.standing && <StandingLink task={q.standing} />}
               <h1>
                 {pane && !closed ? (
                   <a href={'/q/' + q.key}>

@@ -10,12 +10,14 @@ import { messageOf } from './errors.ts'
 import { cutToLine } from './input.ts'
 import { notifyStandingFailed, notifyStandingLimit } from './notifications.ts'
 import { addTicketItem } from './outbox.ts'
+import { refreshProjects } from './projects.ts'
 import { answerOf, askStandingQuestion, optionsOf, questionByNumber } from './questions.ts'
 import { pause, readyContent, reportStanding, standingById, standingKey, startsOfDay, type StandingRow } from './standing.ts'
 import { createTicket, ticketByKey } from './tickets.ts'
 import {
   declaredPriorities,
   isLoginProblem,
+  MAX_ERROR,
   readResult,
   workerArguments,
   workerPrompt,
@@ -81,6 +83,8 @@ interface Place {
 
 export function createStandingRunner(app: App, clock: () => Date = () => new Date()): StandingRunner {
   const places = new Map<number, Place>()
+  /** Tasks whose old command still ends. Each one counts as a run. */
+  let recovering = 0
   let isStopped = false
 
   function tick(time: Date): void {
@@ -94,7 +98,7 @@ export function createStandingRunner(app: App, clock: () => Date = () => new Dat
         return since === null ? [] : [{ id: task.id, since }]
       })
       due.sort((a, b) => (a.since < b.since ? -1 : a.since > b.since ? 1 : a.id - b.id))
-      for (const { id } of due.slice(0, MAX_RUNS - places.size)) takePlace(id)
+      for (const { id } of due.slice(0, Math.max(0, MAX_RUNS - places.size - recovering))) takePlace(id)
     } catch (error) {
       app.log('error', 'standing.tick', { error: messageOf(error) })
     }
@@ -120,7 +124,7 @@ export function createStandingRunner(app: App, clock: () => Date = () => new Dat
     let hasRun = false
     for (const kind of ['check', 'worker'] as const) {
       if (!isDue(app, id, kind, clock())) continue
-      if (!(await app.connection.isOnline()) || isStopped) break
+      if (!(await app.connection.isOnline()) || isStopped || !updateProjects(app)) break
       const run = begin(app, id, kind, clock())
       if (!run) continue
       hasRun = true
@@ -132,11 +136,18 @@ export function createStandingRunner(app: App, clock: () => Date = () => new Dat
   async function execute(run: Run, place: Place): Promise<void> {
     const command = startCommand(app, run)
     place.current = { run, command }
-    app.db.run('UPDATE standing_tasks SET run_group = ? WHERE id = ? AND run_ref = ?', command.group, run.id, run.ref)
-    const result = await command.result
+    try {
+      app.db.run('UPDATE standing_tasks SET run_group = ? WHERE id = ? AND run_ref = ?', command.group, run.id, run.ref)
+      const result = await command.result
+      if (run.kind === 'check') saveCheck(app, run, result, clock())
+      else saveWorker(app, run, result, clock(), isStopped ? BOARD_STOPPED : '')
+    } catch (error) {
+      // The place stays taken until the command is gone.
+      command.stop()
+      await command.result
+      saveNotSaved(app, run, error, clock())
+    }
     place.current = null
-    if (run.kind === 'check') saveCheck(app, run, result, clock())
-    else saveWorker(app, run, result, clock(), isStopped ? BOARD_STOPPED : '')
     removeFolder(app, run.id)
   }
 
@@ -172,7 +183,15 @@ export function createStandingRunner(app: App, clock: () => Date = () => new Dat
   return {
     async recover() {
       const left = app.db.all<StandingRow>('SELECT * FROM standing_tasks WHERE run_ref IS NOT NULL')
-      await Promise.all(left.map(recoverTask))
+      recovering = left.length
+      const recovered = left.map((task) =>
+        recoverTask(task)
+          .catch((error: unknown) => {
+            app.log('error', 'standing.recover', { key: standingKey(task.id), error: messageOf(error) })
+          })
+          .finally(() => recovering--),
+      )
+      await Promise.all(recovered)
       tick(clock())
     },
     tick,
@@ -262,6 +281,17 @@ function endHolds(app: App, time: Date): void {
 }
 
 /* The start of a command */
+
+/** So that a project that was archived a moment ago starts nothing. Returns false after an error. */
+function updateProjects(app: App): boolean {
+  try {
+    refreshProjects(app)
+    return true
+  } catch (error) {
+    app.log('error', 'standing.projects', { error: messageOf(error) })
+    return false
+  }
+}
 
 /** Reads what the user approved and marks the run. Null if the task must not run any more. */
 function begin(app: App, id: number, kind: Kind, time: Date): Run | null {
@@ -422,7 +452,7 @@ const after = (time: Date, ms: number): string => new Date(time.getTime() + ms).
 type CheckEnd = { state: Uint8Array | null; news: string } | { error: string; isLogin: boolean }
 
 function checkEnd(app: App, run: Run, result: Exclude<CommandResult, { kind: 'stopped' }>): CheckEnd {
-  const failure = (error: string, isLogin = false) => ({ error, isLogin })
+  const failure = (error: string, isLogin = false) => ({ error: cutToLine(error, MAX_ERROR), isLogin })
   if (result.kind === 'time_limit') return failure('The check took too long')
   if (result.kind === 'too_large') return failure('The check printed more than 100 KB')
   if (result.kind === 'not_started') return failure(result.error)
@@ -465,7 +495,35 @@ function saveCheck(app: App, run: Run, result: CommandResult, time: Date): void 
     }
     const isWaiting = app.db.get('SELECT 1 FROM standing_news WHERE standing_id = ?', run.id) !== undefined
     if (!isWaiting) endFailures(app, run.id)
+    else if (!isLoginRetryOfWorker(app, run.id, time)) {
+      app.db.run('UPDATE standing_tasks SET is_login_retry = 0 WHERE id = ?', run.id)
+    }
   })
+}
+
+/** The worker starts directly after this check. If its login fails again, that must count. */
+function isLoginRetryOfWorker(app: App, id: number, time: Date): boolean {
+  const last = app.db.get<{ kind: Kind; outcome: StandingOutcome | null }>(
+    'SELECT kind, outcome FROM standing_runs WHERE standing_id = ? ORDER BY id DESC LIMIT 1',
+    id,
+  )
+  return last?.kind === 'worker' && last.outcome === 'login' && isDue(app, id, 'worker', time)
+}
+
+/** After an error of the database. It counts as a failure, so that the task waits before its next run. */
+function saveNotSaved(app: App, run: Run, reason: unknown, time: Date): void {
+  const error = cutToLine(`The run was not saved. ${messageOf(reason)}`, MAX_ERROR)
+  app.log('error', 'standing.save', { key: standingKey(run.id), error })
+  try {
+    app.db.tx(() => {
+      if (!isCurrent(app, run)) return
+      endMarks(app, run.id)
+      const rowId = run.rowId ?? insertRun(app, run)
+      saveRun(app, rowId, { outcome: countFailure(app, run, rowId, { error, isLogin: false }, time), error }, time)
+    })
+  } catch (second) {
+    app.log('error', 'standing.save', { key: standingKey(run.id), error: messageOf(second) })
+  }
 }
 
 function saveWorker(app: App, run: Run, result: CommandResult, time: Date, stopLog: string): void {
@@ -476,7 +534,8 @@ function saveWorker(app: App, run: Run, result: CommandResult, time: Date, stopL
   try {
     saveEnd(app, run, time, () => applyEnd(app, run, end, time))
   } catch (error) {
-    const failed = { ...end, kind: 'failed' as const, error: `The result was not saved. ${messageOf(error)}` }
+    const reason = cutToLine(`The result was not saved. ${messageOf(error)}`, MAX_ERROR)
+    const failed = { ...end, kind: 'failed' as const, error: reason }
     saveEnd(app, run, time, () => applyEnd(app, run, failed, time))
   }
 }
