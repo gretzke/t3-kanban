@@ -101,8 +101,13 @@ test('the update of a database of version 3 keeps all rows, and the database gua
   assert.equal(tickets!.length, 20)
   assert.ok(tickets!.every(({ start_at: startAt }) => startAt === null))
   assert.ok(messages!.every(({ is_start: isStart }) => isStart === 0))
+  assert.ok(tickets!.every(({ priority }) => priority === 'medium'))
+  assert.ok(items!.every(({ is_change: isChange }) => isChange === 0))
   const without = (key: string, list: Record<string, unknown>[]) => list.map(({ [key]: _, ...row }) => row)
-  assert.deepEqual([projects, without('start_at', tickets!), without('is_start', messages!), items], before)
+  assert.deepEqual(
+    [projects, without('priority', without('start_at', tickets!)), without('is_start', messages!), without('is_change', items!)],
+    before,
+  )
   assert.match(readdirSync(join(home, 'backups')).join(), /^kanban-v3-[^,]+\.db$/)
   assert.deepEqual({ ...db.get<object>('PRAGMA integrity_check') }, { integrity_check: 'ok' })
   assert.deepEqual(db.all('PRAGMA foreign_key_check'), [])
@@ -338,7 +343,7 @@ test('the list of scheduled tickets has sub-tickets, tags and a limit', async (t
   const child = create('Child', { startAt: `${YEAR}-01-01T00:00:00.000Z`, parentKey: last })
   const middle = create('Middle', { startAt: `${YEAR + 1}-01-01T00:00:00.000Z`, tags: ['x'] })
   const keys = (tags: string[], limit = 10, projectId: string | null = 'demo') =>
-    listScheduled(app, HUMAN, { projectId, tags, limit }).map(({ key }) => key)
+    listScheduled(app, HUMAN, { projectId, priorities: null, tags, limit }).map(({ key }) => key)
   assert.deepEqual(keys([]), [child, middle, last])
   assert.deepEqual(keys(['X']), [middle, last])
   assert.deepEqual(keys([], 1), [child])

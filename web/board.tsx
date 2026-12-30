@@ -8,6 +8,7 @@ import {
   type TicketSummary,
   type Status,
 } from '../src/shared/types.ts'
+import { rankOf } from '../src/shared/order.ts'
 import {
   board,
   now,
@@ -535,7 +536,7 @@ function Column({
         )}
       </div>
       {[...byProject]
-        .sort((a, b) => b[1].length - a[1].length)
+        .sort((a, b) => rankOf(a[1][0]!) - rankOf(b[1][0]!) || b[1].length - a[1].length)
         .map(([id, items]) => (
           <div key={id} class={id ? 'branch' : 'pile'}>
             {id && (

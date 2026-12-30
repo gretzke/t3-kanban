@@ -9,6 +9,7 @@ import {
   type Delivery,
   type PushState,
 } from '../src/shared/types.ts'
+import { compareTickets, rankOf } from '../src/shared/order.ts'
 
 export function openQuestionsByTicket(
   items: Pick<Question, 'ticketKey' | 'blocking' | 'status'>[],
@@ -170,9 +171,12 @@ export function movedBoard(board: BoardState, moved: TicketSummary, before?: str
   const prior = board.tickets.find((t) => t.key === moved.key)
   if (!prior) return board
   const tickets = board.tickets.filter((t) => t !== prior)
-  const index = tickets.findIndex((t) =>
-    before === undefined ? t.status === moved.status && t.position > moved.position : t.key === before,
-  )
+  const { status } = moved
+  const neighbor = tickets.findIndex((t) => t.key === before && rankOf({ ...t, status }) === rankOf(moved))
+  // Null means the end of the tickets with the same priority.
+  const place = before === null ? { ...moved, position: Infinity } : moved
+  const index =
+    neighbor === -1 ? tickets.findIndex((t) => t.status === status && compareTickets(t, place) > 0) : neighbor
   tickets.splice(index === -1 ? tickets.length : index, 0, moved)
   const parentKey = moved.parent?.key
   if (parentKey) {

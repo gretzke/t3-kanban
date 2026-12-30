@@ -103,7 +103,8 @@ test('the migration keeps all rows, makes a backup and leaves a clean database',
 
   const db = await openDatabase(home)
   const after = rowsOf(db)
-  before.tickets = before.tickets!.map((row) => ({ ...(row as object), parent_id: null, start_at: null }))
+  before.tickets = before.tickets!.map((row) => ({ ...(row as object), parent_id: null, start_at: null, priority: 'medium' }))
+  before.message_items = before.message_items!.map((row) => ({ ...(row as object), is_change: 0 }))
   before.messages = before.messages!.map((row) => ({ ...(row as object), is_start: 0 }))
   Object.assign(before, { starts: [], chat_starts: [] })
   assert.deepEqual(after, before)

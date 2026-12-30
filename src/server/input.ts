@@ -1,5 +1,14 @@
 import { hasOffset, parseTime } from '../shared/time.ts'
-import { LIMITS, STATUSES, STATUS_LABELS, type EditTicketBody, type QuestionStatus, type Status } from '../shared/types.ts'
+import {
+  LIMITS,
+  PRIORITIES,
+  STATUSES,
+  STATUS_LABELS,
+  type EditTicketBody,
+  type Priority,
+  type QuestionStatus,
+  type Status,
+} from '../shared/types.ts'
 import { badRequest } from './errors.ts'
 
 /** Turns values of a request into checked values. */
@@ -101,6 +110,12 @@ export function statusValue(value: unknown): Status {
   return status
 }
 
+export function priorityValue(value: unknown): Priority {
+  const priority = PRIORITIES.find((known) => known === value)
+  if (!priority) throw badRequest(`The priority must be one of ${PRIORITIES.join(', ')}`)
+  return priority
+}
+
 /** A ticket with a start time waits in Backlog. */
 export function newStatusField(fields: Fields): Status {
   return statusValue(fields.status ?? (fields.startAt === undefined ? 'todo' : 'backlog'))
@@ -135,6 +150,7 @@ export function ticketChanges(fields: Fields): EditTicketBody {
   if (fields.description !== undefined) changes.description = textField(fields, 'description', LIMITS.description)
   if (fields.parentKey !== undefined) changes.parentKey = fields.parentKey === null ? null : parentKeyField(fields)!
   if (fields.startAt !== undefined) changes.startAt = fields.startAt === null ? null : timeField(fields, 'startAt')!
+  if (fields.priority !== undefined) changes.priority = priorityValue(fields.priority)
   return changes
 }
 

@@ -9,6 +9,17 @@ export const STATUS_LABELS: Record<Status, string> = {
   done: 'Done',
 }
 
+/** The order is the order of a column. */
+export const PRIORITIES = ['urgent', 'high', 'medium', 'low'] as const
+export type Priority = (typeof PRIORITIES)[number]
+
+export const PRIORITY_LABELS: Record<Priority, string> = {
+  urgent: 'Urgent',
+  high: 'High',
+  medium: 'Medium',
+  low: 'Low',
+}
+
 export const LIMITS = {
   title: 200,
   description: 50_000,
@@ -131,7 +142,8 @@ export interface TicketSummary {
   progress: Progress | null
   title: string
   status: Status
-  /** Ascending order in a column, over all projects. */
+  priority: Priority
+  /** Ascending order of the tickets with the same priority in a column, over all projects. */
   position: number
   tags: string[]
   createdBy: Author
@@ -146,7 +158,8 @@ export interface TicketSummary {
   thread: ThreadRef | null
   /**
    * The newest message that tells the orchestrator chat about the ticket. In the other columns than Todo
-   * it is null, except while it is uncertain.
+   * it is null, except while it is uncertain. A message that tells that a ticket in Todo or In progress
+   * became urgent also counts while it waits, runs, failed or is uncertain.
    */
   delivery: Delivery | null
   createdAt: string
@@ -204,7 +217,7 @@ export interface Question {
 
 export interface TicketDetail extends TicketSummary {
   description: string
-  /** In the order of their creation. */
+  /** By priority, then in the order of their creation. One in Done counts as medium. */
   subtickets: TicketSummary[]
   media: Media[]
   /** Oldest first. */
@@ -368,6 +381,8 @@ export interface CreateTicketBody {
   status?: Status
   /** ISO 8601 with an offset or Z, in the future. The ticket starts in Backlog, so status must be backlog or missing. */
   startAt?: string
+  /** Default: medium. */
+  priority?: Priority
   tags?: string[]
   mediaIds?: string[]
 }
@@ -380,12 +395,16 @@ export interface EditTicketBody {
   parentKey?: string | null
   /** Null removes the start time. */
   startAt?: string | null
+  priority?: Priority
 }
 
 /** POST /api/tickets/:key/move */
 export interface MoveTicketBody {
   status: Status
-  /** Key of the ticket that comes after it. Null: the end of the column. Missing: the default place. */
+  /**
+   * Key of the ticket that comes after it. Null: the end. Missing: the default place. The ticket stays with the
+   * tickets of its priority: before one with a higher priority means at their top, before a lower one at their end.
+   */
   before?: string | null
 }
 
@@ -443,6 +462,8 @@ export interface AgentCreateTicketBody {
   status?: Status
   /** ISO 8601 with an offset or Z, in the future. The ticket starts in Backlog, so status must be backlog or missing. */
   startAt?: string
+  /** Default: medium. */
+  priority?: Priority
   tags?: string[]
   mediaIds?: string[]
   claim?: boolean

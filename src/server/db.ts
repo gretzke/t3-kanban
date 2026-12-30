@@ -246,6 +246,14 @@ export const MIGRATIONS = [
   );
   CREATE UNIQUE INDEX chat_starts_running ON chat_starts(project_id) WHERE state = 'starting';
   `,
+  `
+  ALTER TABLE tickets ADD COLUMN priority TEXT NOT NULL DEFAULT 'medium'
+    CHECK (priority IN ('urgent', 'high', 'medium', 'low'));
+  -- 1 for an item that only tells that the user made the ticket urgent.
+  ALTER TABLE message_items ADD COLUMN is_change INTEGER NOT NULL DEFAULT 0;
+  DROP INDEX message_items_todo;
+  CREATE UNIQUE INDEX message_items_todo ON message_items(message_id, ticket_id, is_change) WHERE comment_id IS NULL;
+  `,
 ]
 
 export async function openDatabase(home: string, migrations: string[] = MIGRATIONS): Promise<Db> {

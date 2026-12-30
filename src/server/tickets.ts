@@ -1,10 +1,13 @@
+import { rankOf } from '../shared/order.ts'
 import {
+  PRIORITIES,
   STATUSES,
   type Author,
   type BoardState,
   type Comment,
   type EditTicketBody,
   type Media,
+  type Priority,
   type Progress,
   type Status,
   type TicketDetail,
@@ -28,6 +31,7 @@ import {
   hasUndeliveredNews,
   isArrivalUnknown,
   removeTicketItems,
+  tellUrgent,
 } from './outbox.ts'
 import { listProjects, projectById, threadRef } from './projects.ts'
 import { questionsOfTicket } from './questions.ts'
@@ -44,6 +48,7 @@ export interface TicketRow {
   title: string
   description: string
   status: Status
+  priority: Priority
   position: number
   created_by: Author
   thread_id: string | null
@@ -69,6 +74,13 @@ export const SELECT_TICKET = `SELECT t.*, p.prefix || '-' || t.number AS key,
 export const HAS_TAGS = `(SELECT COUNT(*) FROM ticket_tags JOIN tags ON tags.id = tag_id
   WHERE ticket_id = t.id AND name IN (SELECT value FROM json_each(:tags))) = json_array_length(:tags)`
 
+/** One of the JSON list :priorities. */
+const HAS_PRIORITY = 't.priority IN (SELECT value FROM json_each(:priorities))'
+
+/** The index of t.priority in PRIORITIES. In Done and in the archive all tickets count as medium. */
+export const RANK = `CASE WHEN t.status = 'done' OR t.archived_at IS NOT NULL THEN ${PRIORITIES.indexOf('medium')}
+  ${PRIORITIES.map((priority, index) => `WHEN t.priority = '${priority}' THEN ${index}`).join(' ')} END`
+
 export function ticketById(app: App, id: number): TicketRow | undefined {
   return app.db.get<TicketRow>(`${SELECT_TICKET} WHERE t.id = ?`, id)
 }
@@ -90,7 +102,7 @@ function findTicket(app: App, key: string): TicketRow | undefined {
 }
 
 export function subticketsOf(app: App, id: number): TicketRow[] {
-  return app.db.all<TicketRow>(`${SELECT_TICKET} WHERE t.parent_id = ? ORDER BY t.id`, id)
+  return app.db.all<TicketRow>(`${SELECT_TICKET} WHERE t.parent_id = ? ORDER BY ${RANK}, t.id`, id)
 }
 
 export function parentOf(row: Pick<TicketRow, 'parent_key' | 'parent_title'>): TicketRef | null {
@@ -121,6 +133,7 @@ export function ticketSummary(app: App, actor: Actor, row: TicketRow): TicketSum
     progress: progressOf(app, row.id),
     title: row.title,
     status: row.status,
+    priority: row.priority,
     position: row.position,
     tags: tagsOfTicket(app, row.id),
     createdBy: row.created_by,
@@ -130,7 +143,7 @@ export function ticketSummary(app: App, actor: Actor, row: TicketRow): TicketSum
     openQuestions: counts.questions,
     docCount: counts.docs,
     thread: row.thread_id === null ? null : threadRef(app, row.thread_id),
-    delivery: deliveryOfTicket(app, row.id, row.status === 'todo'),
+    delivery: deliveryOfTicket(app, row),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     statusChangedAt: row.status_changed_at,
@@ -161,7 +174,9 @@ export function getTicket(app: App, actor: Actor, key: string): TicketDetail {
 }
 
 export function boardState(app: App, actor: Actor): BoardState {
-  const rows = app.db.all<TicketRow>(`${SELECT_TICKET} WHERE t.archived_at IS NULL ORDER BY t.status, t.position`)
+  const rows = app.db.all<TicketRow>(
+    `${SELECT_TICKET} WHERE t.archived_at IS NULL ORDER BY t.status, ${RANK}, t.position, t.id`,
+  )
   return {
     projects: listProjects(app),
     tickets: rows.map((row) => ticketSummary(app, actor, row)),
@@ -176,6 +191,8 @@ export interface TicketFilter {
   parentKey: string | null
   /** Null means all, but for tickets on the board only those with open work. */
   statuses: Status[] | null
+  /** Null means all. */
+  priorities: Priority[] | null
   tags: string[]
   archived: boolean
   limit: number
@@ -193,16 +210,17 @@ export function listTickets(app: App, actor: Actor, filter: TicketFilter): Ticke
        AND CASE WHEN :open
          THEN t.status <> 'done' OR EXISTS (SELECT 1 FROM tickets s WHERE s.parent_id = t.id AND s.status <> 'done')
          ELSE t.status IN (SELECT value FROM json_each(:statuses)) END
-       AND ${HAS_TAGS}
-     ORDER BY CASE WHEN :parent IS NOT NULL THEN t.id END,
-       CASE t.status WHEN 'backlog' THEN 0 WHEN 'todo' THEN 1 WHEN 'in_progress' THEN 2
-       WHEN 'review' THEN 3 ELSE 4 END, t.position
+       AND ${HAS_TAGS} AND ${HAS_PRIORITY}
+     ORDER BY CASE WHEN :parent IS NOT NULL THEN NULL WHEN t.status = 'backlog' THEN 0 WHEN t.status = 'todo' THEN 1
+       WHEN t.status = 'in_progress' THEN 2 WHEN t.status = 'review' THEN 3 ELSE 4 END,
+       ${RANK}, CASE WHEN :parent IS NULL THEN t.position END, t.id
      LIMIT :limit`,
     {
       parent: parent?.id ?? null,
       project: filter.projectId,
       open: onlyOpen ? 1 : 0,
       statuses: JSON.stringify(filter.statuses ?? STATUSES),
+      priorities: JSON.stringify(filter.priorities ?? PRIORITIES),
       tags: JSON.stringify([...new Set(filter.tags.map(normalizeTag))]),
       archived: filter.archived ? 1 : 0,
       limit: filter.limit,
@@ -215,14 +233,15 @@ export function listTickets(app: App, actor: Actor, filter: TicketFilter): Ticke
 export function listScheduled(
   app: App,
   actor: Actor,
-  filter: Pick<TicketFilter, 'projectId' | 'tags' | 'limit'>,
+  filter: Pick<TicketFilter, 'projectId' | 'priorities' | 'tags' | 'limit'>,
 ): TicketSummary[] {
   const rows = app.db.all<TicketRow>(
     `${SELECT_TICKET}
-     WHERE t.start_at IS NOT NULL AND (:project IS NULL OR t.project_id = :project) AND ${HAS_TAGS}
+     WHERE t.start_at IS NOT NULL AND (:project IS NULL OR t.project_id = :project) AND ${HAS_TAGS} AND ${HAS_PRIORITY}
      ORDER BY t.start_at, t.id LIMIT :limit`,
     {
       project: filter.projectId,
+      priorities: JSON.stringify(filter.priorities ?? PRIORITIES),
       tags: JSON.stringify([...new Set(filter.tags.map(normalizeTag))]),
       limit: filter.limit,
     },
@@ -239,6 +258,8 @@ export interface NewTicket {
   status: Status
   /** An instant as toISOString() writes it. */
   startAt?: string | null
+  /** Default: medium. */
+  priority?: Priority
   tags: string[]
   mediaIds: string[]
   claim: boolean
@@ -264,8 +285,8 @@ export function createTicket(app: App, actor: Actor, input: NewTicket): TicketDe
     const time = now()
     const id = app.db.insert(
       `INSERT INTO tickets (project_id, number, title, description, status, position, created_by, created_by_thread,
-         client_id, created_at, updated_at, status_changed_at, done_at, parent_id, start_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         client_id, created_at, updated_at, status_changed_at, done_at, parent_id, start_at, priority)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       project.id,
       number,
       input.title,
@@ -281,6 +302,7 @@ export function createTicket(app: App, actor: Actor, input: NewTicket): TicketDe
       input.status === 'done' ? time : null,
       parent?.id ?? null,
       startAt,
+      input.priority ?? 'medium',
     )
     insertTags(app, { id, project_id: project.id }, input.tags.map(normalizeTag))
     assignMedia(app, input.mediaIds, 'ticket_id', id)
@@ -329,11 +351,15 @@ export function editTicket(app: App, actor: Actor, key: string, changes: EditTic
     const { title = ticket.title, description = ticket.description, parentKey } = changes
     const hasNewParent = parentKey !== undefined && setParent(app, ticket, parentKey)
     const hasNewStart = changes.startAt !== undefined && setStartTime(app, ticket, changes.startAt)
-    if (!hasNewParent && !hasNewStart && title === ticket.title && description === ticket.description) {
+    const { priority = ticket.priority } = changes
+    const hasNewPriority = setPriority(app, ticket, priority)
+    if (!hasNewParent && !hasNewStart && !hasNewPriority && title === ticket.title && description === ticket.description) {
       return ticketDetail(app, actor, ticket.id)
     }
     app.db.run('UPDATE tickets SET title = ?, description = ? WHERE id = ?', title, description, ticket.id)
     touchTicket(app, ticket)
+    if (hasNewPriority && priority === 'urgent') tellUrgent(app, actor, ticket)
+    if (hasNewPriority && ticket.priority === 'urgent') dropTicketItem(app, ticket.id)
     if (title !== ticket.title) {
       // The sub-tickets show the title of their parent.
       for (const subticket of subticketsOf(app, ticket.id)) reportTicket(app, subticket)
@@ -372,6 +398,14 @@ function setStartTime(app: App, ticket: TicketRow, startAt: string | null): bool
     checkStartTime(startAt)
   }
   app.db.run('UPDATE tickets SET start_at = ? WHERE id = ?', startAt, ticket.id)
+  return true
+}
+
+/** Returns false if the ticket already has this priority. The position stays, so a change back restores the place. */
+function setPriority(app: App, ticket: TicketRow, priority: Priority): boolean {
+  if (priority === ticket.priority) return false
+  checkNotArchived(ticket)
+  app.db.run('UPDATE tickets SET priority = ? WHERE id = ?', priority, ticket.id)
   return true
 }
 
@@ -414,12 +448,33 @@ export function defaultPosition(app: App, status: Status): number {
   return atEnd ? edge + 1 : edge - 1
 }
 
-/** The place directly before another ticket, or the end of the column for null. */
-function positionBefore(app: App, status: Status, before: string | null, movedId: number): number {
-  const neighbor = before === null ? null : ticketByKey(app, before)
-  if (neighbor && (neighbor.status !== status || neighbor.archived_at !== null)) {
+/**
+ * A move stays in the group of the tickets with the same priority. Before a ticket of a higher group means the
+ * top of the own group, and before one of a lower group its end. The result is the key for positionBefore.
+ */
+function neighborInGroup(app: App, ticket: TicketRow, status: Status, before: string | null): string | null {
+  if (before === null) return null
+  const neighbor = ticketByKey(app, before)
+  if (neighbor.status !== status || neighbor.archived_at !== null) {
     throw conflict(`${neighbor.key} is no longer in ${statusLabel(status)}. Load the board again.`)
   }
+  const rank = rankOf({ priority: ticket.priority, status })
+  const distance = rankOf(neighbor) - rank
+  if (distance === 0) return neighbor.key
+  if (distance > 0) return null
+  const first = app.db.get<{ key: string }>(
+    `${SELECT_TICKET} WHERE t.status = ? AND t.archived_at IS NULL AND t.id <> ? AND ${RANK} = ?
+     ORDER BY t.position, t.id LIMIT 1`,
+    status,
+    ticket.id,
+    rank,
+  )
+  return first?.key ?? null
+}
+
+/** The place directly before another ticket of the column, or the end of the column for null. */
+function positionBefore(app: App, status: Status, before: string | null, movedId: number): number {
+  const neighbor = before === null ? null : ticketByKey(app, before)
   if (neighbor?.id === movedId) return neighbor.position
   const previous = app.db.get<{ position: number | null }>(
     'SELECT MAX(position) AS position FROM tickets WHERE status = ? AND id <> ? AND position < ?',
@@ -458,7 +513,8 @@ export function moveTicket(app: App, actor: Actor, key: string, move: Move): Tic
     if (actor.type === 'agent' && move.status === 'in_progress') throw badRequest(`Use kanban claim ${ticket.key}.`)
     const isNewStatus = ticket.status !== move.status
     if (move.before !== undefined) {
-      setStatus(app, ticket, move.status, positionBefore(app, move.status, move.before, ticket.id))
+      const before = neighborInGroup(app, ticket, move.status, move.before)
+      setStatus(app, ticket, move.status, positionBefore(app, move.status, before, ticket.id))
     } else if (isNewStatus) {
       setStatus(app, ticket, move.status, defaultPosition(app, move.status))
     }
@@ -498,7 +554,7 @@ function setStatus(app: App, ticket: TicketRow, status: Status, position: number
       // The ticket is free again. The orchestrator chat decides who works on it.
       app.db.run('UPDATE tickets SET thread_id = NULL, claimed_at = NULL WHERE id = ?', ticket.id)
     }
-    if (ticket.status === 'todo') dropTicketItem(app, ticket.id)
+    if (ticket.status === 'todo' || ticket.status === 'in_progress') dropTicketItem(app, ticket.id)
   }
   reportMove(app, ticket)
 }

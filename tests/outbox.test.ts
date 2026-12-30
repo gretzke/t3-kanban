@@ -24,15 +24,15 @@ test('only chat.ts starts a thread, and only t3-cli.ts has the command', () => {
 
 test('the text of a board message', () => {
   const tickets = [
-    { key: 'DEMO-12', title: 'Fix the login', parent: null },
-    { key: 'DEMO-13', title: 'Add a dark icon', parent: null },
+    { key: 'DEMO-12', title: 'Fix the login', parent: null, priority: 'medium' as const },
+    { key: 'DEMO-13', title: 'Add a dark icon', parent: null, priority: 'medium' as const },
   ]
   const comments = [
     { key: 'DEMO-7', parent: null, body: 'Two\nlines', paths: ['/data/a.jpg'] },
     { key: 'DEMO-8', parent: null, body: '', paths: ['/data/b.jpg'] },
   ]
   assert.equal(
-    boardMessage('kanban', 'Demo', { tickets, comments }, 'kb-1'),
+    boardMessage('kanban', 'Demo', { urgent: [], tickets, comments }, 'kb-1'),
     `New on the kanban board of Demo.
 
 Tickets in Todo:
@@ -52,7 +52,7 @@ Attached files:
 Read a ticket with \`kanban show <KEY>\`. The kanban board sent this message for the user.
 Reference: kb-1`,
   )
-  assert.doesNotMatch(boardMessage('kanban', 'Demo', { tickets: [], comments }, 'kb-1'), /Tickets in Todo/)
+  assert.doesNotMatch(boardMessage('kanban', 'Demo', { urgent: [], tickets: [], comments }, 'kb-1'), /Tickets in Todo/)
   assert.equal(shellWord('/opt/kanban_1.0/bin-x/kanban'), '/opt/kanban_1.0/bin-x/kanban')
   assert.equal(shellWord("/Users/you/it's here/kanban"), "'/Users/you/it'\\''s here/kanban'")
 })

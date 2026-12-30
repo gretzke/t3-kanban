@@ -14,7 +14,7 @@ import {
   startsOfProject,
   type StartRow,
 } from './starts.ts'
-import { reportTicket, SELECT_TICKET, startTicket, type TicketRow } from './tickets.ts'
+import { RANK, reportTicket, SELECT_TICKET, startTicket, type TicketRow } from './tickets.ts'
 
 /*
  * Tickets with a start time. At that time a ticket moves to Todo, and the outbox tells the orchestrator chat.
@@ -114,7 +114,7 @@ export function startDue(app: App, time: Date): void {
     try {
       const count = app.db.tx(() => {
         const due = app.db.all<TicketRow>(
-          `${SELECT_TICKET} WHERE t.project_id = ? AND t.start_at <= ? ORDER BY t.start_at, t.id`,
+          `${SELECT_TICKET} WHERE t.project_id = ? AND t.start_at <= ? ORDER BY ${RANK}, t.start_at, t.id`,
           id,
           limit,
         )

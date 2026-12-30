@@ -1,5 +1,5 @@
 import type { IncomingMessage } from 'node:http'
-import { LIMITS, type Status } from '../shared/types.ts'
+import { LIMITS, type Priority, type Status } from '../shared/types.ts'
 import type { Actor, App } from './app.ts'
 import { archiveTicket, restoreTicket } from './archive.ts'
 import { addCommits, commitsField } from './commits.ts'
@@ -20,6 +20,7 @@ import {
   optionalIndex,
   optionalText,
   parentKeyField,
+  priorityValue,
   questionStatus,
   requiredText,
   statusValue,
@@ -85,13 +86,17 @@ export function agentRoutes(app: App): Route[] {
       const needsProject = parentKey === null && query.get('all') !== '1'
       const project = needsProject ? await findProject(app, projectHints(req)) : null
       const tags = query.getAll('tag')
+      const priorities = priorityFilter(query)
       const limit = numberParameter(query, 'limit', MAX_LIMIT) ?? DEFAULT_LIMIT
-      if (isScheduled) return ok(listScheduled(app, actorOf(req), { projectId: project?.id ?? null, tags, limit }))
+      if (isScheduled) {
+        return ok(listScheduled(app, actorOf(req), { projectId: project?.id ?? null, priorities, tags, limit }))
+      }
       return ok(
         listTickets(app, actorOf(req), {
           projectId: project?.id ?? null,
           parentKey,
           statuses: statusFilter(query),
+          priorities,
           tags,
           archived: query.get('archived') === '1',
           limit,
@@ -111,6 +116,7 @@ export function agentRoutes(app: App): Route[] {
         description: optionalText(fields, 'description', LIMITS.description) ?? '',
         status: newStatusField(fields),
         startAt: timeField(fields, 'startAt') ?? null,
+        priority: priorityValue(fields.priority ?? 'medium'),
         tags: listField(fields, 'tags', LIMITS.tagsPerRequest),
         mediaIds: mediaIdsField(fields),
         claim: booleanField(fields, 'claim'),
@@ -289,6 +295,11 @@ function pathList(value: unknown): string[] {
 function statusFilter(query: URLSearchParams): Status[] | null {
   const statuses = query.getAll('status').map(statusValue)
   return statuses.length > 0 ? statuses : null
+}
+
+function priorityFilter(query: URLSearchParams): Priority[] | null {
+  const priorities = query.getAll('priority').map(priorityValue)
+  return priorities.length > 0 ? priorities : null
 }
 
 /** The parent decides, not the folder. A selector stays, so that another project gives an error. */

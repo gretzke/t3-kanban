@@ -8,7 +8,7 @@ import type {
 } from '../src/shared/types.ts'
 import { incompleteStart, startChange, startInput } from './schedule.ts'
 import { api, Failure } from './api.ts'
-import { STATUSES } from '../src/shared/types.ts'
+import { PRIORITIES, STATUSES } from '../src/shared/types.ts'
 import { normalizedTag } from '../src/shared/tags.ts'
 
 export interface Draft extends Omit<Required<CreateTicketBody>, 'mediaIds' | 'parentKey' | 'startAt'> {
@@ -41,6 +41,7 @@ export function draft(projectId: string, saved: string | null): Draft {
           clientId: value.retry?.clientId ?? crypto.randomUUID(),
           files: recentFiles(value.files),
           tagInput: value.tagInput ?? '',
+          priority: PRIORITIES.includes(value.priority) ? value.priority : 'medium',
         }
     } catch {
       /* Ignore incomplete storage. */
@@ -53,6 +54,7 @@ export function draft(projectId: string, saved: string | null): Draft {
     tags: [],
     tagInput: '',
     status: 'todo',
+    priority: 'medium',
     startInput: '',
     clientId: crypto.randomUUID(),
     files: [],
@@ -79,7 +81,7 @@ export function createRequest(
   if (badInput) return { error: incompleteStart }
   const change = startChange(data.startInput, '', now)
   if (change.error) return { error: change.error }
-  const { title, description, status, clientId } = data
+  const { title, description, status, priority, clientId } = data
   return {
     request: {
       clientId,
@@ -88,6 +90,7 @@ export function createRequest(
       projectId,
       parentKey,
       status,
+      priority,
       startAt: change.startAt ?? undefined,
       tags: tagsFor(data),
       mediaIds: files.map((f) => f.id),

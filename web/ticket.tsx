@@ -142,7 +142,15 @@ export function TicketForm({
 
   useLayoutEffect(() => {
     if (item || data.retry) return
-    if (data.title || data.description || data.tagInput || data.tags.length || files.length || data.status !== 'todo')
+    if (
+      data.title ||
+      data.description ||
+      data.tagInput ||
+      data.tags.length ||
+      files.length ||
+      data.status !== 'todo' ||
+      data.priority !== 'medium'
+    )
       localStorage.setItem(storage, JSON.stringify({ ...data, files }))
     else clearIntent(storage, data.clientId)
   }, [data, files])

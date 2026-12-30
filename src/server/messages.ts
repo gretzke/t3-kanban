@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { localTime } from '../shared/time.ts'
-import type { TicketRef } from '../shared/types.ts'
+import { STATUS_LABELS, type Priority, type Status, type TicketRef } from '../shared/types.ts'
 
 /** All texts that go to a thread, and the command in them. */
 
@@ -10,7 +10,9 @@ export function newReference(): string {
 }
 
 export interface BoardNews {
-  tickets: { key: string; title: string; parent: TicketRef | null; start?: TicketStart | null }[]
+  /** The user made them urgent. A ticket that is also in tickets is not in this list. */
+  urgent: { key: string; title: string; parent: TicketRef | null; status: Status }[]
+  tickets: { key: string; title: string; parent: TicketRef | null; priority: Priority; start?: TicketStart | null }[]
   comments: { key: string; parent: TicketRef | null; body: string; paths: string[] }[]
 }
 
@@ -21,8 +23,19 @@ export interface TicketStart {
   messageNumber: number
 }
 
-export function boardMessage(cmd: string, projectLabel: string, { tickets, comments }: BoardNews, ref: string): string {
-  const parts = [`New on the kanban board of ${projectLabel}.`]
+export function boardMessage(
+  cmd: string,
+  projectLabel: string,
+  { urgent, tickets, comments }: BoardNews,
+  ref: string,
+): string {
+  const urgentKeys = [...urgent, ...tickets.filter(({ priority }) => priority === 'urgent')].map(({ key }) => key)
+  const parts = urgentKeys.length > 0 ? [urgentLine(urgentKeys)] : []
+  parts.push(`New on the kanban board of ${projectLabel}.`)
+  if (urgent.length > 0) {
+    const lines = urgent.map((ticket) => `${nameOf(ticket)} (${STATUS_LABELS[ticket.status].toLowerCase()})`)
+    parts.push(['The user made these tickets urgent:', ...lines].join('\n'))
+  }
   if (tickets.length > 0) {
     parts.push(['Tickets in Todo:', ...tickets.map(ticketLine)].join('\n'))
   }
@@ -44,8 +57,18 @@ export function boardMessage(cmd: string, projectLabel: string, { tickets, comme
   return parts.join('\n\n')
 }
 
-function ticketLine({ key, title, parent, start }: BoardNews['tickets'][number]): string {
-  return `- ${key} ${title}${parent ? ` (sub-ticket of ${parent.key} ${parent.title})` : ''}${start ? ` (${startNote(start)})` : ''}`
+function urgentLine(keys: string[]): string {
+  const them = keys.length === 1 ? 'it' : 'them'
+  return `Urgent: ${keys.join(', ')}. Start ${them} immediately and release ${them} before the other work.`
+}
+
+function ticketLine(ticket: BoardNews['tickets'][number]): string {
+  const { priority, start } = ticket
+  return `${nameOf(ticket)}${priority === 'medium' ? '' : ` (${priority})`}${start ? ` (${startNote(start)})` : ''}`
+}
+
+function nameOf({ key, title, parent }: { key: string; title: string; parent: TicketRef | null }): string {
+  return `- ${key} ${title}${parent ? ` (sub-ticket of ${parent.key} ${parent.title})` : ''}`
 }
 
 function startNote({ at, messageNumber }: TicketStart): string {

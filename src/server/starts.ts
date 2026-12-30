@@ -1,6 +1,7 @@
 import type { App } from './app.ts'
 import { now } from './db.ts'
 import { notifyNotStarted, readStartNotification } from './notifications.ts'
+import { IS_ANNOUNCEMENT } from './outbox.ts'
 import type { Step } from './start-step.ts'
 
 /**
@@ -33,7 +34,7 @@ export function insertStart(app: App, ticketId: number, dueAt: string): void {
   app.db.run(
     `INSERT INTO starts (ticket_id, due_at, last_message_id)
      VALUES (:ticket, :due,
-       (SELECT COALESCE(MAX(message_id), 0) FROM message_items WHERE ticket_id = :ticket AND comment_id IS NULL))`,
+       (SELECT COALESCE(MAX(message_id), 0) FROM message_items WHERE ticket_id = :ticket AND ${IS_ANNOUNCEMENT}))`,
     { ticket: ticketId, due: dueAt },
   )
 }
