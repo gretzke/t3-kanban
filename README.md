@@ -169,6 +169,39 @@ After 1 and 2 failures in a row the board tries again after 5 and 30 minutes, an
 
 The worker is Claude Code by default. A new version takes `workerCommand`, `workerModel` and `workerEnv` from the [config](#config) and keeps them, so a later change of the config does not change the task. For another agent, use a small script with `--worker` that reads the prompt from the standard input and prints the result as JSON. Such a script has no limits from the permissions, except the ones that it sets itself.
 
+### Pull requests
+
+`--prs` is a check that the board brings with it. It watches the open pull requests of up to 20 repositories on github.com, of one author, or both. It needs the [`gh`](https://cli.github.com) command with a login. An empty check costs one call of `gh` for each 25 pull requests, and a few more if some of them are approved or not in the search any more.
+
+```sh
+kanban standing create "Merge what is approved" --prs --repo acme/shop --every 5m \
+  --allow "Bash(gh pr view * --repo acme/shop *)" \
+  --allow "Bash(gh pr merge * --repo acme/shop --squash --match-head-commit *)" \
+  --instructions - <<'END'
+Look at each pull request in the data.
+
+- Merge it only if reviewDecision is APPROVED, an approval has isHead true, isDraft is false, checks is passed,
+  mergeable is MERGEABLE, unresolvedThreads is 0, and no news asks for a change.
+  First run `gh pr view NUMBER --repo acme/shop --json state,headRefOid,reviewDecision,mergeable`.
+  Then run `gh pr merge NUMBER --repo acme/shop --squash --match-head-commit HEADCOMMIT` with headCommit of the data.
+- If a review or a comment asks for a change, make one ticket. Name the pull request, and quote each finding with its
+  link, file and line.
+- In all other cases there is nothing to do.
+END
+```
+
+These events are news. `--on` chooses some of them, and you can use it more than once:
+
+- `approval`: a person with write access approves. An approved pull request is news again when its checks have ended and its head commit, checks, conflicts, draft state, review decision or open threads are different from the last time. So a worker hears of it when it becomes ready.
+- `comments`: a review with a text or with requested changes, a comment, or a comment in an open thread.
+- `checks`: the checks of the head commit fail, or they pass after a failure.
+- `conflict`: the branch has a conflict with its base.
+- `closed`: somebody else than you merges the pull request, or it closes without a merge.
+
+The first check also reports what waits already. Reviews, comments and threads of bots do not count without `--with-bots`, but the result of a check always counts. Reviews and comments that you write with the login of `gh` are no news, because your agents write with the same login. Your own approval and your open threads count.
+
+The output has one line of JSON for each pull request. `headCommit` is the commit that the check saw, and each approval names its commit. With `--match-head-commit` GitHub refuses the merge if somebody pushed after that. The worker runs in an empty folder, so each command needs `--repo`. It cannot write a comment on GitHub unless a permission names such a command.
+
 ## Priority
 
 A ticket is `urgent`, `high`, `medium` or `low`. The default is `medium`.
@@ -360,7 +393,8 @@ kanban question ask QUESTION --option TEXT --option TEXT [...] [--recommend N] [
 kanban question list [--all] [--status open|answered|withdrawn]
 kanban question show Q-KEY
 kanban question withdraw Q-KEY [--reason TEXT]
-kanban standing create NAME --instructions TEXT|- --check FILE|- [--every TIME] [--allow RULE]...
+kanban standing create NAME --instructions TEXT|- (--check FILE|- | --prs [--repo OWNER/NAME]... [--author LOGIN|@me]
+                       [--on EVENT]... [--with-bots]) [--every TIME] [--allow RULE]...
                        [--model M] [--env NAME=VALUE]... [--worker JSON] [--max-starts N]
                        [--check-limit TIME] [--worker-limit TIME]
 kanban standing edit S-KEY [--name NAME] [the options of create]
