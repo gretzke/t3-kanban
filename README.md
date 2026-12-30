@@ -180,15 +180,22 @@ kanban standing create "Merge what is approved" --prs --repo acme/shop --every 5
   --instructions - <<'END'
 Look at each pull request in the data.
 
-- Merge it only if reviewDecision is APPROVED, an approval has isHead true, isDraft is false, checks is passed,
-  mergeable is MERGEABLE, unresolvedThreads is 0, and no news asks for a change.
-  First run `gh pr view NUMBER --repo acme/shop --json state,headRefOid,reviewDecision,mergeable`.
+- Merge it only if all of this is true in the data: isComplete is true, reviewDecision is APPROVED or null, an approval
+  has isHead true, isDraft is false, checks is passed, mergeable is MERGEABLE, unresolvedThreads is 0, and no news asks
+  for a change.
+  Then look again with this command:
+  `gh pr view NUMBER --repo acme/shop --json state,isDraft,headRefOid,mergeable,reviewDecision,reviews,statusCheckRollup`
+  state is OPEN, headRefOid is headCommit of the data, isDraft is false, mergeable is MERGEABLE, and reviewDecision is
+  APPROVED or empty. For each person only the newest review that is not COMMENTED counts. One of the persons in approvals has
+  APPROVED for headCommit there, and nobody has CHANGES_REQUESTED. No check failed, and none still runs.
   Then run `gh pr merge NUMBER --repo acme/shop --squash --match-head-commit HEADCOMMIT` with headCommit of the data.
 - If a review or a comment asks for a change, make one ticket. Name the pull request, and quote each finding with its
   link, file and line.
 - In all other cases there is nothing to do.
 END
 ```
+
+In a repository that requires no reviews, `reviewDecision` is null in the data and empty in the output of `gh pr view`. So the example also needs an approval of the head commit. The star at the end of a permission also allows more options, for example `--admin`, so a login without admin rights and a protected branch are the real limit.
 
 These events are news. `--on` chooses some of them, and you can use it more than once:
 
@@ -198,9 +205,9 @@ These events are news. `--on` chooses some of them, and you can use it more than
 - `conflict`: the branch has a conflict with its base.
 - `closed`: somebody else than you merges the pull request, or it closes without a merge.
 
-The first check also reports what waits already. Reviews, comments and threads of bots do not count without `--with-bots`, but the result of a check always counts. Reviews and comments that you write with the login of `gh` are no news, because your agents write with the same login. Your own approval and your open threads count.
+The first check also reports what waits already. A repository that does not exist or has a new name is a failure of the check. Reviews, comments and threads of bots do not count without `--with-bots`, but the result of a check always counts. Reviews and comments that you write with the login of `gh` are no news, because your agents write with the same login. Your own approval and your open threads count.
 
-The output has one line of JSON for each pull request. `headCommit` is the commit that the check saw, and each approval names its commit. With `--match-head-commit` GitHub refuses the merge if somebody pushed after that. The worker runs in an empty folder, so each command needs `--repo`. It cannot write a comment on GitHub unless a permission names such a command.
+The output has one line of JSON for each pull request. If `isComplete` is false, more news of this pull request comes with the next check. `headCommit` is the commit that the check saw, and each approval names its commit. With `--match-head-commit` GitHub refuses the merge if somebody pushed after that. The worker runs in an empty folder, so each command needs `--repo`. It cannot write a comment on GitHub unless a permission names such a command.
 
 ## Priority
 
