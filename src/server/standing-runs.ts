@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { localTime } from '../shared/time.ts'
-import type { Answer, StandingCheck, StandingContent, StandingOutcome } from '../shared/types.ts'
+import { CHECK_LIMITS, type Answer, type StandingCheck, type StandingContent, type StandingOutcome } from '../shared/types.ts'
 import type { App } from './app.ts'
 import { endLeftCommand, newRunReference, runCommand, type CommandResult, type RunningCommand } from './command.ts'
 import { messageOf } from './errors.ts'
@@ -31,9 +31,7 @@ import {
 
 const MAX_RUNS = 3
 const MINUTE_MS = 60_000
-const MAX_CHECK_BYTES = 100 * 1024
 const MAX_WORKER_BYTES = 4 * 1024 * 1024
-const MAX_STATE_BYTES = 1024 * 1024
 /** With more news no check runs until a worker took it. */
 const MAX_NEWS_BYTES = 200 * 1024
 /** The wait after 1 and 2 failures in a row. After the next one the board pauses the task. */
@@ -331,7 +329,7 @@ function startCheck({ ref, content, checkState }: Run, folder: string): RunningC
     folder,
     input: null,
     limitMs: content.checkLimitMinutes * MINUTE_MS,
-    maxOutputBytes: MAX_CHECK_BYTES,
+    maxOutputBytes: CHECK_LIMITS.outputBytes,
   })
 }
 
@@ -404,7 +402,7 @@ function readState(app: App, id: number): Uint8Array | null {
   const file = stateFile(folderOf(app, id))
   const stats = lstatSync(file, { throwIfNoEntry: false })
   if (!stats) return null
-  if (!stats.isFile() || stats.size > MAX_STATE_BYTES) throw new Error('The new state must be a file of at most 1 MB')
+  if (!stats.isFile() || stats.size > CHECK_LIMITS.stateBytes) throw new Error('The new state must be a file of at most 1 MB')
   return readFileSync(file)
 }
 

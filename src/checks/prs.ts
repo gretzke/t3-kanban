@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { buffer, text as textOf } from 'node:stream/consumers'
-import type { PrCheck, PrEvent } from '../shared/types.ts'
+import { CHECK_LIMITS, type PrCheck, type PrEvent } from '../shared/types.ts'
 
 /*
  * The built-in check for pull requests. The runner starts it as a program of its own, with the contract of each
@@ -13,14 +13,12 @@ import type { PrCheck, PrEvent } from '../shared/types.ts'
 const MAX_PULLS = 200
 const DETAILS_IN_QUERY = 10
 const MAX_LINE_BYTES = 40 * 1024
-/** The runner allows 100 KB. */
-const MAX_OUTPUT_BYTES = 90 * 1024
-/** Of the runner. */
-const MAX_STATE_BYTES = 1024 * 1024
+const MAX_OUTPUT_BYTES = CHECK_LIMITS.outputBytes - 10 * 1024
 const MAX_TEXT = 4000
 const MAX_SHORT_TEXT = 300
 const MAX_FAILED_CHECKS = 20
 const MAX_CHECK_NAME = 100
+const MAX_FORGOTTEN = 300
 const FORGET_MS = 7 * 24 * 3_600_000
 
 /* The queries */
@@ -28,9 +26,13 @@ const FORGET_MS = 7 * 24 * 3_600_000
 const ACTOR = '{ __typename login }'
 const IDENTITY = 'id number title url state updatedAt headRefOid repository { nameWithOwner }'
 
-/** The advanced search needs OR between repositories. In the other one the meaning of a space can change. */
-const SEARCH = `query($q: String!, $after: String) {
+/**
+ * The advanced search needs OR between repositories. In the other one the meaning of a space can change. The search
+ * finds nothing in a repository that is gone or has another name, so the query also asks for each one.
+ */
+const searchQuery = (repos: string[]) => `query($q: String!, $after: String${repos.map((_, n) => `, $owner${n}: String!, $name${n}: String!`).join('')}) {
   viewer { login }
+  ${repos.map((_, n) => `r${n}: repository(owner: $owner${n}, name: $name${n}) { nameWithOwner }`).join('\n  ')}
   search(query: $q, type: ISSUE_ADVANCED, first: 25, after: $after) {
     issueCount
     pageInfo { hasNextPage endCursor }
@@ -107,8 +109,8 @@ interface EndedPull extends Pull {
 }
 
 interface Details {
-  /** Reviews and comments. Only some of them can be news. */
-  texts: { hash: string; entry: Entry | null }[]
+  /** Reviews and comments. Without an entry it is no news. One that waits is news if its thread opens again. */
+  texts: { hash: string; entry: Entry | null; isWaiting: boolean }[]
   failedChecks: string[]
   unresolvedThreads: number
   unresolvedBotThreads: number
@@ -120,8 +122,10 @@ type Entry = { event: PrEvent; at?: string } & Record<string, unknown>
 interface Known {
   /** Empty if something waits that did not fit into the output. */
   updatedAt: string
-  /** Hashes of the reviews and comments. */
+  /** Hashes of the reviews and comments that the last answer had and that need no news any more. */
   texts: string[]
+  /** Hashes that were in an answer before. After a deletion GitHub gives an older comment again. */
+  forgotten: string[]
   /** Hashes of the reviews that approve. */
   approvals: string[]
   /** The state of an approved pull request that was told last. */
@@ -129,17 +133,21 @@ interface Known {
   /** The head commit whose failure was told. */
   failedCommit: string | null
   hasConflict: boolean
-  /** Since then GitHub does not know it. */
+  /** It was closed without a merge, and that was told. It can open again. */
+  isClosed: boolean
+  /** Since then it is not in the search. After 7 days it leaves the state. */
   missingSince: string | null
 }
 
 const UNKNOWN: Known = {
   updatedAt: '',
   texts: [],
+  forgotten: [],
   approvals: [],
   settled: null,
   failedCommit: null,
   hasConflict: false,
+  isClosed: false,
   missingSince: null,
 }
 
@@ -168,7 +176,7 @@ async function query(text: string, variables: [string, string][]): Promise<Field
   const answer = parse(output)
   const errors = Array.isArray(answer?.errors) ? answer.errors : []
   // gh also fails for a pull request that is gone. GitHub gives null for it, and the other ones are complete.
-  const isComplete = answer !== null && (errors.length > 0 ? errors.every(isGone) : code === 0)
+  const isComplete = answer !== null && (errors.length > 0 ? errors.every((error) => isGone(error, answer.data)) : code === 0)
   if (isComplete) return record(answer, 'data')
   const messages = errors.map((error) => (isRecord(error) ? String(error.message) : '')).join('\n')
   throw new CheckError(errorText.trim() || messages.trim() || 'gh gave an answer that is not JSON', code || 1)
@@ -196,8 +204,11 @@ function parse(text: string): Fields | null {
   }
 }
 
-function isGone(error: unknown): boolean {
-  return isRecord(error) && error.type === 'NOT_FOUND' && Array.isArray(error.path) && error.path[0] === 'nodes'
+/** The error of a whole pull request, and not of a part of it. */
+function isGone(error: unknown, data: unknown): boolean {
+  if (!isRecord(error) || error.type !== 'NOT_FOUND' || !Array.isArray(error.path) || error.path.length !== 2) return false
+  const [field, index] = error.path as unknown[]
+  return field === 'nodes' && typeof index === 'number' && isRecord(data) && Array.isArray(data.nodes) && data.nodes[index] === null
 }
 
 /* Checked reading of an answer. A missing field ends the check, so that it never counts as "nothing new". */
@@ -332,7 +343,11 @@ async function searchPulls(check: PrCheck): Promise<{ me: string; pulls: OpenPul
   const found = new Map<string, OpenPull>()
   let after: string | null = null
   for (;;) {
-    const data: Fields = await query(SEARCH, [['q', words], ...(after === null ? [] : [['after', after] as [string, string]])])
+    const data: Fields = await query(
+      searchQuery(after === null ? repos : []),
+      after === null ? [['q', words], ...repos.flatMap(repoVariables)] : [['q', words], ['after', after]],
+    )
+    if (after === null) checkNames(repos, data)
     const search = record(data, 'search')
     if (typeof search.issueCount !== 'number') throw wrong('issueCount')
     for (const node of nodes(data, 'search')) {
@@ -346,6 +361,19 @@ async function searchPulls(check: PrCheck): Promise<{ me: string; pulls: OpenPul
     if (!boolean(page, 'hasNextPage')) return { me: string(record(data, 'viewer'), 'login'), pulls: [...found.values()] }
     after = string(page, 'endCursor')
   }
+}
+
+function repoVariables(repo: string, index: number): [string, string][] {
+  const [owner, name] = repo.split('/') as [string, string]
+  return [[`owner${index}`, owner], [`name${index}`, name]]
+}
+
+/** GitHub also answers to the old name of a repository. */
+function checkNames(repos: string[], data: Fields): void {
+  repos.forEach((repo, index) => {
+    const name = string(record(data, `r${index}`), 'nameWithOwner')
+    if (name.toLowerCase() !== repo.toLowerCase()) throw new CheckError(`${repo} is now ${name}. Change the check.`)
+  })
 }
 
 /** For each id its pull request, or null if GitHub does not know it any more. */
@@ -374,10 +402,11 @@ async function readDetails(pulls: OpenPull[], me: string, withBots: boolean): Pr
     const ofBots = open.filter((thread) => nodes(thread, 'start').some(isBot)).length
     details.set(id, {
       texts: [...reviewTexts(pull), ...commentTexts(pull), ...threads.flatMap(threadTexts)]
-        .map(({ node, entry }) => ({
-          hash: hashOf(string(node, 'id')),
-          entry: loginOf(node) === me || (!withBots && isBot(node)) ? null : entry,
-        }))
+        .map(({ node, entry, isResolved = false }) => {
+          const counts = loginOf(node) !== me && (withBots || !isBot(node))
+          const isNews = counts && !isResolved
+          return { hash: hashOf(string(node, 'id')), entry: isNews ? entry : null, isWaiting: counts && isResolved }
+        })
         .sort((a, b) => Date.parse(a.entry?.at ?? '1970') - Date.parse(b.entry?.at ?? '1970')),
       failedChecks: failedChecks(pull),
       unresolvedThreads: withBots ? open.length : open.length - ofBots,
@@ -402,6 +431,8 @@ async function olderThreads(id: string, lastPage: Fields): Promise<Fields[]> {
 interface FoundText {
   node: Fields
   entry: Entry | null
+  /** Its thread is resolved. */
+  isResolved?: boolean
 }
 
 function reviewTexts(pull: Fields): FoundText[] {
@@ -433,7 +464,7 @@ function commentTexts(from: Fields, place: Fields = {}): FoundText[] {
 
 function threadTexts(thread: Fields): FoundText[] {
   const texts = commentTexts(thread, { path: cut(string(thread, 'path'), MAX_SHORT_TEXT), line: thread.line ?? null })
-  return boolean(thread, 'isResolved') ? texts.map(({ node }) => ({ node, entry: null })) : texts
+  return texts.map((text) => ({ ...text, isResolved: boolean(thread, 'isResolved') }))
 }
 
 const GOOD_ENDS = [null, 'SUCCESS', 'NEUTRAL', 'SKIPPED', 'STALE', 'PENDING', 'EXPECTED']
@@ -500,33 +531,43 @@ function approvalNews(pull: OpenPull, { unresolvedThreads }: Details, known: Kno
       entries: entries.length > 0 ? entries : [{ event: 'approval', changed: true }],
       tell: (next) => {
         next.approvals = approvals.map(({ hash }) => hash)
-        if (isSettled) next.settled = settled
+        // When it is settled again it is news, also if it is the same as before this approval.
+        next.settled = isSettled ? settled : null
       },
     },
   ]
 }
 
 function textNews({ texts }: Details, known: Known): News[] {
-  const old = new Set(known.texts)
+  const old = new Set([...known.texts, ...known.forgotten])
   return texts.flatMap(({ hash, entry }) =>
     entry === null || old.has(hash) ? [] : [{ entries: [entry], tell: (next) => void next.texts.push(hash) }],
   )
 }
 
-/** What the state keeps before something is told. Ids that GitHub does not give any more are forgotten. */
+/** What the state keeps before something is told. */
 function carryOver(pull: OpenPull, details: Details | undefined, known: Known): Known {
-  const old = new Set(known.texts)
   const { mergeable, approvals, updatedAt } = pull
   return {
     ...known,
+    ...(details && carryTexts(details, known)),
     updatedAt,
-    texts: details
-      ? details.texts.filter(({ hash, entry }) => entry === null || old.has(hash)).map(({ hash }) => hash)
-      : known.texts,
     approvals: approvals.map(({ hash }) => hash).filter((hash) => known.approvals.includes(hash)),
     hasConflict: known.hasConflict && mergeable !== 'MERGEABLE',
+    isClosed: false,
     missingSince: null,
   }
+}
+
+function carryTexts(details: Details, known: Known): Pick<Known, 'texts' | 'forgotten'> {
+  const old = new Set([...known.texts, ...known.forgotten])
+  const texts = details.texts
+    .filter(({ hash, entry, isWaiting }) => old.has(hash) || (entry === null && !isWaiting))
+    .map(({ hash }) => hash)
+  const present = new Set(texts)
+  // The oldest ones are at the start.
+  const forgotten = [...known.forgotten, ...known.texts].filter((hash) => !present.has(hash))
+  return { texts, forgotten: forgotten.slice(-MAX_FORGOTTEN) }
 }
 
 function jsonBytes(value: unknown): number {
@@ -541,40 +582,53 @@ function toLine(value: unknown): string {
   )
 }
 
-function lineOf(pull: OpenPull, details: Details, news: Entry[]): object {
+/** Not complete means that more news of this pull request comes with the next check. */
+function lineOf(pull: OpenPull, details: Details, news: Entry[], isComplete: boolean): object {
   const { name, url, title, author, headCommit, isDraft, reviewDecision, checks, mergeable } = pull
   const { failedChecks, unresolvedThreads, unresolvedBotThreads } = details
   const approvals = pull.approvals.map(({ by, commit }) => ({ by, commit, isHead: commit === headCommit }))
   const facts = { pr: name, url, title, author, headCommit, isDraft, reviewDecision, approvals, checks, failedChecks }
-  return { ...facts, mergeable, unresolvedThreads, unresolvedBotThreads, news }
+  return { ...facts, mergeable, unresolvedThreads, unresolvedBotThreads, isComplete, news }
 }
 
-/** The line of a pull request, if it has news, and what the state keeps when the line was written. */
-function report(pull: OpenPull, details: Details | undefined, known: Known, events: PrEvent[]): { line: string | null; next: Known } {
-  const next = carryOver(pull, details, known)
+interface Report {
+  /** Null without news. */
+  line: string | null
+  /** For the state when the line was written, or without a line. */
+  told: Known
+  /** For the state when the line must wait. */
+  untold: Known
+}
+
+function report(pull: OpenPull, details: Details | undefined, known: Known, events: PrEvent[]): Report {
+  const base = carryOver(pull, details, known)
+  const untold = { ...base, updatedAt: '' }
   // Either nothing changed, or it disappeared after the search. Then the next check looks again.
-  if (!details) return { line: null, next: { ...next, updatedAt: known.updatedAt } }
+  if (!details) return { line: null, told: { ...base, updatedAt: known.updatedAt }, untold }
+  const next = { ...base, texts: [...base.texts] }
   const all = [
     ...approvalNews(pull, details, known),
     ...checkNews(pull, known),
     ...conflictNews(pull, known),
     ...textNews(details, known),
   ]
-  const told: Entry[] = []
-  let size = jsonBytes(lineOf(pull, details, []))
+  const news: Entry[] = []
+  let isComplete = true
+  let size = jsonBytes(lineOf(pull, details, [], false))
   for (const { entries, tell } of all) {
     if (events.includes(entries[0]!.event)) {
       size += jsonBytes(entries)
       if (size > MAX_LINE_BYTES) {
         // The rest comes with the next check.
+        isComplete = false
         next.updatedAt = ''
         break
       }
-      told.push(...entries)
+      news.push(...entries)
     }
     tell(next)
   }
-  return { line: told.length === 0 ? null : toLine(lineOf(pull, details, told)), next }
+  return { line: news.length === 0 ? null : toLine(lineOf(pull, details, news, isComplete)), told: next, untold }
 }
 
 function endedLine({ name, url, title, author, headCommit, commit, by, at, isMerged }: EndedPull): string {
@@ -593,10 +647,11 @@ function readState(file: string): State {
 
 function isKnown(value: unknown): value is Known {
   if (!isRecord(value)) return false
-  const { updatedAt, texts, approvals, settled, failedCommit, hasConflict, missingSince } = value
+  const { updatedAt, texts, forgotten, approvals, settled, failedCommit, hasConflict, isClosed, missingSince } = value
   const areTexts = (items: unknown) => Array.isArray(items) && items.every((item) => typeof item === 'string')
   const areOptional = [settled, failedCommit, missingSince].every((item) => item === null || typeof item === 'string')
-  return typeof updatedAt === 'string' && areTexts(texts) && areTexts(approvals) && areOptional && typeof hasConflict === 'boolean'
+  const areBooleans = typeof hasConflict === 'boolean' && typeof isClosed === 'boolean'
+  return typeof updatedAt === 'string' && [texts, forgotten, approvals].every(areTexts) && areOptional && areBooleans
 }
 
 /* The check */
@@ -625,27 +680,28 @@ async function run(check: PrCheck, stateFile: string): Promise<string> {
     return hasNews || pull.approvals.length > 0 || pull.updatedAt !== known.updatedAt
   }
   const details = await readDetails([...open.values()].filter(needsDetails), me, withBots)
-  const ended = await readEnded([...state.keys()].filter((id) => !open.has(id)))
+  const missing = [...state].filter(([id]) => !open.has(id))
+  // One that is closed comes back with the search if it opens again.
+  const ended = await readEnded(missing.filter(([, { isClosed }]) => !isClosed).map(([id]) => id))
 
-  for (const [id, pull] of ended) {
-    const known = state.get(id)!
-    if (pull === null) {
-      const missingSince = known.missingSince ?? new Date().toISOString()
-      if (Date.now() - Date.parse(missingSince) < FORGET_MS) next.set(id, { ...known, missingSince })
-      continue
-    }
-    const isNews = !pull.isOpen && !(pull.isMerged && pull.by === me) && events.includes('closed')
-    if (pull.isOpen || (isNews && !write(endedLine(pull)))) next.set(id, { ...known, missingSince: null })
+  for (const [id, old] of missing) {
+    const time = new Date().toISOString()
+    const known = { ...old, missingSince: old.missingSince ?? time }
+    const pull = ended.get(id)
+    if (pull && !pull.isOpen) {
+      const isNews = !(pull.isMerged && pull.by === me) && events.includes('closed')
+      if (isNews && !write(endedLine(pull))) next.set(id, known)
+      else if (!pull.isMerged) next.set(id, { ...known, isClosed: true, missingSince: time })
+    } else if (Date.now() - Date.parse(known.missingSince) < FORGET_MS) next.set(id, known)
   }
   for (const [id, pull] of open) {
     const known = state.get(id) ?? UNKNOWN
     const result = report(pull, details.get(id), known, events)
-    const isWritten = result.line === null || write(result.line)
-    next.set(id, isWritten ? result.next : { ...known, updatedAt: '' })
+    next.set(id, result.line === null || write(result.line) ? result.told : result.untold)
   }
 
   const text = JSON.stringify({ version: 1, pulls: Object.fromEntries(next) })
-  if (Buffer.byteLength(text) > MAX_STATE_BYTES) {
+  if (Buffer.byteLength(text) > CHECK_LIMITS.stateBytes) {
     throw new CheckError('The pull requests have too many comments. Choose fewer repositories or an author.')
   }
   writeFileSync(stateFile, text)

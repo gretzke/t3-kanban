@@ -323,6 +323,9 @@ export type StandingCheck = { kind: 'script'; script: string } | PrCheck
 export const PR_EVENTS = ['approval', 'comments', 'checks', 'conflict', 'closed'] as const
 export type PrEvent = (typeof PR_EVENTS)[number]
 
+/** For the output and the state of each check. The runner sets them, and the built-in check stays below them. */
+export const CHECK_LIMITS = { outputBytes: 100 * 1024, stateBytes: 1024 * 1024 } as const
+
 /** The built-in check for the open pull requests on GitHub. It has at least one repository or an author. */
 export interface PrCheck {
   kind: 'prs'
