@@ -155,6 +155,7 @@ Tickets in Todo:
 - DEMO-4 Ticket 4
 
 Read a ticket with \`${join(board.home, 'bin/kanban')} show <KEY>\`. The kanban board sent this message for the user.
+Do the work and update the board. Write no status in the chat: if the turn needs a final text, write only \`.\`
 Reference: kb-1`,
   )
   if (version === 5) assert.match(stall!, /^Agents without activity:\n- "Fix the login" shows no activity for 23 min\..+Reference: kb-2$/s)

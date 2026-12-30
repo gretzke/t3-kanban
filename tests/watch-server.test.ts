@@ -31,7 +31,7 @@ test('an agent of each kind gives one message on an idle board, also after a cra
     '- "Owner: search" shows no activity for 23 min. Thread: quiet',
     '- "Tests for search" (started by "Owner: search") shows no activity for 25 min. Thread: child',
   ])
-  assert.match(message!, /`[^`]*kanban agents`.*\n\nThe kanban board sent this message\. The user did not write it\.\nReference: kb-/)
+  assert.match(message!, /`[^`]*kanban agents`.*\n\nThe kanban board sent this message\. The user did not write it\.\nDo the work and update the board\. .+\nReference: kb-/)
   await stateIs(board, 'sent')
   await board.kill()
   await board.start()

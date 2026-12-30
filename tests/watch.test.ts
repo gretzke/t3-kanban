@@ -152,6 +152,7 @@ test('the text of each kind of stall', () => {
 Look at each one with \`kanban agents\` and read its thread. If it hangs, cancel it and start it again, or tell the agent that started it. If it lost its background task, send it a message to continue. If it works or has finished, do nothing. The board sends one message for each stall.
 
 The kanban board sent this message. The user did not write it.
+Do the work and update the board. Write no status in the chat: if the turn needs a final text, write only \`.\`
 Reference: kb-1`,
   )
 })

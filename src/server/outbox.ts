@@ -1056,6 +1056,7 @@ function textOf(app: App, message: MessageRow): string {
       `Q-${question.number}`,
       question.question,
       { text: answer.text, ownWords: answer.option === null },
+      message.target === projectById(app, message.project_id).orchestrator_thread_id,
       message.ref,
     )
   }
