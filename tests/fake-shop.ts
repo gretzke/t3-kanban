@@ -65,7 +65,12 @@ export interface CheckResult {
 export class FakeShop {
   readonly folder: string
   readonly pulls: FakePull[] = []
-  settings: { login: string; fail?: { on?: 'search' | 'nodes'; exit: number; output?: string; error?: string } } = { login: 'worker' }
+  settings: {
+    login: string
+    /** The new name of a repository, or null for one that does not exist. */
+    names?: Record<string, string | null>
+    fail?: { on?: 'search' | 'nodes'; exit: number; output?: string; error?: string }
+  } = { login: 'worker' }
   #ids = 0
   #time = Date.parse('2030-01-04T00:00:00Z')
 

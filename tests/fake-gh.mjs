@@ -1,6 +1,7 @@
 /**
  * A gh for the tests. The first argument is a folder of the test with prs.json (a list of pull requests) and
- * gh.json ({ login, fail?: { on?, exit, output?, error? } }). It records each call in calls.jsonl.
+ * gh.json ({ login, names?, fail?: { on?, exit, output?, error? } }). It records each call in calls.jsonl.
+ * names has the new name of a repository, or null for one that does not exist.
  * It answers only the fields that a query names.
  */
 import { appendFileSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
@@ -9,7 +10,7 @@ import { join } from 'node:path'
 const [folder, ...args] = process.argv.slice(2)
 const read = (name) => JSON.parse(readFileSync(join(folder, name), 'utf8'))
 const pulls = read('prs.json')
-const { login, fail } = read('gh.json')
+const { login, fail, names = {} } = read('gh.json')
 appendFileSync(join(folder, 'calls.jsonl'), `${JSON.stringify(args)}\n`)
 
 const end = (code, output = '', error = '') => {
@@ -36,14 +37,40 @@ function answerQuery() {
   const kind = query.includes('search(') ? 'search' : query.includes('nodes(ids:') ? 'nodes' : 'node'
   if (fail && (fail.on ?? kind) === kind) return end(fail.exit, fail.output, fail.error)
   const words = new Set(query.match(/\w+/g))
-  if (kind === 'search') return end(0, JSON.stringify({ data: named(search(values), words) }))
+  if (kind === 'search') return answer({ ...search(values), ...repositories(values) }, words)
   if (kind === 'node') return end(0, JSON.stringify({ data: named({ node: toNode(find(values.id), values) }, words) }))
   const nodes = values.ids.map((id) => find(id) && toNode(find(id), values))
   const errors = nodes.flatMap((node, index) =>
-    node ? [] : [{ type: 'NOT_FOUND', path: ['nodes', index], message: 'Could not resolve to a node' }],
+    node ? [] : [notFoundError(['nodes', index], 'Could not resolve to a node')],
   )
-  const answer = { data: named({ nodes }, words), ...(errors.length > 0 ? { errors } : {}) }
-  end(errors.length > 0 ? 1 : 0, JSON.stringify(answer), errors.map(({ message }) => `gh: ${message}\n`).join(''))
+  answer({ nodes }, words, errors)
+}
+
+/** gh also prints an answer with errors. */
+function answer(data, words, errors = notFound(data)) {
+  const text = JSON.stringify({ data: named(data, words), ...(errors.length > 0 ? { errors } : {}) })
+  end(errors.length > 0 ? 1 : 0, text, errors.map(({ message }) => `gh: ${message}\n`).join(''))
+}
+
+function notFoundError(path, message) {
+  return { type: 'NOT_FOUND', path, message }
+}
+
+/** Repositories that do not exist. */
+function notFound(data) {
+  const missing = Object.keys(data).filter((name) => data[name] === null)
+  return missing.map((name) => notFoundError([name], 'Could not resolve to a Repository'))
+}
+
+/** For each alias in the query, for example r0: repository(owner: $owner0, name: $name0). */
+function repositories(values) {
+  const found = {}
+  for (const [, alias, owner, name] of values.query.matchAll(/(\w+): repository\(owner: \$(\w+), name: \$(\w+)\)/g)) {
+    const given = `${values[owner]}/${values[name]}`
+    const current = given in names ? names[given] : given
+    found[alias] = current === null ? null : { nameWithOwner: current }
+  }
+  return found
 }
 
 function find(id) {
@@ -167,8 +194,10 @@ function answerPull(command, words) {
   const pull = pulls.find((item) => item.repo === options['--repo'] && String(item.number) === number)
   if (!pull) return end(1, '', 'no pull request found, name it with --repo\n')
   if (command === 'view') {
-    const { state, head, reviewDecision, mergeable, isDraft } = pull
-    return end(0, `${JSON.stringify({ state, headRefOid: head, reviewDecision, mergeable, isDraft })}\n`)
+    const fields = viewFields(pull)
+    const wanted = options['--json']?.split(',') ?? []
+    if (wanted.length === 0 || !wanted.every((name) => name in fields)) return end(1, '', 'Unknown JSON field\n')
+    return end(0, `${JSON.stringify(Object.fromEntries(wanted.map((name) => [name, fields[name]])))}\n`)
   }
   if (command !== 'merge') return end(1, '', `unknown command pr ${command}\n`)
   if (flags.length !== 1 || !['--squash', '--merge', '--rebase'].includes(flags[0])) {
@@ -181,4 +210,18 @@ function answerPull(command, words) {
   writeFileSync(join(folder, 'prs.tmp'), JSON.stringify(pulls))
   renameSync(join(folder, 'prs.tmp'), join(folder, 'prs.json'))
   end(0)
+}
+
+/** gh prints an empty text where the API gives null. */
+function viewFields(pull) {
+  const { number, title, state, head, reviewDecision, mergeable, isDraft, checks } = pull
+  const reviews = pull.reviews.map(({ by, at, body, state, commit }) => {
+    return { author: { login: by }, body, commit: toCommit(commit), state, submittedAt: at }
+  })
+  const isRunning = checks === 'PENDING' || checks === 'EXPECTED'
+  const conclusion = isRunning ? '' : checks
+  const check = { __typename: 'CheckRun', name: 'test', status: isRunning ? 'IN_PROGRESS' : 'COMPLETED', conclusion }
+  const statusCheckRollup = checks === null ? [] : [check]
+  const facts = { number, title, state, headRefOid: head, isDraft, mergeable, reviewDecision: reviewDecision ?? '' }
+  return { ...facts, reviews, statusCheckRollup }
 }

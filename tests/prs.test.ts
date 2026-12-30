@@ -36,6 +36,7 @@ describe('the check for pull requests', { concurrency: 4 }, () => {
         mergeable: 'MERGEABLE',
         unresolvedThreads: 0,
         unresolvedBotThreads: 0,
+        isComplete: true,
         news: [{ event: 'approval', by: 'robin', commit: 'commit-1', at: review.at }],
       },
     ])
@@ -78,6 +79,18 @@ describe('the check for pull requests', { concurrency: 4 }, () => {
     assert.deepEqual(await shop.news(), ['#1 approval robin'])
     pull.checks = 'EXPECTED'
     assert.deepEqual(await shop.news(), [])
+    pull.checks = 'SUCCESS'
+    assert.deepEqual(await shop.news(), ['#1 approval changed'])
+    assert.deepEqual(await shop.news(), [])
+  })
+
+  test('an approval while the checks run again on a head that was ready before', async (t) => {
+    const { shop, pull } = await knownPull(t)
+    shop.review(pull, 'APPROVED')
+    assert.deepEqual(await shop.news(), ['#1 approval robin'])
+    pull.checks = 'PENDING'
+    shop.review(pull, 'APPROVED', { by: 'sam' })
+    assert.deepEqual(await shop.news(), ['#1 approval sam'])
     pull.checks = 'SUCCESS'
     assert.deepEqual(await shop.news(), ['#1 approval changed'])
     assert.deepEqual(await shop.news(), [])
@@ -168,14 +181,52 @@ describe('the check for pull requests', { concurrency: 4 }, () => {
     thread.comments.push(shop.text('Still wrong'))
     pull.updatedAt = shop.now()
     assert.deepEqual(await shop.news(), ['#1 comments robin Still wrong'])
-    // A comment in a resolved thread is no news, also not when the thread opens again.
+    // A comment in a resolved thread is no news until the thread opens again.
     thread.isResolved = true
     thread.comments.push(shop.text('Thanks'))
     pull.updatedAt = shop.now()
     assert.deepEqual(await shop.news(), [])
     thread.isResolved = false
     pull.updatedAt = shop.now()
+    assert.deepEqual(await shop.news(), ['#1 comments robin Thanks'])
     assert.deepEqual(await shop.news(), [])
+  })
+
+  test('comments of a resolved thread that never count', async (t) => {
+    const { shop, pull } = await knownPull(t)
+    const thread = shop.thread(pull, 'Mine', 'worker')
+    thread.comments.push(shop.text('Automatic', 'helper[bot]'))
+    thread.isResolved = true
+    assert.deepEqual(await shop.news(), [])
+    thread.isResolved = false
+    pull.updatedAt = shop.now()
+    assert.deepEqual(await shop.news(), [])
+  })
+
+  test('a deleted comment does not bring back an old one', async (t) => {
+    const shop = new FakeShop(temporaryFolder(t))
+    const pull = shop.open()
+    for (let number = 0; number < 50; number++) shop.comment(pull, `old ${number}`)
+    assert.equal((await shop.news()).length, 50)
+    for (let number = 0; number < 10; number++) shop.comment(pull, `new ${number}`)
+    assert.equal((await shop.news()).length, 10)
+    // GitHub gives 10 older ones again.
+    pull.comments.splice(50, 10)
+    pull.updatedAt = shop.now()
+    assert.deepEqual(await shop.news(), [])
+    assert.equal(shop.state.pulls.PR_1.forgotten.length, 10)
+  })
+
+  test('the state keeps the 300 hashes that it forgot last', async (t) => {
+    const { shop, pull } = await knownPull(t)
+    const { state } = shop
+    const hashes = Array.from({ length: 305 }, (_, index) => `hash-${index}`)
+    Object.assign(state.pulls.PR_1, { forgotten: hashes.slice(0, 299), texts: hashes.slice(299) })
+    writeFileSync(shop.stateFile, JSON.stringify(state))
+    shop.comment(pull, 'Hello', 'worker')
+    assert.deepEqual(await shop.news(), [])
+    assert.deepEqual(shop.state.pulls.PR_1.forgotten, hashes.slice(5))
+    assert.equal(shop.state.pulls.PR_1.texts.length, 1)
   })
 
   test('a comment that was written before the last check and published after it', async (t) => {
@@ -271,9 +322,10 @@ describe('the check for pull requests', { concurrency: 4 }, () => {
       news: [{ event: 'closed', isMerged: true, by: 'robin', commit: 'merge-1', at: merged.updatedAt }],
     })
     assert.deepEqual([lines[1].news[0].isMerged, lines[1].news[0].commit], [false, null])
-    assert.deepEqual(Object.keys(shop.state.pulls), ['PR_4', 'PR_5'])
+    assert.deepEqual(Object.keys(shop.state.pulls), ['PR_3', 'PR_4', 'PR_5'])
     late.isInSearch = true
     assert.deepEqual(await shop.news(), [])
+    assert.equal(shop.state.pulls.PR_5.missingSince, null)
 
     const { state } = shop
     const days = (count: number) => new Date(Date.now() - count * 24 * 3_600_000).toISOString()
@@ -281,10 +333,53 @@ describe('the check for pull requests', { concurrency: 4 }, () => {
     writeFileSync(shop.stateFile, JSON.stringify(state))
     assert.deepEqual(await shop.news(), [])
     assert.ok('PR_4' in shop.state.pulls)
-    state.pulls.PR_4.missingSince = days(8)
+    for (const id of ['PR_3', 'PR_4']) state.pulls[id].missingSince = days(8)
     writeFileSync(shop.stateFile, JSON.stringify(state))
     assert.deepEqual(await shop.news(), [])
     assert.deepEqual(Object.keys(shop.state.pulls), ['PR_5'])
+    // It is open, but for example its repository is archived.
+    late.isInSearch = false
+    assert.deepEqual(await shop.news(), [])
+    const next = shop.state
+    assert.notEqual(next.pulls.PR_5.missingSince, null)
+    next.pulls.PR_5.missingSince = days(8)
+    writeFileSync(shop.stateFile, JSON.stringify(next))
+    assert.deepEqual(await shop.news(), [])
+    assert.deepEqual(shop.state.pulls, {})
+  })
+
+  test('a closed pull request that opens again goes on as before', async (t) => {
+    const { shop, pull } = await knownPull(t)
+    shop.comment(pull, 'Old')
+    assert.deepEqual(await shop.news(), ['#1 comments robin Old'])
+    for (let round = 0; round < 2; round++) {
+      pull.state = 'CLOSED'
+      pull.updatedAt = shop.now()
+      assert.deepEqual(await shop.news(), ['#1 closed closed'])
+      const { output, calls } = await shop.check()
+      assert.deepEqual([output, calls.length], ['', 1])
+      pull.state = 'OPEN'
+      shop.comment(pull, `New ${round}`)
+      assert.deepEqual(await shop.news(), [`#1 comments robin New ${round}`])
+      assert.deepEqual([shop.state.pulls.PR_1.isClosed, shop.state.pulls.PR_1.missingSince], [false, null])
+    }
+  })
+
+  test('a repository without its name of the check ends it with an error', async (t) => {
+    const { shop, pull } = await knownPull(t)
+    shop.comment(pull, 'Hello')
+    const before = readFileSync(shop.stateFile, 'utf8')
+    const repos = ['acme/shop', 'acme/old']
+    shop.settings.names = { 'acme/old': 'acme/new' }
+    const renamed = await shop.check({ repos })
+    assert.deepEqual([renamed.code, renamed.output, renamed.error], [1, '', 'acme/old is now acme/new. Change the check.\n'])
+    shop.settings.names = { 'acme/old': null }
+    const missing = await shop.check({ repos })
+    assert.deepEqual([missing.code, missing.output], [1, ''])
+    assert.match(missing.error, /Could not resolve to a Repository/)
+    assert.equal(readFileSync(shop.stateFile, 'utf8'), before)
+    shop.settings.names = { 'acme/old': 'Acme/Old' }
+    assert.deepEqual(await shop.news({ repos }), ['#1 comments robin Hello'])
   })
 
   test('all threads of an approved pull request count', async (t) => {
@@ -309,7 +404,7 @@ describe('the check for pull requests', { concurrency: 4 }, () => {
     const [command, api, , query, ...variables] = calls[0]!
     assert.deepEqual([command, api], ['api', 'graphql'])
     assert.match(query!, /latestOpinionatedReviews\(first: 50, writersOnly: true\)/)
-    assert.deepEqual(variables, ['-f', 'q=is:pr is:open archived:false (repo:acme/shop) author:dana'])
+    assert.deepEqual(variables, ['-f', 'q=is:pr is:open archived:false (repo:acme/shop) author:dana', '-f', 'owner0=acme', '-f', 'name0=shop'])
   })
 
   test('an event that is switched off is no output, and the state moves on', async (t) => {
@@ -358,6 +453,7 @@ describe('the check for pull requests', { concurrency: 4 }, () => {
     for (let round = 0; round < 4; round++) {
       const { output, lines } = await shop.check()
       assert.ok(Buffer.byteLength(output) <= 40 * 1024)
+      assert.deepEqual(lines.map(({ isComplete }) => isComplete), [round === 3])
       for (const { text } of lines.flatMap(({ news }) => news)) {
         assert.match(text, /x \[cut, the text has 5002 characters\]$/)
         assert.ok(text.length < 4050)
@@ -366,6 +462,36 @@ describe('the check for pull requests', { concurrency: 4 }, () => {
     }
     assert.deepEqual(seen, Array.from({ length: 30 }, (_, index) => String(index + 10)))
     assert.deepEqual(await shop.news(), [])
+  })
+
+  test('an approval says if comments are still missing in its line', async (t) => {
+    const { shop, pull } = await knownPull(t)
+    for (let number = 0; number < 12; number++) shop.comment(pull, 'x'.repeat(4000))
+    shop.comment(pull, 'Please fix this before merging')
+    shop.review(pull, 'APPROVED')
+    const [line] = (await shop.check()).lines
+    assert.deepEqual([line.news[0].event, line.isComplete], ['approval', false])
+    assert.ok(!JSON.stringify(line).includes('Please'))
+    const [next] = (await shop.check()).lines
+    assert.deepEqual([next.news.at(-1).text, next.isComplete], ['Please fix this before merging', true])
+  })
+
+  test('a pull request that waits for the next check keeps what is over', async (t) => {
+    const shop = new FakeShop(temporaryFolder(t))
+    const pulls = [shop.open(), shop.open(), shop.open({ mergeable: 'CONFLICTING' })]
+    const last = pulls[2]!
+    const approval = shop.review(last, 'APPROVED')
+    assert.deepEqual(await shop.news(), ['#3 approval robin', '#3 conflict'])
+    for (const pull of pulls) for (let number = 0; number < 9; number++) shop.comment(pull, `${number}${'x'.repeat(4000)}`)
+    last.mergeable = 'MERGEABLE'
+    approval.state = 'DISMISSED'
+    const { lines } = await shop.check()
+    assert.deepEqual(lines.map(({ pr }) => pr), ['acme/shop#1', 'acme/shop#2'])
+    const { hasConflict, approvals, updatedAt, texts } = shop.state.pulls.PR_3
+    assert.deepEqual([hasConflict, approvals, updatedAt, texts.length], [false, [], '', 1])
+    last.mergeable = 'CONFLICTING'
+    const [line] = (await shop.check()).lines
+    assert.deepEqual([line.pr, line.news[0].event, line.news.length], ['acme/shop#3', 'conflict', 10])
   })
 
   test('the longest texts of each kind still fit into a line', async (t) => {
@@ -429,13 +555,21 @@ describe('the check for pull requests', { concurrency: 4 }, () => {
     const { shop, pull } = await knownPull(t)
     shop.comment(pull, 'Hello')
     const before = readFileSync(shop.stateFile, 'utf8')
-    const missing = { data: { viewer: { login: 'worker' }, search: { issueCount: 0, nodes: [] } } }
+    const missing = { data: { viewer: { login: 'worker' }, r0: { nameWithOwner: 'acme/shop' }, search: { issueCount: 0, nodes: [] } } }
     const cases: [NonNullable<FakeShop['settings']['fail']>, number, RegExp][] = [
       [{ exit: 4, error: 'To get started with GitHub CLI, please run:  gh auth login\n' }, 4, /gh auth login/],
       [{ exit: 0, output: '{"data":' }, 1, /not JSON/],
       [{ exit: 0, output: '' }, 1, /not JSON/],
       [{ exit: 0, output: JSON.stringify({ data: null, errors: [{ message: 'It is too much' }] }) }, 1, /^It is too much$/m],
       [{ exit: 1, output: JSON.stringify({ errors: [{ type: 'NOT_FOUND', path: ['search'] }] }), error: 'gh: No\n' }, 1, /^gh: No$/m],
+      ...[['nodes'], ['nodes', 0, 'comments'], ['nodes', 1], ['nodes', '0'], ['nodes', 0]].map(
+        (path): (typeof cases)[number] => {
+          const errors = [{ type: 'NOT_FOUND', path, message: 'Partly gone' }]
+          // The node of the last path is there.
+          const answer = { data: { nodes: [{ id: 'PR_1' }] }, errors }
+          return [{ exit: 1, output: JSON.stringify(answer), error: 'gh: Partly gone\n', on: 'nodes' }, 1, /Partly gone/]
+        },
+      ),
       [{ exit: 1, output: '{"message":"Bad credentials"}', error: 'gh: Bad credentials (HTTP 401)\n' }, 1, /HTTP 401/],
       [{ exit: 0, output: JSON.stringify(missing) }, 1, /has no valid "pageInfo"/],
       [{ exit: 0, output: '{"data":{"nodes":[{"id":"PR_1"}]}}', on: 'nodes' }, 1, /has no valid "reviewThreads"/],
@@ -448,7 +582,7 @@ describe('the check for pull requests', { concurrency: 4 }, () => {
       assert.match(result.error, message)
       assert.equal(readFileSync(shop.stateFile, 'utf8'), before)
     }
-    const noGh = await shop.check({}, '/usr/bin:/bin')
+    const noGh = await shop.check({}, temporaryFolder(t))
     assert.deepEqual([noGh.code, noGh.error], [1, 'The program gh did not start. spawn gh ENOENT\n'])
     delete shop.settings.fail
     assert.deepEqual(await shop.news(), ['#1 comments robin Hello'])
