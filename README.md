@@ -5,7 +5,7 @@ t3-kanban is a self-hosted kanban board for [T3 Code](https://t3.codes) projects
 If you are an agent and the user wants you to install the board, follow [skills/kanban/INSTALL.md](skills/kanban/INSTALL.md). If you want to use the board, follow [skills/kanban/SKILL.md](skills/kanban/SKILL.md).
 
 - Each project has one orchestrator chat in T3 Code. New Todo tickets and your comments go to that chat, and it decides who works on them.
-- Agents create, claim, tag and comment on tickets, and move them to Review.
+- Agents create, claim, tag and comment on tickets, and move them to Done.
 - Agents ask questions on the board. Your answer goes back to the thread that asked.
 - Tickets, comments and questions can have photos, videos and other files.
 - A ticket keeps its rationale: design docs with all versions, its commits and your answers. An agent finds them later from a file or a commit.
@@ -114,7 +114,7 @@ launchctl kickstart -k gui/$(id -u)/io.github.t3-kanban
 
 ## How a ticket reaches an agent
 
-The board has five columns: Backlog, Todo, In progress, Review and Done. Backlog is for ideas. Todo means that an agent can take the ticket.
+The board has five columns: Backlog, Todo, In progress, Review and Done. Backlog is for ideas. Todo means that an agent can take the ticket. Agents move finished work to Done. They use Review only for a test that you must do yourself.
 
 When you create a ticket in Todo or move it there, the server sends its key and title to the orchestrator chat. The chat reads the ticket with `kanban show`. It then does the work itself or gives it to another agent. A ticket that an agent creates or moves causes no message, except when it has a start time or comes from a [standing task](#standing-tasks).
 

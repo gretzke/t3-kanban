@@ -49,8 +49,8 @@ When new requests arrive during the work, add them to the ticket that they belon
 | `backlog` | An idea, or work that the user postponed. Do not start it on your own. |
 | `todo` | Ready to start. |
 | `in-progress` | An agent works on it now. |
-| `review` | The work is ready and the user must look at it, test it or decide. |
-| `done` | Finished. The user has nothing to do. |
+| `review` | The exception: the work is ready, but it needs a test that only the user can do. See [Review or Done](#review-or-done). |
+| `done` | Finished and checked by you or your agents. This is the normal end of a ticket. |
 
 A ticket has a priority: `urgent`, `high`, `medium` or `low`. The default is `medium`. The board and `kanban list` sort by it.
 
@@ -76,6 +76,29 @@ A time without an offset is the local time of the Mac. Use a start time only if 
 Move a ticket at the moment when its status changes. If work stops for a long time, move the ticket back to `todo` or `backlog` and say why in a comment.
 
 For work that repeats, for example to watch pull requests, use a standing task and no ticket. The `orchestrator` skill explains it.
+
+## Review or Done
+
+Move finished work to `done`. Review is a list of things that the user must do, so each ticket there costs the user time.
+
+Use `review` only if both are true:
+
+1. A check is still open that no agent can do. Examples: it needs a real phone, a purchase, a private login or another person, or the user said that they want to test or judge this result.
+2. The result is not reliable without this check, or a next step waits for it.
+
+These are not reasons for `review`:
+
+- The user could try it, or it is new or visible. Put a screenshot and the place to try it into the result comment, and move the ticket to `done`.
+- You did not run a check that an agent can run. Run it, or have an agent run it.
+- You made a choice that is easy to undo. Write it into the comment.
+- You need a decision or an approval. Ask with `kanban question ask`, and leave the ticket in `in-progress`.
+- A later measurement or follow-up is open. Create a ticket for it.
+
+The comment of a ticket in `review` starts with the one thing that the user must do, in at most 3 short steps, and says why only the user can do it.
+
+The user can comment on a ticket in `done`. The comment reaches you like any other, and you then continue the work.
+
+If a ticket in `review` does not fit these rules any more, move it to `done` yourself.
 
 ## Sub-tickets
 
@@ -125,10 +148,10 @@ A comment helps the user to understand the ticket later without the chat. Write 
 - a problem that changes the plan
 - the result, when you move the ticket to Review or Done
 
-Do not write comments about routine progress. The result comment says what works now, where to try it, and what the user must check. Attach a screenshot for each visible change:
+Do not write comments about routine progress. The result comment says what works now and where to try it. Attach a screenshot for each visible change:
 
 ```sh
-kanban move DEMO-12 review --comment "The cart shows delivery dates. Try it in the staging shop." --attach /path/cart.png
+kanban move DEMO-12 done --comment "The cart shows delivery dates. Try it in the staging shop." --attach /path/cart.png
 ```
 
 ## Questions
@@ -171,7 +194,7 @@ Before you change code that looks strange or that you do not know, run `kanban l
 ## Finish
 
 1. Record the commits and update the docs.
-2. Move the ticket to `review` if the user must look at something, else to `done`. Add the result comment.
+2. Move the ticket to `done` with the result comment. Use `review` only for the exception in [Review or Done](#review-or-done).
 3. Run `kanban list --status todo`. If there is a ticket, take the next one from the top. If there is none, stop.
 
 ## Chat

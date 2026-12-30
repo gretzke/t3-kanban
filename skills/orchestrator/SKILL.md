@@ -22,7 +22,7 @@ So keep your own context small, keep agents on one task, and wake threads rarely
 The chat is for the conversation with the user: goals, decisions, answers. The board is for the state.
 
 - Write to the user only as an answer to the user. Send no status, no progress, no "agent X is done" and no summary of running work.
-- When an agent or the board wakes you, do the work, update the board and end the turn with one short line, for example "TK-12 is in Review." T3 Code needs an end of the turn, not a report. Pictures, results and reasons go into the ticket.
+- When an agent or the board wakes you, do the work, update the board and end the turn with one short line, for example "TK-12 is done." T3 Code needs an end of the turn, not a report. Pictures, results and reasons go into the ticket.
 - The board tells the user about tickets in Review and about questions. Do not repeat this in the chat.
 - When the user asks for the state, read the board and answer from it. Name what is new or what waits for the user. Do not list everything.
 - When the user gives you a task, confirm it in one line with the ticket key.
@@ -162,5 +162,5 @@ Do not take over the work of a stalled agent yourself.
 
 1. Read the report. Do not read the full thread or the diff again.
 2. Check the proof that you asked for. If a part is missing, send the agent back once with exactly this part.
-3. Update the ticket: result comment, docs, commits, pictures, status.
+3. Update the ticket: result comment, docs, commits, pictures, status. The normal status is `done`. Use `review` only if a check is open that no agent can do, see "Review or Done" in the `kanban` skill.
 4. Start the next ticket from Todo. If nothing is left, end the turn.
