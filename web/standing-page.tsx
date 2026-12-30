@@ -2,11 +2,10 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import type { StandingDetail, StandingContent } from '../src/shared/types.ts'
 import { PageHeader, Project, Sheet, Time } from './common.tsx'
 import { Icon } from './icons.tsx'
-import { Markdown } from './markdown.ts'
 import { api } from './api.ts'
 import { refresh, standing, path } from './state.ts'
 import { shortStart, startChange, startInput } from './schedule.ts'
-import { approve, changes, editBody, outcome, values, type StandingDraft } from './standing.ts'
+import { InstructionSource, approve, changes, editBody, outcome, values, type StandingDraft } from './standing.ts'
 import { StandingForm } from './standing-form.tsx'
 import { Activity, TaskState } from './standing-list.tsx'
 
@@ -170,6 +169,7 @@ export function StandingPage({ live }: { live: StandingDetail }) {
   const [review, setReview] = useState(live)
   const [editing, setEditing] = useState(() => !!history.state?.editStanding)
   const [busy, setBusy] = useState(false)
+  const [conflict, setConflict] = useState(false)
   const [message, setMessage] = useState('')
   const [dialog, setDialog] = useState<'end' | 'hold' | null>(null)
   const title = useRef<HTMLHeadingElement>(null)
@@ -181,7 +181,7 @@ export function StandingPage({ live }: { live: StandingDetail }) {
     if (stale || ended || (live.state !== 'active' && dialog === 'hold')) setDialog(null)
   }, [stale, ended, live.state, dialog])
   const active = task.state === 'active'
-  const locked = busy || stale || ended
+  const locked = busy || stale || conflict || ended
   const showRuns = task.runs.length > 0 || active || !!task.lastCheckAt
   const monitor = showRuns && !task.needsApproval
 
@@ -223,13 +223,15 @@ export function StandingPage({ live }: { live: StandingDetail }) {
       }
       let notice = ''
       if (action === 'start') {
-        const approval = await approve(key, result.version)
+        const approval = await approve(result)
+        if (approval.conflict) {
+          if (path.peek() === route) {
+            setConflict(true)
+            window.scrollTo(0, 0)
+          }
+          return
+        }
         result = approval.task
-        if (approval.conflict)
-          notice =
-            result.state === 'ended'
-              ? 'Nothing started. This task ended.'
-              : 'Nothing started. Review version ' + result.version + '.'
       } else if (action !== 'save') {
         result = await api.standingAction(key, action, until)
         if (action === 'run') notice = 'Check requested.'
@@ -254,7 +256,7 @@ export function StandingPage({ live }: { live: StandingDetail }) {
         to="/"
         onBack={editing && !ended ? () => edit(false) : undefined}
       >
-        {!ended && !editing && !stale && (
+        {!ended && !editing && !stale && !conflict && (
           <>
             <button class="error" disabled={busy} onClick={() => setDialog('end')}>
               End
@@ -277,18 +279,26 @@ export function StandingPage({ live }: { live: StandingDetail }) {
           </>
         )}
       </PageHeader>
-      {stale && !editing && (
+      {(stale || conflict) && !editing && (
         <div class="task-notice" role="alert">
-          Version {live.version} is available.
-          <button
-            onClick={() => {
-              setReview(live)
-              setMessage('')
-              window.scrollTo(0, 0)
-            }}
-          >
-            Review
-          </button>
+          <span>
+            {conflict && 'Nothing started. '}
+            {ended ? 'This task ended.' : stale && 'Version ' + live.version + ' is available.'}
+          </span>
+          {stale && (
+            <button
+              disabled={busy}
+              onClick={() => {
+                setReview(live)
+                setConflict(false)
+                setMessage('')
+                window.scrollTo(0, 0)
+                title.current?.focus({ preventScroll: true })
+              }}
+            >
+              Review
+            </button>
+          )}
         </div>
       )}
       {message && (
@@ -320,7 +330,7 @@ export function StandingPage({ live }: { live: StandingDetail }) {
               </h1>
               {task.heldUntil && <p>Worker paused until {shortStart(task.heldUntil, new Date())}</p>}
               {task.error && task.runs[0]?.error !== task.error && <p class="error">{task.error}</p>}
-              {active && !stale && (
+              {active && !stale && !conflict && (
                 <div class="task-buttons">
                   {task.heldUntil && (
                     <button disabled={busy} onClick={() => submit('pause')}>
@@ -352,7 +362,7 @@ export function StandingPage({ live }: { live: StandingDetail }) {
             </section>
             <section class="task-instructions">
               <h2>Instructions</h2>
-              <Markdown text={content.instructions} />
+              <InstructionSource text={content.instructions} />
             </section>
             {monitor && <Settings content={content} />}
           </section>

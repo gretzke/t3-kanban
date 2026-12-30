@@ -1,3 +1,4 @@
+import { h } from 'preact'
 import type {
   StandingContent,
   StandingSummary,
@@ -6,6 +7,11 @@ import type {
   StandingRun,
 } from '../src/shared/types.ts'
 import { api, Failure } from './api.ts'
+
+// Markdown can hide link targets, definitions and fence metadata the worker reads.
+export function InstructionSource({ text }: { text: string }) {
+  return h('p', null, text)
+}
 
 type State = Pick<
   StandingSummary,
@@ -165,11 +171,13 @@ export function editBody(data: StandingDraft): EditStandingBody {
   }
 }
 
-export async function approve(key: string, version: number) {
+export async function approve(review: StandingDetail) {
   try {
-    return { task: await api.startStanding(key, version), conflict: false }
+    return { task: await api.startStanding(review.key, review.version), conflict: false }
   } catch (error) {
     if (!(error instanceof Failure && error.status === 409)) throw error
-    return { task: await api.standing(key), conflict: true }
+    // The page refreshes its live copy after every action. Only Review may
+    // switch the approval screen to that newer version.
+    return { task: review, conflict: true }
   }
 }

@@ -1,9 +1,13 @@
 import { test } from 'node:test'
+import { decodeHTMLStrict } from 'entities'
+import { h } from 'preact'
+import { render } from 'preact-render-to-string'
 import assert from 'node:assert/strict'
 import { STANDING_DEFAULTS, type StandingContent, type StandingDetail } from '../src/shared/types.ts'
 import { api, Failure } from '../web/api.ts'
 import { routePath } from '../web/logic.ts'
 import {
+  InstructionSource,
   approve,
   changes,
   diffLines,
@@ -128,24 +132,26 @@ test('draft restores all editable fields and the original base version, even whi
   assert.ok(!JSON.stringify(draft).includes(workerCommand[0]) && !JSON.stringify(draft).includes(env.REGION))
 })
 
-test('start sends the displayed version and reloads a conflict without starting its replacement', async (t) => {
-  const latest = { key: 'S-1', version: 7 } as StandingDetail
+test('approval shows the full instruction source including link definitions and fence metadata', () => {
+  const text =
+    'Read [notes][x].\n\n[x]: https://example.org/review "Check the title"\n\n~~~sh hidden metadata\nexit 0\n~~~'
+  const html = render(h(InstructionSource, { text }))
+  assert.equal(decodeHTMLStrict(html), '<p>' + text + '</p>')
+  assert.doesNotMatch(render(h(InstructionSource, { text: '<img>' })), /<img>/)
+})
+
+test('start sends the displayed version and keeps it under review on conflict', async (t) => {
+  const review = { key: 'S-1', version: 6, content } as StandingDetail
   const post = t.mock.method(api, 'startStanding', async () => {
     throw new Failure(409)
   })
-  const get = t.mock.method(api, 'standing', async () => latest)
-  assert.deepEqual(await approve('S-1', 6), { task: latest, conflict: true })
+  assert.deepEqual(await approve(review), { task: review, conflict: true })
   assert.deepEqual(
     post.mock.calls.map((c) => c.arguments),
     [['S-1', 6]],
   )
-  assert.deepEqual(
-    get.mock.calls.map((c) => c.arguments),
-    [['S-1']],
-  )
   post.mock.mockImplementation(async () => {
     throw new Failure(500)
   })
-  await assert.rejects(approve('S-1', 7), Failure)
-  assert.equal(get.mock.calls.length, 1)
+  await assert.rejects(approve(review), Failure)
 })

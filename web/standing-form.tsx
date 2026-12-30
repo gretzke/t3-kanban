@@ -45,11 +45,6 @@ export function StandingForm({
       }}
     >
       <fieldset disabled={busy}>
-        {stale && (
-          <p role="alert" class="error">
-            This draft uses version {data.baseVersion}. Version {task.version} is available.
-          </p>
-        )}
         <label>
           Name
           <input {...field('name')} required maxLength={LIMITS.standingName} />
@@ -96,7 +91,11 @@ export function StandingForm({
           >
             {dirty ? 'Discard' : 'Cancel'}
           </button>
-          {!stale && (
+          {stale ? (
+            <p role="alert" class="error">
+              Cannot save version {data.baseVersion}. Version {task.version} is available.
+            </p>
+          ) : (
             <>
               <button type="submit">Save</button>
               <button type="submit" class="primary" value="start">
