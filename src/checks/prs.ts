@@ -53,7 +53,7 @@ const DETAILS = `query($ids: [ID!]!) {
       pageInfo { hasPreviousPage startCursor }
       nodes {
         isResolved path line
-        start: comments(first: 1) { nodes { author ${ACTOR} } }
+        opening: comments(first: 1) { nodes { author ${ACTOR} } }
         comments(last: 10) { nodes { id body url createdAt author ${ACTOR} } }
       }
     }
@@ -69,7 +69,7 @@ const OLDER_THREADS = `query($id: ID!, $before: String!) {
   node(id: $id) { ... on PullRequest {
     reviewThreads(last: 100, before: $before) {
       pageInfo { hasPreviousPage startCursor }
-      nodes { isResolved start: comments(first: 1) { nodes { author ${ACTOR} } } }
+      nodes { isResolved opening: comments(first: 1) { nodes { author ${ACTOR} } } }
     }
   } }
 }`
@@ -399,7 +399,7 @@ async function readDetails(pulls: OpenPull[], me: string, withBots: boolean): Pr
     // The number must be complete before a worker merges. For news the last page is enough.
     const older = approvals.length > 0 ? await olderThreads(id, record(pull, 'reviewThreads')) : []
     const open = [...older, ...threads].filter((thread) => !boolean(thread, 'isResolved'))
-    const ofBots = open.filter((thread) => nodes(thread, 'start').some(isBot)).length
+    const ofBots = open.filter((thread) => nodes(thread, 'opening').some(isBot)).length
     details.set(id, {
       texts: [...reviewTexts(pull), ...commentTexts(pull), ...threads.flatMap(threadTexts)]
         .map(({ node, entry, isResolved = false }) => {

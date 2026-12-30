@@ -535,6 +535,20 @@ test('the check for pull requests has final values', async (t) => {
   for (const author of ['@me', 'dana', 'dana_corp']) assert.equal(((await save({ author })) as PrCheck).author, author)
 })
 
+test('another order of the repositories makes no new version', async (t) => {
+  const world = await StandingApp.open(t, false)
+  const { app } = world
+  const checkOf = (...repos: string[]): PrCheck => ({ kind: 'prs', repos, author: null, events: ['approval'], withBots: false })
+  const key = world.create({ check: checkOf('acme/shop', 'acme/garden') })
+  world.start(key)
+  for (const actor of [AGENT, HUMAN]) {
+    const { state, version, content } = editStanding(app, actor, key, { check: checkOf('acme/shop', 'acme/garden') })
+    assert.deepEqual([state, version, content.check], ['active', 1, checkOf('acme/garden', 'acme/shop')])
+    assert.equal(editStanding(app, actor, key, { check: checkOf('acme/garden', 'acme/shop') }).version, 1)
+  }
+  assert.equal(editStanding(app, HUMAN, key, { check: checkOf('acme/garden') }).version, 2)
+})
+
 test('no text of a task can hide or reorder something', () => {
   const good = { name: 'Watch', instructions: 'Do it.', check: { kind: 'script', script: 'true' } }
   const fields: Record<string, (text: string) => object> = {

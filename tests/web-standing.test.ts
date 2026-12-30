@@ -108,7 +108,7 @@ const pulls: StandingContent = {
   ...content,
   check: {
     kind: 'prs',
-    repos: ['acme/shop', 'acme/garden'],
+    repos: ['acme/garden', 'acme/shop'],
     author: '@me',
     events: ['approval', 'closed'],
     withBots: false,
@@ -170,10 +170,6 @@ test('the comparison names only the repositories and events added or removed', (
       [true, 'Event: checks'],
     ],
   )
-  assert.equal(next.check.kind, 'prs')
-  next.check.repos = ['acme/garden', 'acme/shop']
-  next.check.events = ['approval', 'closed']
-  assert.deepEqual(changes(pulls, next), [])
 })
 
 test('the author login all differs from a check for every author', () => {

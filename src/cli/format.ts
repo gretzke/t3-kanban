@@ -1,4 +1,3 @@
-import { prCheckLines } from '../shared/checks.ts'
 import { localTime } from '../shared/time.ts'
 import type {
   AddTagsResult,
@@ -396,7 +395,14 @@ function contentText(content: StandingContent): string {
 
 function checkText(check: StandingCheck): string {
   if (check.kind === 'script') return `Check:\n${check.script.trimEnd()}`
-  return section('Check', ['Open pull requests on GitHub', ...prCheckLines(check)].map((text) => `  ${text}`))
+  const { repos, author, events, withBots } = check
+  return section('Check', [
+    '  Open pull requests on GitHub',
+    `  Repositories: ${repos.length === 0 ? 'all' : repos.join(', ')}`,
+    `  Author: ${author ?? 'all authors'}`,
+    `  Events: ${events.join(', ')}`,
+    `  Bots: ${withBots ? 'count' : 'do not count'}`,
+  ])
 }
 
 function runText(run: StandingRun): string {

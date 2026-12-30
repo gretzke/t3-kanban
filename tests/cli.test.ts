@@ -410,16 +410,16 @@ test('standing tasks: the check for pull requests', async (t) => {
   await text(['standing', 'create', 'Watch', '--instructions', 'B', '--prs', '--repo', 'acme/shop', '--repo', 'acme/garden', '--author', '@me',
     '--on', 'closed', '--on', 'approval', '--with-bots'])
   assert.deepEqual(await checkOf(), {
-    kind: 'prs', repos: ['acme/shop', 'acme/garden'], author: '@me', events: ['approval', 'closed'], withBots: true,
+    kind: 'prs', repos: ['acme/garden', 'acme/shop'], author: '@me', events: ['approval', 'closed'], withBots: true,
   })
   const shown = await text(['standing', 'show', 'S-1'])
-  const words = 'Check:\n  Open pull requests on GitHub\n  Repositories: acme/shop, acme/garden\n  Author: @me\n  Events: approval, closed\n  Bots: count'
+  const words = 'Check:\n  Open pull requests on GitHub\n  Repositories: acme/garden, acme/shop\n  Author: @me\n  Events: approval, closed\n  Bots: count'
   assert.ok(shown.endsWith(words), shown)
   // It replaces the whole check.
   await text(['standing', 'edit', 'S-1', '--prs', '--repo', 'acme/shop'])
   const all = ['approval', 'comments', 'checks', 'conflict', 'closed']
   assert.deepEqual(await checkOf(), { kind: 'prs', repos: ['acme/shop'], author: null, events: all, withBots: false })
-  assert.match(await text(['standing', 'show', 'S-1']), /\n {2}Author: all\n {2}Events: approval, .*\n {2}Bots: do not count$/)
+  assert.match(await text(['standing', 'show', 'S-1']), /\n {2}Author: all authors\n {2}Events: approval, .*\n {2}Bots: do not count$/)
   const file = join(board.home, 'check.sh')
   writeFileSync(file, 'true')
   await text(['standing', 'edit', 'S-1', '--check', file])

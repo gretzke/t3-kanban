@@ -68,14 +68,17 @@ export function values(content: StandingContent) {
   }
 }
 
-// Repository order does not affect the search. Keep each choice on its own
-// line so the comparison shows exactly which repositories and events changed.
+// Keep each choice on its own line so the comparison shows exactly which
+// repositories and events changed.
 function pullRequestChoices(check: PrCheck) {
+  const { kind, repos, author, events, withBots, ...rest } = check
+  // A new field must be shown here before the user can approve it.
+  rest satisfies Record<string, never>
   return [
-    ...(check.repos.length ? [...check.repos].sort().map((repo) => 'Repository: ' + repo) : ['Repositories: all']),
-    'Author: ' + (check.author ?? 'All authors'),
-    ...check.events.map((event) => 'Event: ' + event),
-    check.withBots ? 'Bots: count' : 'Bots: do not count',
+    ...(repos.length ? repos.map((repo) => 'Repository: ' + repo) : ['Repositories: all']),
+    'Author: ' + (author ?? 'All authors'),
+    ...events.map((event) => 'Event: ' + event),
+    withBots ? 'Bots: count' : 'Bots: do not count',
   ]
 }
 

@@ -215,7 +215,8 @@ function finalContent(content: StandingContent): StandingContent {
 function finalCheck(check: StandingCheck): StandingCheck {
   if (check.kind === 'script') return { kind: 'script', script: check.script }
   const { repos, author, events, withBots } = check
-  return { kind: 'prs', repos, author, events, withBots }
+  // Their order has no meaning, and a new version would forget the state of the check.
+  return { kind: 'prs', repos: repos.toSorted(), author, events, withBots }
 }
 
 /** The values of the config, and the given ones, which win. */

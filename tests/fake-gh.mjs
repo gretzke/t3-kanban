@@ -153,7 +153,7 @@ function toNode(pull, { query, before }) {
         isResolved,
         path,
         line,
-        start: { nodes: comments.slice(0, 1).map(comment) },
+        opening: { nodes: comments.slice(0, 1).map(comment) },
         comments: { nodes: comments.slice(-10).map(comment) },
       })),
     },
