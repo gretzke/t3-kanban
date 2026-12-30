@@ -371,14 +371,14 @@ test('750 threads take less than 100 ms', (t) => {
   read()
   const times = Array.from({ length: 5 }, () => {
     const start = performance.now()
-    assert.equal(read().length, 750)
+    assert.equal(read().length, 150)
     return performance.now() - start
   })
-  // The fastest one, because other tests run at the same time.
+  // The fastest one, because other processes use the Mac too.
   assert.ok(Math.min(...times) < 100, `${times.map(Math.round).join(', ')} ms`)
 })
 
-/** All threads matter, and each has 60 items and a turn. */
+/** Each thread has 60 items and a turn. One of five ended in the last 24 hours, twice as many as in a large chat. */
 function fillWithThreads(t3: FakeT3, count: number): void {
   const database = new DatabaseSync(t3.t3Database)
   const p = 'orchestration_v2_projection_'
@@ -387,7 +387,8 @@ function fillWithThreads(t3: FakeT3, count: number): void {
     ${numbers(count)} INSERT INTO ${p}threads SELECT 't' || i, '${DEMO}', '${at(9)}', '${at(9)}', NULL, NULL,
       json_object('lineage', json_object('parentThreadId', CASE WHEN i <= 50 THEN '${CHAT}' ELSE 't' || (i - 50) END,
         'relationshipToParent', 'subagent', 'rootThreadId', '${CHAT}'), 'text', '${'x'.repeat(2000)}'), 'T' || i, 'p' || i FROM n;
-    ${numbers(count)} INSERT INTO ${p}runs SELECT 'r' || i, 't' || i, 1, 'completed', '${at(5)}',
+    ${numbers(count)} INSERT INTO ${p}runs SELECT 'r' || i, 't' || i, 1, 'completed',
+      CASE WHEN i % 5 = 0 THEN '${at(5)}' ELSE '${at(25 * 60)}' END,
       json_object('startedAt', '${at(9)}', 'modelSelection', json_object('model', 'demo-model')), '${at(9)}' FROM n;
     ${numbers(count * 60)} INSERT INTO ${p}turn_items SELECT 'i' || i, 't' || (i % ${count} + 1), 'r' || (i % ${count} + 1),
       i, 'command_execution', 'completed', '${at(6)}', '{}' FROM n;
