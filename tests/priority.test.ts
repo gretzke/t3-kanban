@@ -333,7 +333,7 @@ test('the priority on both routes', async (t) => {
     const ticket = await read(create({ priority: 'high' }))
     assert.equal(ticket.priority, 'high')
     key = ticket.key
-    for (const priority of ['asap', 'Urgent', 1, '']) {
+    for (const priority of ['asap', 'Urgent', 1, '', null]) {
       for (const response of [await create({ priority }), await send('PATCH', `/tickets/${key}`, { title: 'No', priority })]) {
         assert.deepEqual([response.status, errorOf(response).message], [400, WRONG])
       }

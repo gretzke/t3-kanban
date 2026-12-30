@@ -116,6 +116,10 @@ export function priorityValue(value: unknown): Priority {
   return priority
 }
 
+export function newPriorityField(fields: Fields): Priority {
+  return fields.priority === undefined ? 'medium' : priorityValue(fields.priority)
+}
+
 /** A ticket with a start time waits in Backlog. */
 export function newStatusField(fields: Fields): Status {
   return statusValue(fields.status ?? (fields.startAt === undefined ? 'todo' : 'backlog'))
