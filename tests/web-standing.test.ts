@@ -17,6 +17,7 @@ import {
   readStandingDraft,
   standingState,
   standingReview,
+  values,
 } from '../web/standing.ts'
 
 const content: StandingContent = {
@@ -101,6 +102,44 @@ test('a change shows every field, including argument boundaries and embedded new
   ])
   assert.deepEqual(fields[3].lines, [{ added: false, number: 2, text: '' }])
   assert.equal(fields.at(-1)?.lines[1].text, 'REGION="east\\nOTHER=1"')
+})
+
+const pulls: StandingContent = {
+  ...content,
+  check: { kind: 'prs', repos: ['acme/shop', 'acme/garden'], author: '@me', events: ['approval', 'closed'], withBots: false },
+}
+const pullLines = ['Repositories: acme/shop, acme/garden', 'Author: @me', 'Events: approval, closed', 'Bots: do not count']
+
+test('the check for pull requests shows all its fields', () => {
+  const shown = values(pulls)
+  assert.deepEqual([shown['Check script'], shown['Open pull requests on GitHub']], [[], pullLines])
+  const all = values({ ...pulls, check: { kind: 'prs', repos: [], author: null, events: ['checks'], withBots: true } })
+  assert.deepEqual(all['Open pull requests on GitHub'], ['Repositories: all', 'Author: all', 'Events: checks', 'Bots: count'])
+  assert.deepEqual(values(content)['Open pull requests on GitHub'], [])
+})
+
+test('a change between a script and the check for pull requests shows both completely', () => {
+  const lines = (texts: string[], added: boolean) => texts.map((text, i) => ({ added, number: i + 1, text }))
+  assert.deepEqual(changes(content, pulls), [
+    { field: 'Check script', lines: lines(['echo "news"', ''], false) },
+    { field: 'Open pull requests on GitHub', lines: lines(pullLines, true) },
+  ])
+  assert.deepEqual(changes(pulls, content), [
+    { field: 'Check script', lines: lines(['echo "news"', ''], true) },
+    { field: 'Open pull requests on GitHub', lines: lines(pullLines, false) },
+  ])
+  assert.deepEqual(changes(pulls, structuredClone(pulls)), [])
+})
+
+test('the form leaves a check for pull requests as it is', () => {
+  const draft = editFields({ version: 2, content: pulls })
+  const restored = readStandingDraft(JSON.stringify({ ...draft, name: 'Other' }))!
+  const body = editBody(restored)
+  assert.deepEqual([body.name, body.baseVersion, 'check' in body], ['Other', 2, false])
+  const { script, ...withoutScript } = draft
+  assert.equal(script, null)
+  assert.equal(readStandingDraft(JSON.stringify(withoutScript)), null)
+  assert.deepEqual(editBody(editFields({ version: 2, content })).check, content.check)
 })
 
 test('line changes keep their position around duplicate lines and large replacements', () => {

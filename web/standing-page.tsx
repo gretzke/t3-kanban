@@ -98,15 +98,17 @@ function Settings({ content }: { content: StandingContent }) {
           ),
         )}
       </dl>
-      {(['Check script', 'Worker command', 'Environment'] as const).map((field) => (
-        <details>
-          <summary>
-            {field}
-            <Icon name="down" size={17} />
-          </summary>
-          <pre class="task-code">{fields[field].join('\n')}</pre>
-        </details>
-      ))}
+      {(['Check script', 'Open pull requests on GitHub', 'Worker command', 'Environment'] as const)
+        .filter((field) => fields[field].length > 0 || field === 'Environment')
+        .map((field) => (
+          <details>
+            <summary>
+              {field}
+              <Icon name="down" size={17} />
+            </summary>
+            <pre class="task-code">{fields[field].join('\n')}</pre>
+          </details>
+        ))}
     </section>
   )
 }

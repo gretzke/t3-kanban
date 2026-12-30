@@ -30,7 +30,7 @@ export function StandingForm({
   }, [data, dirty])
   function field(key: Exclude<keyof StandingDraft, 'baseVersion'>) {
     return {
-      value: data[key],
+      value: data[key] ?? '',
       onInput: (event: Event) => {
         setData({ ...data, [key]: (event.currentTarget as HTMLInputElement).value })
         setDirty(true)
@@ -59,17 +59,19 @@ export function StandingForm({
           Permissions
           <textarea {...field('permissions')} class="task-code" rows={2} spellcheck={false} />
         </label>
-        <label>
-          Check script
-          <textarea
-            {...field('script')}
-            class="task-code"
-            rows={4}
-            required
-            maxLength={LIMITS.checkScript}
-            spellcheck={false}
-          />
-        </label>
+        {data.script !== null && (
+          <label>
+            Check script
+            <textarea
+              {...field('script')}
+              class="task-code"
+              rows={4}
+              required
+              maxLength={LIMITS.checkScript}
+              spellcheck={false}
+            />
+          </label>
+        )}
         <div class="task-numbers">
           {numbers.map(([key, label, max]) => (
             <label>

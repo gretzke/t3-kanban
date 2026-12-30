@@ -6,6 +6,7 @@ import type {
   EditStandingBody,
   StandingRun,
 } from '../src/shared/types.ts'
+import { prCheckLines } from '../src/shared/checks.ts'
 import { api, Failure } from './api.ts'
 
 // Markdown can hide link targets, definitions and fence metadata the worker reads.
@@ -49,11 +50,14 @@ export function outcome(run: StandingRun) {
 }
 
 export function values(content: StandingContent) {
+  const { check } = content
   return {
     Permissions: content.permissions,
     Name: [content.name],
     Instructions: content.instructions.split('\n'),
-    'Check script': content.check.script.split('\n'),
+    // One of both is empty.
+    'Check script': check.kind === 'script' ? check.script.split('\n') : [],
+    'Open pull requests on GitHub': check.kind === 'prs' ? prCheckLines(check) : [],
     'Check interval': [content.intervalMinutes + ' min'],
     'Starts per day': [String(content.maxStartsPerDay)],
     'Check time limit': [content.checkLimitMinutes + ' min'],
@@ -117,7 +121,8 @@ export function editFields(task: Pick<StandingDetail, 'version' | 'content'>) {
     name: c.name,
     instructions: c.instructions,
     permissions: c.permissions.join('\n'),
-    script: c.check.script,
+    // Null for another kind of check. The form does not change it.
+    script: c.check.kind === 'script' ? c.check.script : null,
     model: c.model,
     intervalMinutes: String(c.intervalMinutes),
     maxStartsPerDay: String(c.maxStartsPerDay),
@@ -138,13 +143,13 @@ export function readStandingDraft(raw: string | null): StandingDraft | null {
         'name',
         'instructions',
         'permissions',
-        'script',
         'model',
         'intervalMinutes',
         'maxStartsPerDay',
         'checkLimitMinutes',
         'workerLimitMinutes',
-      ].every((k) => typeof data[k] === 'string')
+      ].every((k) => typeof data[k] === 'string') &&
+      (data.script === null || typeof data.script === 'string')
     )
       return data
   } catch {
@@ -162,7 +167,7 @@ export function editBody(data: StandingDraft): EditStandingBody {
       .split('\n')
       .map((s) => s.trim())
       .filter(Boolean),
-    check: { kind: 'script', script: data.script },
+    ...(data.script === null ? {} : { check: { kind: 'script', script: data.script } }),
     model: data.model,
     intervalMinutes: Number(data.intervalMinutes),
     maxStartsPerDay: Number(data.maxStartsPerDay),
