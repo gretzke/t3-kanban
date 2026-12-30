@@ -164,6 +164,9 @@ test('agents: text and JSON for each state', async (t) => {
   add('a-done', 10.5, 'Docs', 'completed')
   agents.addTurn('a-done', { usedTokens: 124_400, maxTokens: 258_000, autoCompactThreshold: 200_000, promptCacheExpiresAt: minutesAgo(1) })
   add('a-rolled', 11.5, 'Old', 'rolled_back')
+  add('a-failed', 12.5, 'Broken', 'failed')
+  add('a-interrupted', 13.5, 'Stopped', 'interrupted')
+  add('a-cancelled', 14.5, 'Not needed', 'cancelled')
   const rest = 'context unknown  cache unknown'
   assert.deepEqual((await text(['agents'])).split('\n'), [
     'running  Fix the login  demo-model  active 3 min ago  124k of 1000k tokens (12%)  cache warm for 41 min  a-running',
@@ -176,10 +179,13 @@ test('agents: text and JSON for each state', async (t) => {
     `completed, lost its background task  Owner: export  demo-model  active 9 min ago  ${rest}  a-lost`,
     'completed  Docs  demo-model  active 10 min ago  124k of 258k tokens (48%), compacts at 200k  cache cold  a-done',
     `rolled back  Old  demo-model  active 11 min ago  ${rest}  a-rolled`,
+    `failed  Broken  demo-model  active 12 min ago  ${rest}  a-failed`,
+    `interrupted  Stopped  demo-model  active 13 min ago  ${rest}  a-interrupted`,
+    `cancelled  Not needed  demo-model  active 14 min ago  ${rest}  a-cancelled`,
   ])
 
   const list = await json<AgentList>(['agents'])
-  assert.deepEqual([list.orchestrator!.id, list.agents.length], [THREAD, 10])
+  assert.deepEqual([list.orchestrator!.id, list.agents.length], [THREAD, 13])
   assert.deepEqual(list.agents[0], {
     threadId: 'a-running',
     title: 'Fix the login',
@@ -196,7 +202,10 @@ test('agents: text and JSON for each state', async (t) => {
   assert.deepEqual(list.agents[5]!.parent, { threadId: 'a-owner', title: 'Owner: search' })
   assert.deepEqual(
     list.agents.map(({ state, waitsFor }) => waitsFor ?? state),
-    ['running', 'starting', 'user', 'limit', 'background', 'running', 'agents', 'completed', 'completed', 'rolled_back'],
+    [
+      'running', 'starting', 'user', 'limit', 'background', 'running', 'agents', 'completed', 'completed', 'rolled_back',
+      'failed', 'interrupted', 'cancelled',
+    ],
   )
 
   renameSync(board.t3.t3Database, `${board.t3.t3Database}.away`)
