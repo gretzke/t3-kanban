@@ -1047,6 +1047,11 @@ function itemsOf(app: App, messageId: number): ItemRow[] {
   )
 }
 
+/** A question can be about another project than the one of the chat. */
+function isOrchestratorChat(app: App, threadId: string): boolean {
+  return app.db.get('SELECT 1 FROM projects WHERE hidden = 0 AND orchestrator_thread_id = ?', threadId) !== undefined
+}
+
 function textOf(app: App, message: MessageRow): string {
   if (message.question_number !== null) {
     const question = questionByNumber(app, message.question_number)
@@ -1056,7 +1061,7 @@ function textOf(app: App, message: MessageRow): string {
       `Q-${question.number}`,
       question.question,
       { text: answer.text, ownWords: answer.option === null },
-      message.target === projectById(app, message.project_id).orchestrator_thread_id,
+      isOrchestratorChat(app, message.target!),
       message.ref,
     )
   }

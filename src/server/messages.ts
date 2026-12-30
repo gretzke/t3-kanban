@@ -11,8 +11,8 @@ export function newReference(): string {
 }
 
 /** Long chats can have an old copy of the skills, so each message to an orchestrator chat says it. */
-const NO_STATUS = 'Write no status in the chat: if the turn needs a final text, write only `.`'
-const WORK_WITHOUT_STATUS = `Do the work and update the board. ${NO_STATUS}`
+const NO_TEXT = 'End the turn without any text in the chat.'
+const WORK_WITHOUT_TEXT = 'Do the work and update the board. Then end the turn without any text in the chat.'
 
 export interface BoardNews {
   /** The user made them urgent. A ticket that is also in tickets is not in this list. */
@@ -65,7 +65,7 @@ export function boardMessage(
     )
   }
   parts.push(
-    `Read a ticket with \`${cmd} show <KEY>\`. The kanban board sent this message for the user.\n${WORK_WITHOUT_STATUS}\nReference: ${ref}`,
+    `Read a ticket with \`${cmd} show <KEY>\`. The kanban board sent this message for the user.\n${WORK_WITHOUT_TEXT}\nReference: ${ref}`,
   )
   return parts.join('\n\n')
 }
@@ -111,7 +111,7 @@ ${stalls.map((stall) => stallLine(stall, time)).join('\n')}
 Look at each one with \`${cmd} agents\` and read its thread. If it hangs, cancel it and start it again, or tell the agent that started it. If it lost its background task, send it a message to continue. If it works or has finished, do nothing. The board sends one message for each stall.
 
 The kanban board sent this message. The user did not write it.
-${WORK_WITHOUT_STATUS}
+${WORK_WITHOUT_TEXT}
 Reference: ${ref}`
 }
 
@@ -132,7 +132,7 @@ export function newChatMessage(projectLabel: string, ref: string): string {
 Do nothing yet. The board sends the tickets in the next message. If you have the skills \`kanban\` and \`orchestrator\`, load them then.
 
 The kanban board sent this message for the user.
-${NO_STATUS}
+${NO_TEXT}
 Reference: ${ref}`
 }
 
@@ -150,7 +150,7 @@ export function answerMessage(
 Question: ${question}
 ${label}: ${answer.text}
 
-This is the user's answer, sent by the kanban board. \`${cmd} question show ${key}\` shows the same answer.${isToOrchestrator ? `\n${WORK_WITHOUT_STATUS}` : ''}
+This is the user's answer, sent by the kanban board. \`${cmd} question show ${key}\` shows the same answer.${isToOrchestrator ? `\n${WORK_WITHOUT_TEXT}` : ''}
 Reference: ${ref}`
 }
 

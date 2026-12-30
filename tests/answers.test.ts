@@ -48,18 +48,27 @@ test('an answer with an option and one with own words reach the thread once, in 
   assert.deepEqual((await board.state()).counts, { openQuestions: 0, unreadNotifications: 0 })
 })
 
-test('only an answer to the orchestrator chat asks for no status', async (t) => {
+test('only an answer to the orchestrator chat asks for a turn without text', async (t) => {
   const { board, question } = await boardWithQuestion(t)
   await board.registerChat()
-  const other: Question = await board.agent(CHAT, 'POST', '/agent/questions', { question: 'Which size?', options: ['S', 'L'] })
-  assert.equal((await answer(board, question.key, { option: 0 })).status, 200)
-  assert.equal((await answer(board, other.key, { option: 1 })).status, 200)
-  await waitFor('answers', () => board.t3.messages(ASKER).length === 1 && board.t3.messages(CHAT).length === 1)
+  await board.registerChat('gardener', GARDEN)
+  const { key: ticketKey } = await board.createTicket('Shop', { status: 'backlog' })
+  // Both ask about a ticket of the first project.
+  const chats = [CHAT, 'gardener']
+  const questions = [question]
+  for (const chat of chats) {
+    const fields = { question: 'Which size?', options: ['S', 'L'], ticketKey }
+    questions.push(await board.agent(chat, 'POST', '/agent/questions', fields))
+  }
+  for (const { key } of questions) assert.equal((await answer(board, key, { option: 0 })).status, 200)
+  await waitFor('answers', () => [ASKER, ...chats].every((id) => board.t3.messages(id).length === 1))
   assert.match(board.t3.messages(ASKER)[0]!, /shows the same answer\.\nReference: kb-[0-9a-f]{12}$/)
-  assert.match(
-    board.t3.messages(CHAT)[0]!,
-    /shows the same answer\.\nDo the work and update the board\. Write no status in the chat: .+ only `\.`\nReference: kb-[0-9a-f]{12}$/,
-  )
+  for (const chat of chats) {
+    assert.match(
+      board.t3.messages(chat)[0]!,
+      /shows the same answer\.\nDo the work and update the board\. Then end the turn without any text in the chat\.\nReference: kb-[0-9a-f]{12}$/,
+    )
+  }
 })
 
 test('answers that are not allowed', async (t) => {
