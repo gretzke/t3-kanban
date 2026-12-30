@@ -64,28 +64,30 @@ function PullRequestFields({
           onInput={(e) => change({ author: e.currentTarget.value })}
         />
       </label>
-      <fieldset class="task-events">
+      <fieldset>
         <legend>Events</legend>
-        {PR_EVENTS.map((event, i) => (
-          <label>
-            <input
-              ref={i === 0 ? first : undefined}
-              type="checkbox"
-              checked={data.events.includes(event)}
-              onChange={(e) =>
-                change({
-                  events: PR_EVENTS.filter((name) =>
-                    name === event ? e.currentTarget.checked : data.events.includes(name),
-                  ),
-                })
-              }
-            />
-            <span>
-              <Icon name="check" size={15} />
-            </span>
-            {event[0]!.toUpperCase() + event.slice(1)}
-          </label>
-        ))}
+        <div class="task-events">
+          {PR_EVENTS.map((event, i) => (
+            <label>
+              <input
+                ref={i === 0 ? first : undefined}
+                type="checkbox"
+                checked={data.events.includes(event)}
+                onChange={(e) =>
+                  change({
+                    events: PR_EVENTS.filter((name) =>
+                      name === event ? e.currentTarget.checked : data.events.includes(name),
+                    ),
+                  })
+                }
+              />
+              <span>
+                <Icon name="check" size={15} />
+              </span>
+              {event[0]!.toUpperCase() + event.slice(1)}
+            </label>
+          ))}
+        </div>
       </fieldset>
       <Switch label="Count bots" checked={data.withBots} onChange={() => change({ withBots: !data.withBots })} />
     </fieldset>
