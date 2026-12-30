@@ -1,4 +1,5 @@
 import type { ComponentChildren } from 'preact'
+import { ThemeSettings } from './theme-settings.tsx'
 import { StandingList } from './standing-list.tsx'
 import { computed } from '@preact/signals'
 import { useState, useRef, useEffect, useLayoutEffect, useMemo } from 'preact/hooks'
@@ -118,6 +119,9 @@ function Filters({ tickets, review, issues, search, setSearch, children }: Filte
             <Icon name="filter" />
             <span>Filter</span>
           </button>
+          <button aria-label="Settings" title="Settings" aria-haspopup="dialog" onClick={() => setDialog('Settings')}>
+            <Icon name="settings" />
+          </button>
         </div>
         {(tag.value || grouped.value) && (
           <button
@@ -171,6 +175,7 @@ function Filters({ tickets, review, issues, search, setSearch, children }: Filte
             ))}
           </Sheet>
         )}
+        {dialog === 'Settings' && <ThemeSettings close={close} />}
         {dialog === 'Projects' && <ProjectPicker close={close} />}
         {dialog === 'Filter' && (
           <Sheet title={dialog} close={close}>

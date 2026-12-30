@@ -92,7 +92,7 @@ The private key for push is in `~/.kanban/push-key.json`. If you delete this fil
 
 By default the board has the theme of T3 Code on this Mac, with the same light or dark mode. All devices show the same. If T3 Code follows the system, the board follows the appearance of this Mac, also on your phone. A change in T3 Code reaches an open board in about a minute, because T3 Code writes it to its files after some seconds and the board looks every 20 seconds.
 
-There are two settings for all devices. The theme is the one of T3 Code or one of its built-in themes: T3 Code, T3 Chat, Grove, Ocean, Ember and Iris. The appearance is the one of T3 Code, `system`, `light` or `dark`. With `system` each device uses its own appearance.
+On the board, open Settings next to Filter. Theme and Appearance apply to all devices. Both start at Same as T3 Code. For Theme you can also select T3 Code (the stock theme), T3 Chat, Grove, Ocean, Ember or Iris. For Appearance you can also select System, Light or Dark. With System each device uses its own appearance.
 
 The board uses the first of these sources that has a theme:
 

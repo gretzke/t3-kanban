@@ -138,10 +138,9 @@ export async function refresh(change?: ChangeEvent) {
     )
   if (route.startsWith('/s/') && (standing.value?.key !== key || changed('standing', change?.standingKeys)))
     work.push(requests.load(api.standing(key), standing))
-  if (route === '/archive') {
-    if (!change || change.topics.includes('settings')) work.push(requests.load(api.settings(), settings))
-    if (changed('tickets') || changed('questions')) work.push(loadArchive())
-  }
+  if ((route === '/' || route === '/archive') && (!change || change.topics.includes('settings')))
+    work.push(requests.load(api.settings(), settings))
+  if (route === '/archive' && (changed('tickets') || changed('questions'))) work.push(loadArchive())
   if (route.startsWith('/d/') && shouldLoadDoc(doc.value?.ticketKey, change)) {
     work.push(requests.load(api.doc(key, new URLSearchParams(search).get('version')), doc))
   }
