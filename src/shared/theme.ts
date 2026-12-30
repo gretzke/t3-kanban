@@ -27,6 +27,7 @@ export const COLOR_VARIABLES = {
   bg: '--bg',
   paper: '--paper',
   active: '--active',
+  field: '--field',
   line: '--line',
   text: '--text',
   muted: '--muted',
@@ -34,6 +35,8 @@ export const COLOR_VARIABLES = {
   focus: '--focus',
   primary: '--primary',
   onPrimary: '--on-primary',
+  yellow: '--yellow',
+  ink: '--ink',
   bad: '--bad',
   amber: '--amber',
   green: '--green',
@@ -79,6 +82,8 @@ export function themeStyle({ light, dark }: BoardTheme): string {
 function rootRule({ appearance, colors }: Look): string {
   const names = Object.keys(COLOR_VARIABLES) as (keyof BoardColors)[]
   const variables = names.map((name) => `${COLOR_VARIABLES[name]}:${colors[name]}`)
+  // The color scheme comes from this rule, including when it differs from the device.
+  variables.push(appearance === 'dark' ? '--scrim:var(--bg)' : '--scrim:var(--ink)')
   const smoothing = appearance === 'dark' ? 'antialiased' : 'auto'
   return `:root{color-scheme:${appearance};-webkit-font-smoothing:${smoothing};${variables.join(';')}}`
 }

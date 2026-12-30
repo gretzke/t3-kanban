@@ -28,7 +28,7 @@ import { MoveSheet } from './common.tsx'
 import { Ticket, TicketForm } from './ticket.tsx'
 import { Questions, QuestionPage, Notifications, useQuestionView } from './inbox.tsx'
 import { startPush } from './push.ts'
-import { Icon } from './icons.tsx'
+import { Icon, Mark } from './icons.tsx'
 import { applyTheme } from './theme.ts'
 import './style.css'
 
@@ -39,7 +39,7 @@ function Navigation() {
   return (
     <header class="mast">
       <a class="brand" href="/">
-        <img src="/icon.svg" width={32} height={32} alt="" />
+        <Mark size={32} />
         T3 Kanban
       </a>
       <nav>
@@ -79,7 +79,7 @@ function Navigation() {
 function Loading() {
   return (
     <div class="loading-page" role="status" aria-label="Loading">
-      <img src="/icon.svg" width={36} height={36} alt="" />
+      <Mark size={36} />
     </div>
   )
 }

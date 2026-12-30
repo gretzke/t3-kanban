@@ -3,6 +3,7 @@ import {
   BLACK,
   contrast,
   distance,
+  fromOklch,
   isDark,
   lowestContrast,
   mix,
@@ -69,6 +70,7 @@ interface Surfaces {
   bg: Rgb
   paper: Rgb
   active: Rgb
+  field: Rgb
 }
 
 interface Inks extends Record<StatusColor, Rgb> {
@@ -81,22 +83,26 @@ interface Inks extends Record<StatusColor, Rgb> {
 export function boardColors(palette: Palette): Look {
   const bg = usableBackground(role(palette, 'bg'))
   const appearance = isDark(bg) ? 'dark' : 'light'
-  let surfaces: Surfaces = {
-    bg,
-    paper: usableSurface(role(palette, 'paper'), bg, 0.06),
-    active: usableSurface(role(palette, 'active'), bg, 0.12),
-  }
+  let surfaces = boardSurfaces(palette, bg)
   let inks = inksOn(surfaces, palette, appearance)
   if (!areGood(inks, surfaces)) {
     const stock = PALETTES['t3-code'][appearance]
-    surfaces = { bg: role(stock, 'bg'), paper: role(stock, 'paper'), active: role(stock, 'active') }
+    surfaces = boardSurfaces(stock, role(stock, 'bg'))
     inks = inksOn(surfaces, palette, appearance)
   }
-  const all = [surfaces.bg, surfaces.paper, surfaces.active]
+  const all = Object.values(surfaces)
   const primary = role(palette, 'primary')
+  // Questions keep their yellow paper. Tint it and the dark lettering with the theme hue.
+  const accent = role(palette, 'accent')
+  const gold = rgb(appearance === 'light' ? '#ffe366' : '#f8d95f')
+  const yellow = rounded(mix(gold, accent, 0.065))
+  const { h, C } = toOklch(accent)
+  const ink = fromOklch({ L: 0.26, C: Math.min(C, 0.044), h })
   const colors: Record<keyof BoardColors, Rgb> = {
     ...surfaces,
     ...inks,
+    yellow,
+    ink: readable(ink, [yellow], TEXT_CONTRAST),
     primary,
     onPrimary: readable(role(palette, 'onPrimary'), [primary], SMALL_TEXT_CONTRAST),
     focus: readable(role(palette, 'focus'), all, FOCUS_CONTRAST),
@@ -130,23 +136,34 @@ function usableSurface(color: Rgb, bg: Rgb, amount: number): Rgb {
   return [color, rounded(mix(bg, pole, amount))].find(isGood) ?? bg
 }
 
+function boardSurfaces(palette: Palette, bg: Rgb): Surfaces {
+  // Raise light cards above the canvas even if the palette's raised surface is darker.
+  const raised = role(palette, 'paper')
+  const lift = !isDark(bg) && contrast(raised, BLACK) <= contrast(bg, BLACK)
+  const paper = lift ? rounded(mix(bg, WHITE, 0.8)) : raised
+  const active = usableSurface(role(palette, 'active'), bg, 0.12)
+  // Two readable surfaces can mix to a darker shade, so check the field as well.
+  const field = isDark(bg) ? bg : usableSurface(rounded(mix(bg, active, 0.7)), bg, 0.06)
+  return { bg, paper: usableSurface(paper, bg, 0.06), active, field }
+}
+
 function inksOn(surfaces: Surfaces, palette: Palette, appearance: Appearance): Inks {
-  const all = [surfaces.bg, surfaces.paper, surfaces.active]
+  const all = Object.values(surfaces)
   const colored = (color: Rgb) => readable(color, withTints(surfaces), SMALL_TEXT_CONTRAST)
   return {
     text: readable(role(palette, 'text'), all, TEXT_CONTRAST),
-    muted: readable(role(palette, 'muted'), all, SMALL_TEXT_CONTRAST),
+    muted: readable(mix(role(palette, 'muted'), surfaces.bg, 0.12), all, SMALL_TEXT_CONTRAST),
     accent: colored(role(palette, 'accent')),
     ...mapColors(STATUS_COLORS[appearance], (hex) => colored(rgb(hex))),
   }
 }
 
-function withTints({ bg, paper, active }: Surfaces): Surface[] {
-  return [bg, paper, active, (color) => mix(paper, color, TINT), (color) => mix(bg, color, TINT)]
+function withTints({ bg, paper, active, field }: Surfaces): Surface[] {
+  return [bg, paper, active, field, (color) => mix(paper, color, TINT), (color) => mix(bg, color, TINT)]
 }
 
 function areGood({ text, muted, ...colored }: Inks, surfaces: Surfaces): boolean {
-  const all = [surfaces.bg, surfaces.paper, surfaces.active]
+  const all = Object.values(surfaces)
   return (
     lowestContrast(text, all) >= TEXT_CONTRAST &&
     lowestContrast(muted, all) >= SMALL_TEXT_CONTRAST &&

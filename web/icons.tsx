@@ -19,6 +19,8 @@ const paths: Record<string, string> = {
   document: 'M6 2h8l5 5v15H5V2z M14 2v6h5 M9 12h6 M9 16h6',
   image: 'M3 3h18v18H3z M9 8a1 1 0 1 1-2 0 1 1 0 1 1 2 0 M3 18l5-5 3 3 5-6 5 6',
   archive: 'M3 4h18v5H3z M5 9v11h14V9 M10 13h4',
+  settings:
+    'M10.5 2h3l.5 2.2 2.1.9L18 4l2 2-1.1 1.9.9 2.1 2.2.5v3l-2.2.5-.9 2.1L20 18l-2 2-1.9-1.1-2.1.9-.5 2.2h-3l-.5-2.2-2.1-.9L6 20l-2-2 1.1-1.9-.9-2.1-2.2-.5v-3l2.2-.5.9-2.1L4 6l2-2 1.9 1.1 2.1-.9Z M15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0',
   search: 'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0 M15 15l6 6',
   board: 'M3 3h7v10H3z M14 3h7v6h-7z M3 17h7v4H3z M14 13h7v8h-7z',
   questions: 'M9 9a3 3 0 1 1 4 2.8q-1 .4-1 1.7 M12 16.5h.01 M21 11.5a9 9 0 0 1-12 8.6L3 21l1.2-5A9 9 0 1 1 21 11.5Z',
@@ -68,6 +70,19 @@ export function Icon({ name, size = 20 }: { name: string; size?: number }) {
       stroke-linejoin="round"
     >
       <path d={hasIcon(name) ? paths[name] : paths.folder} />
+    </svg>
+  )
+}
+
+export function Mark({ size }: { size: number }) {
+  return (
+    <svg aria-hidden="true" width={size} height={size} viewBox="0 0 64 64">
+      <rect width="64" height="64" rx="15" fill="var(--accent)" />
+      <g fill="none" stroke="var(--paper)" stroke-linecap="round" stroke-width="8">
+        <path d="M16 17v30" />
+        <path d="M32 17v19" stroke-opacity="0.92" />
+        <path d="M48 17v7 M32 48h4q12 0 12-12" />
+      </g>
     </svg>
   )
 }

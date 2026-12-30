@@ -10,8 +10,10 @@
   font-display: swap;
 }
 :root {
-  --ink: #103d3b;
-  --yellow: light-dark(#ffdb57, #f2c857);
+  --shadow: color-mix(in srgb, var(--ink) 10%, transparent);
+  --shade: color-mix(in srgb, var(--ink) 24%, transparent);
+  --edge: 0 0 0 1px color-mix(in srgb, var(--line) 65%, transparent);
+  --note-control: color-mix(in srgb, var(--yellow) 92%, var(--ink));
   --top: env(safe-area-inset-top, 0px);
   --bottom: env(safe-area-inset-bottom, 0px);
   --nav: calc(68px + var(--bottom));
@@ -78,6 +80,14 @@ button:disabled {
   opacity: 1;
   cursor: default;
 }
+::selection {
+  color: var(--paper);
+  background: var(--accent);
+}
+:disabled {
+  opacity: 1;
+  -webkit-text-fill-color: currentColor;
+}
 a {
   color: inherit;
   text-decoration: none;
@@ -113,7 +123,7 @@ h3 {
   color: var(--on-primary);
 }
 .primary:disabled {
-  background: var(--line);
+  background: var(--active);
   color: var(--muted);
 }
 .grow {
@@ -169,7 +179,7 @@ header {
   width: 22px;
   height: 22px;
   border-radius: 6px;
-  background: color-mix(in srgb, currentColor 10%, transparent);
+  background: color-mix(in srgb, currentColor 10%, var(--paper));
   font-size: 13px;
   font-weight: 700;
   letter-spacing: 0;
@@ -217,7 +227,7 @@ header {
   font-weight: 730;
   letter-spacing: -0.045em;
 }
-.brand img {
+.brand svg {
   width: 30px;
   height: 30px;
 }
@@ -272,7 +282,7 @@ nav b {
 }
 nav a[href='/q'] b {
   background: var(--yellow);
-  color: #322400;
+  color: var(--ink);
 }
 nav [aria-current] {
   color: var(--accent);
@@ -334,9 +344,11 @@ dialog {
   margin: auto auto 0;
   padding: 0;
   overscroll-behavior: contain;
+  /* Keep the scrim on the dialog. WebKit does not always inherit variables on ::backdrop. */
+  box-shadow: var(--edge), 0 0 0 100vmax color-mix(in srgb, var(--scrim) 58%, transparent);
 }
 dialog::backdrop {
-  background: #05181980;
+  background: transparent;
   backdrop-filter: blur(4px);
 }
 dialog > div {
@@ -428,8 +440,8 @@ dialog:focus {
     height: 19px;
   }
   nav [aria-current] {
-    background: var(--bg);
-    color: var(--text);
+    background: var(--active);
+    color: var(--accent);
     font-weight: 680;
   }
   nav b {
@@ -528,7 +540,7 @@ body:has(.page) .mast {
     font-weight: 620;
     color: var(--muted);
   }
-  .brand img {
+  .brand svg {
     width: 24px;
     height: 24px;
   }
@@ -551,11 +563,11 @@ body:has(.page) .mast {
   place-items: center;
   min-height: 60dvh;
 }
-button:disabled:not(.primary) {
-  opacity: 0.65;
+:where(button:disabled:not(.primary)) {
+  color: var(--muted);
 }
 :where(button:enabled, a, summary, select):active {
-  opacity: 0.72;
+  box-shadow: inset 0 0 0 2px currentColor;
 }
 @media (pointer: coarse) {
   :is(.notice, .question-row, .archive-entry, .card):has(> a:active) {

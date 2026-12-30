@@ -17,7 +17,7 @@ function checkLook({ appearance, colors }: Look, what: string): void {
   }
   for (const value of Object.values(colors)) assert.match(value, /^#[0-9a-f]{6}$/)
   assert.equal(isDark(color('bg')), appearance === 'dark', what)
-  for (const where of ['bg', 'paper', 'active'] as const) {
+  for (const where of ['bg', 'paper', 'active', 'field'] as const) {
     assert.equal(isDark(color(where)), appearance === 'dark', `${what}: ${where}`)
     has('text', color(where), 7, where)
     has('muted', color(where), 4.5, where)
@@ -28,6 +28,8 @@ function checkLook({ appearance, colors }: Look, what: string): void {
     has('line', color(where), 1.25, where)
     for (const name of COLORED) has(name, mix(color(where), color(name), 0.12), 4.5, `the tint on ${where}`)
   }
+  has('ink', color('yellow'), 7, 'yellow')
+  has('ink', mix(color('yellow'), color('ink'), 0.08), 4.5, 'the question controls')
   has('onPrimary', color('primary'), 4.5, 'primary')
   SEPARATE.forEach((a, index) => {
     for (const b of SEPARATE.slice(index + 1)) {
@@ -43,6 +45,7 @@ test('the built-in themes keep their character and are readable', () => {
       const look = boardColors(palette)
       checkLook(look, `${id} ${appearance}`)
       assert.equal(look.appearance, appearance)
+      assert.notEqual(look.colors.bg, look.colors.paper)
       const { bg, text, primary } = look.colors
       assert.deepEqual([bg, text, primary], [palette.canvas, palette.text, palette.messageAction], `${id} ${appearance}`)
     }
