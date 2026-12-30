@@ -105,9 +105,14 @@
   gap: 7px;
   flex-wrap: wrap;
 }
-.archived {
+.archived,
+.archived-priority {
   display: flex;
   align-items: center;
+}
+.archived-priority {
+  gap: 6px;
+  margin-left: 6px;
 }
 .archive-entry time {
   margin-right: 5px;

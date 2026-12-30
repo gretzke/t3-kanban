@@ -584,10 +584,10 @@ export function Ticket({ item: t }: { item: TicketDetail }) {
                   <span class="archived">
                     <Icon name="archive" size={16} />
                     Archived
-                  </span>
-                  <span class="archived">
-                    <PriorityMark value={t.priority} decorative />
-                    {PRIORITY_LABELS[t.priority]} priority
+                    <span class="archived-priority">
+                      <PriorityMark value={t.priority} decorative />
+                      {PRIORITY_LABELS[t.priority]} priority
+                    </span>
                   </span>
                   {!t.parent && (
                     <button class="action restore" onClick={() => void changeArchive(t.key, 'restore')}>

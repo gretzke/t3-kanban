@@ -1210,7 +1210,7 @@ dialog .answer-body .gallery {
 .selects .project {
   position: absolute;
   left: 12px;
-  top: 14px;
+  align-self: center;
   pointer-events: none;
 }
 .selects .project > span:last-child {
@@ -1218,6 +1218,9 @@ dialog .answer-body .gallery {
 }
 .editor .selects .project + select {
   padding-left: 36px;
+}
+.editor .selects .project:has(.monogram) + select {
+  padding-left: 41px;
 }
 
 .editor .tag-editor .suggestions button:hover {

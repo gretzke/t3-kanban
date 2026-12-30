@@ -607,14 +607,14 @@ button:disabled:not(.primary) {
 .priority-mark svg {
   stroke-width: 3;
 }
-.priority-mark.urgent {
+.priority-mark[data-priority='urgent'] {
   background: var(--bad);
   color: var(--paper);
   border-radius: 5px;
 }
-.priority-mark.high {
+.priority-mark[data-priority='high'] {
   color: var(--amber);
 }
-.priority-mark.low {
+.priority-mark[data-priority='low'] {
   color: var(--blue);
 }

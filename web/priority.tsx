@@ -7,7 +7,7 @@ export function PriorityMark({ value, decorative = false }: { value: Priority; d
   if (value === 'medium') return null
   const label = decorative ? undefined : PRIORITY_LABELS[value] + ' priority'
   return (
-    <span class={'priority-mark ' + value} role={label ? 'img' : undefined} aria-label={label} title={label}>
+    <span class="priority-mark" data-priority={value} role={label ? 'img' : undefined} aria-label={label} title={label}>
       <Icon name={'priority-' + value} size={16} />
     </span>
   )
