@@ -1,6 +1,7 @@
 import { localTime } from '../shared/time.ts'
 import type {
   AddTagsResult,
+  Agent,
   Comment,
   Commit,
   Delivery,
@@ -203,6 +204,58 @@ export function orchestratorText({ project, orchestrator, isThisThread }: Orches
   }
   const name = [orchestrator.title, orchestrator.link ?? orchestrator.id].filter(Boolean).join('  ')
   return `Orchestrator chat of ${project.label}: ${name}${isThisThread ? '  (this chat)' : ''}`
+}
+
+export function agentList(agents: Agent[], time: number): string {
+  return agents.length === 0 ? 'No agents.' : agents.map((agent) => agentLine(agent, time)).join('\n')
+}
+
+function agentLine(agent: Agent, time: number): string {
+  return line(
+    agentState(agent),
+    agent.title,
+    agent.parent ? `(started by ${agent.parent.title})` : '',
+    agent.model ?? '',
+    `active ${duration(time - Date.parse(agent.lastActivityAt))} ago`,
+    contextNote(agent.context),
+    cacheNote(agent, time),
+    agent.threadId,
+  )
+}
+
+const WAITS_FOR = {
+  user: 'the user',
+  limit: 'a limit',
+  background: 'a background task',
+  agents: 'its agents',
+} as const
+
+function agentState({ state, waitsFor, lostTask }: Agent): string {
+  if (waitsFor !== null) return `waiting for ${WAITS_FOR[waitsFor]}`
+  return `${state.replace('_', ' ')}${lostTask ? ', lost its background task' : ''}`
+}
+
+function contextNote(context: Agent['context']): string {
+  if (!context) return 'context unknown'
+  const { usedTokens, maxTokens, compactAt } = context
+  const share = Math.round((usedTokens / maxTokens) * 100)
+  const compacts = compactAt === null ? '' : `, compacts at ${thousands(compactAt)}`
+  return `${thousands(usedTokens)} of ${thousands(maxTokens)} tokens (${share}%)${compacts}`
+}
+
+function thousands(value: number): string {
+  return `${Math.round(value / 1000)}k`
+}
+
+function cacheNote({ cacheExpiresAt, cacheWarm }: Agent, time: number): string {
+  if (cacheExpiresAt === null) return 'cache unknown'
+  return cacheWarm ? `cache warm for ${duration(Date.parse(cacheExpiresAt) - time)}` : 'cache cold'
+}
+
+function duration(ms: number): string {
+  const seconds = Math.max(0, Math.floor(ms / 1000))
+  if (seconds < 60) return `${seconds} s`
+  return seconds < 3600 ? `${Math.floor(seconds / 60)} min` : `${Math.floor(seconds / 3600)} h`
 }
 
 export function tagList(tags: Tag[]): string {
