@@ -246,6 +246,25 @@ export const MIGRATIONS = [
   );
   CREATE UNIQUE INDEX chat_starts_running ON chat_starts(project_id) WHERE state = 'starting';
   `,
+  `
+  -- 1 for a message that has only stalls.
+  ALTER TABLE messages ADD COLUMN is_stall INTEGER NOT NULL DEFAULT 0;
+  -- Each stall of an agent that the orchestrator chat gets or got a message about.
+  CREATE TABLE agent_stalls (
+    id INTEGER PRIMARY KEY,
+    message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    thread_id TEXT NOT NULL,
+    run_id TEXT NOT NULL,
+    chat_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    parent_title TEXT,
+    kind TEXT NOT NULL CHECK (kind IN ('start', 'quiet', 'lost')),
+    since TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE (run_id, since)
+  );
+  CREATE INDEX agent_stalls_message ON agent_stalls(message_id);
+  `,
 ]
 
 export async function openDatabase(home: string, migrations: string[] = MIGRATIONS): Promise<Db> {

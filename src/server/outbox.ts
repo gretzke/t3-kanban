@@ -4,7 +4,7 @@ import { requireHuman, type Actor, type App } from './app.ts'
 import { now } from './db.ts'
 import { conflict, messageOf, notFound } from './errors.ts'
 import { mediaOf, mediaPath } from './media.ts'
-import { answerMessage, boardMessage, newReference, type TicketStart } from './messages.ts'
+import { answerMessage, boardMessage, newReference, stallMessage, type TicketStart } from './messages.ts'
 import {
   closeDeliveryNotifications,
   moveDeliveryNotifications,
@@ -13,10 +13,12 @@ import {
 } from './notifications.ts'
 import { projectById, projectLabel, showThread } from './projects.ts'
 import { answerOf, questionByNumber } from './questions.ts'
+import { isStillStalled, type StallRow } from './stalls.ts'
 import { MAX_SENDS, stepBeforeRepeat, type StartFacts, type Step } from './start-step.ts'
 import { applyStep, countSend, makeLate, sendsOfStart, startsOfMessage, type StartRow } from './starts.ts'
+import { SchemaError } from './t3-agents.ts'
 import type { T3Calls } from './t3-cli.ts'
-import { searchStart } from './t3-db.ts'
+import { agentsSince, searchStart } from './t3-db.ts'
 import { parentOf, reportTicket, ticketById } from './tickets.ts'
 
 /*
@@ -29,6 +31,7 @@ const MAX_ITEMS = 20
 const MAX_ATTEMPTS = 5
 const FAILURES_BEFORE_NOTIFICATION = 3
 const UNCERTAIN = 'The T3 Code database cannot be read, so it is not known whether the message arrived'
+const UNREADABLE = 'The T3 Code database cannot be read'
 const NOT_ARRIVED = 'The message did not arrive in the thread'
 const OFFLINE = 'This Mac has no internet connection. The board sends the message when it is back.'
 const CHAT_GONE = 'The orchestrator chat is archived or deleted.'
@@ -57,6 +60,8 @@ interface MessageRow {
   waits_for_input: number
   /** It has only tickets that were started by their time. */
   is_start: number
+  /** It has only agents that stalled. */
+  is_stall: number
   /** The earliest attempt, also if the clock jumped back. Never cleared. The message can have arrived since then. */
   first_attempt_at: string | null
   attempt_at: string | null
@@ -118,8 +123,9 @@ function addItem(
   commentId: number | null,
   sends?: number,
 ): void {
-  const open = sends === undefined ? openMessage(app, ticket.project_id) : openStartMessage(app, ticket, sends)
-  const messageId = open ?? insertMessage(app, 'board', ticket.project_id, null, sends === undefined ? 0 : 1)
+  const isStart = sends !== undefined
+  const open = isStart ? openStartMessage(app, ticket, sends) : openMessage(app, ticket.project_id, 'tickets')
+  const messageId = open ?? insertMessage(app, 'board', ticket.project_id, null, isStart ? 'starts' : 'tickets')
   app.db.run(
     'INSERT INTO message_items (message_id, ticket_id, comment_id) VALUES (?, ?, ?)',
     messageId,
@@ -129,14 +135,30 @@ function addItem(
   extendQuietTime(app, messageId)
 }
 
+/** Tells the orchestrator chat that an agent stalled. */
+export function addStall(app: App, projectId: string, stall: Omit<StallRow, 'id' | 'message_id'>): void {
+  const messageId = openMessage(app, projectId, 'stalls') ?? insertMessage(app, 'board', projectId, null, 'stalls')
+  app.db.run(
+    `INSERT INTO agent_stalls (message_id, thread_id, run_id, chat_id, title, parent_title, kind, since, created_at)
+     VALUES (:message_id, :thread_id, :run_id, :chat_id, :title, :parent_title, :kind, :since, :created_at)`,
+    { ...stall, message_id: messageId, created_at: now() },
+  )
+  extendQuietTime(app, messageId)
+}
+
+/** What a board message is about. The kinds never share a message. */
+type News = 'tickets' | 'starts' | 'stalls'
+
 /** The newest message that has never been sent and has space for one more item. */
-function openMessage(app: App, projectId: string): number | undefined {
+function openMessage(app: App, projectId: string, news: 'tickets' | 'stalls'): number | undefined {
+  const items = news === 'stalls' ? 'agent_stalls' : 'message_items'
   return app.db.get<{ id: number }>(
     `SELECT id FROM messages
-     WHERE kind = 'board' AND project_id = ? AND is_start = 0 AND state = 'pending' AND first_attempt_at IS NULL
-       AND (SELECT COUNT(*) FROM message_items WHERE message_id = messages.id) < ?
+     WHERE kind = 'board' AND project_id = ? AND is_start = 0 AND is_stall = ? AND state = 'pending'
+       AND first_attempt_at IS NULL AND (SELECT COUNT(*) FROM ${items} WHERE message_id = messages.id) < ?
      ORDER BY id DESC LIMIT 1`,
     projectId,
+    Number(news === 'stalls'),
     MAX_ITEMS,
   )?.id
 }
@@ -177,16 +199,18 @@ function insertMessage(
   kind: MessageRow['kind'],
   projectId: string,
   questionNumber: number | null,
-  isStart = 0,
+  news: News = 'tickets',
 ): number {
   const time = now()
   return app.db.insert(
-    `INSERT INTO messages (kind, project_id, question_number, is_start, ref, state, next_try_at, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?)`,
+    `INSERT INTO messages (kind, project_id, question_number, is_start, is_stall, ref, state, next_try_at, created_at,
+       updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`,
     kind,
     projectId,
     questionNumber,
-    isStart,
+    Number(news === 'starts'),
+    Number(news === 'stalls'),
     newReference(),
     time,
     time,
@@ -259,7 +283,8 @@ export function dropStaleItems(app: App, messageId: number, arrivalChecked = fal
   followRemainingItems(app, messageId)
   const cancelled = app.db.run(
     `UPDATE messages SET state = 'cancelled', error = NULL, waits_for_input = 0, updated_at = ?
-     WHERE id = ? AND kind = 'board' AND NOT EXISTS (SELECT 1 FROM message_items WHERE message_id = messages.id)`,
+     WHERE id = ? AND kind = 'board' AND is_stall = 0
+       AND NOT EXISTS (SELECT 1 FROM message_items WHERE message_id = messages.id)`,
     now(),
     messageId,
   )
@@ -527,16 +552,16 @@ export function createOutboxWorker(app: App): OutboxWorker {
 }
 
 /**
- * All waiting answers, all messages with started tickets, because one can wait long and holds back no other,
+ * All waiting answers, all messages with started tickets or stalls, because one can wait long and holds back no other,
  * and the oldest open one of the other board messages of each project. Only if the project has a chat.
  */
 function nextMessages(app: App): MessageRow[] {
   return app.db
     .all<MessageRow>(
       `${SELECT_MESSAGE}
-       WHERE m.state = 'pending' AND (m.kind = 'answer' OR m.is_start = 1 OR m.id = (
+       WHERE m.state = 'pending' AND (m.kind = 'answer' OR m.is_start = 1 OR m.is_stall = 1 OR m.id = (
          SELECT MIN(id) FROM messages
-         WHERE kind = 'board' AND project_id = m.project_id AND is_start = 0
+         WHERE kind = 'board' AND project_id = m.project_id AND is_start = 0 AND is_stall = 0
            AND state IN ('pending', 'sending')))
        ORDER BY m.id`,
     )
@@ -560,12 +585,14 @@ async function checkAndSend(
   if (message.first_attempt_at !== null) {
     const arrived = hasArrived(app, message)
     if (arrived) return save(app, message, (current) => finish(app, current, 'sent', null))
+    if (arrived === null && message.is_stall) return save(app, message, (current) => holdBack(app, current, UNCERTAIN))
     if (arrived === null && !message.send_anyway) {
       return save(app, message, (current) => finish(app, current, 'uncertain', UNCERTAIN))
     }
     if (!isStillNeeded(app, id)) return null
   }
 
+  if (message.is_stall && !app.db.tx(() => isStallReady(app, message))) return null
   const problem = message.is_start ? startProblem(app, message) : null
   if (problem) return save(app, message, (current) => holdBack(app, current, problem))
   const shown = await showThread(app, threadId, t3)
@@ -607,6 +634,7 @@ function beginSend(app: App, id: number, threadId: string): { message: MessageRo
     if (message?.state !== 'pending' || message.target !== threadId) return null
     if (Date.parse(message.next_try_at) > Date.now()) return null
     if (message.is_start && !isStartReady(app, message)) return null
+    if (message.is_stall && !isStallReady(app, message)) return null
     const text = textOf(app, message)
     app.db.run(
       `UPDATE messages SET state = 'sending', thread_id = :thread, attempt_at = :time,
@@ -621,7 +649,7 @@ function beginSend(app: App, id: number, threadId: string): { message: MessageRo
   })
 }
 
-/** Why no started ticket can go to this chat. */
+/** Why no started ticket and no stall can go to this chat. */
 function startProblem(app: App, message: MessageRow): string | null {
   if (projectById(app, message.project_id).hidden) return PROJECT_GONE
   return app.t3db.chatState(message.target!) === 'gone' ? CHAT_GONE : null
@@ -645,6 +673,66 @@ function isStartReady(app: App, message: MessageRow): boolean {
   return messageById(app, message.id)!.state === 'pending'
 }
 
+/**
+ * The only check of a message with stalls before a send, in the transaction of the caller. Stalls that ended
+ * leave it. If it is not ready, it waits or is cancelled.
+ */
+function isStallReady(app: App, message: MessageRow): boolean {
+  if (app.agentWatch.isOff || startProblem(app, message)) {
+    cancelStallMessage(app, message.id)
+    return false
+  }
+  const time = new Date()
+  let agents
+  try {
+    agents = app.t3db.readAgents(message.target!, agentsSince(time))
+  } catch (error) {
+    if (!(error instanceof SchemaError)) throw error
+    turnOffWatch(app, error)
+    return false
+  }
+  if (!agents) {
+    holdBack(app, message, UNREADABLE)
+    return false
+  }
+  const { awakeSince } = app.agentWatch
+  const stalls = stallsOf(app, message.id)
+  const ended = stalls.filter(
+    (stall) =>
+      stall.chat_id !== message.target ||
+      !isStillStalled(stall, agents, time.getTime(), awakeSince, app.config.timing),
+  )
+  for (const { id } of ended) app.db.run('DELETE FROM agent_stalls WHERE id = ?', id)
+  if (ended.length < stalls.length) return true
+  cancelStallMessage(app, message.id)
+  return false
+}
+
+function stallsOf(app: App, messageId: number): StallRow[] {
+  return app.db.all<StallRow>('SELECT * FROM agent_stalls WHERE message_id = ? ORDER BY id', messageId)
+}
+
+/** Without its rows a later check can find the same stall again. */
+function cancelStallMessage(app: App, id: number): void {
+  app.db.run('DELETE FROM agent_stalls WHERE message_id = ?', id)
+  app.db.run(
+    "UPDATE messages SET state = 'cancelled', error = NULL, waits_for_input = 0, updated_at = ? WHERE id = ?",
+    now(),
+    id,
+  )
+}
+
+/** Until the next start of the server. Without a matching T3 Code database no stall can be checked. */
+export function turnOffWatch(app: App, error: SchemaError): void {
+  app.db.tx(() => {
+    const waiting = app.db.all<{ id: number }>("SELECT id FROM messages WHERE is_stall = 1 AND state = 'pending'")
+    for (const { id } of waiting) cancelStallMessage(app, id)
+  })
+  if (app.agentWatch.isOff) return
+  app.agentWatch.isOff = true
+  app.log('warn', 'agents.off', { error: error.message })
+}
+
 async function recoverSend(app: App, message: MessageRow): Promise<void> {
   await app.t3.waitForOldSend(message.thread_id!, message.attempt_at!)
   await settleSend(app, message, NOT_ARRIVED)
@@ -658,8 +746,9 @@ async function settleSend(app: App, message: MessageRow, error: string): Promise
     arrived = hasArrived(app, message)
   }
   save(app, message, (current) => {
-    if (arrived === null) finish(app, current, 'uncertain', UNCERTAIN)
-    else if (arrived) finish(app, current, 'sent', null)
+    if (arrived) finish(app, current, 'sent', null)
+    else if (current.is_stall) postpone(app, current, arrived === null ? UNCERTAIN : error)
+    else if (arrived === null) finish(app, current, 'uncertain', UNCERTAIN)
     else if (current.attempts >= MAX_ATTEMPTS || isLastSend(app, current)) finish(app, current, 'failed', error)
     else postpone(app, current, error)
   })
@@ -704,7 +793,7 @@ function waitForInput(app: App, message: MessageRow): void {
   app.log('info', 'message.waits-for-input', { id: message.id })
 }
 
-/** A message with started tickets waits. This is no failure. */
+/** A message with started tickets or stalls waits. This is no failure. */
 function holdBack(app: App, message: MessageRow, reason: string | null): void {
   app.db.run(
     'UPDATE messages SET waits_for_input = 0, next_try_at = ?, error = ?, updated_at = ? WHERE id = ?',
@@ -732,7 +821,7 @@ function postpone(app: App, message: MessageRow, error: string): void {
     message.id,
   )
   dropStaleItems(app, message.id)
-  if (failures === FAILURES_BEFORE_NOTIFICATION) notifyUser(app, message.id)
+  if (failures === FAILURES_BEFORE_NOTIFICATION && !message.is_stall) notifyUser(app, message.id)
   reportChange(app, message)
   app.log('info', 'message.pending', { id: message.id, kind: message.kind, error })
 }
@@ -821,6 +910,7 @@ function textOf(app: App, message: MessageRow): string {
       message.ref,
     )
   }
+  if (message.is_stall) return stallMessage(app.command, stallsOf(app, message.id), Date.now(), message.ref)
   const items = itemsOf(app, message.id)
   const starts = new Map(startsOfMessage(app, message.id).map((start) => [start.ticket_id, start]))
   const startOf = (ticketId: number): TicketStart | null => {

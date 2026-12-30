@@ -11,6 +11,7 @@ import { saveOrchestrator } from '../src/server/orchestrator.ts'
 import { createOutboxWorker, type OutboxWorker } from '../src/server/outbox.ts'
 import { refreshProjects } from '../src/server/projects.ts'
 import { createSchedule, type Schedule } from '../src/server/schedule.ts'
+import { newWatchState } from '../src/server/stalls.ts'
 import { T3Cli } from '../src/server/t3-cli.ts'
 import { T3Db } from '../src/server/t3-db.ts'
 import { claimTicket, createTicket, getTicket, type NewTicket } from '../src/server/tickets.ts'
@@ -58,6 +59,7 @@ export class ScheduleApp {
       config: { ...config, t3Command: command, timing: { ...config.timing, settleMs: 100, quietMs: 1, quietMaxMs: 1 } },
       db: await openDatabase(home),
       t3db: new T3Db(t3.t3Database, () => {}),
+      agentWatch: newWatchState(),
     } as unknown as App
     opened = new ScheduleApp(t, app, t3)
     const world = opened

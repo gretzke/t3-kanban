@@ -1,5 +1,6 @@
 import type { IncomingMessage } from 'node:http'
 import { LIMITS, type Status } from '../shared/types.ts'
+import { listAgents } from './agents.ts'
 import type { Actor, App } from './app.ts'
 import { archiveTicket, restoreTicket } from './archive.ts'
 import { addCommits, commitsField } from './commits.ts'
@@ -75,6 +76,10 @@ export function agentRoutes(app: App): Route[] {
       const project = await findProject(app, projectHints(req))
       return ok(await registerOrchestrator(app, actorOf(req), project, replace))
     }),
+
+    route('GET', '/agent/agents', async ({ req }) =>
+      ok(listAgents(app, await findProject(app, projectHints(req)), new Date())),
+    ),
 
     route('GET', '/agent/tickets', async ({ req, query }) => {
       const parentKey = parentKeyField({ parentKey: query.get('parent') ?? undefined }) ?? null

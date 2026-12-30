@@ -1,6 +1,7 @@
 import { chmodSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { createAgentWatch } from './agents.ts'
 import type { App } from './app.ts'
 import { archiveDue } from './archive.ts'
 import { defaultHome, kanbanHome, loadConfig } from './config.ts'
@@ -19,6 +20,7 @@ import { createPush, requestPush } from './push.ts'
 import { agentRoutes } from './routes-agent.ts'
 import { humanRoutes } from './routes-human.ts'
 import { createSchedule } from './schedule.ts'
+import { newWatchState } from './stalls.ts'
 import { T3Cli } from './t3-cli.ts'
 import { T3Db } from './t3-db.ts'
 
@@ -61,6 +63,7 @@ async function main(): Promise<void> {
     t3,
     t3db: new T3Db(config.t3Database, log),
     connection: createConnection(config, log),
+    agentWatch: newWatchState(),
   }
 
   const push = createPush(app, requestPush)
@@ -91,7 +94,13 @@ async function main(): Promise<void> {
   outbox.recover()
   const schedule = createSchedule(app)
   void schedule.check(new Date())
-  outbox.pump()
+  const agentWatch = createAgentWatch(app)
+  const checkAgents = () => {
+    agentWatch.check(new Date())
+    // A new stall is no change on the board, so nothing else wakes the outbox.
+    outbox.pump()
+  }
+  checkAgents()
   push.tick()
   resumePreviews(app)
   const sweep = () => void sweepMedia(app).catch((error) => log('error', 'media.sweep', { error: messageOf(error) }))
@@ -102,6 +111,7 @@ async function main(): Promise<void> {
     setInterval(sweep, SWEEP_INTERVAL_MS),
     setInterval(push.tick, PUSH_INTERVAL_MS),
     setInterval(() => void schedule.check(new Date()), config.timing.startCheckMs),
+    setInterval(checkAgents, config.timing.agentCheckMs),
   ]
   log('info', 'server.started', { localPort: config.localPort, tailnetPort: config.tailnetPort })
   console.log(`kanban runs on http://127.0.0.1:${config.localPort}`)

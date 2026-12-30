@@ -18,6 +18,7 @@ import { createVapid, encrypt, newKeyPair, publicKeyOf } from '../src/server/pus
 import { isPushEndpoint } from '../src/server/push-endpoint.ts'
 import { createPush, requestPush, type PushRequest } from '../src/server/push.ts'
 import { askQuestion } from '../src/server/questions.ts'
+import { newWatchState } from '../src/server/stalls.ts'
 import { T3Cli } from '../src/server/t3-cli.ts'
 import { T3Db } from '../src/server/t3-db.ts'
 import { addComment, createTicket, moveTicket, ticketByKey } from '../src/server/tickets.ts'
@@ -113,6 +114,7 @@ async function createApp(t: TestContext, home = temporaryFolder(t)): Promise<App
     t3: new T3Cli(config, join(home, 'run')),
     t3db: new T3Db(config.t3Database, log),
     connection: { isOnline: async () => true },
+    agentWatch: newWatchState(),
   }
   refreshProjects(app)
   return app
