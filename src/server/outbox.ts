@@ -97,13 +97,7 @@ export function addTicketItem(app: App, ticket: { id: number; project_id: string
      WHERE ticket_id = ? AND ${IS_ANNOUNCEMENT} AND ${IS_LIVE}`,
     ticket.id,
   )
-  if (isTold) return
-  // The delivery and the next start of the ticket read its newest message.
-  const { after } = app.db.get<{ after: number }>(
-    `SELECT COALESCE(MAX(message_id), 0) AS after FROM message_items WHERE ticket_id = ? AND ${IS_ANNOUNCEMENT}`,
-    ticket.id,
-  )!
-  addItem(app, ticket, { sends: sendsOfStart(app, ticket.id), after })
+  if (!isTold) addItem(app, ticket, { sends: sendsOfStart(app, ticket.id) })
 }
 
 /** The ticket became urgent. Only the user causes a message, and only one that says something new. */
@@ -130,8 +124,8 @@ export function tellUrgent(app: App, actor: Actor, ticket: TicketRow): void {
      WHERE ticket_id = ? AND is_change = 1 AND state IN ('pending', 'sending')`,
     ticket.id,
   )
-  // The repeat goes first, and then its text makes the change needless.
-  if (!isTold) addItem(app, ticket, { isChange: true, after: waiting?.id ?? 0 })
+  // A repeat that waits is older, so it goes first, and then its text makes the change needless.
+  if (!isTold) addItem(app, ticket, { isChange: true })
 }
 
 /** The user first has to decide about the last message, or its send still runs. */
@@ -164,13 +158,15 @@ interface NewItem {
   /** Only for a started ticket. */
   sends?: number | undefined
   isChange?: boolean
-  /** The item goes into a message that is newer than this one. */
-  after?: number
 }
 
 function addItem(app: App, ticket: { id: number; project_id: string }, item: NewItem): void {
   const { sends } = item
-  const open = sends === undefined ? openMessage(app, ticket.project_id, item.after ?? 0) : openStartMessage(app, ticket, sends)
+  const after = item.commentId === undefined ? lastAnnouncement(app, ticket.id) : 0
+  const open =
+    sends === undefined
+      ? openMessage(app, ticket.project_id, after)
+      : openStartMessage(app, ticket.project_id, sends, after)
   const messageId = open ?? insertMessage(app, 'board', ticket.project_id, null, sends === undefined ? 0 : 1)
   insertItem(app, messageId, ticket.id, item)
   extendQuietTime(app, messageId)
@@ -184,6 +180,17 @@ function insertItem(app: App, messageId: number, ticketId: number, { commentId, 
     commentId ?? null,
     isChange ? 1 : 0,
   )
+}
+
+/**
+ * The message of the last announcement, or 0. All later news about the ticket itself goes into a newer message,
+ * because the delivery and the next start of the ticket read the newest one.
+ */
+function lastAnnouncement(app: App, ticketId: number): number {
+  return app.db.get<{ id: number }>(
+    `SELECT COALESCE(MAX(message_id), 0) AS id FROM message_items WHERE ticket_id = ? AND ${IS_ANNOUNCEMENT}`,
+    ticketId,
+  )!.id
 }
 
 /** The newest message that has never been sent and has space for one more item. */
@@ -201,19 +208,17 @@ function openMessage(app: App, projectId: string, after: number): number | undef
 
 /**
  * Tickets with a different number of sends never share a message, because a repeat can wait long, and only
- * the last send can fail for good. The message is newer than all others of the ticket.
+ * the last send can fail for good.
  */
-function openStartMessage(app: App, ticket: { id: number; project_id: string }, sends: number): number | undefined {
+function openStartMessage(app: App, projectId: string, sends: number, after: number): number | undefined {
   return app.db.get<{ id: number }>(
     `SELECT id FROM messages
-     WHERE project_id = :project AND is_start = 1 AND state = 'pending' AND first_attempt_at IS NULL
-       AND id > (SELECT COALESCE(MAX(message_id), 0) FROM message_items
-         WHERE ticket_id = :ticket AND ${IS_ANNOUNCEMENT})
+     WHERE project_id = :project AND id > :after AND is_start = 1 AND state = 'pending' AND first_attempt_at IS NULL
        AND (SELECT COUNT(*) FROM message_items WHERE message_id = messages.id) < :max
        AND NOT EXISTS (SELECT 1 FROM message_items JOIN starts USING (ticket_id)
          WHERE message_id = messages.id AND sends <> :sends)
      ORDER BY id DESC LIMIT 1`,
-    { project: ticket.project_id, ticket: ticket.id, sends, max: MAX_ITEMS },
+    { project: projectId, after, sends, max: MAX_ITEMS },
   )?.id
 }
 
