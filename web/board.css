@@ -357,6 +357,13 @@
   font-weight: 610;
   letter-spacing: -0.026em;
 }
+.open-card h3:has(.priority-mark) {
+  display: flex;
+  gap: 6px;
+}
+.open-card .priority-mark {
+  margin-top: calc(0.5lh - 8px);
+}
 .open-card .project {
   font-size: 13px;
   color: var(--muted);
@@ -1566,6 +1573,7 @@ body.dragging .drop-shelf {
 }
 .workspace[data-sparse] .pile {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
 }
 .workspace[data-sparse] .slot {

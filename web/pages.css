@@ -432,12 +432,12 @@ time,
 .selects .priority-picker > svg {
   margin-left: auto;
 }
-.selects label {
+.selects > label {
   display: flex;
   position: relative;
   min-width: 0;
 }
-.selects label > svg {
+.selects > label > svg {
   position: absolute;
   right: 10px;
   top: 14px;
@@ -846,7 +846,7 @@ dialog .answer-body .gallery {
   .selects {
     grid-template-columns: 1fr 1fr;
   }
-  .selects label:first-child {
+  .selects > label:first-child {
     grid-column: 1 / -1;
   }
   .selects .priority-picker,
@@ -1773,9 +1773,8 @@ dialog .answer-body .gallery {
   font-weight: 550;
   color: var(--muted);
 }
-.editor .start-field {
-  max-width: 413px;
-  margin-top: 8px;
+.selects .start-field {
+  grid-column: 1 / 3;
 }
 .start-field label {
   display: flex;

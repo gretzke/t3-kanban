@@ -26,8 +26,8 @@ const paths: Record<string, string> = {
   plus: 'M5 12h14 M12 5v14',
   close: 'M6 6l12 12M6 18 18 6',
   'priority-urgent': 'm6 11 6-5 6 5M6 18l6-5 6 5',
-  'priority-high': 'm4 15 8-7 8 7',
-  'priority-low': 'm4 9 8 7 8-7',
+  'priority-high': 'M12 20V4m-7 7 7-7 7 7',
+  'priority-low': 'M12 4v16m-7-7 7 7 7-7',
   down: 'm6 9 6 6 6-6',
   back: 'M20 12H4m7-7-7 7 7 7',
   filter:

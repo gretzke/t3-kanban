@@ -288,18 +288,16 @@ export function TicketForm({
                 <Icon name="down" size={16} />
               </label>
               <PriorityPicker value={data.priority} onChange={(priority) => setData({ ...data, priority })} />
+              <StartField
+                value={data.startInput}
+                error={startError}
+                onError={setStartError}
+                onChange={(value) => {
+                  setStartError('')
+                  setData(chooseStart(data, value))
+                }}
+              />
             </div>
-          )}
-          {!item && (
-            <StartField
-              value={data.startInput}
-              error={startError}
-              onError={setStartError}
-              onChange={(value) => {
-                setStartError('')
-                setData(chooseStart(data, value))
-              }}
-            />
           )}
           <textarea
             ref={titleField}

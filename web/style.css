@@ -604,9 +604,6 @@ button:disabled:not(.primary) {
   width: 16px;
   height: 16px;
 }
-.priority-mark {
-  vertical-align: -0.15em;
-}
 .priority-mark svg {
   stroke-width: 3;
 }
@@ -620,8 +617,4 @@ button:disabled:not(.primary) {
 }
 .priority-mark.low {
   color: var(--blue);
-}
-.open-card .priority-mark,
-.part-title .priority-mark {
-  margin-right: 6px;
 }

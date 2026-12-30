@@ -93,10 +93,7 @@ function PartRow({ item, archived, answerIssue }: { item: TicketSummary; archive
         }}
       >
         <span class="part-title">
-          <strong>
-            <PriorityMark value={item.priority} />
-            {item.title}
-          </strong>
+          <strong>{item.title}</strong>
           <StartLabel item={item} />
         </span>
         {item.openQuestions > 0 && (
@@ -109,6 +106,7 @@ function PartRow({ item, archived, answerIssue }: { item: TicketSummary; archive
             <Icon name="failed" size={17} />
           </span>
         )}
+        <PriorityMark value={item.priority} />
         <span class="part-key">{item.key}</span>
       </a>
     </div>
