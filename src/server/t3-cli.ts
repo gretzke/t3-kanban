@@ -1,11 +1,11 @@
-import { execFile, spawn } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { closeSync, openSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { closeSync, readdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { promisify } from 'node:util'
 import type { Config } from './config.ts'
 import { messageOf } from './errors.ts'
+import { lastPart, listProcesses, openText, passedEnvironment, sendSignal } from './processes.ts'
 
 const MAX_PROCESSES = 3
 const MAX_OUTPUT_BYTES = 4 * 1024 * 1024
@@ -13,7 +13,6 @@ const KILL_DELAY_MS = 3000
 const CLOSE_DELAY_MS = 3000
 const OLD_PROCESS_CHECK_MS = 1000
 const MESSAGE_FILE = /^message-.+\.txt$/
-const PASSED_VARIABLES = ['HOME', 'USER', 'LOGNAME', 'TMPDIR', 'LANG']
 
 export type T3Result<T> = { ok: true; data: T } | { ok: false; error: string }
 
@@ -109,9 +108,9 @@ export class T3Cli {
   async #waitForOld(commandEnd: string, startedAt: string): Promise<void> {
     const deadline = Date.parse(startedAt) + this.#config.timing.t3CallMs
     for (;;) {
-      const pids = await findProcesses(commandEnd)
-      if (pids.length === 0) return
-      if (Date.now() >= deadline) pids.forEach(killProcess)
+      const left = (await listProcesses()).filter(({ command }) => command.endsWith(commandEnd))
+      if (left.length === 0) return
+      if (Date.now() >= deadline) left.forEach(({ pid }) => sendSignal(pid, 'SIGKILL'))
       await sleep(OLD_PROCESS_CHECK_MS)
     }
   }
@@ -130,7 +129,7 @@ export class T3Cli {
   async #withMessage<T>(message: string, call: (input: number) => Promise<T3Result<T>>): Promise<T3Result<T>> {
     let input: number
     try {
-      input = this.#openMessage(message)
+      input = openText(join(this.#runFolder, `message-${randomUUID()}.txt`), message)
     } catch (error) {
       return { ok: false, error: messageOf(error) }
     }
@@ -138,16 +137,6 @@ export class T3Cli {
       return await call(input)
     } finally {
       closeSync(input)
-    }
-  }
-
-  #openMessage(message: string): number {
-    const file = join(this.#runFolder, `message-${randomUUID()}.txt`)
-    try {
-      writeFileSync(file, message, { mode: 0o600, flag: 'wx' })
-      return openSync(file, 'r')
-    } finally {
-      rmSync(file, { force: true })
     }
   }
 
@@ -235,7 +224,7 @@ export class T3Cli {
     return new Promise((resolve) => {
       const child = spawn(this.#config.t3Command, ['thread', ...args], {
         shell: false,
-        env: childEnvironment(),
+        env: { ...passedEnvironment(), PATH: '/usr/bin:/bin:/usr/sbin:/sbin' },
         stdio: [input, 'pipe', 'pipe'],
       })
       const stdout = child.stdout!
@@ -284,37 +273,6 @@ export class T3Cli {
       child.on('close', end)
     })
   }
-}
-
-function childEnvironment(): NodeJS.ProcessEnv {
-  const passed = PASSED_VARIABLES.filter((name) => process.env[name] !== undefined)
-  return {
-    ...Object.fromEntries(passed.map((name) => [name, process.env[name]])),
-    PATH: '/usr/bin:/bin:/usr/sbin:/sbin',
-  }
-}
-
-async function findProcesses(commandEnd: string): Promise<number[]> {
-  const { stdout } = await promisify(execFile)('/bin/ps', ['-axww', '-o', 'pid=,command='], {
-    maxBuffer: 64 * 1024 * 1024,
-  })
-  return stdout
-    .split('\n')
-    .map((line) => /^\s*(\d+) (.*)$/.exec(line))
-    .filter((match) => match !== null && match[2]!.trimEnd().endsWith(commandEnd))
-    .map((match) => Number(match![1]))
-}
-
-function killProcess(pid: number): void {
-  try {
-    process.kill(pid, 'SIGKILL')
-  } catch {
-    // The process ended between the list and the kill.
-  }
-}
-
-function lastPart(output: string): string {
-  return output.trim().split(/\n\s*\n/).at(-1)!.trim().slice(0, 500)
 }
 
 function startedThread(output: unknown): { threadId: string } {
