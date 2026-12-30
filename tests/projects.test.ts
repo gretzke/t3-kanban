@@ -174,9 +174,18 @@ test('the projects with an orchestrator chat come first, on the board and in the
     project('ferry', 'Ferry'),
     project('twin-1', 'Library'),
     project('twin-2', 'Library'),
-    project('bakery', 'Bakery'),
+    project('bakery', 'bakery'),
   ]
-  const board = await Board.create(t, { projects })
+  // The first library gets its prefix from another title, so the order of the prefixes is not the one of the ids.
+  const board = await Board.create(t, {
+    projects: projects.map((item) => (item.id === 'twin-1' ? { ...item, title: 'Reading room' } : item)),
+  })
+  const restartWith = async (list: typeof projects) => {
+    await board.kill()
+    board.t3.setProjects(list)
+    await board.start()
+  }
+  await restartWith(projects)
   const expectOrder = async (...expected: string[]) => {
     const ids = (list: Project[]) => list.map(({ id }) => id)
     assert.deepEqual(ids((await board.state()).projects), expected)
@@ -184,7 +193,7 @@ test('the projects with an orchestrator chat come first, on the board and in the
     assert.equal(code, 0, stderr)
     assert.deepEqual(ids(JSON.parse(stdout)), expected)
   }
-  await expectOrder('bakery', 'ferry', 'twin-1', 'twin-2', 'orchard')
+  await expectOrder('bakery', 'ferry', 'twin-2', 'twin-1', 'orchard')
 
   await board.registerChat('chat-orchard', 'orchard')
   await board.registerChat('chat-twin-2', 'twin-2')
@@ -196,15 +205,13 @@ test('the projects with an orchestrator chat come first, on the board and in the
   await expectOrder('twin-2', 'orchard', 'bakery', 'ferry', 'twin-1')
 
   for (const id of ['twin-1', 'ferry', 'bakery']) await board.registerChat(`chat-${id}`, id)
-  await expectOrder('bakery', 'ferry', 'twin-1', 'twin-2', 'orchard')
+  await expectOrder('bakery', 'ferry', 'twin-2', 'twin-1', 'orchard')
 
   await board.web('PUT', '/api/projects/ferry/orchestrator', { threadId: null })
-  await expectOrder('bakery', 'twin-1', 'twin-2', 'orchard', 'ferry')
+  await expectOrder('bakery', 'twin-2', 'twin-1', 'orchard', 'ferry')
 
   await board.createTicket('Prune the trees', { projectId: 'orchard', status: 'review' })
-  await board.kill()
-  board.t3.setProjects(projects.filter(({ id }) => id !== 'orchard'))
-  await board.start()
+  await restartWith(projects.filter(({ id }) => id !== 'orchard'))
   assert.equal((await board.state()).projects.find(({ id }) => id === 'orchard')!.hidden, true)
-  await expectOrder('bakery', 'twin-1', 'twin-2', 'orchard', 'ferry')
+  await expectOrder('bakery', 'twin-2', 'twin-1', 'orchard', 'ferry')
 })
