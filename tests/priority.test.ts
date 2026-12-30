@@ -11,6 +11,7 @@ import { boardState, createTicket, editTicket, getTicket, listTickets, moveTicke
 import { compareTickets, rankOf } from '../src/shared/order.ts'
 import { PRIORITIES, STATUSES, type Priority, type Status, type TicketDetail, type TicketSummary } from '../src/shared/types.ts'
 import { runCli } from './cli-runner.ts'
+import { minutesAgo } from './fake-agents.ts'
 import { Board, CHAT, DEMO, errorOf, temporaryFolder } from './harness.ts'
 
 const AGENT: Actor = { type: 'agent', threadId: 'agent-1' }
@@ -51,11 +52,12 @@ async function openGroups(t: TestContext) {
   return world
 }
 
-test('the update of a database of version 4: all medium, the same order, and the waiting message goes out', async (t) => {
-  const board = await Board.create(t)
+for (const version of [4, 5]) test(`the update of a database of version ${version}: all medium, the same order, and what waits goes out`, async (t) => {
+  // The stall goes out after the other message, so its agent is quiet for long enough again since the start.
+  const board = await Board.create(t, { timing: { agentQuietMs: 1 } })
   await board.kill()
   for (const name of readdirSync(board.home)) if (name.startsWith('kanban.db')) rmSync(join(board.home, name))
-  const old = await openDatabase(board.home, MIGRATIONS.slice(0, 4))
+  const old = await openDatabase(board.home, MIGRATIONS.slice(0, version))
   old.run(
     `INSERT INTO projects (id, title, root, prefix, orchestrator_thread_id, next_number, updated_at)
      VALUES (?, 'Demo', '/tmp/demo', 'DEMO', ?, 100, '')`,
@@ -83,6 +85,33 @@ test('the update of a database of version 4: all medium, the same order, and the
   )
   // Tickets 4 to 6 are in Todo.
   old.run('INSERT INTO message_items (message_id, ticket_id) VALUES (1, 5), (1, 6), (1, 4)')
+  board.t3.addThread({ id: CHAT, projectId: DEMO, title: 'Chat' })
+  if (version === 5) {
+    const since = minutesAgo(23)
+    const run = board.t3.agents.addRunning({ id: 'agent', parent: CHAT, title: 'Fix the login' }, since)
+    old.run(
+      `INSERT INTO messages (id, project_id, kind, is_stall, ref, state, next_try_at, created_at, updated_at)
+       VALUES (2, ?, 'board', 1, 'kb-2', 'pending', '2020-01-01T00:00:00.000Z', '2020-01-01T00:00:00.000Z', '')`,
+      DEMO,
+    )
+    old.run(
+      `INSERT INTO agent_stalls (message_id, thread_id, run_id, chat_id, title, kind, since, created_at)
+       VALUES (2, 'agent', ?, ?, 'Fix the login', 'quiet', ?, ?)`,
+      run,
+      CHAT,
+      since,
+      minutesAgo(1),
+    )
+  }
+  const rowsOf = (db: typeof old, table: string) =>
+    db.all<Record<string, unknown>>(`SELECT * FROM ${table} ORDER BY id`).map((row) => ({ ...row }))
+  const saved = {
+    tickets: rowsOf(old, 'tickets').map((row) => ({ ...row, priority: 'medium' })),
+    messages: rowsOf(old, 'messages').map((row) => ({ is_stall: 0, ...row })),
+    message_items: rowsOf(old, 'message_items').map((row) => ({ ...row, is_change: 0 })),
+    agent_stalls: version === 5 ? rowsOf(old, 'agent_stalls') : [],
+  }
+  assert.equal(saved.messages.length, version - 3)
   const keys = (order: string) =>
     old.all<{ key: string }>(`SELECT 'DEMO-' || id AS key FROM tickets WHERE ${order}`).map(({ key }) => key)
   const byStatus = `CASE status ${STATUSES.map((status, index) => `WHEN '${status}' THEN ${index}`).join(' ')} END, position`
@@ -94,9 +123,13 @@ test('the update of a database of version 4: all medium, the same order, and the
   }
   old.close()
 
-  board.t3.addThread({ id: CHAT, projectId: DEMO, title: 'Chat' })
+  const updated = await openDatabase(board.home)
+  for (const [table, rows] of Object.entries(saved)) assert.deepEqual(rowsOf(updated, table), rows, table)
+  assert.deepEqual({ ...updated.get<object>('PRAGMA integrity_check') }, { integrity_check: 'ok' })
+  assert.deepEqual(updated.all('PRAGMA foreign_key_check'), [])
+  updated.close()
+  assert.match(readdirSync(join(board.home, 'backups')).join(), new RegExp(`^kanban-v${version}-[^,]+\\.db$`))
   await board.start()
-  assert.match(readdirSync(join(board.home, 'backups')).join(), /^kanban-v4-[^,]+\.db$/)
   const list = async (query: string) => {
     const tickets = await board.agent<TicketSummary[]>('agent-1', 'GET', `/agent/tickets?${query}`)
     assert.ok(tickets.every(({ priority }) => priority === 'medium'))
@@ -111,7 +144,7 @@ test('the update of a database of version 4: all medium, the same order, and the
     children: await list(`parent=DEMO-${parent}`),
   }
   assert.deepEqual(after, before)
-  const [message] = await board.messages(1)
+  const [message, stall] = await board.messages(version - 3)
   assert.equal(
     message,
     `New on the kanban board of Demo.
@@ -124,6 +157,7 @@ Tickets in Todo:
 Read a ticket with \`${join(board.home, 'bin/kanban')} show <KEY>\`. The kanban board sent this message for the user.
 Reference: kb-1`,
   )
+  if (version === 5) assert.match(stall!, /^Agents without activity:\n- "Fix the login" shows no activity for 23 min\..+Reference: kb-2$/s)
 })
 
 test('the database guards the priority and has at most one item of each kind for a ticket in a message', async (t) => {

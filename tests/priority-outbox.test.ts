@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { renameSync } from 'node:fs'
 import { test, type TestContext } from 'node:test'
+import { createAgentWatch } from '../src/server/agents.ts'
 import { HUMAN } from '../src/server/app.ts'
 import { retryDelivery } from '../src/server/outbox.ts'
 import { startDue } from '../src/server/schedule.ts'
@@ -772,4 +773,54 @@ test('a change and a new announcement after a start message: both go into one me
   await world.run(MINUTE)
   const [, ...later] = world.t3.messages(CHAT).map(newsOf)
   assert.deepEqual(later, [announcementOf(key, `${key} Again (urgent)`), `${HEAD}\n\nTickets in Todo:\n- ${older} Older`])
+})
+
+/* Next to a message about an agent that stalled. */
+
+/** An agent of the chat stalled now, and the message about it is due. */
+async function worldWithStall(t: TestContext): Promise<{ world: ScheduleApp; check: (ms?: number) => void }> {
+  const world = await ScheduleApp.open(t)
+  world.registerChat()
+  const watch = createAgentWatch(world.app)
+  const check = (ms = 0) => {
+    world.advance(ms)
+    watch.check(new Date())
+  }
+  check()
+  world.t3.agents.addRunning({ id: 'agent', parent: CHAT, title: 'Fix the login' }, world.now())
+  for (let minute = 0; minute < 20; minute++) check(MINUTE)
+  assert.equal(messageCount(world), 1)
+  return { world, check }
+}
+
+function assertUrgentThenStall(world: ScheduleApp, key: string): void {
+  const [first, second, ...others] = world.t3.messages(CHAT)
+  assert.equal(newsOf(first!), announcementOf(key, `${key} Crash (urgent)`))
+  assert.match(second!, /^Agents without activity:\n- "Fix the login" /)
+  assert.deepEqual(others, [])
+}
+
+test('a chat with an open request, a stall and an urgent ticket: the urgent message goes first, then the stall', async (t) => {
+  const { world, check } = await worldWithStall(t)
+  world.t3.setPending(CHAT, true)
+  await world.deliver()
+  const key = world.create('Crash', { priority: 'urgent' })
+  await world.deliver()
+  assert.deepEqual([world.sends, messageCount(world)], [0, 2])
+  world.t3.setPending(CHAT, false)
+  check(MINUTE)
+  await world.deliver()
+  assertUrgentThenStall(world, key)
+})
+
+test('an urgent ticket comes while the board checks the thread for a stall: it goes first, then the stall', async (t) => {
+  const { world } = await worldWithStall(t)
+  world.t3.behave({ show: { isHeld: true } })
+  const delivered = world.deliver()
+  await until('the check', () => world.t3.calls('show').length === 1)
+  const key = world.create('Crash', { priority: 'urgent' })
+  world.t3.behave({})
+  await delivered
+  assertUrgentThenStall(world, key)
+  assert.equal(world.t3.calls('show').length, 3)
 })
