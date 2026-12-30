@@ -379,7 +379,7 @@ dialog header {
   width: auto;
   height: 0;
   border: 0;
-  border-top: 1px solid color-mix(in srgb, var(--muted) 45%, transparent);
+  border-top: 1px solid color-mix(in srgb, var(--muted) 70%, transparent);
   margin: 8px 10px;
 }
 dialog:focus {
