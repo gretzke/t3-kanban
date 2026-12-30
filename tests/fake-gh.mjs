@@ -218,10 +218,11 @@ function viewFields(pull) {
   const reviews = pull.reviews.map(({ by, at, body, state, commit }) => {
     return { author: { login: by }, body, commit: toCommit(commit), state, submittedAt: at }
   })
+  const comments = pull.comments.map(({ by, at, body }) => ({ author: { login: by }, body, createdAt: at }))
   const isRunning = checks === 'PENDING' || checks === 'EXPECTED'
   const conclusion = isRunning ? '' : checks
   const check = { __typename: 'CheckRun', name: 'test', status: isRunning ? 'IN_PROGRESS' : 'COMPLETED', conclusion }
   const statusCheckRollup = checks === null ? [] : [check]
   const facts = { number, title, state, headRefOid: head, isDraft, mergeable, reviewDecision: reviewDecision ?? '' }
-  return { ...facts, reviews, statusCheckRollup }
+  return { ...facts, reviews, comments, statusCheckRollup }
 }

@@ -365,6 +365,19 @@ describe('the check for pull requests', { concurrency: 4 }, () => {
     }
   })
 
+  test('an approved pull request that opens again is told again', async (t) => {
+    const { shop, pull } = await knownPull(t)
+    shop.comment(pull, 'Old')
+    shop.review(pull, 'APPROVED')
+    assert.equal((await shop.news()).length, 2)
+    pull.state = 'CLOSED'
+    assert.deepEqual(await shop.news(), ['#1 closed closed'])
+    pull.state = 'OPEN'
+    pull.updatedAt = shop.now()
+    assert.deepEqual(await shop.news(), ['#1 approval changed'])
+    assert.deepEqual(await shop.news(), [])
+  })
+
   test('a repository without its name of the check ends it with an error', async (t) => {
     const { shop, pull } = await knownPull(t)
     shop.comment(pull, 'Hello')

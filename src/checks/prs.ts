@@ -691,7 +691,7 @@ async function run(check: PrCheck, stateFile: string): Promise<string> {
     if (pull && !pull.isOpen) {
       const isNews = !(pull.isMerged && pull.by === me) && events.includes('closed')
       if (isNews && !write(endedLine(pull))) next.set(id, known)
-      else if (!pull.isMerged) next.set(id, { ...known, isClosed: true, missingSince: time })
+      else if (!pull.isMerged) next.set(id, { ...known, isClosed: true, settled: null, missingSince: time })
     } else if (Date.now() - Date.parse(known.missingSince) < FORGET_MS) next.set(id, known)
   }
   for (const [id, pull] of open) {

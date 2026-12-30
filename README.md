@@ -184,10 +184,12 @@ Look at each pull request in the data.
   has isHead true, isDraft is false, checks is passed, mergeable is MERGEABLE, unresolvedThreads is 0, and no news asks
   for a change.
   Then look again with this command:
-  `gh pr view NUMBER --repo acme/shop --json state,isDraft,headRefOid,mergeable,reviewDecision,reviews,statusCheckRollup`
+  `gh pr view NUMBER --repo acme/shop --json state,isDraft,headRefOid,mergeable,reviewDecision,reviews,comments,statusCheckRollup`
   state is OPEN, headRefOid is headCommit of the data, isDraft is false, mergeable is MERGEABLE, and reviewDecision is
   APPROVED or empty. For each person only the newest review that is not COMMENTED counts. One of the persons in approvals has
   APPROVED for headCommit there, and nobody has CHANGES_REQUESTED. No check failed, and none still runs.
+  No review and no comment there asks for a change that is still open. An earlier worker can have seen such a text, so it
+  is not always in the data. If this is not clear, do not merge, and give the result question.
   Then run `gh pr merge NUMBER --repo acme/shop --squash --match-head-commit HEADCOMMIT` with headCommit of the data.
 - If a review or a comment asks for a change, make one ticket. Name the pull request, and quote each finding with its
   link, file and line.
