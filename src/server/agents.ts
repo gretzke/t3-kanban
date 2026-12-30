@@ -4,7 +4,7 @@ import { AppError, messageOf } from './errors.ts'
 import { cutToLine } from './input.ts'
 import { addStall, turnOffWatch } from './outbox.ts'
 import { threadRef, type ProjectRow } from './projects.ts'
-import { stallOf } from './stalls.ts'
+import { isAwake, stallOf } from './stalls.ts'
 import { ACTIVE_STATUSES, SchemaError, type T3Agent } from './t3-agents.ts'
 import { agentsSince } from './t3-db.ts'
 
@@ -16,9 +16,8 @@ const KEPT_STALLS_MS = 30 * 24 * 3_600_000
 export function listAgents(app: App, project: ProjectRow, time: Date): AgentList {
   const chatId = project.orchestrator_thread_id
   if (chatId === null) return { orchestrator: null, agents: [] }
-  const ended = agentsSince(time)
-  const agents = agentsOrError(app, chatId, ended)
-    .map((agent) => toAgent(agent, time.getTime(), ended))
+  const agents = agentsOrError(app, chatId, agentsSince(time))
+    .map((agent) => toAgent(agent, time.getTime()))
     .filter((agent) => agent !== null)
     .sort((a, b) => Number(isAtWork(b)) - Number(isAtWork(a)) || b.lastActivityAt.localeCompare(a.lastActivityAt))
   return { orchestrator: threadRef(app, chatId), agents }
@@ -40,11 +39,10 @@ function isAtWork({ state }: Agent): boolean {
 }
 
 /** Null if it ended earlier and waits for nothing. */
-function toAgent(agent: T3Agent, time: number, endedSince: string): Agent | null {
+function toAgent(agent: T3Agent, time: number): Agent | null {
   const { run, parentTitle } = agent
-  const isRecent = ACTIVE_STATUSES.includes(run.status) || (run.completedAt !== null && run.completedAt >= endedSince)
-  const waitsFor = reasonToWait(agent, time, isRecent)
-  if (!isRecent && waitsFor === null) return null
+  const waitsFor = reasonToWait(agent, time)
+  if (!agent.isRecent && waitsFor === null) return null
   const state = waitsFor === null ? stateOf(run.status) : 'waiting'
   return {
     threadId: agent.threadId,
@@ -61,11 +59,11 @@ function toAgent(agent: T3Agent, time: number, endedSince: string): Agent | null
   }
 }
 
-function reasonToWait(agent: T3Agent, time: number, isRecent: boolean): Agent['waitsFor'] {
+function reasonToWait(agent: T3Agent, time: number): Agent['waitsFor'] {
   if (agent.hasRequest || agent.run.status === 'waiting') return 'user'
   if (agent.limitResetAt !== null && Date.parse(agent.limitResetAt) > time) return 'limit'
   if (ACTIVE_STATUSES.includes(agent.run.status)) return null
-  if (isRecent && agent.hasBackgroundTask) return 'background'
+  if (agent.isRecent && agent.hasBackgroundTask) return 'background'
   return agent.isActiveBelow ? 'agents' : null
 }
 
@@ -78,13 +76,10 @@ export interface AgentWatch {
 }
 
 export function createAgentWatch(app: App): AgentWatch {
-  let lastCheck = NaN
-
   /** After a sleep of the Mac all agents look quiet. */
   function noteTime(time: number): void {
-    const isNext = time >= lastCheck && time - lastCheck <= 3 * app.config.timing.agentCheckMs
-    if (!isNext) app.agentWatch.awakeSince = time
-    lastCheck = time
+    if (!isAwake(app.agentWatch, time, app.config.timing)) app.agentWatch.awakeSince = time
+    app.agentWatch.lastCheck = time
   }
 
   return {

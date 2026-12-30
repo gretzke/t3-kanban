@@ -60,6 +60,8 @@ const P = 'orchestration_v2_projection_'
 for (const [name, sql] of Object.entries({
   'a missing table': `DROP TABLE ${P}provider_turns`,
   'a missing column': `ALTER TABLE ${P}threads DROP COLUMN active_provider_thread_id`,
+  'a missing index of the threads': `DROP INDEX ${P}threads_root_thread_idx`,
+  'a missing index of the events': 'DROP INDEX idx_orch_events_stream_sequence',
   'an unknown status': `UPDATE ${P}runs SET status = 'paused' WHERE thread_id = 'agent'`,
 })) {
   test(`${name} turns the watch off with one log line, and the board works`, async (t) => {

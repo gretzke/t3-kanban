@@ -13,10 +13,10 @@ import {
 } from './notifications.ts'
 import { projectById, projectLabel, showThread } from './projects.ts'
 import { answerOf, questionByNumber } from './questions.ts'
-import { isStillStalled, type StallRow } from './stalls.ts'
+import { isAwake, isStillStalled, type StallRow } from './stalls.ts'
 import { MAX_SENDS, stepBeforeRepeat, type StartFacts, type Step } from './start-step.ts'
 import { applyStep, countSend, makeLate, sendsOfStart, startsOfMessage, type StartRow } from './starts.ts'
-import { SchemaError } from './t3-agents.ts'
+import { SchemaError, type T3Agent } from './t3-agents.ts'
 import type { T3Calls } from './t3-cli.ts'
 import { agentsSince, searchStart } from './t3-db.ts'
 import { parentOf, reportTicket, ticketById } from './tickets.ts'
@@ -678,21 +678,23 @@ function isStartReady(app: App, message: MessageRow): boolean {
  * leave it. If it is not ready, it waits or is cancelled.
  */
 function isStallReady(app: App, message: MessageRow): boolean {
-  if (app.agentWatch.isOff || startProblem(app, message)) {
+  if (app.agentWatch.isOff) {
+    holdBack(app, message, UNREADABLE)
+    return false
+  }
+  if (startProblem(app, message)) {
     cancelStallMessage(app, message.id)
     return false
   }
   const time = new Date()
-  let agents
-  try {
-    agents = app.t3db.readAgents(message.target!, agentsSince(time))
-  } catch (error) {
-    if (!(error instanceof SchemaError)) throw error
-    turnOffWatch(app, error)
+  // After a sleep of the Mac the next check decides from when the time without activity counts.
+  if (!isAwake(app.agentWatch, time.getTime(), app.config.timing)) {
+    holdBack(app, message, null)
     return false
   }
+  const agents = agentsForStalls(app, message, time)
   if (!agents) {
-    holdBack(app, message, UNREADABLE)
+    if (messageById(app, message.id)!.state === 'pending') holdBack(app, message, UNREADABLE)
     return false
   }
   const { awakeSince } = app.agentWatch
@@ -706,6 +708,18 @@ function isStallReady(app: App, message: MessageRow): boolean {
   if (ended.length < stalls.length) return true
   cancelStallMessage(app, message.id)
   return false
+}
+
+/** Null if T3 Code cannot tell now what the agents do. */
+function agentsForStalls(app: App, message: MessageRow, time: Date): T3Agent[] | null {
+  if (app.t3db.chatState(message.target!) === null) return null
+  try {
+    return app.t3db.readAgents(message.target!, agentsSince(time))
+  } catch (error) {
+    if (!(error instanceof SchemaError)) throw error
+    turnOffWatch(app, error)
+    return null
+  }
 }
 
 function stallsOf(app: App, messageId: number): StallRow[] {
@@ -722,10 +736,15 @@ function cancelStallMessage(app: App, id: number): void {
   )
 }
 
-/** Until the next start of the server. Without a matching T3 Code database no stall can be checked. */
+/**
+ * Until the next start of the server. Without a matching T3 Code database no stall can be checked. A message with
+ * an attempt has perhaps arrived, so it waits and keeps its stalls. Else the chat could get them a second time.
+ */
 export function turnOffWatch(app: App, error: SchemaError): void {
   app.db.tx(() => {
-    const waiting = app.db.all<{ id: number }>("SELECT id FROM messages WHERE is_stall = 1 AND state = 'pending'")
+    const waiting = app.db.all<{ id: number }>(
+      "SELECT id FROM messages WHERE is_stall = 1 AND state = 'pending' AND first_attempt_at IS NULL",
+    )
     for (const { id } of waiting) cancelStallMessage(app, id)
   })
   if (app.agentWatch.isOff) return

@@ -40,6 +40,7 @@ function agentWith(status: string, fields: Partial<T3Agent> = {}): T3Agent {
     lastActivityAt: at(0),
     hasRequest: false,
     limitResetAt: null,
+    isRecent: true,
     hasOpenWork: false,
     hasBackgroundTask: false,
     lostTasksAt: null,
@@ -79,6 +80,7 @@ test('stallOf: each rule, one millisecond below the limit and at the limit', (t)
     ['limit', agentWith('running', { limitResetAt: at(-1e6) })],
     ['lost task with a request', agentWith('completed', { ...lost, hasRequest: true })],
     ['lost task with a limit', agentWith('completed', { ...lost, limitResetAt: at(-1e6) })],
+    ['lost task of an agent that ended long ago', agentWith('completed', { ...lost, isRecent: false })],
     ['lost task with an agent below', agentWith('completed', { ...lost, isActiveBelow: true })],
     ...['completed', 'failed', 'interrupted', 'cancelled', 'rolled_back'].map(
       (status) => [status, agentWith(status)] as [string, T3Agent],
@@ -261,6 +263,26 @@ test('an agent that ended long ago is in the list only for a thread below it', (
   assert.deepEqual([one('parent').isActiveBelow, one('parent').isBusyBelow], [true, false])
 })
 
+test('a thread without a run matters only if its newest item is later', (t) => {
+  const timing = defaults(t)
+  const { agents, read, one } = openChat(t)
+  const days = (count: number) => at(count * 24 * 60)
+  const run = agents.addRunning({ id: 'owner', parent: CHAT }, days(32))
+  agents.endRun(run, days(31.1), { tasks: ['build'] })
+  agents.setTasks('owner', [], days(31))
+  agents.add({ id: 'empty', parent: 'owner' })
+  agents.add({ id: 'inside', parent: 'owner' })
+  agents.addItem('inside', { type: 'command_execution', status: 'running', at: days(31) })
+  agents.addRequest('inside')
+  assert.deepEqual(read(), [])
+
+  agents.addItem('inside', { at: at(5) })
+  assert.deepEqual(read().map(({ threadId }) => threadId), ['owner'])
+  const { isRecent, lostTasksAt, lastActivityAt } = one('owner')
+  assert.deepEqual([isRecent, lostTasksAt, lastActivityAt], [false, days(31), at(5)])
+  assert.equal(stallOf(one('owner'), NOW, 0, timing), null)
+})
+
 /** Tasks of an agent: the end of its run 60 minutes ago, and what happened later. */
 type Later = (chat: ReturnType<typeof openChat>, run: string) => void
 
@@ -324,13 +346,31 @@ const LOST_TASKS: { name: string; atEnd: string[]; status?: string; later: Later
     expected: null,
   },
   {
-    name: '60 other events after the end of the tasks',
+    name: '60 other events after the end of the tasks, with a payload that nobody reads',
     atEnd: ['build'],
     later: ({ agents }) => {
       agents.setTasks('agent', [], at(50))
-      for (let index = 0; index < 60; index++) agents.addEvent('agent', 'thread.updated', at(40))
+      for (let index = 0; index < 60; index++) agents.addEvent('agent', 'thread.updated', at(40), '{')
     },
     expected: at(50),
+  },
+  {
+    name: '60 events with an empty list',
+    atEnd: ['build'],
+    later: ({ agents }) => {
+      for (let index = 0; index < 60; index++) agents.setTasks('agent', [], at(50 - index / 10))
+    },
+    expected: at(50),
+  },
+  {
+    name: 'no event at the end of the run, so an older one does not count',
+    atEnd: [],
+    later: ({ agents }) => {
+      agents.run("DELETE FROM orchestration_events WHERE occurred_at = ?", at(60))
+      agents.run("DELETE FROM orchestration_events WHERE occurred_at = ?", at(64))
+      agents.setTasks('agent', [], at(50))
+    },
+    expected: null,
   },
 ]
 
@@ -406,6 +446,8 @@ test('a database that does not match is a SchemaError, and one that is away is n
     ['a missing table', `DROP TABLE ${p}provider_turns`],
     ['a missing column', `ALTER TABLE ${p}threads DROP COLUMN title`],
     ['the event log', 'ALTER TABLE orchestration_events RENAME TO events'],
+    ['a missing index of the threads', `DROP INDEX ${p}threads_root_thread_idx`],
+    ['a missing index of the events', 'DROP INDEX idx_orch_events_stream_sequence'],
     ['an unknown status', `UPDATE ${p}runs SET status = 'paused'`],
     ['a wrong time', `UPDATE ${p}runs SET requested_at = 'soon'`],
     ['a wrong type', `UPDATE ${p}runs SET payload_json = '{"startedAt":5}'`],

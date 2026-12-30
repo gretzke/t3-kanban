@@ -23,6 +23,8 @@ export interface StallRow extends Stall {
 
 /** The watch writes it, and the outbox reads it before a send. */
 export interface WatchState {
+  /** Time of the last check. NaN before the first one. */
+  lastCheck: number
   /** Timers stop while the Mac sleeps, so the time without activity counts from here at the earliest. */
   awakeSince: number
   /** The T3 Code database does not match. */
@@ -30,7 +32,12 @@ export interface WatchState {
 }
 
 /** Before the first check no agent counts as stalled. */
-export const newWatchState = (): WatchState => ({ awakeSince: Infinity, isOff: false })
+export const newWatchState = (): WatchState => ({ lastCheck: NaN, awakeSince: Infinity, isOff: false })
+
+/** No check is missing, so the Mac did not sleep since the last one, and the clock did not go back. */
+export function isAwake({ lastCheck }: WatchState, time: number, timing: Timing): boolean {
+  return time >= lastCheck && time - lastCheck <= 3 * timing.agentCheckMs
+}
 
 export function stallOf(agent: T3Agent, time: number, awakeSince: number, timing: Timing): Stall | null {
   const { run, lastActivityAt, lostTasksAt } = agent
@@ -38,7 +45,7 @@ export function stallOf(agent: T3Agent, time: number, awakeSince: number, timing
   if (run.status === 'waiting' || agent.hasRequest || isLimited) return null
   const quietMs = time - Math.max(Date.parse(lastActivityAt), Date.parse(lostTasksAt ?? lastActivityAt), awakeSince)
   if (lostTasksAt !== null) {
-    if (agent.isActiveBelow || quietMs < timing.agentLostMs) return null
+    if (!agent.isRecent || agent.isActiveBelow || quietMs < timing.agentLostMs) return null
     return { kind: 'lost', since: lostTasksAt }
   }
   if (!ACTIVE_STATUSES.includes(run.status)) return null

@@ -6,7 +6,7 @@ import { MIGRATIONS, openDatabase } from '../src/server/db.ts'
 import { stallMessage } from '../src/server/messages.ts'
 import { saveOrchestrator } from '../src/server/orchestrator.ts'
 import { projectById } from '../src/server/projects.ts'
-import type { StallRow } from '../src/server/stalls.ts'
+import { newWatchState, type StallRow } from '../src/server/stalls.ts'
 import type { FakeAgents } from './fake-agents.ts'
 import { CHAT, DEMO, temporaryFolder } from './harness.ts'
 import { HOUR, MINUTE, ScheduleApp } from './schedule-app.ts'
@@ -25,7 +25,10 @@ class WatchApp {
       world.advance(ms)
       watch.check(new Date())
     }
-    this.restart = () => (watch = createAgentWatch(world.app))
+    this.restart = () => {
+      world.app.agentWatch = newWatchState()
+      watch = createAgentWatch(world.app)
+    }
     this.check()
   }
 
@@ -177,6 +180,43 @@ test('after a sleep of 8 hours nothing is a stall, and 20 minutes later only the
   // Three missed checks are no sleep.
   app.check(3 * MINUTE)
   assert.equal(app.stalls().length, 2)
+})
+
+test('a message that waits during a sleep of the Mac waits for the next check, which cancels it', async (t) => {
+  for (const [name, ms] of [['a sleep', 8 * HOUR], ['a clock that jumped back', -HOUR]] as const) {
+    await t.test(name, async (t) => {
+      const app = await WatchApp.open(t)
+      app.agents.addRunning({ id: 'agent', parent: CHAT }, app.world.now(-2 * HOUR))
+      app.pass(20)
+      assert.deepEqual(app.states(), ['pending'])
+      app.world.app.db.run('UPDATE messages SET next_try_at = ?', app.world.now(Math.min(ms, 0)))
+      app.world.advance(ms)
+      await app.world.deliver()
+      assert.deepEqual([app.states(), app.stalls().length, app.world.sends], [['pending'], 1, 0])
+      app.check()
+      app.world.advance(MINUTE)
+      await app.world.deliver()
+      assert.deepEqual([app.states(), app.stalls(), app.world.sends], [['cancelled'], [], 0])
+      app.pass(20)
+      await app.world.deliver()
+      assert.equal(app.messages().length, 1)
+    })
+  }
+})
+
+test('a chat that is not in the T3 database gets no message until it is there', async (t) => {
+  const app = await WatchApp.open(t)
+  app.agents.addRunning({ id: 'agent', parent: CHAT }, app.world.now())
+  app.pass(20)
+  const rename = (from: string, to: string) =>
+    app.agents.run('UPDATE orchestration_v2_projection_threads SET thread_id = ? WHERE thread_id = ?', to, from)
+  rename(CHAT, 'away')
+  await app.world.deliver()
+  assert.deepEqual([app.states(), app.stalls().length, app.world.sends], [['pending'], 1, 0])
+  rename('away', CHAT)
+  app.world.advance(MINUTE)
+  await app.world.deliver()
+  assert.equal(app.messages().length, 1)
 })
 
 /** What ends a stall of the agent while its message waits. */

@@ -24,6 +24,8 @@ export interface T3Agent {
   hasRequest: boolean
   /** Of `limitRecovery`, only if it belongs to the current run. */
   limitResetAt: string | null
+  /** Its run is active, or it ended at or after `endedSince`. The only place of this rule. */
+  isRecent: boolean
   /** An item of the run that works, or an open background task. */
   hasOpenWork: boolean
   hasBackgroundTask: boolean
@@ -42,8 +44,6 @@ type Row = Record<string, unknown>
 
 /** The expression of an index of T3 Code. It must stay the same text. */
 const ROOT = "CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.lineage.rootThreadId') END"
-const TASKS = `json_type(payload_json, '$.pendingBackgroundTasks') AS tasks_type,
-  json_array_length(payload_json, '$.pendingBackgroundTasks') AS tasks`
 const RUN = `SELECT run_id AS id, status, requested_at, completed_at,
     json_extract(payload_json, '$.startedAt') AS started_at,
     json_extract(payload_json, '$.modelSelection.model') AS model
@@ -78,12 +78,18 @@ export const AGENT_QUERIES = {
     WHERE thread_id = ? AND status = 'pending' LIMIT 1`,
   linkRequest: `SELECT 1 FROM orchestration_v2_projection_turn_items
     WHERE thread_id = ? AND type = 'link_request' AND status = 'waiting' LIMIT 1`,
-  providerThread: `SELECT updated_at, ${TASKS} FROM orchestration_v2_projection_provider_threads
-    WHERE provider_thread_id = ? LIMIT 1`,
-  taskEvents: `SELECT occurred_at, json_extract(payload_json, '$.id') AS provider_thread, ${TASKS}
+  providerThread: `SELECT updated_at, json_type(payload_json, '$.pendingBackgroundTasks') AS tasks_type,
+      json_array_length(payload_json, '$.pendingBackgroundTasks') AS tasks
+    FROM orchestration_v2_projection_provider_threads WHERE provider_thread_id = ? LIMIT 1`,
+  /** All events, newest first, because the reader stops early. It reads the JSON only of those about a provider thread. */
+  taskEvents: `SELECT occurred_at,
+      CASE WHEN event_type = 'provider-thread.updated' THEN json_extract(payload_json, '$.id') END AS provider_thread,
+      CASE WHEN event_type = 'provider-thread.updated'
+        THEN json_type(payload_json, '$.pendingBackgroundTasks') END AS tasks_type,
+      CASE WHEN event_type = 'provider-thread.updated'
+        THEN json_array_length(payload_json, '$.pendingBackgroundTasks') END AS tasks
     FROM orchestration_events
-    WHERE aggregate_kind = 'thread' AND stream_id = ? AND event_type = 'provider-thread.updated'
-    ORDER BY sequence DESC LIMIT 50`,
+    WHERE aggregate_kind = 'thread' AND stream_id = ? ORDER BY sequence DESC`,
   lastTurn: `SELECT json_extract(payload_json, '$.tokenUsage.usedTokens') AS used,
       json_extract(payload_json, '$.tokenUsage.maxTokens') AS max,
       json_extract(payload_json, '$.tokenUsage.autoCompactThreshold') AS compact_at,
@@ -135,6 +141,7 @@ export function agentsBelow(database: DatabaseSync, chatId: string, endedSince: 
   try {
     // One view of the data for all queries, because T3 Code writes at the same time.
     database.exec('BEGIN')
+    requireIndexes(database)
     return new AgentReader(database, chatId, endedSince).read()
   } catch (error) {
     throw isMissing(error) ? new SchemaError((error as Error).message) : error
@@ -144,6 +151,15 @@ export function agentsBelow(database: DatabaseSync, chatId: string, endedSince: 
 function isMissing(error: unknown): boolean {
   const { errcode, message } = error as Error & { errcode?: number }
   return errcode === 1 && /no such (table|column)/.test(message)
+}
+
+/** The database has many gigabytes. Without the index of a query the board would read all of a table each minute. */
+function requireIndexes(database: DatabaseSync): void {
+  for (const [name, query] of Object.entries(AGENT_QUERIES)) {
+    const plan = database.prepare(`EXPLAIN QUERY PLAN ${query}`).all() as { detail: string }[]
+    const scan = plan.find(({ detail }) => detail.startsWith('SCAN orchestration_'))
+    if (scan) throw new SchemaError(`No index for the query ${name}: ${scan.detail}`)
+  }
 }
 
 class AgentReader {
@@ -186,10 +202,10 @@ class AgentReader {
     const below = this.#visitBelow(thread.id)
     if (thread.isGone) return below
     const run = this.#currentRun(thread.id)
-    const isRecent = run === null || run.isActive || (run.completedAt !== null && run.completedAt >= this.#endedSince)
-    if (!isRecent && !below) return null
+    const isRecent = this.#isRecent(thread, run)
+    if (!isRecent && (run === null || below === null)) return below
     const facts = this.#factsOf(thread, run)
-    if (run) this.#agents.push(this.#toAgent(thread, run, facts, below))
+    if (run) this.#agents.push(this.#toAgent(thread, run, isRecent, facts, below))
     // T3 Code can forget to close the task of a thread that ended long ago.
     const hasTask = facts.hasTask && isRecent
     const own = {
@@ -198,6 +214,16 @@ class AgentReader {
       isActive: run?.isActive === true || hasTask,
     }
     return below ? merge(own, below) : own
+  }
+
+  #isRecent(thread: Thread, run: Run | null): boolean {
+    if (run?.isActive) return true
+    const endedAt = run ? run.completedAt : this.#activityOf(thread)
+    return endedAt !== null && endedAt >= this.#endedSince
+  }
+
+  #activityOf(thread: Thread): string | null {
+    return optionalTime(this.#queries.activity.get(thread.id) as Row, 'at')
   }
 
   #currentRun(threadId: string): Run | null {
@@ -209,7 +235,7 @@ class AgentReader {
     const provider =
       thread.providerThreadId === null ? undefined : (this.#queries.providerThread.get(thread.providerThreadId) as Row)
     return {
-      activityAt: optionalTime(this.#queries.activity.get(thread.id) as Row, 'at'),
+      activityAt: this.#activityOf(thread),
       hasRequest:
         this.#queries.request.get(thread.id) !== undefined || this.#queries.linkRequest.get(thread.id) !== undefined,
       hasOpenItem: this.#queries.openItem.get(thread.id, run?.id ?? null) !== undefined,
@@ -218,7 +244,7 @@ class AgentReader {
     }
   }
 
-  #toAgent(thread: Thread, run: Run, facts: Facts, below: Below | null): T3Agent {
+  #toAgent(thread: Thread, run: Run, isRecent: boolean, facts: Facts, below: Below | null): T3Agent {
     const turn = thread.providerThreadId === null ? undefined : this.#queries.lastTurn.get(thread.providerThreadId)
     return {
       threadId: thread.id,
@@ -230,6 +256,7 @@ class AgentReader {
       lastActivityAt: this.#lastActivity(thread, run, facts, below),
       hasRequest: facts.hasRequest,
       limitResetAt: thread.limitRunId === run.id ? thread.limitResetAt : null,
+      isRecent,
       hasOpenWork: facts.hasOpenItem || facts.hasTask,
       hasBackgroundTask: facts.hasTask,
       lostTasksAt: this.#lostTasksAt(thread, run, facts),
@@ -253,10 +280,10 @@ class AgentReader {
     if (run.status !== 'completed' || completedAt === null || facts.hasTask) return null
     if (facts.providerUpdatedAt === null || facts.providerUpdatedAt <= completedAt) return null
     let emptySince: string | null = null
-    for (const event of this.#queries.taskEvents.all(thread.id) as Row[]) {
-      if (event.provider_thread !== thread.providerThreadId) continue
+    for (const event of this.#queries.taskEvents.iterate(thread.id) as Iterable<Row>) {
       const at = time(event, 'occurred_at')
       if (at < completedAt) return null
+      if (event.provider_thread !== thread.providerThreadId) continue
       if (hasTasks(event)) {
         const isStopped = this.#queries.stop.get(thread.id, run.id) !== undefined
         return isStopped ? null : emptySince
