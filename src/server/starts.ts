@@ -1,7 +1,6 @@
 import type { App } from './app.ts'
 import { now } from './db.ts'
 import { notifyNotStarted, readStartNotification } from './notifications.ts'
-import { IS_ANNOUNCEMENT } from './outbox.ts'
 import type { Step } from './start-step.ts'
 
 /**
@@ -10,6 +9,9 @@ import type { Step } from './start-step.ts'
  */
 
 const LATE_AFTER_MS = 24 * 3_600_000
+
+/** The item tells that the ticket is in Todo. The other kind without a comment tells that the user made it urgent. */
+export const IS_ANNOUNCEMENT = 'comment_id IS NULL AND is_change = 0'
 
 export interface StartRow {
   ticket_id: number

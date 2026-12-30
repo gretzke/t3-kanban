@@ -15,7 +15,15 @@ import {
 import { projectById, projectLabel, showThread } from './projects.ts'
 import { answerOf, questionByNumber } from './questions.ts'
 import { MAX_SENDS, stepBeforeRepeat, type StartFacts, type Step } from './start-step.ts'
-import { applyStep, countSend, makeLate, sendsOfStart, startsOfMessage, type StartRow } from './starts.ts'
+import {
+  applyStep,
+  countSend,
+  IS_ANNOUNCEMENT,
+  makeLate,
+  sendsOfStart,
+  type StartRow,
+  startsOfMessage,
+} from './starts.ts'
 import type { T3Calls } from './t3-cli.ts'
 import { searchStart } from './t3-db.ts'
 import { parentOf, reportTicket, ticketById, type TicketRow } from './tickets.ts'
@@ -75,9 +83,6 @@ const SELECT_MESSAGE = `SELECT m.*, COALESCE(q.thread_id, p.orchestrator_thread_
 
 /** The message still waits for its arrival, or its arrival is not certain. */
 const IS_LIVE = "state IN ('pending', 'sending', 'failed', 'uncertain')"
-
-/** The item tells that the ticket is in Todo. The other kind without a comment tells that the user made it urgent. */
-export const IS_ANNOUNCEMENT = 'comment_id IS NULL AND is_change = 0'
 
 function messageById(app: App, id: number): MessageRow | undefined {
   return app.db.get<MessageRow>(`${SELECT_MESSAGE} WHERE m.id = ?`, id)
