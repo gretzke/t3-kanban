@@ -15,7 +15,7 @@ import {
   visibleOnBoard,
   shouldUploadPaste,
 } from '../web/logic.ts'
-import type { ArchiveQuery, BoardState, TicketSummary } from '../src/shared/types.ts'
+import type { ArchiveQuery, BoardState, Priority, Status, TicketSummary } from '../src/shared/types.ts'
 
 const tickets = [['A-1', 'red'], ['B-1', 'red', 'green'], ['A-2'], ['B-2', 'green']].map(
   ([key, ...tags]) => ({ key, tags, projectId: key[0] }) as TicketSummary,
@@ -180,6 +180,42 @@ test('a confirmed move uses the server position and updates project counts witho
     ['B-1', 'A-2', 'A-1'],
   )
   assert.equal(movedBoard(board, { ...moved, key: 'gone' }), board)
+})
+
+test('a confirmed move stays with the tickets of its priority', () => {
+  const item = (key: string, priority: Priority, position: number, status: Status = 'todo') =>
+    ({ ...tickets[0], key, priority, position, status, parent: null }) as unknown as TicketSummary
+  const initial = {
+    projects: [],
+    tickets: [
+      item('A', 'urgent', 3),
+      item('C', 'medium', 1),
+      item('D', 'medium', 2),
+      item('E', 'low', 0),
+      item('M', 'medium', 0, 'review'),
+      item('H', 'high', 1, 'review'),
+      item('X', 'urgent', 5, 'done'),
+      item('Y', 'low', 6, 'done'),
+    ],
+  } as unknown as BoardState
+  const order = (key: string, priority: Priority, position: number, before?: string | null, status: Status = 'todo') =>
+    movedBoard(initial, item(key, priority, position, status), before)
+      .tickets.filter((t) => t.status === status)
+      .map((t) => t.key)
+      .join('')
+  // The same group, also if the neighbors have new positions.
+  assert.equal(order('D', 'medium', 99, 'C'), 'ADCE')
+  // A higher group, a lower one and the end.
+  assert.equal(order('D', 'medium', 0.5, 'A'), 'ADCE')
+  assert.equal(order('C', 'medium', 4, 'E'), 'ADCE')
+  assert.equal(order('C', 'medium', 4, null), 'ADCE')
+  assert.equal(order('M', 'medium', 0, 'A'), 'AMCDE')
+  assert.equal(order('M', 'medium', 4), 'ACDME')
+  // An empty group.
+  assert.equal(order('H', 'high', 1.5, 'D'), 'AHCDE')
+  // In Done all tickets are one group.
+  assert.equal(order('M', 'medium', 99, 'Y', 'done'), 'XMY')
+  assert.equal(order('E', 'low', 4, 'X', 'done'), 'EXY')
 })
 
 test('moving a sub-ticket changes its status without changing project counts', () => {

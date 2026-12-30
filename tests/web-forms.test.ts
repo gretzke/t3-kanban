@@ -5,6 +5,7 @@ import { Failure } from '../web/api.ts'
 import {
   availableProject,
   commentDraft,
+  createRequest,
   draft,
   editBaseline,
   mergeTags,
@@ -33,6 +34,19 @@ test('ambiguous submissions lock the exact request, rejected ones stay editable'
   assert.equal(sameIntent(saved, clientId), true)
   assert.equal(sameIntent(saved, draft('B', null).clientId), false)
   assert.equal(sameIntent(null, clientId), false)
+})
+
+test('a draft keeps its priority, and one without or with an unknown priority gets medium', () => {
+  const data = draft('A', null)
+  assert.equal(data.priority, 'medium')
+  const { priority: _, ...old } = data
+  assert.equal(draft('A', JSON.stringify(old)).priority, 'medium')
+  assert.equal(draft('A', JSON.stringify({ ...data, priority: 'asap' })).priority, 'medium')
+  const saved = draft('A', JSON.stringify({ ...data, title: 'Crash', priority: 'urgent' }))
+  assert.equal(saved.priority, 'urgent')
+  const intent = createRequest(saved, 'A', undefined, [], false)
+  assert.ok('request' in intent)
+  assert.equal(intent.request.priority, 'urgent')
 })
 
 test('editable comments restore with a separate id in each tab', () => {
