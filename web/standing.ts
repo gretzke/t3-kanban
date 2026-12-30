@@ -17,7 +17,7 @@ export function standingState(task: State) {
   if (task.state === 'draft') return 'Draft'
   if (task.pauseReason === 'failures') return 'Paused after failures'
   if (task.needsApproval) return 'Changed'
-  if (task.state === 'paused') return task.pausedBy === 'agent' ? 'Agent paused' : 'Paused'
+  if (task.state === 'paused') return task.pausedBy === 'agent' ? 'Paused by agent' : 'Paused'
   if (task.heldUntil) return 'Worker paused'
   if (task.running) return task.running === 'check' ? 'Checking' : 'Worker running'
   if (task.waitsFor) return task.waitsFor === 'daily_limit' ? 'Daily limit' : 'Usage limit'

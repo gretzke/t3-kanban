@@ -180,7 +180,7 @@
   }
 }
 .task-list .task-state {
-  max-width: 118px;
+  max-width: 150px;
 }
 .standing-link {
   display: flex;
@@ -361,9 +361,32 @@
   white-space: pre-wrap;
   margin-top: 5px;
 }
-.task-run a {
-  padding: 0;
+.run-result {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
 }
+.run-result > div {
+  min-width: 0;
+  flex: 1;
+}
+.run-result a {
+  padding: 0;
+  max-width: 40%;
+  gap: 3px;
+  min-width: 44px;
+}
+@media (min-width: 375px) and (max-width: 849px) {
+  .task-activity {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1.25fr;
+    gap: 8px;
+  }
+  .task-activity b {
+    display: block;
+  }
+}
+
 .task-notice {
   display: flex;
   align-items: center;

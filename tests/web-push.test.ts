@@ -63,7 +63,11 @@ function startWorker(...pages: string[]) {
       throw new Error('No badge')
     },
   }
-  runInNewContext(readFileSync(new URL('../web/public/sw.js', import.meta.url), 'utf8'), { self, navigator, URL: OldURL })
+  runInNewContext(readFileSync(new URL('../web/public/sw.js', import.meta.url), 'utf8'), {
+    self,
+    navigator,
+    URL: OldURL,
+  })
   const fire = async (type: string, event: object) => {
     let work: Work | undefined
     listeners.get(type)!({ ...event, waitUntil: (promise: Work) => (work = promise) })
@@ -86,6 +90,13 @@ test('a click shows the page in the open app', async () => {
   ])
 })
 
+test('a standing task notification opens its own page, even with a ticket of the same key', async () => {
+  const page = ORIGIN + '/t/S-3'
+  const target = ORIGIN + '/s/S-3'
+  assert.deepEqual(await startWorker(page).click(target), [['close'], ['message', page, '/s/S-3'], ['focus', page]])
+  assert.deepEqual(await startWorker().click(target), [['close'], ['open', target]])
+})
+
 test('a click opens a window if the app is not open', async () => {
   const opened = [['close'], ['open', `${ORIGIN}/q/Q-1`]]
   assert.deepEqual(await startWorker().click(`${ORIGIN}/q/Q-1`), opened)
@@ -96,7 +107,11 @@ test('a click never opens another origin', async () => {
   for (const address of ['https://evil.example/q/Q-1', 'javascript:alert(1)', 'not a url', undefined]) {
     assert.deepEqual(await startWorker().click(address), [['close'], ['open', `${ORIGIN}/`]], address)
     const page = `${ORIGIN}/n`
-    assert.deepEqual(await startWorker(page).click(address), [['close'], ['message', page, '/'], ['focus', page]], address)
+    assert.deepEqual(
+      await startWorker(page).click(address),
+      [['close'], ['message', page, '/'], ['focus', page]],
+      address,
+    )
   }
 })
 

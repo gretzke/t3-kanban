@@ -48,7 +48,7 @@ test('the state says why a worker waits and identifies decisions', () => {
   assert.equal(standingState({ ...base, waitsFor: 'usage_limit' }), 'Usage limit')
   assert.equal(standingState({ ...base, waitsFor: 'daily_limit' }), 'Daily limit')
   assert.equal(standingState({ ...paused, pausedBy: 'human' }), 'Paused')
-  assert.equal(standingState({ ...paused, pausedBy: 'agent' }), 'Agent paused')
+  assert.equal(standingState({ ...paused, pausedBy: 'agent' }), 'Paused by agent')
   assert.equal(standingState({ ...base, state: 'ended' }), 'Ended')
   const draft = { ...base, state: 'draft' as const, needsApproval: true }
   const changed = { ...paused, pauseReason: 'change' as const, needsApproval: true }

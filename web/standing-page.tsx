@@ -85,25 +85,29 @@ function Runs({ task }: { task: StandingDetail }) {
           {run.kind === 'worker' ? 'Worker' : 'Check'} v{run.version}
         </span>
       </div>
-      {run.log && <p>{run.log}</p>}
-      {run.error && <p class="error">{run.error}</p>}
-      {run.denied.map((cmd) => (
-        <p class="error">
-          Denied <code>{cmd}</code>
-        </p>
-      ))}
-      {run.ticketKey && (
-        <a class="action" href={'/t/' + run.ticketKey}>
-          {run.ticketKey}
-          <Icon name="next" size={16} />
-        </a>
-      )}
-      {run.questionKey && (
-        <a class="action" href={'/q/' + run.questionKey}>
-          {run.questionKey}
-          <Icon name="next" size={16} />
-        </a>
-      )}
+      <div class="run-result">
+        <div>
+          {run.log && <p>{run.log}</p>}
+          {run.error && <p class="error">{run.error}</p>}
+          {run.denied.map((cmd) => (
+            <p class="error">
+              Denied <code>{cmd}</code>
+            </p>
+          ))}
+        </div>
+        {run.ticketKey && (
+          <a class="action" href={'/t/' + run.ticketKey}>
+            {run.ticketKey}
+            <Icon name="next" size={16} />
+          </a>
+        )}
+        {run.questionKey && (
+          <a class="action" href={'/q/' + run.questionKey}>
+            {run.questionKey}
+            <Icon name="next" size={16} />
+          </a>
+        )}
+      </div>
     </div>
   ))
   return (
@@ -195,6 +199,11 @@ export function StandingPage({ live }: { live: StandingDetail }) {
     setMessage('')
     window.scrollTo(0, 0)
   }
+  function showResult(result: StandingDetail) {
+    setReview(result)
+    if ((standing.peek()?.version ?? 0) <= result.version) standing.value = result
+  }
+
   async function submit(action: 'run' | 'pause' | 'end' | 'start' | 'save', draft?: StandingDraft, until?: string) {
     if (locked) return
     setDialog(null)
@@ -209,8 +218,7 @@ export function StandingPage({ live }: { live: StandingDetail }) {
         if (localStorage.getItem(storage) === JSON.stringify(draft)) localStorage.removeItem(storage)
         if (path.peek() === route) {
           edit(false)
-          setReview(result)
-          if ((standing.peek()?.version ?? 0) <= result.version) standing.value = result
+          showResult(result)
         }
       }
       let notice = ''
@@ -227,8 +235,7 @@ export function StandingPage({ live }: { live: StandingDetail }) {
         if (action === 'run') notice = 'Check requested.'
       }
       if (path.peek() !== route) return
-      setReview(result)
-      if ((standing.peek()?.version ?? 0) <= result.version) standing.value = result
+      showResult(result)
       setMessage(notice)
       if (notice || draft || action === 'end') window.scrollTo(0, 0)
     } catch (error) {
