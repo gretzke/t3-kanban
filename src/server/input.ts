@@ -208,9 +208,19 @@ export function standingChanges(fields: Fields): EditStandingBody {
   return changes
 }
 
-/** Characters that hide or reorder text, and control characters except a tab and a line break. U+200D is in emoji. */
-const HIDDEN =
-  /[\u00AD\u061C\u200B\u200E\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF\u{E0000}-\u{E007F}]|\r(?!\n)|[\0-\x08\v\f\x0E-\x1F\x7F-\x9F]/u
+/**
+ * Characters that hide or reorder text, and control characters except a tab and a line break. Emoji use U+200D and
+ * the variation selectors U+FE00 to U+FE0F, so these are allowed.
+ */
+const HIDDEN = new RegExp(
+  [
+    '[\\u00AD\\u034F\\u061C\\u115F\\u1160\\u17B4\\u17B5\\u180B-\\u180F\\u200B\\u200C\\u200E\\u200F\\u202A-\\u202E]',
+    '[\\u2060-\\u2064\\u2066-\\u2069\\u3164\\uFEFF\\uFFA0\\u{E0000}-\\u{E007F}]',
+    '\\r(?!\\n)',
+    '[\\0-\\x08\\v\\f\\x0E-\\x1F\\x7F-\\x9F]',
+  ].join('|'),
+  'u',
+)
 
 /** The user approves what the screen shows, so no text can look different from what runs. */
 function checkVisible(changes: EditStandingBody): void {

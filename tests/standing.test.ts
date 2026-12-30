@@ -513,7 +513,7 @@ test('no text of a task can hide or reorder something', () => {
     model: (model) => ({ model }),
   }
   const ranges = [[0x202a, 0x202e], [0x2066, 0x2069], [0x2060, 0x2064], [0xe0000, 0xe007f], [0x01, 0x08], [0x0b, 0x0c], [0x0e, 0x1f], [0x7f, 0x9f]]
-  const codes = [0x200e, 0x200f, 0x061c, 0x200b, 0xfeff, 0xad, ...ranges.flatMap(([first, last]) => [first!, last!])]
+  const codes = [0x034f, 0x3164, 0x200e, 0x200f, 0x061c, 0x200b, 0xfeff, 0xad, ...ranges.flatMap(([first, last]) => [first!, last!])]
   for (const bodyWith of Object.values(fields)) {
     for (const code of codes) {
       const body = bodyWith(`a${String.fromCodePoint(code)}b`)
@@ -521,7 +521,7 @@ test('no text of a task can hide or reorder something', () => {
         assert.match(errorIn(read, 'bad_request'), /^"(\w+)" must not contain (the hidden character U\+|line breaks or control)/, code.toString(16))
       }
     }
-    standingChanges(bodyWith('Grüße 👩\u200d🌾 “ok” – 日本') as Record<string, unknown>)
+    standingChanges(bodyWith('Grüße 👩\u200d🌾 ❤\ufe0f “ok” – 日本') as Record<string, unknown>)
   }
   assert.throws(() => standingChanges({ env: { 'A\u200b': 'x' } }), /"env" has a wrong name/)
   for (const name of ['instructions', 'check']) {

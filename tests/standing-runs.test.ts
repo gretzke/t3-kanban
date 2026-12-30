@@ -308,7 +308,7 @@ test('an old command that still ends counts as a run', async (t) => {
   mkdirSync(folder)
   // Started as command.ts does it, but no runner of this process looks after it.
   const ref = newRunReference()
-  const stubborn = ['/bin/sh', '-c', 'trap "" TERM; echo $$ > new; mv new ready; while :; do sleep 0.1; done', folder]
+  const stubborn = ['/bin/sh', '-c', 'trap "" TERM; echo $$ > new; mv new ready; while [ ! -f go ]; do sleep 0.05; done', folder]
   const old = spawn('/bin/sh', ['-c', '"$@"; exit $?', ref, ...stubborn], { cwd: folder, detached: true, stdio: 'ignore' })
   await until('the old command', () => existsSync(join(folder, 'ready')))
   const pid = Number(readFileSync(join(folder, 'ready'), 'utf8'))
@@ -317,17 +317,19 @@ test('an old command that still ends counts as a run', async (t) => {
 
   world.restartRunner()
   const recovery = world.runner.recover()
-  const slow = script(`echo >> '${worker.folder}/slow'; while [ ! -f '${worker.folder}/go' ]; do sleep 0.05; done`)
-  for (let count = 0; count < 3; count++) world.start(world.create(slow))
-  const running = () => (existsSync(join(worker.folder, 'slow')) ? readFileSync(join(worker.folder, 'slow'), 'utf8').length : 0)
-  await until('2 checks', () => running() === 2)
-  await sleep(300)
+  const slow = script(`while [ ! -f '${worker.folder}/go' ]; do sleep 0.05; done`)
+  const keys = [1, 2, 3].map(() => world.create(slow))
+  for (const key of keys) world.start(key)
+  const running = () => keys.filter((key) => world.row(key).run_ref !== null).length
+  await until('2 runs', () => running() === 2)
+  // A tick takes the places at once, so a third run would show up before the next turn of the event loop.
   world.runner.pump()
-  await sleep(200)
+  await new Promise(setImmediate)
   assert.deepEqual([running(), isAlive(pid)], [2, true])
+  writeFileSync(join(folder, 'go'), '')
   await recovery
-  await until('the third check', () => running() === 3)
   assert.equal(isAlive(pid), false)
+  await until('the third run', () => running() === 3)
   writeFileSync(join(worker.folder, 'go'), '')
   await world.idle()
 })
