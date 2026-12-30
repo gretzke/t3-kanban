@@ -118,7 +118,11 @@ export function tellUrgent(app: App, actor: Actor, ticket: TicketRow): void {
     if (actor.type === 'human') insertItem(app, waiting.id, ticket.id, { isChange: true })
     return extendQuietTime(app, waiting.id)
   }
-  if (waiting && sendsOfStart(app, ticket.id) === 0) return extendQuietTime(app, waiting.id)
+  if (waiting) {
+    extendQuietTime(app, waiting.id)
+    // A repeat can still become needless, and then the chat has to hear of the change in another message.
+    if (sendsOfStart(app, ticket.id) === 0) return
+  }
   const isActive = (ticket.status === 'todo' || ticket.status === 'in_progress') && ticket.archived_at === null
   if (actor.type !== 'human' || !isActive) return
   const isTold = app.db.get(
@@ -126,7 +130,8 @@ export function tellUrgent(app: App, actor: Actor, ticket: TicketRow): void {
      WHERE ticket_id = ? AND is_change = 1 AND state IN ('pending', 'sending')`,
     ticket.id,
   )
-  if (!isTold) addItem(app, ticket, { isChange: true })
+  // The repeat goes first, and then its text makes the change needless.
+  if (!isTold) addItem(app, ticket, { isChange: true, after: waiting?.id ?? 0 })
 }
 
 /** The user first has to decide about the last message, or its send still runs. */
