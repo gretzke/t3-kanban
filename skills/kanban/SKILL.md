@@ -30,6 +30,8 @@ If the project has no orchestrator chat, run `kanban orchestrator register`. The
 
 If another chat is registered, do not replace it on your own. Use `--replace` only if the user says that this chat takes over the project.
 
+The orchestrator chat has the name `<project> orchestrator`, for example `shop orchestrator`. After you register, and each time `kanban orchestrator` shows another name for this chat, rename it with the tool `t3_thread_update` (action `rename`). Without this tool, leave the name as it is.
+
 ## Tickets
 
 One ticket is one result that the user can understand and check: a feature, a fix, or a larger piece of research or operations. Parts of it can be sub-tickets. Reviews and test runs are steps and get no ticket.
