@@ -11,6 +11,7 @@ If you are an agent and the user wants you to install the board, follow [skills/
 - A ticket keeps its rationale: design docs with all versions, its commits and your answers. An agent finds them later from a file or a commit.
 - A ticket can have sub-tickets, one level deep.
 - A ticket can have a start time. The board then gives it to the orchestrator chat at that time.
+- A ticket has a priority. The columns sort by it, and an urgent ticket reaches the chat at once.
 - Finished tickets move to an archive.
 
 ## Requirements
@@ -112,7 +113,7 @@ The board has five columns: Backlog, Todo, In progress, Review and Done. Backlog
 
 When you create a ticket in Todo or move it there, the server sends its key and title to the orchestrator chat. The chat reads the ticket with `kanban show`. It then does the work itself or gives it to another agent. A ticket that an agent creates or moves causes no message, except when it has a start time.
 
-The server waits 10 seconds after each new ticket or comment, but not longer than 30 seconds in total. Close tickets and comments thus arrive as one message with at most 20 entries. A ticket that leaves Todo before the send is not in the message.
+The server waits 10 seconds after each new ticket or comment, but not longer than 30 seconds in total. Close tickets and comments thus arrive as one message with at most 20 entries. A ticket that leaves Todo before the send is not in the message. A message with an [urgent](#priority) ticket does not wait the 10 seconds.
 
 An agent claims a ticket with `kanban claim` before it starts. A second claim fails, also from the same chat. A ticket that goes back to Todo or Backlog is free again.
 
@@ -131,6 +132,22 @@ A move out of Backlog, a claim and the archive remove the time. The time is an i
 If the Mac sleeps, the server is off or there is no connection, the ticket starts when all of them are back. The start counts only when somebody claims the ticket or moves it out of Todo. If the turn of the chat fails before that, the board sends the ticket again after 1, 5, 30 and 120 minutes, and after a usage limit not before its end. It sends a ticket at most 5 times on its own, and each Retry sends it once more. It does not send it again if the turn completed or if you stopped it. If a turn was cancelled before it ran, the board does not send the ticket again, but you get a notification.
 
 If the project has no orchestrator chat, or if its chat is archived or deleted, the board starts one chat and registers it. A project that is archived in T3 Code gets no chat. The board tries this at most once an hour and three times in 24 hours. You get one notification if a limit is reached, if a message does not arrive, or if nobody takes the ticket in 24 hours of online time.
+
+## Priority
+
+A ticket is `urgent`, `high`, `medium` or `low`. The default is `medium`.
+
+```sh
+kanban create "Fix the crash" --priority urgent
+kanban edit DEMO-12 --priority low
+kanban list --priority urgent --priority high
+```
+
+Each column shows the tickets with the highest priority first. You can change the order only between tickets with the same priority. In Done and in the archive the priority does not change the order. In a list of sub-tickets, the priority comes before the order of creation.
+
+An urgent ticket goes to the orchestrator chat at once and before the other messages. The message starts with a line that tells the chat to do the ticket first. If you make a ticket in Todo or In progress urgent, the chat gets a message too. A change to another priority sends nothing, and an agent that makes a ticket urgent causes no message.
+
+An urgent message does not interrupt a running turn. A busy chat gets it as its next turn. A chat with an open request in T3 Code gets it when the request is closed. A ticket with a start time keeps that time, whatever its priority.
 
 ## Comments and questions
 
@@ -239,12 +256,13 @@ These risks remain:
 ## Command reference
 
 ```
-kanban list [--all] [--archived] [--scheduled] [--parent KEY] [--status S]... [--tag T]...
-            [--limit N]
+kanban list [--all] [--archived] [--scheduled] [--parent KEY] [--status S]... [--priority P]...
+            [--tag T]... [--limit N]
 kanban show KEY
-kanban create TITLE [--parent KEY] [--description TEXT|-] [--status S] [--start-at WHEN]
-              [--tag T]... [--attach FILE]... [--claim]
-kanban edit KEY [--title T] [--description TEXT|-] [--parent KEY|none] [--start-at WHEN|none]
+kanban create TITLE [--parent KEY] [--description TEXT|-] [--status S] [--priority P]
+              [--start-at WHEN] [--tag T]... [--attach FILE]... [--claim]
+kanban edit KEY [--title T] [--description TEXT|-] [--priority P] [--parent KEY|none]
+            [--start-at WHEN|none]
 kanban claim KEY [--takeover]
 kanban move KEY STATUS [--comment TEXT|-] [--attach FILE]...
 kanban comment KEY TEXT|- [--attach FILE]...
@@ -273,7 +291,7 @@ kanban question show Q-KEY
 kanban question withdraw Q-KEY [--reason TEXT]
 ```
 
-A ticket key looks like `DEMO-12`, a question key like `Q-3` and a doc key like `D-7`. The statuses are `backlog`, `todo`, `in-progress`, `review` and `done`. A `-` as TEXT or FILE reads the standard input. WHEN is a date and time such as `2030-01-04T01:00`. Without an offset it is the local time of this Mac.
+A ticket key looks like `DEMO-12`, a question key like `Q-3` and a doc key like `D-7`. The statuses are `backlog`, `todo`, `in-progress`, `review` and `done`. The priorities are `urgent`, `high`, `medium` and `low`. A `-` as TEXT or FILE reads the standard input. WHEN is a date and time such as `2030-01-04T01:00`. Without an offset it is the local time of this Mac.
 
 The command finds the project from the T3 thread or from the current folder, also in a git worktree. `--project` selects another one by name, prefix, id or path. `kanban projects` also lists a project that is gone in T3 Code, as long as it has open tickets. You can select it, but not create tickets in it. `--json` prints the full object. `--thread` replaces the thread id from `T3CODE_THREAD_ID`.
 
