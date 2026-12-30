@@ -1,3 +1,4 @@
+import { cpSync } from 'node:fs'
 import { build } from 'esbuild'
 import { build as buildWeb } from 'vite'
 
@@ -10,4 +11,5 @@ await build({
   format: 'esm',
   target: 'node22',
 })
+cpSync('licenses', 'dist/licenses', { recursive: true })
 await buildWeb()
