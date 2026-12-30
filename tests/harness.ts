@@ -9,6 +9,7 @@ import { DatabaseSync } from 'node:sqlite'
 import type { TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
+import type { Timing } from '../src/server/config.ts'
 import type { BoardState, Delivery, DeliveryState, Media, Notification, Question, TicketDetail } from '../src/shared/types.ts'
 import { FakeT3, type FakeProject } from './fake-t3-store.ts'
 
@@ -38,7 +39,7 @@ export interface Response {
 
 export interface BoardOptions {
   config?: Record<string, unknown>
-  timing?: Partial<typeof FAST_TIMING>
+  timing?: Partial<Timing>
   projects?: FakeProject[]
   /** The board may start an orchestrator chat. */
   allowStart?: boolean

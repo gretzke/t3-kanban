@@ -1,4 +1,5 @@
-import { ACTIVE_STATUSES, type Turn } from './t3-db.ts'
+import { ACTIVE_STATUSES } from './t3-agents.ts'
+import type { Turn } from './t3-db.ts'
 
 /** What to do next about a started ticket that nobody took. Without the database, so that all cases can be tested. */
 

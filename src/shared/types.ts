@@ -516,6 +516,43 @@ export interface OrchestratorInfo {
   isThisThread: boolean
 }
 
+export type AgentState =
+  | 'starting'
+  | 'running'
+  | 'waiting'
+  | 'completed'
+  | 'failed'
+  | 'interrupted'
+  | 'cancelled'
+  | 'rolled_back'
+
+/** A thread that the orchestrator chat or one of its agents started. */
+export interface Agent {
+  threadId: string
+  title: string
+  /** The agent that started it. Null if the orchestrator chat did. */
+  parent: { threadId: string; title: string } | null
+  model: string | null
+  state: AgentState
+  /** Why it waits. Only in the state waiting. */
+  waitsFor: 'user' | 'limit' | 'background' | 'agents' | null
+  /** It ended its turn to wait for a background task, and the task is gone. Only in the state completed. */
+  lostTask: boolean
+  /** Also of the agents below it. */
+  lastActivityAt: string
+  /** Null if T3 Code does not tell it. compactAt is the size at which the provider compacts the context. */
+  context: { usedTokens: number; maxTokens: number; compactAt: number | null } | null
+  /** Null if the provider does not tell it. */
+  cacheExpiresAt: string | null
+  cacheWarm: boolean | null
+}
+
+/** GET /agent/agents. The ones at work first, then the ones that ended in the last 24 hours. */
+export interface AgentList {
+  orchestrator: ThreadRef | null
+  agents: Agent[]
+}
+
 /** POST /agent/tickets/:key/docs */
 export interface CreateDocBody {
   title: string

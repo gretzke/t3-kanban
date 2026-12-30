@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { COMMANDS } from '../src/cli/commands.ts'
-import type { DocSummary, Project, Question, SearchHit, TicketDetail } from '../src/shared/types.ts'
+import type { AgentList, DocSummary, Project, Question, SearchHit, TicketDetail } from '../src/shared/types.ts'
 import { runCli, type CliResult } from './cli-runner.ts'
+import { minutesAgo } from './fake-agents.ts'
 import { GitRepo } from './git-repo.ts'
 import { Board, DEMO, temporaryFolder } from './harness.ts'
 
@@ -89,6 +90,7 @@ test('each command prints its object with --json', async (t) => {
     [['doc', 'show', 'D-1', '--version', '1'], (doc) => [doc.title, doc.versions.length], ['log', 2]],
     [['doc', 'list'], (docs) => docs.map((doc: DocSummary) => doc.title), ['Log']],
     [['doc', 'delete', 'D-1', '--yes'], (output) => output, { deleted: 'D-1' }],
+    [['agents'], (list) => list.agents, []],
     [['commit', 'add', key], (result) => result, { added: 1, replaced: 0, known: 0 }],
     [['lookup', 'fix.ts'], (result) => [result.match, result.tickets[0].key], ['path', key]],
     [['search', 'B'], (hits) => hits.map((hit: SearchHit) => hit.kind), ['ticket']],
@@ -124,6 +126,94 @@ test('the orchestrator chat: show, register, replace', async (t) => {
   assert.equal(await text(['orchestrator']), 'Orchestrator chat of Demo: Second  https://app.example.com/threads/second')
   assert.equal((await run(['orchestrator', 'remove'])).code, 2)
   assert.match(await text(['orchestrator', '--help']), /kanban orchestrator\n {2}kanban orchestrator register \[--replace\]\n/)
+})
+
+test('agents: text and JSON for each state', async (t) => {
+  const { board, run, text, json } = await cliBoard(t)
+  assert.equal(
+    await text(['agents']),
+    'Demo has no orchestrator chat. Register this chat with: kanban orchestrator register',
+  )
+  assert.deepEqual(await json(['agents']), { orchestrator: null, agents: [] })
+  await text(['orchestrator', 'register'])
+  assert.equal(await text(['agents']), 'No agents.')
+
+  const { agents } = board.t3
+  /** One agent for each state. The number is the time since its last activity in minutes. */
+  const add = (id: string, minutes: number, title: string, status: string, fields: { parent?: string; tasks?: string[] } = {}) => {
+    const time = minutesAgo(minutes)
+    const run = agents.addRunning({ id, title, parent: fields.parent ?? THREAD }, time)
+    if (status === 'running') return run
+    if (['queued', 'waiting'].includes(status)) {
+      agents.run('UPDATE orchestration_v2_projection_runs SET status = ? WHERE run_id = ?', status, run)
+    } else agents.endRun(run, time, { status, ...(fields.tasks ? { tasks: fields.tasks } : {}) })
+    return run
+  }
+  add('a-running', 3.5, 'Fix the login', 'running')
+  const warm = { usedTokens: 124_000, maxTokens: 1_000_000, promptCacheExpiresAt: minutesAgo(-41.5) }
+  agents.addTurn('a-running', warm)
+  add('a-starting', 4.5, 'Start the export', 'queued')
+  add('a-user', 5.5, 'Ask', 'waiting')
+  const limited = add('a-limit', 6.5, 'Limit', 'failed')
+  agents.setLimit('a-limit', limited, minutesAgo(-60))
+  add('a-background', 7.5, 'Build', 'completed', { tasks: ['build'] })
+  add('a-owner', 150, 'Owner: search', 'completed')
+  add('a-tests', 130, 'Tests for search', 'running', { parent: 'a-owner' })
+  add('a-lost', 9.5, 'Owner: export', 'completed', { tasks: ['build'] })
+  agents.setTasks('a-lost', [], minutesAgo(9.4))
+  add('a-done', 10.5, 'Docs', 'completed')
+  agents.addTurn('a-done', { usedTokens: 124_400, maxTokens: 258_000, autoCompactThreshold: 200_000, promptCacheExpiresAt: minutesAgo(1) })
+  add('a-rolled', 11.5, 'Old', 'rolled_back')
+  add('a-failed', 12.5, 'Broken', 'failed')
+  add('a-interrupted', 13.5, 'Stopped', 'interrupted')
+  add('a-cancelled', 14.5, 'Not needed', 'cancelled')
+  const rest = 'context unknown  cache unknown'
+  assert.deepEqual((await text(['agents'])).split('\n'), [
+    'running  Fix the login  demo-model  active 3 min ago  124k of 1000k tokens (12%)  cache warm for 41 min  a-running',
+    `starting  Start the export  demo-model  active 4 min ago  ${rest}  a-starting`,
+    `waiting for the user  Ask  demo-model  active 5 min ago  ${rest}  a-user`,
+    `waiting for a limit  Limit  demo-model  active 6 min ago  ${rest}  a-limit`,
+    `waiting for a background task  Build  demo-model  active 7 min ago  ${rest}  a-background`,
+    `running  Tests for search  (started by Owner: search)  demo-model  active 2 h ago  ${rest}  a-tests`,
+    `waiting for its agents  Owner: search  demo-model  active 2 h ago  ${rest}  a-owner`,
+    `completed, lost its background task  Owner: export  demo-model  active 9 min ago  ${rest}  a-lost`,
+    'completed  Docs  demo-model  active 10 min ago  124k of 258k tokens (48%), compacts at 200k  cache cold  a-done',
+    `rolled back  Old  demo-model  active 11 min ago  ${rest}  a-rolled`,
+    `failed  Broken  demo-model  active 12 min ago  ${rest}  a-failed`,
+    `interrupted  Stopped  demo-model  active 13 min ago  ${rest}  a-interrupted`,
+    `cancelled  Not needed  demo-model  active 14 min ago  ${rest}  a-cancelled`,
+  ])
+
+  const list = await json<AgentList>(['agents'])
+  assert.deepEqual([list.orchestrator!.id, list.agents.length], [THREAD, 13])
+  assert.deepEqual(list.agents[0], {
+    threadId: 'a-running',
+    title: 'Fix the login',
+    parent: null,
+    model: 'demo-model',
+    state: 'running',
+    waitsFor: null,
+    lostTask: false,
+    lastActivityAt: list.agents[0]!.lastActivityAt,
+    context: { usedTokens: 124_000, maxTokens: 1_000_000, compactAt: null },
+    cacheExpiresAt: warm.promptCacheExpiresAt,
+    cacheWarm: true,
+  })
+  assert.deepEqual(list.agents[5]!.parent, { threadId: 'a-owner', title: 'Owner: search' })
+  assert.deepEqual(
+    list.agents.map(({ state, waitsFor }) => waitsFor ?? state),
+    [
+      'running', 'starting', 'user', 'limit', 'background', 'running', 'agents', 'completed', 'completed', 'rolled_back',
+      'failed', 'interrupted', 'cancelled',
+    ],
+  )
+
+  renameSync(board.t3.t3Database, `${board.t3.t3Database}.away`)
+  const unreadable = await run(['agents'])
+  assert.deepEqual([unreadable.code, unreadable.stderr], [5, 'Error: The board cannot read the agents of T3 Code\n'])
+  renameSync(`${board.t3.t3Database}.away`, board.t3.t3Database)
+  agents.run("UPDATE orchestration_v2_projection_runs SET status = 'paused' WHERE thread_id = 'a-done'")
+  assert.equal((await run(['agents'])).code, 5)
 })
 
 test('questions: ask, list, show, withdraw, and no way to answer', async (t) => {

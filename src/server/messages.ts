@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { localTime } from '../shared/time.ts'
 import { STATUS_LABELS, type Priority, type Status, type TicketRef } from '../shared/types.ts'
+import type { StallRow } from './stalls.ts'
 
 /** All texts that go to a thread, and the command in them. */
 
@@ -74,6 +75,27 @@ function nameOf({ key, title, parent }: { key: string; title: string; parent: Ti
 function startNote({ at, messageNumber }: TicketStart): string {
   const repeated = messageNumber > 1 ? `, message ${messageNumber} because the turn before failed` : ''
   return `start time ${localTime(new Date(at))}${repeated}`
+}
+
+/** Stalls never share a message with tickets or comments. */
+export function stallMessage(cmd: string, stalls: StallRow[], time: number, ref: string): string {
+  return `Agents without activity:
+${stalls.map((stall) => stallLine(stall, time)).join('\n')}
+
+Look at each one with \`${cmd} agents\` and read its thread. If it hangs, cancel it and start it again, or tell the agent that started it. If it lost its background task, send it a message to continue. If it works or has finished, do nothing. The board sends one message for each stall.
+
+The kanban board sent this message. The user did not write it.
+Reference: ${ref}`
+}
+
+function stallLine({ kind, title, parent_title: parent, since, thread_id: thread }: StallRow, time: number): string {
+  const minutes = `${Math.floor((time - Date.parse(since)) / 60_000)} min`
+  const problems = {
+    start: `did not start for ${minutes}.`,
+    quiet: `shows no activity for ${minutes}.`,
+    lost: `ended its turn to wait for a background task. The task is gone for ${minutes}, and nothing woke the agent.`,
+  }
+  return `- "${title}"${parent === null ? '' : ` (started by "${parent}")`} ${problems[kind]} Thread: ${thread}`
 }
 
 /** The first message of an orchestrator chat that the board starts. The tickets come in the next one. */

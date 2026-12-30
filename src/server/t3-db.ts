@@ -1,12 +1,11 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { messageOf } from './errors.ts'
 import type { Log } from './log.ts'
+import { ACTIVE_STATUSES, agentsBelow, SchemaError, type T3Agent } from './t3-agents.ts'
 import { isThreadId } from './t3-cli.ts'
 
 const LOG_INTERVAL_MS = 3_600_000
 const CLOCK_TOLERANCE_MS = 5000
-
-export const ACTIVE_STATUSES = ['queued', 'preparing', 'starting', 'running', 'waiting']
 
 export interface T3Project {
   project_id: string
@@ -43,6 +42,11 @@ interface RunRow {
 /** From when to look for the effect of a call that started at this time. */
 export function searchStart(startedAt: string): string {
   return new Date(Date.parse(startedAt) - CLOCK_TOLERANCE_MS).toISOString()
+}
+
+/** Agents that ended before are of no interest any more. */
+export function agentsSince(time: Date): string {
+  return new Date(time.getTime() - 24 * 3_600_000).toISOString()
 }
 
 /** Read-only view of the internal database of T3 Code. Null means that the database cannot be read. */
@@ -153,13 +157,23 @@ export class T3Db {
     return thread && isThreadId(thread.id) ? { id: thread.id, isLive: thread.live === 1 } : null
   }
 
+  /** Throws a SchemaError if T3 Code changed its database. All times are ISO texts. */
+  readAgents(chatId: string, endedSince: string): T3Agent[] | null {
+    return this.#use((database) => agentsBelow(database, chatId, endedSince))
+  }
+
   #read<T>(query: string, ...values: SQLInputValue[] | [Record<string, SQLInputValue>]): T[] | null {
+    return this.#use((database) => database.prepare(query).all(...(values as SQLInputValue[])) as T[])
+  }
+
+  #use<T>(read: (database: DatabaseSync) => T): T | null {
     let database: DatabaseSync | undefined
     try {
       database = new DatabaseSync(this.#file, { readOnly: true })
       database.exec('PRAGMA busy_timeout=250')
-      return database.prepare(query).all(...(values as SQLInputValue[])) as T[]
+      return read(database)
     } catch (error) {
+      if (error instanceof SchemaError) throw error
       this.#logOnce(messageOf(error))
       return null
     } finally {

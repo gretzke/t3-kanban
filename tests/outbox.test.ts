@@ -14,11 +14,13 @@ test('only chat.ts starts a thread, and only t3-cli.ts has the command', () => {
   const sources = readdirSync(join(REPO, 'src'), { recursive: true, encoding: 'utf8' }).filter((name) => name.endsWith('.ts'))
   const filesWith = (pattern: RegExp) =>
     sources.filter((name) => pattern.test(readFileSync(join(REPO, 'src', name), 'utf8'))).sort()
-  assert.deepEqual(filesWith(/['"`]start['"`]/), ['server/t3-cli.ts'])
+  assert.deepEqual(filesWith(/\[\s*['"`]start['"`]/), ['server/t3-cli.ts'])
+  // The other two have the word as the name of a stall.
+  assert.deepEqual(filesWith(/['"`]start['"`]/), ['server/db.ts', 'server/stalls.ts', 'server/t3-cli.ts'])
   assert.deepEqual(filesWith(/\.startThread\b/), ['server/chat.ts'])
   assert.equal(readFileSync(join(REPO, 'src/server/chat.ts'), 'utf8').match(/\.startThread\b/g)!.length, 1)
   const bundle = readFileSync(join(REPO, 'dist/server.mjs'), 'utf8')
-  assert.equal(bundle.match(/['"`]start['"`]/g)!.length, 1)
+  assert.equal(bundle.match(/\[\s*['"`]start['"`]/g)!.length, 1)
   assert.equal(bundle.match(/\.startThread\b/g)!.length, 1)
 })
 

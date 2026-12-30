@@ -10,6 +10,7 @@ import {
   STATUSES,
   type AddCommitsResult,
   type AddTagsResult,
+  type AgentList,
   type Comment,
   type Doc,
   type DocSummary,
@@ -29,6 +30,7 @@ import {
 import { CliError, usageError, type Client } from './client.ts'
 import {
   addedTags,
+  agentList,
   commentText,
   docList,
   hitList,
@@ -395,6 +397,15 @@ export const COMMANDS: Record<string, Command> = {
     async run({ client }) {
       const projects = await client.get<Project[]>('/agent/projects')
       return { json: projects, text: projectList(projects) }
+    },
+  },
+  agents: {
+    usage: 'agents',
+    args: [0, 0],
+    async run({ client }) {
+      const list = await client.get<AgentList>('/agent/agents')
+      if (list.orchestrator) return { json: list, text: agentList(list.agents, Date.now()) }
+      return { json: list, text: orchestratorText(await client.get<OrchestratorInfo>('/agent/orchestrator')) }
     },
   },
   orchestrator: {

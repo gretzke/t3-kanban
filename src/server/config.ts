@@ -18,6 +18,16 @@ const DEFAULT_TIMING = {
   inputRetryMs: 60_000,
   /** Between two checks for start times. */
   startCheckMs: 10_000,
+  /** Between two checks for agents that stalled. */
+  agentCheckMs: 60_000,
+  /** Time without activity until an agent counts as stalled: its run did not start, */
+  agentStartMs: 600_000,
+  /** it runs without open work, */
+  agentQuietMs: 1_200_000,
+  /** it runs with open work, */
+  agentBusyMs: 21_600_000,
+  /** or it lost the background task for which it ended its turn. */
+  agentLostMs: 300_000,
 }
 
 export type Timing = typeof DEFAULT_TIMING

@@ -3,6 +3,7 @@ import type { Connection } from './connection.ts'
 import type { Db } from './db.ts'
 import { AppError } from './errors.ts'
 import type { Log } from './log.ts'
+import type { WatchState } from './stalls.ts'
 import type { T3Cli } from './t3-cli.ts'
 import type { T3Db } from './t3-db.ts'
 
@@ -17,6 +18,7 @@ export interface App {
   t3: T3Cli
   t3db: T3Db
   connection: Connection
+  agentWatch: WatchState
 }
 
 /** The listener decides who acts, never a header or a flag. */

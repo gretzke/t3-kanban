@@ -17,6 +17,7 @@ import { notifyNotDelivered, readNotifications } from '../src/server/notificatio
 import { setOrchestrator } from '../src/server/orchestrator.ts'
 import { projectById, refreshProjects } from '../src/server/projects.ts'
 import { answerQuestion, askQuestion, withdrawQuestion, type NewQuestion } from '../src/server/questions.ts'
+import { newWatchState } from '../src/server/stalls.ts'
 import { T3Cli } from '../src/server/t3-cli.ts'
 import { T3Db } from '../src/server/t3-db.ts'
 import {
@@ -125,6 +126,7 @@ async function openApp(): Promise<App> {
     t3: new T3Cli(config, join(home, 'run')),
     t3db: new T3Db(config.t3Database, log),
     connection: createConnection(config, log),
+    agentWatch: newWatchState(),
   }
   refreshProjects(created)
   return created
