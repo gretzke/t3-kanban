@@ -1,3 +1,4 @@
+import type { ComponentChildren } from 'preact'
 import { StandingList } from './standing-list.tsx'
 import { computed } from '@preact/signals'
 import { useState, useRef, useEffect, useLayoutEffect, useMemo } from 'preact/hooks'
@@ -77,6 +78,7 @@ function ProjectPicker({ close }: { close: () => void }) {
 }
 
 interface FilterProps {
+  children?: ComponentChildren
   tickets: TicketSummary[]
   review: TicketSummary[]
   issues: (TicketSummary | Question)[]
@@ -84,7 +86,7 @@ interface FilterProps {
   setSearch: (q: string) => void
 }
 
-function Filters({ tickets, review, issues, search, setSearch }: FilterProps) {
+function Filters({ tickets, review, issues, search, setSearch, children }: FilterProps) {
   const [dialog, setDialog] = useState('')
   const [searching, setSearching] = useState(!!search)
   const close = () => setDialog('')
@@ -197,6 +199,7 @@ function Filters({ tickets, review, issues, search, setSearch }: FilterProps) {
           Reconnecting… <button onClick={reconnect}>Retry</button>
         </div>
       )}
+      {children}
       {(!!review.length || !!issues.length) && (
         <div class="work-buttons">
           {!!review.length && (
@@ -865,6 +868,14 @@ function Decisions({
 }
 
 export function Board() {
+  // Put the question ahead of Review in the phone's reading and tab order.
+  const [narrow] = useState(() => matchMedia('(max-width: 759px)'))
+  const [phone, setPhone] = useState(narrow.matches)
+  useLayoutEffect(() => {
+    const update = () => setPhone(narrow.matches)
+    narrow.addEventListener('change', update)
+    return () => narrow.removeEventListener('change', update)
+  }, [narrow])
   const search = boardSearch.value
   const setSearch = (value: string) => {
     boardSearch.value = value
@@ -914,10 +925,24 @@ export function Board() {
   const sparse = !grouped.value && !query && !tag.value && visible.length + open.length + (pinnedClosed ? 1 : 0) <= 4
   const sideReview = single || (!grouped.value && lanes < 3)
   const empty = STATUSES.filter((status) => !statuses.has(status))
+  const question = current && (
+    <Decisions
+      items={open}
+      current={current}
+      setFocus={setFocus}
+      details={() => {
+        setFocus(current.key)
+        setSheet(current.key)
+      }}
+    />
+  )
   return (
     <div class={project.value ? 'board single' : 'board'}>
-      <Filters tickets={all} review={review} issues={issues} search={search} setSearch={setSearch} />
+      <Filters tickets={all} review={review} issues={issues} search={search} setSearch={setSearch}>
+        {phone && question}
+      </Filters>
       <StandingList
+        phone={phone}
         key={project.value}
         tasks={board.value!.standing.filter((t) => !project.value || t.projectId === project.value)}
         all={!project.value}
@@ -956,17 +981,7 @@ export function Board() {
           data-sparse={sparse || undefined}
         >
           <div class="decisions">
-            {current && (
-              <Decisions
-                items={open}
-                current={current}
-                setFocus={setFocus}
-                details={() => {
-                  setFocus(current.key)
-                  setSheet(current.key)
-                }}
-              />
-            )}
+            {!phone && question}
             {sideReview && !!review.length && (
               <Column status="review" tickets={review} boardTickets={visible} sparse={sparse} />
             )}

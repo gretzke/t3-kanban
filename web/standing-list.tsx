@@ -54,21 +54,53 @@ function LastActions({ task }: { task: StandingSummary }) {
   )
 }
 
-export function StandingList({ tasks, all }: { tasks: StandingSummary[]; all: boolean }) {
+export function StandingList({ tasks, all, phone }: { tasks: StandingSummary[]; all: boolean; phone: boolean }) {
+  const [showOthers, setShowOthers] = useState(false)
   const [expanded, setExpanded] = useState<boolean | null>(null)
   if (!tasks.length) return null
   const details = expanded ?? tasks.length === 1
-  const sorted = tasks.toSorted((a, b) => Number(needsReview(b)) - Number(needsReview(a)))
+  const review = tasks.filter(needsReview)
+  const others = tasks.filter((task) => !needsReview(task))
+  const group = phone && others.length > 2
+  const onlyOthers = group && !review.length
+  const heading = (
+    <>
+      <Icon name="clock" size={18} />
+      Standing tasks <span>{tasks.length}</span>
+    </>
+  )
+  function row(task: StandingSummary) {
+    return (
+      <a key={task.key} href={'/s/' + task.key}>
+        <div class="task-name">
+          <strong>{task.name}</strong>
+          {all && <Project id={task.projectId} />}
+        </div>
+        <TaskState task={task} />
+        <Activity task={task} />
+        <LastActions task={task} />
+        <Icon name="next" size={16} />
+      </a>
+    )
+  }
   return (
     <section class="task-list" aria-label="Standing tasks" data-details={details}>
       <header>
-        <Icon name="clock" size={18} />
         <h2>
-          Standing tasks <span>{tasks.length}</span>
+          {onlyOthers ? (
+            <button class="task-others" aria-expanded={showOthers} onClick={() => setShowOthers(!showOthers)}>
+              {heading}
+              <Icon name="down" size={16} />
+            </button>
+          ) : (
+            heading
+          )}
         </h2>
-        <button aria-expanded={details} onClick={() => setExpanded(!details)}>
-          Details <Icon name="down" size={16} />
-        </button>
+        {(!onlyOthers || showOthers) && (
+          <button aria-expanded={details} onClick={() => setExpanded(!details)}>
+            Details <Icon name="down" size={16} />
+          </button>
+        )}
       </header>
       <div class="task-columns" aria-hidden="true">
         <span></span>
@@ -80,18 +112,14 @@ export function StandingList({ tasks, all }: { tasks: StandingSummary[]; all: bo
         </div>
         <span>Last actions</span>
       </div>
-      {sorted.map((task) => (
-        <a key={task.key} href={'/s/' + task.key}>
-          <div class="task-name">
-            <strong>{task.name}</strong>
-            {all && <Project id={task.projectId} />}
-          </div>
-          <TaskState task={task} />
-          <Activity task={task} />
-          <LastActions task={task} />
-          <Icon name="next" size={16} />
-        </a>
-      ))}
+      {review.map(row)}
+      {group && !onlyOthers && (
+        <button class="task-others" aria-expanded={showOthers} onClick={() => setShowOthers(!showOthers)}>
+          {others.length} other tasks
+          <Icon name="down" size={16} />
+        </button>
+      )}
+      {(!group || showOthers) && others.map(row)}
     </section>
   )
 }
