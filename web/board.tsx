@@ -31,7 +31,7 @@ import {
   loadError,
 } from './state.ts'
 import { boardRows, deliveryIssue, filter, groups, tagsOf, place, openQuestionsByTicket } from './logic.ts'
-import { ProgressMark, Project, Sheet, Dial, Switch } from './common.tsx'
+import { ProgressMark, Project, Sheet, Dial, Switch, useMediaQuery } from './common.tsx'
 import { api } from './api.ts'
 import { AnswerSheet, Recommended, choices, useAnswer, Receipt, useQuestionView, pendingAnswer } from './inbox.tsx'
 import { ChatRow } from './chat.tsx'
@@ -869,13 +869,7 @@ function Decisions({
 
 export function Board() {
   // Put the question ahead of Review in the phone's reading and tab order.
-  const [narrow] = useState(() => matchMedia('(max-width: 759px)'))
-  const [phone, setPhone] = useState(narrow.matches)
-  useLayoutEffect(() => {
-    const update = () => setPhone(narrow.matches)
-    narrow.addEventListener('change', update)
-    return () => narrow.removeEventListener('change', update)
-  }, [narrow])
+  const phone = useMediaQuery('(max-width: 759px)')
   const search = boardSearch.value
   const setSearch = (value: string) => {
     boardSearch.value = value

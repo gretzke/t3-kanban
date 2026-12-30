@@ -16,6 +16,7 @@ import {
   needsReview,
   readStandingDraft,
   standingState,
+  standingReview,
 } from '../web/standing.ts'
 
 const content: StandingContent = {
@@ -154,4 +155,53 @@ test('start sends the displayed version and keeps it under review on conflict', 
     throw new Failure(500)
   })
   await assert.rejects(approve(review), Failure)
+})
+
+test('only the version under review can start or open an editor', () => {
+  const first = { key: 'S-1', version: 1, state: 'draft', content } as StandingDetail
+  const second = { ...first, version: 2, content: { ...content, workerCommand: ['different'] } }
+  const state = { reviewed: first, conflict: false, editor: null }
+  const editor = { key: first.key, version: 1 }
+  const initial = standingReview(first, state)
+  assert.ok(initial.canStart && initial.canOpen && !initial.canSave(1))
+  const live = standingReview(second, state)
+  assert.equal(live.task, first)
+  assert.ok(live.stale && !live.canStart && !live.canOpen)
+  for (const latest of [first, second]) {
+    const conflict = standingReview(latest, { ...state, conflict: true })
+    assert.equal(conflict.task, first)
+    assert.ok(!conflict.canStart && !conflict.canOpen && !conflict.canSave(1))
+  }
+  const reviewed = standingReview(second, { ...state, reviewed: second })
+  assert.equal(reviewed.task, second)
+  assert.ok(reviewed.canStart && reviewed.canOpen)
+
+  const editing = standingReview(first, { ...state, editor })
+  assert.ok(editing.editing && editing.canSave(1) && !editing.canStart)
+  const updated = standingReview(second, { ...state, editor })
+  assert.ok(updated.editing && !updated.canSave(1) && !updated.canSave(2))
+  const restored = standingReview(second, { ...state, reviewed: second, editor })
+  assert.equal(restored.task, second)
+  assert.ok(!restored.editing && !restored.canSave(2))
+  const staleDraft = standingReview(second, { ...state, reviewed: second, editor: { ...editor, version: 2 } })
+  assert.ok(staleDraft.editing && !staleDraft.canSave(1) && staleDraft.canSave(2))
+  const ended = standingReview({ ...second, state: 'ended' }, { ...state, editor })
+  assert.ok(ended.ended && !ended.canStart && !ended.canOpen && !ended.editing && !ended.canSave(1))
+})
+
+test('the user can take over only an agent pause of the approved version', () => {
+  const task = {
+    key: 'S-1',
+    state: 'paused',
+    pausedBy: 'agent',
+    pauseReason: null,
+    version: 2,
+    approvedVersion: 2,
+  } as StandingDetail
+  const canTake = (live: StandingDetail) =>
+    standingReview(live, { reviewed: live, editor: null, conflict: false }).canTakePause
+  assert.ok(canTake(task))
+  assert.ok(!canTake({ ...task, pausedBy: 'human' }))
+  assert.ok(!canTake({ ...task, pauseReason: 'failures' }))
+  assert.ok(!canTake({ ...task, approvedVersion: 1 }))
 })

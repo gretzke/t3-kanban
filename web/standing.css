@@ -121,7 +121,7 @@
   padding: 4px 7px;
   border-radius: 7px;
   color: var(--amber);
-  background: color-mix(in srgb, var(--yellow) 26%, var(--paper));
+  background: color-mix(in srgb, var(--yellow) 14%, var(--paper));
 }
 .task-state[data-tone='failed'] {
   color: var(--bad);
@@ -180,16 +180,7 @@
   scroll-margin-bottom: 80px;
 }
 @media (max-width: 849px) {
-  .standing-page [data-monitor='true'] {
-    display: flex;
-    flex-direction: column;
-  }
-  [data-monitor='true'] .task-rule {
-    display: contents;
-  }
-  [data-monitor='true'] .task-rule > section {
-    order: 1;
-  }
+  .standing-page .task-rule > .task-runs,
   .task-runs {
     border-top: 1px solid var(--line);
     padding-top: 16px;
@@ -369,9 +360,23 @@
   background: color-mix(in srgb, var(--bad) 9%, var(--paper));
   color: var(--bad);
 }
-.task-changes .task-code span {
+.task-changes [aria-hidden] {
   min-width: 2ch;
   flex: none;
+}
+.task-changes .change-source {
+  position: absolute;
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.task-changes b {
+  font:
+    600 13px Schibsted,
+    system-ui,
+    sans-serif;
 }
 .task-runs .task-activity {
   margin: 12px 0;

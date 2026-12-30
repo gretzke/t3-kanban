@@ -1,10 +1,23 @@
 import type { ComponentChildren } from 'preact'
-import { useLayoutEffect, useRef, useMemo } from 'preact/hooks'
+import { useLayoutEffect, useRef, useMemo, useState } from 'preact/hooks'
 import { STATUSES, STATUS_LABELS, type Status, type Delivery, type Progress } from '../src/shared/types.ts'
 import { chatProject, act, board, ticket, back, moving, move, projects, ticketsByKey } from './state.ts'
 import { deliveryIssue } from './logic.ts'
 import { Icon, hasIcon } from './icons.tsx'
 import { api } from './api.ts'
+
+// Match reading and keyboard order to layouts that move interactive sections.
+export function useMediaQuery(query: string) {
+  const media = useMemo(() => matchMedia(query), [query])
+  const [matches, setMatches] = useState(media.matches)
+  useLayoutEffect(() => {
+    const update = () => setMatches(media.matches)
+    update()
+    media.addEventListener('change', update)
+    return () => media.removeEventListener('change', update)
+  }, [media])
+  return matches
+}
 
 export function Switch({
   label,

@@ -1,6 +1,6 @@
 import { useState, useLayoutEffect } from 'preact/hooks'
 import { LIMITS, type StandingDetail } from '../src/shared/types.ts'
-import { editFields, readStandingDraft, type StandingDraft } from './standing.ts'
+import { clearStandingDraft, editFields, readStandingDraft, type StandingDraft } from './standing.ts'
 
 const numbers = [
   ['intervalMinutes', 'Check interval (min)', LIMITS.intervalMinutes],
@@ -11,11 +11,13 @@ const numbers = [
 
 export function StandingForm({
   task,
+  canSave,
   busy,
   save,
   close,
 }: {
   task: StandingDetail
+  canSave: (version: number) => boolean
   busy: boolean
   save: (draft: StandingDraft, start: boolean) => void
   close: () => void
@@ -35,7 +37,7 @@ export function StandingForm({
       },
     }
   }
-  const stale = data.baseVersion !== task.version
+  const stale = !canSave(data.baseVersion)
   return (
     <form
       class="task-form"
@@ -85,7 +87,7 @@ export function StandingForm({
             type="button"
             onClick={() => {
               if (dirty && !confirm('Discard changes?')) return
-              localStorage.removeItem(storage)
+              if (dirty) clearStandingDraft(task.key, data)
               close()
             }}
           >

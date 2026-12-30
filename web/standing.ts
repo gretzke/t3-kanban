@@ -171,6 +171,43 @@ export function editBody(data: StandingDraft): EditStandingBody {
   }
 }
 
+interface ReviewState {
+  reviewed: StandingDetail
+  conflict: boolean
+  editor: { key: string; version: number } | null
+}
+
+// On mount reviewed is the live task. An open editor may stay on its original
+// version during live changes, but a history entry cannot open it on a new one.
+export function standingReview(live: StandingDetail, { reviewed, conflict, editor }: ReviewState) {
+  const ended = live.state === 'ended'
+  const stale = !ended && live.version !== reviewed.version
+  const task = stale ? reviewed : live
+  const editing = !ended && editor?.key === task.key && editor.version === task.version
+  const current = !ended && !stale && !conflict
+  const canOpen = current && !editing
+  return {
+    task,
+    ended,
+    stale,
+    editing,
+    canOpen,
+    canStart: canOpen && (task.state !== 'active' || !!task.heldUntil),
+    canSave: (baseVersion: number) => current && editing && baseVersion === task.version,
+    canTakePause:
+      canOpen &&
+      task.state === 'paused' &&
+      task.pausedBy === 'agent' &&
+      task.pauseReason === null &&
+      task.version === task.approvedVersion,
+  }
+}
+
+export function clearStandingDraft(key: string, data: StandingDraft) {
+  const storage = 'standing:' + key
+  if (localStorage.getItem(storage) === JSON.stringify(data)) localStorage.removeItem(storage)
+}
+
 export async function approve(review: StandingDetail) {
   try {
     return { task: await api.startStanding(review.key, review.version), conflict: false }

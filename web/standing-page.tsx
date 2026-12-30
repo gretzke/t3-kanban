@@ -1,13 +1,43 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import type { StandingDetail, StandingContent } from '../src/shared/types.ts'
-import { PageHeader, Project, Sheet, Time } from './common.tsx'
+import { PageHeader, Project, Sheet, Time, useMediaQuery } from './common.tsx'
 import { Icon } from './icons.tsx'
 import { api } from './api.ts'
 import { refresh, standing, path } from './state.ts'
 import { shortStart, startChange, startInput } from './schedule.ts'
-import { InstructionSource, approve, changes, editBody, outcome, values, type StandingDraft } from './standing.ts'
+import {
+  InstructionSource,
+  approve,
+  clearStandingDraft,
+  standingReview,
+  changes,
+  editBody,
+  outcome,
+  values,
+  type StandingDraft,
+} from './standing.ts'
 import { StandingForm } from './standing-form.tsx'
 import { Activity, TaskState } from './standing-list.tsx'
+
+// A script can have tens of thousands of lines. Announce each group once
+// and keep the numbered lines together in a single text node.
+function LongComparison({ lines }: { lines: ReturnType<typeof changes>[number]['lines'] }) {
+  const groups: { added: boolean; lines: string[] }[] = []
+  for (const line of lines) {
+    if (groups.at(-1)?.added !== line.added) groups.push({ added: line.added, lines: [] })
+    groups.at(-1)!.lines.push((line.added ? '+' : '−') + line.number + '  ' + line.text)
+  }
+  return (
+    <pre>
+      {groups.map(({ added, lines }) => (
+        <span>
+          <span class="change-source">{added ? 'Added ' : 'Removed '}</span>
+          {lines.join('\n') + '\n'}
+        </span>
+      ))}
+    </pre>
+  )
+}
 
 function Comparison({ task }: { task: StandingDetail }) {
   const diff = useMemo(
@@ -24,17 +54,24 @@ function Comparison({ task }: { task: StandingDetail }) {
           <h3>{field}</h3>
           <div class="task-code" role="region" aria-label={field + ' changes'} tabIndex={0}>
             {lines.length > 500 ? (
-              <pre>{lines.map((line) => (line.added ? '+' : '−') + line.number + '  ' + line.text).join('\n')}</pre>
+              <LongComparison lines={lines} />
             ) : (
-              lines.map((line) => {
-                const Tag = line.added ? 'ins' : 'del'
+              lines.map(({ added, number, text }) => {
+                const Tag = added ? 'ins' : 'del'
+                const numbered = field === 'Check script' || field === 'Instructions'
+                const position =
+                  field === 'Worker command' ? (number === 1 ? 'Program' : 'Argument ' + (number - 1)) : ''
                 return (
                   <Tag>
-                    <span aria-label={line.added ? 'Added' : 'Removed'}>
-                      {line.added ? '+' : '−'}
-                      {field === 'Check script' || field === 'Instructions' ? line.number : ''}
+                    <span class="change-source">{added ? 'Added ' : 'Removed '}</span>
+                    <span aria-hidden="true">
+                      {added ? '+' : '−'}
+                      {numbered ? number : ''}
                     </span>
-                    {line.text}
+                    <span>
+                      {position && <b>{position} </b>}
+                      {text}
+                    </span>
                   </Tag>
                 )
               })
@@ -166,24 +203,30 @@ function Hold({ task, pause }: { task: StandingDetail; pause: (until: string) =>
 
 export function StandingPage({ live }: { live: StandingDetail }) {
   // Keep the version under review until the user chooses the newer one.
-  const [review, setReview] = useState(live)
-  const [editing, setEditing] = useState(() => !!history.state?.editStanding)
+  const [reviewed, setReview] = useState(live)
+  const [editor, setEditor] = useState<{ key: string; version: number } | null>(
+    () => history.state?.editStanding ?? null,
+  )
   const [busy, setBusy] = useState(false)
   const [conflict, setConflict] = useState(false)
   const [message, setMessage] = useState('')
   const [dialog, setDialog] = useState<'end' | 'hold' | null>(null)
   const title = useRef<HTMLHeadingElement>(null)
-  const stale = live.version !== review.version && live.state !== 'ended'
-  const task = stale ? review : live
+  const { task, ended, stale, editing, canOpen, canStart, canSave, canTakePause } = standingReview(live, {
+    reviewed,
+    conflict,
+    editor,
+  })
   const { key, content } = task
-  const ended = live.state === 'ended'
   useLayoutEffect(() => {
     if (stale || ended || (live.state !== 'active' && dialog === 'hold')) setDialog(null)
   }, [stale, ended, live.state, dialog])
   const active = task.state === 'active'
-  const locked = busy || stale || conflict || ended
+  const locked = busy || !canOpen
   const showRuns = task.runs.length > 0 || active || !!task.lastCheckAt
   const monitor = showRuns && !task.needsApproval
+  const phone = useMediaQuery('(max-width: 849px)')
+  const runsFirst = phone && monitor
 
   const previousEdit = useRef(editing)
   useLayoutEffect(() => {
@@ -194,8 +237,10 @@ export function StandingPage({ live }: { live: StandingDetail }) {
   }, [editing])
 
   function edit(open: boolean) {
-    history.replaceState({ ...history.state, editStanding: open }, '')
-    setEditing(open)
+    if (open && !canOpen) return
+    const next = open ? { key, version: task.version } : null
+    history.replaceState({ ...history.state, editStanding: next }, '')
+    setEditor(next)
     setMessage('')
     window.scrollTo(0, 0)
   }
@@ -205,7 +250,7 @@ export function StandingPage({ live }: { live: StandingDetail }) {
   }
 
   async function submit(action: 'run' | 'pause' | 'end' | 'start' | 'save', draft?: StandingDraft, until?: string) {
-    if (locked) return
+    if (busy || (draft ? !canSave(draft.baseVersion) : action === 'start' ? !canStart : !canOpen)) return
     setDialog(null)
     setBusy(true)
     setMessage('')
@@ -214,8 +259,7 @@ export function StandingPage({ live }: { live: StandingDetail }) {
       let result = task
       if (draft) {
         result = await api.editStanding(key, editBody(draft))
-        const storage = 'standing:' + key
-        if (localStorage.getItem(storage) === JSON.stringify(draft)) localStorage.removeItem(storage)
+        clearStandingDraft(key, draft)
         if (path.peek() === route) {
           edit(false)
           showResult(result)
@@ -256,7 +300,7 @@ export function StandingPage({ live }: { live: StandingDetail }) {
         to="/"
         onBack={editing && !ended ? () => edit(false) : undefined}
       >
-        {!ended && !editing && !stale && !conflict && (
+        {canOpen && (
           <>
             <button class="error" disabled={busy} onClick={() => setDialog('end')}>
               End
@@ -264,7 +308,7 @@ export function StandingPage({ live }: { live: StandingDetail }) {
             <button disabled={busy} onClick={() => edit(true)}>
               Change
             </button>
-            {(!active || task.heldUntil) && (
+            {canStart && (
               <button class="primary" disabled={busy} onClick={() => submit('start')}>
                 <Icon name="play" size={16} />
                 Start
@@ -285,6 +329,11 @@ export function StandingPage({ live }: { live: StandingDetail }) {
             {conflict && 'Nothing started. '}
             {ended ? 'This task ended.' : stale && 'Version ' + live.version + ' is available.'}
           </span>
+          {conflict && !stale && !ended && (
+            <button disabled={busy} onClick={() => void refresh()}>
+              Reload task
+            </button>
+          )}
           {stale && (
             <button
               disabled={busy}
@@ -309,15 +358,16 @@ export function StandingPage({ live }: { live: StandingDetail }) {
           </button>
         </div>
       )}
-      {editing && !ended ? (
+      {editing ? (
         <StandingForm
           task={live}
+          canSave={canSave}
           busy={busy}
           save={(data, start) => submit(start ? 'start' : 'save', data)}
           close={() => edit(false)}
         />
       ) : (
-        <div class="content" data-monitor={monitor}>
+        <div class="content">
           <section class="task-rule">
             <div class="task-heading">
               <div class="task-meta">
@@ -330,7 +380,15 @@ export function StandingPage({ live }: { live: StandingDetail }) {
               </h1>
               {task.heldUntil && <p>Worker paused until {shortStart(task.heldUntil, new Date())}</p>}
               {task.error && task.runs[0]?.error !== task.error && <p class="error">{task.error}</p>}
-              {active && !stale && !conflict && (
+              {canTakePause && (
+                <div class="task-buttons">
+                  <button disabled={busy} onClick={() => submit('pause')}>
+                    <Icon name="pause" size={17} />
+                    Keep paused until I start it
+                  </button>
+                </div>
+              )}
+              {active && canOpen && (
                 <div class="task-buttons">
                   {task.heldUntil && (
                     <button disabled={busy} onClick={() => submit('pause')}>
@@ -351,6 +409,7 @@ export function StandingPage({ live }: { live: StandingDetail }) {
                 </div>
               )}
             </div>
+            {runsFirst && <Runs task={task} />}
             <Comparison task={task} />
             <section class="task-permissions">
               <h2>Permissions</h2>
@@ -366,10 +425,12 @@ export function StandingPage({ live }: { live: StandingDetail }) {
             </section>
             {monitor && <Settings content={content} />}
           </section>
-          <div class="task-side">
-            {!monitor && <Settings content={content} />}
-            {showRuns && <Runs task={task} />}
-          </div>
+          {!runsFirst && (
+            <div class="task-side">
+              {!monitor && <Settings content={content} />}
+              {showRuns && <Runs task={task} />}
+            </div>
+          )}
         </div>
       )}
       {!locked && dialog && (
