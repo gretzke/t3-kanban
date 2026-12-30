@@ -1,0 +1,151 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { STANDING_DEFAULTS, type StandingContent, type StandingDetail } from '../src/shared/types.ts'
+import { api, Failure } from '../web/api.ts'
+import { routePath } from '../web/logic.ts'
+import {
+  approve,
+  changes,
+  diffLines,
+  editBody,
+  editFields,
+  needsReview,
+  readStandingDraft,
+  standingState,
+} from '../web/standing.ts'
+
+const content: StandingContent = {
+  ...STANDING_DEFAULTS,
+  name: 'Watch changes',
+  instructions: 'Read each review.\nCheck the build.\nAsk before you merge.',
+  check: { kind: 'script', script: 'echo "news"\n' },
+  permissions: ['Read', 'Bash(review list)'],
+  workerCommand: ['demo', '--model', '{model}'],
+  env: { REGION: 'west' },
+  model: 'small',
+}
+
+test('the board separates standing tasks and tickets with the same key', () => {
+  assert.equal(routePath('/s/s-12'), '/s/S-12')
+  assert.equal(routePath('/t/s-12'), '/t/S-12')
+})
+
+test('the state says why a worker waits and identifies decisions', () => {
+  const base: Parameters<typeof standingState>[0] = {
+    state: 'active',
+    pausedBy: null,
+    pauseReason: null,
+    needsApproval: false,
+    running: null,
+    heldUntil: null,
+    waitsFor: null,
+  }
+  const paused = { ...base, state: 'paused' as const }
+  assert.equal(standingState(base), 'Active')
+  assert.equal(standingState({ ...base, running: 'check' }), 'Checking')
+  assert.equal(standingState({ ...base, running: 'worker' }), 'Worker running')
+  assert.equal(standingState({ ...base, heldUntil: '2035-10-10' }), 'Worker paused')
+  assert.equal(standingState({ ...base, waitsFor: 'usage_limit' }), 'Usage limit')
+  assert.equal(standingState({ ...base, waitsFor: 'daily_limit' }), 'Daily limit')
+  assert.equal(standingState({ ...paused, pausedBy: 'human' }), 'Paused')
+  assert.equal(standingState({ ...paused, pausedBy: 'agent' }), 'Agent paused')
+  assert.equal(standingState({ ...base, state: 'ended' }), 'Ended')
+  const draft = { ...base, state: 'draft' as const, needsApproval: true }
+  const changed = { ...paused, pauseReason: 'change' as const, needsApproval: true }
+  const failed = { ...paused, pauseReason: 'failures' as const, pausedBy: 'board' as const }
+  assert.deepEqual([draft, changed, failed].map(standingState), ['Draft', 'Changed', 'Paused after failures'])
+  assert.deepEqual([base, paused, draft, changed, failed].map(needsReview), [false, false, true, true, true])
+})
+
+test('a change shows every field, including argument boundaries and embedded newlines', () => {
+  assert.deepEqual(changes(content, structuredClone(content)), [])
+  const fields = changes(content, {
+    ...content,
+    name: 'Check reviews',
+    instructions: 'Read each review.\nCheck two builds.\nAsk before you merge.',
+    permissions: ['Read'],
+    check: { kind: 'script', script: 'echo "news"' },
+    intervalMinutes: 5,
+    maxStartsPerDay: 6,
+    checkLimitMinutes: 7,
+    workerLimitMinutes: 8,
+    model: 'large',
+    env: { REGION: 'east\nOTHER=1' },
+    workerCommand: ['demo', '--model {model}'],
+  })
+  assert.deepEqual(
+    fields.map((d) => d.field),
+    [
+      'Permissions',
+      'Name',
+      'Instructions',
+      'Check script',
+      'Check interval',
+      'Starts per day',
+      'Check time limit',
+      'Worker time limit',
+      'Model',
+      'Worker command',
+      'Environment',
+    ],
+  )
+  assert.deepEqual(fields[0].lines, [{ added: false, number: 2, text: 'Bash(review list)' }])
+  assert.deepEqual(fields[2].lines, [
+    { added: false, number: 2, text: 'Check the build.' },
+    { added: true, number: 2, text: 'Check two builds.' },
+  ])
+  assert.deepEqual(fields[3].lines, [{ added: false, number: 2, text: '' }])
+  assert.equal(fields.at(-1)?.lines[1].text, 'REGION="east\\nOTHER=1"')
+})
+
+test('line changes keep their position around duplicate lines and large replacements', () => {
+  assert.deepEqual(diffLines(['a', 'b', 'b', 'c'], ['x', 'a', 'b', 'c', 'y']), [
+    { added: true, number: 1, text: 'x' },
+    { added: false, number: 3, text: 'b' },
+    { added: true, number: 5, text: 'y' },
+  ])
+  const large = diffLines(Array(5000).fill('old'), Array(5000).fill('new'))
+  assert.equal(large.length, 10000)
+  assert.deepEqual(large[9999], { added: true, number: 5000, text: 'new' })
+})
+
+test('draft restores all editable fields and the original base version, even while input is incomplete', () => {
+  const draft = editFields({ version: 3, content })
+  const partial = { ...draft, intervalMinutes: '', permissions: 'Read\n\n  Bash(review list)\n' }
+  assert.deepEqual(readStandingDraft(JSON.stringify(partial)), partial)
+  for (const raw of [
+    null,
+    'null',
+    '{',
+    '{}',
+    JSON.stringify({ ...draft, baseVersion: 0 }),
+    JSON.stringify({ ...draft, permissions: [] }),
+  ])
+    assert.equal(readStandingDraft(raw), null)
+  const { workerCommand, env, ...editable } = content
+  assert.deepEqual(editBody({ ...partial, intervalMinutes: '15' }), { ...editable, baseVersion: 3 })
+  assert.deepEqual(editBody({ ...draft, permissions: '' }).permissions, [])
+  assert.ok(!JSON.stringify(draft).includes(workerCommand[0]) && !JSON.stringify(draft).includes(env.REGION))
+})
+
+test('start sends the displayed version and reloads a conflict without starting its replacement', async (t) => {
+  const latest = { key: 'S-1', version: 7 } as StandingDetail
+  const post = t.mock.method(api, 'startStanding', async () => {
+    throw new Failure(409)
+  })
+  const get = t.mock.method(api, 'standing', async () => latest)
+  assert.deepEqual(await approve('S-1', 6), { task: latest, conflict: true })
+  assert.deepEqual(
+    post.mock.calls.map((c) => c.arguments),
+    [['S-1', 6]],
+  )
+  assert.deepEqual(
+    get.mock.calls.map((c) => c.arguments),
+    [['S-1']],
+  )
+  post.mock.mockImplementation(async () => {
+    throw new Failure(500)
+  })
+  await assert.rejects(approve('S-1', 7), Failure)
+  assert.equal(get.mock.calls.length, 1)
+})
