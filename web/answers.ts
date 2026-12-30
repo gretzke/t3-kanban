@@ -36,6 +36,11 @@ export function enterAction(
   return event.repeat ? 'ignore' : 'send'
 }
 
+/** A browser clicks a focused button again and again while Enter is held. */
+export function ignoreRepeat(event: KeyboardEvent) {
+  if (event.key === 'Enter' && event.repeat) event.preventDefault()
+}
+
 /**
  * The open question after `key` in the order that the list had at the send. It wraps around. Questions that are new
  * since then come last.

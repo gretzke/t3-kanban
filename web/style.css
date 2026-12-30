@@ -103,7 +103,7 @@ svg {
   outline-offset: 1px;
 }
 /* Only code moves the focus to a heading. */
-:is(h1, h3)[tabindex]:focus {
+:is(.answer-body h1, .inbox header h1, .slip h3):focus {
   outline: none;
 }
 h1,

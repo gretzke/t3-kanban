@@ -34,6 +34,8 @@ import {
 import { deliveryIssue, groups, tagsOf, place, openQuestions, openQuestionsByTicket } from './logic.ts'
 import { ProgressMark, Project, projectItems, Sheet, Dial, Switch, useMediaQuery } from './common.tsx'
 import { api } from './api.ts'
+import { ignoreRepeat } from './answers.ts'
+import { moveFocus } from './device.ts'
 import { AnswerSheet, Recommended, choices, useAnswer, Receipt, useQuestionView, pendingAnswer } from './inbox.tsx'
 import { ChatRow } from './chat.tsx'
 import { motion, reducedMotion, enter } from './motion.ts'
@@ -655,9 +657,10 @@ function QuickReply({
         <button
           class="quick-send"
           aria-disabled={busy || undefined}
-          onClick={() => {
+          onKeyDown={ignoreRepeat}
+          onClick={(e) => {
             pin()
-            reply.click()
+            reply.click(e)
           }}
         >
           {error ? 'Retry' : 'Send answer'}
@@ -763,7 +766,7 @@ function Decisions({
   const heading = useRef<HTMLHeadingElement>(null)
   // The heading takes the focus, so that a second Enter does nothing.
   useLayoutEffect(() => {
-    if (reply.arrived()) heading.current!.focus({ preventScroll: true })
+    if (reply.arrived()) moveFocus(heading.current, deck.current)
   }, [current.key])
   // Keep the outgoing slip visible while the next one takes its place.
   useLayoutEffect(() => {

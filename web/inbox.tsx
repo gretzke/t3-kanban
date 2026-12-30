@@ -2,6 +2,7 @@ import {
   answerBody,
   blankAnswer,
   enterAction,
+  ignoreRepeat,
   nextQuestion,
   updateAnswer,
   questionView,
@@ -42,6 +43,7 @@ import { Icon } from './icons.tsx'
 import { Gallery } from './media.tsx'
 import { deliveryIssue, openQuestions, ticketQueue } from './logic.ts'
 import { enter } from './motion.ts'
+import { moveFocus, touchOnly } from './device.ts'
 import { Markdown } from './markdown.ts'
 import { TicketName, Project, DeliveryState, Time, Thread, PageHeader, Sheet, Switch, StandingLink } from './common.tsx'
 
@@ -131,7 +133,7 @@ export function Questions() {
                 view: 'pane',
                 queue,
                 open: (next) => setKey(next.key),
-                done: () => heading.current?.focus({ preventScroll: true }),
+                done: () => moveFocus(heading.current),
               }}
             />
           </aside>
@@ -187,7 +189,7 @@ export interface AnswerFlow {
   /** The open questions of the list that the user sees, read from the signals at the moment of the call. */
   queue: () => Question[]
   open: (next: Question) => void
-  /** After the receipt of the last answer. */
+  /** After the receipt of the last answer, if the view that sent it is still there. */
   done?: () => void
 }
 
@@ -201,7 +203,7 @@ function takeArrival(key: string, view: AnswerFlow['view']) {
   return at
 }
 
-async function submit(item: Question, flow: AnswerFlow, isShown: () => boolean) {
+async function submit(item: Question, flow: AnswerFlow, isShown: () => boolean, onReceipt: () => void) {
   const key = item.key
   const body = answerBody(drafts.peek().get(key) ?? blankAnswer)
   if (!body || item.status !== 'open') return
@@ -214,7 +216,8 @@ async function submit(item: Question, flow: AnswerFlow, isShown: () => boolean) 
     change(key, { type: 'failed', message: (e as Error).message || 'Answer could not be sent' })
     return
   }
-  if (!questions.value) {
+  // The other views have their list already.
+  if (flow.view === 'page' && !questions.value) {
     // Not through the requests of the page, because an event can supersede that load.
     const list = await api.questions().catch(() => null)
     questions.value ??= list
@@ -239,6 +242,7 @@ async function submit(item: Question, flow: AnswerFlow, isShown: () => boolean) 
     if (path.value === page) void refresh()
     return
   }
+  if (isShown()) onReceipt()
   change(key, { type: 'sent', text })
   void refresh()
   window.setTimeout(() => change(key, { type: 'clear' }), 1050)
@@ -253,24 +257,43 @@ export function useAnswer(item: QuestionView, flow: AnswerFlow) {
   // including clearing the field, still replace the text kept for the notice.
   const last = useRef({ key: item.key, text })
   if (last.current.key !== item.key || draft) last.current = { key: item.key, text }
+  // Another view of the same question shows the same receipt, but only the one that sent it goes on.
   const confirmed = useRef(false)
   useLayoutEffect(() => {
-    if (confirmed.current && !receipt) flow.done?.()
-    confirmed.current = !!receipt
+    if (receipt || !confirmed.current) return
+    confirmed.current = false
+    flow.done?.()
   }, [receipt])
   const shown = useRef('')
   const arrivedAt = useRef<number | null>(null)
   const touched = useRef(false)
+  const guarded = useRef(false)
   useLayoutEffect(() => {
     shown.current = item.key
     arrivedAt.current = takeArrival(item.key, flow.view)
     touched.current = false
+    guarded.current = arrivedAt.current !== null
+    // Safari gives a tap the time when the page handles it. The second step lets a busy page handle old taps first.
+    let timer = window.setTimeout(() => {
+      timer = window.setTimeout(() => {
+        guarded.current = false
+      }, 50)
+    }, 450)
     return () => {
       shown.current = ''
+      window.clearTimeout(timer)
     }
   }, [item.key])
   const busy = sending || !!receipt
-  const send = () => void submit(item, flow, () => shown.current === item.key)
+  const send = () =>
+    void submit(
+      item,
+      flow,
+      () => shown.current === item.key,
+      () => {
+        confirmed.current = true
+      },
+    )
   const touch = () => {
     touched.current = true
   }
@@ -292,8 +315,9 @@ export function useAnswer(item: QuestionView, flow: AnswerFlow) {
     enter: () => {
       if (arrivedAt.current === null || touched.current) send()
     },
-    click: () => {
-      if (arrivedAt.current === null || performance.now() - arrivedAt.current >= 500) send()
+    click: (e: MouseEvent) => {
+      // The time of the click, because a busy page handles it late.
+      if (arrivedAt.current === null || (!guarded.current && e.timeStamp - arrivedAt.current >= 500)) send()
     },
     touches: {
       onKeyDown: (e: KeyboardEvent) => {
@@ -401,14 +425,13 @@ export function Recommended() {
   )
 }
 
-const touchOnly = () => !matchMedia('(any-pointer: fine)').matches
-
 function Answer({ item: q, flow }: { item: QuestionView; flow: AnswerFlow }) {
   const reply = useAnswer(q, flow)
   const { selected, text, busy, error, receipt, closed, select, write } = reply
   const pane = flow.view === 'pane'
   const page = flow.view === 'page'
   const id = useId()
+  const body = useRef<HTMLDivElement>(null)
   const prompt = useRef<HTMLDivElement>(null)
   const form = useRef<HTMLDivElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
@@ -417,7 +440,7 @@ function Answer({ item: q, flow }: { item: QuestionView; flow: AnswerFlow }) {
     if (!reply.arrived()) return
     // On a phone the keyboard would cover the question.
     const target = touchOnly() ? heading.current : field.current
-    target?.focus({ preventScroll: true })
+    moveFocus(target, body.current!.closest('dialog, .decision-pane, .question-page'))
     for (const part of [prompt.current, form.current]) {
       if (part) enter(part, { opacity: 0, transform: 'translateX(24px)' })
     }
@@ -439,7 +462,7 @@ function Answer({ item: q, flow }: { item: QuestionView; flow: AnswerFlow }) {
   }, [open, !!receipt])
 
   return (
-    <div class={'content answer-body' + (receipt ? ' sent' : '')} {...reply.touches}>
+    <div ref={body} class={'content answer-body' + (receipt ? ' sent' : '')} {...reply.touches}>
       {receipt && <h1>{q.question}</h1>}
       <Receipt text={receipt} />
       {!receipt && (
@@ -536,6 +559,7 @@ function Answer({ item: q, flow }: { item: QuestionView; flow: AnswerFlow }) {
                 class="primary confirm"
                 disabled={selected === null && !text.trim()}
                 aria-disabled={busy || undefined}
+                onKeyDown={ignoreRepeat}
                 onClick={reply.click}
               >
                 {error ? 'Retry' : 'Send answer'}
