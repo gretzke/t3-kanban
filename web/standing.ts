@@ -8,7 +8,6 @@ import type {
   StandingRun,
 } from '../src/shared/types.ts'
 import { PR_EVENTS } from '../src/shared/types.ts'
-import { prCheckLines } from '../src/shared/checks.ts'
 import { api, Failure } from './api.ts'
 
 // Markdown can hide link targets, definitions and fence metadata the worker reads.
@@ -57,9 +56,8 @@ export function values(content: StandingContent) {
     Permissions: content.permissions,
     Name: [content.name],
     Instructions: content.instructions.split('\n'),
-    // One of both is empty.
     'Check script': check.kind === 'script' ? check.script.split('\n') : [],
-    'Open pull requests on GitHub': check.kind === 'prs' ? prCheckLines(check) : [],
+    'Open pull requests on GitHub': check.kind === 'prs' ? pullRequestChoices(check) : [],
     'Check interval': [content.intervalMinutes + ' min'],
     'Starts per day': [String(content.maxStartsPerDay)],
     'Check time limit': [content.checkLimitMinutes + ' min'],
@@ -75,7 +73,7 @@ export function values(content: StandingContent) {
 function pullRequestChoices(check: PrCheck) {
   return [
     ...(check.repos.length ? [...check.repos].sort().map((repo) => 'Repository: ' + repo) : ['Repositories: all']),
-    'Author: ' + (check.author ?? 'all'),
+    'Author: ' + (check.author ?? 'All authors'),
     ...check.events.map((event) => 'Event: ' + event),
     check.withBots ? 'Bots: count' : 'Bots: do not count',
   ]
@@ -84,10 +82,6 @@ function pullRequestChoices(check: PrCheck) {
 export function changes(before: StandingContent, after: StandingContent) {
   const prior = values(before)
   const next = values(after)
-  if (before.check.kind === 'prs' && after.check.kind === 'prs') {
-    prior['Open pull requests on GitHub'] = pullRequestChoices(before.check)
-    next['Open pull requests on GitHub'] = pullRequestChoices(after.check)
-  }
   return (Object.keys(next) as (keyof typeof next)[]).flatMap((field) => {
     const a = prior[field],
       b = next[field]

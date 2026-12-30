@@ -44,6 +44,7 @@ import {
   type NewTicket,
 } from '../src/server/tickets.ts'
 import type { Comment, Delivery, StandingCheck } from '../src/shared/types.ts'
+import { FakeShop } from '../tests/fake-shop.ts'
 import type { FakeT3 } from '../tests/fake-t3-store.ts'
 import { createFakeT3 } from '../tests/harness.ts'
 import { DEV_PORT, devHome } from './dev-home.ts'
@@ -552,6 +553,9 @@ function seedMany(count: number) {
 // The demo workers only print invented data.
 function seedStanding() {
   const at = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString()
+  const shop = new FakeShop(join(home, 'fake-shop'))
+  shop.comment(shop.open({ author: shop.settings.login }), 'Add a test for a cancelled order.')
+  shop.save()
   function task(
     project: string,
     name: string,
@@ -565,7 +569,7 @@ function seedStanding() {
       permissions,
       check,
       workerCommand: ['/usr/bin/printf', '%s', JSON.stringify({ result: 'done', log: 'Checked the sample report.' })],
-      env: { PATH: '/bin:/usr/bin' },
+      env: { PATH: check.kind === 'prs' ? shop.path : '/bin:/usr/bin' },
       model: 'demo',
     })
     return { id: Number(item.key.slice(2)), project_id: project, name, key: item.key }

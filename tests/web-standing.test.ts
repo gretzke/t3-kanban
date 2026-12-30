@@ -115,9 +115,11 @@ const pulls: StandingContent = {
   },
 }
 const pullLines = [
-  'Repositories: acme/shop, acme/garden',
+  'Repository: acme/garden',
+  'Repository: acme/shop',
   'Author: @me',
-  'Events: approval, closed',
+  'Event: approval',
+  'Event: closed',
   'Bots: do not count',
 ]
 
@@ -127,8 +129,8 @@ test('the check for pull requests shows all its fields', () => {
   const all = values({ ...pulls, check: { kind: 'prs', repos: [], author: null, events: ['checks'], withBots: true } })
   assert.deepEqual(all['Open pull requests on GitHub'], [
     'Repositories: all',
-    'Author: all',
-    'Events: checks',
+    'Author: All authors',
+    'Event: checks',
     'Bots: count',
   ])
   assert.deepEqual(values(content)['Open pull requests on GitHub'], [])
@@ -172,6 +174,21 @@ test('the comparison names only the repositories and events added or removed', (
   next.check.repos = ['acme/garden', 'acme/shop']
   next.check.events = ['approval', 'closed']
   assert.deepEqual(changes(pulls, next), [])
+})
+
+test('the author login all differs from a check for every author', () => {
+  const check = {
+    kind: 'prs' as const,
+    repos: ['acme/shop'],
+    author: 'all',
+    events: ['checks' as const],
+    withBots: false,
+  }
+  const [diff] = changes({ ...pulls, check }, { ...pulls, check: { ...check, author: null, withBots: true } })
+  assert.deepEqual(
+    diff!.lines.map(({ text }) => text),
+    ['Author: all', 'Author: All authors', 'Bots: do not count', 'Bots: count'],
+  )
 })
 
 test('the form restores incomplete pull request choices and sends the edited check', () => {

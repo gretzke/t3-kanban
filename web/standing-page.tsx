@@ -91,7 +91,7 @@ function PullRequests({ check }: { check: PrCheck }) {
         <dt>Repositories</dt>
         <dd>{check.repos.length ? check.repos.map((repo) => <code class="task-code">{repo}</code>) : 'All'}</dd>
         <dt>Author</dt>
-        <dd>{check.author ?? 'All'}</dd>
+        <dd>{check.author ? <code class="task-code">{check.author}</code> : 'All authors'}</dd>
         <dt>Events</dt>
         <dd>{check.events.join(', ')}</dd>
         <dt>Bots</dt>
