@@ -52,7 +52,7 @@ Do not start an agent for one lookup. Do not start several agents that all must 
 
 First make the ticket complete, so that a fresh agent needs no old chat: goal, words of the user, decisions, docs, commits and open points. Then a fresh start costs little.
 
-Check the context of the agent before you send it more work. `kanban agents` shows the tokens and whether the cache is warm. If this command does not exist, use the token usage in the T3 Code tools, or estimate: an agent that finished a feature with reviews is normally above 150k.
+Check the context of the agent before you send it more work. `kanban agents` shows its tokens and whether its cache is warm. If a value is `unknown`, estimate: an agent that finished a feature with reviews is normally above 150k.
 
 | Situation | Decision |
 |---|---|
@@ -104,19 +104,19 @@ Collect small things. Do not wake a large thread for each of them. If an agent w
 
 ## Stalled agents
 
-An agent can hang without an end. Then nothing wakes you.
+An agent can hang, or end its turn while its background command still runs. Then no agent wakes you. The board watches all agents below the registered orchestrator chat and sends you one message when one stalls. So start no monitor and no timer for agents, and do not look at them in between.
 
-- If the board has `kanban agents`, it watches the agents below you and sends you one message when an agent stalls. You need no monitor.
-- If it does not, start one background timer for all running agents when you end your turn. Its time is about twice the time that you expect. One timer, not one per agent. When it ends, check each running agent once.
+The board sees no stall if this chat is not registered (`kanban orchestrator`), or if `kanban agents` ends with an error. Only then start one background timer for all agents when you end your turn, with about twice the time that you expect, and check each agent once when it ends.
 
-An agent can also end its turn too early. If its last message says that something still runs ("the checks are running"), it has not finished. Look once after the time that the command needs. If nothing happened, do the last step yourself if it is only a check, or send the agent back.
+If an agent ends and its last message says that something still runs ("the checks are running"), it has not finished. End the turn. Either the agent continues by itself, or the board tells you that it lost its task.
 
 When an agent stalls:
 
-1. Look at its last activity once. An agent that waits for a long command, a limit reset or an approval is not stalled.
-2. If it never started, cancel it and start it again once with the same brief.
-3. If it hangs in the middle, cancel it. Start a fresh agent with the ticket and the state of the branch.
-4. If this fails a second time, write the cause into the ticket. Ask the user on the board only if the user can solve it.
+1. Run `kanban agents` and look at its last activity once. An agent that waits for a long command, a limit reset or an approval is not stalled.
+2. If it lost its background task, tell it to start the task again. If only a check is missing, run the check yourself.
+3. If it never started, cancel it and start it again once with the same brief.
+4. If it hangs in the middle, cancel it. Start a fresh agent with the ticket and the state of the branch.
+5. If this fails a second time, write the cause into the ticket. Ask the user on the board only if the user can solve it.
 
 Do not take over the work of a stalled agent yourself.
 
