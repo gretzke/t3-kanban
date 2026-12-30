@@ -1,3 +1,4 @@
+import { effect } from '@preact/signals'
 import { render } from 'preact'
 import { useLayoutEffect, useRef } from 'preact/hooks'
 import { enter } from './motion.ts'
@@ -28,6 +29,7 @@ import { Ticket, TicketForm } from './ticket.tsx'
 import { Questions, QuestionPage, Notifications, useQuestionView } from './inbox.tsx'
 import { startPush } from './push.ts'
 import { Icon } from './icons.tsx'
+import { applyTheme } from './theme.ts'
 import './style.css'
 
 function Navigation() {
@@ -184,6 +186,9 @@ if (viewport) {
   viewport.addEventListener('scroll', inset)
   inset()
 }
+effect(() => {
+  if (board.value) applyTheme(board.value.theme)
+})
 connect()
 void startPush()
 render(<App />, document.getElementById('app')!)

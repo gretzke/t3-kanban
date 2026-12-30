@@ -1,6 +1,6 @@
 // Runs a demo board: invented data, a fake T3 Code, the board server and the web app with live reload.
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createServer } from 'vite'
@@ -13,7 +13,13 @@ const script = (path: string) => [
 ]
 const env = { ...process.env, KANBAN_HOME: home }
 
-if (!existsSync(join(home, 'kanban.db'))) {
+/** Without its own paths for the theme an older demo board would read the storage of the user. */
+function isSeeded(): boolean {
+  if (!existsSync(join(home, 'kanban.db'))) return false
+  return 't3DesktopStorage' in JSON.parse(readFileSync(join(home, 'config.json'), 'utf8'))
+}
+
+if (!isSeeded()) {
   const seed = spawnSync(process.execPath, script('scripts/seed.ts'), { env, stdio: 'inherit' })
   if (seed.status !== 0) process.exit(1)
 }

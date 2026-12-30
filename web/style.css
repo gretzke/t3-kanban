@@ -10,19 +10,6 @@
   font-display: swap;
 }
 :root {
-  color-scheme: light dark;
-  --bg: light-dark(#edf3ef, #102426);
-  --paper: light-dark(#fff, #193335);
-  --text: light-dark(#112e2d, #f2faf6);
-  --muted: light-dark(#465c58, #b0c6c1);
-  --line: light-dark(#d5e0dc, #345052);
-  --accent: light-dark(#006456, #87e4c5);
-  --active: light-dark(#d1ece3, #244942);
-  --bad: light-dark(#a82243, #ff98a6);
-  --green: light-dark(#066550, #76dcac);
-  --amber: light-dark(#864700, #f9c177);
-  --blue: light-dark(#155ca1, #8fceff);
-  --cyan: light-dark(#006575, #82d9e8);
   --ink: #103d3b;
   --yellow: light-dark(#ffdb57, #f2c857);
   --top: env(safe-area-inset-top, 0px);
@@ -99,7 +86,7 @@ svg {
   flex: none;
 }
 :focus-visible {
-  outline: 3px solid var(--accent);
+  outline: 3px solid var(--focus);
   outline-offset: 1px;
 }
 h1,
@@ -122,8 +109,8 @@ h3 {
 }
 .primary {
   padding: 0 16px;
-  background: var(--text);
-  color: var(--paper);
+  background: var(--primary);
+  color: var(--on-primary);
 }
 .primary:disabled {
   background: var(--line);
@@ -188,10 +175,10 @@ header {
   letter-spacing: 0;
 }
 [data-color='violet'] {
-  color: light-dark(#7231aa, #d3abff);
+  color: var(--violet);
 }
 [data-color='pink'] {
-  color: light-dark(#9e275e, #ffa7d4);
+  color: var(--pink);
 }
 [data-color='red'] {
   color: var(--bad);
@@ -507,11 +494,6 @@ dialog:focus {
   }
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    -webkit-font-smoothing: antialiased;
-  }
-}
 body:has(.page) .mast {
   background: var(--paper);
 }
