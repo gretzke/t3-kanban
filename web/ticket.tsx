@@ -408,15 +408,22 @@ function Composer({ id, hidden }: { id: string; hidden: boolean }) {
           (body) => api.comment(id, body),
           (retry) => setData({ ...data, retry }),
         ),
-      reset,
+      () => {
+        // The next comment does not wait for the refresh of the page.
+        reset()
+        sending.current = false
+        setBusy(false)
+        // On a phone the keyboard closes.
+        if (touchOnly()) field.current?.blur()
+        else moveFocus(field.current, composer.current)
+      },
     )
-    sending.current = false
-    setFailed(!sent)
-    setBusy(false)
-    if (!sent) return
-    // On a phone the keyboard closes.
-    if (touchOnly()) field.current?.blur()
-    else moveFocus(field.current, composer.current)
+    if (!sent) {
+      sending.current = false
+      setFailed(true)
+      setBusy(false)
+      return
+    }
     requestAnimationFrame(() => {
       const conversation = composer.current?.closest<HTMLElement>('.conversation')
       if (!conversation) return
@@ -449,6 +456,7 @@ function Composer({ id, hidden }: { id: string; hidden: boolean }) {
         </fieldset>
         {locked && !busy && (
           <button
+            disabled={hidden}
             onClick={() => {
               if (confirm('Discard comment?')) reset()
             }}
@@ -459,7 +467,7 @@ function Composer({ id, hidden }: { id: string; hidden: boolean }) {
         <button
           class="primary"
           aria-label="Send comment"
-          disabled={!canSend && !busy}
+          disabled={hidden || (!canSend && !busy)}
           aria-disabled={busy || undefined}
           onKeyDown={ignoreRepeat}
           onClick={() => void send()}
