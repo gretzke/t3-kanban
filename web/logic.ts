@@ -25,6 +25,16 @@ export function openQuestionsByTicket(
   return result
 }
 
+export function openQuestions(items: Question[]) {
+  return items.filter((q) => q.status === 'open').sort((a, b) => Number(b.blocking) - Number(a.blocking))
+}
+
+/** The open questions of a ticket in the order of its page, the newest first. */
+export function ticketQueue(items: Question[], ticketKey: string) {
+  const number = (q: Question) => Number(q.key.split('-').at(-1))
+  return items.filter((q) => q.status === 'open' && q.ticketKey === ticketKey).sort((a, b) => number(b) - number(a))
+}
+
 export function shouldUploadPaste(text: string, files: ArrayLike<{ name: string }>) {
   if (!files.length) return false
   if (!text.trim()) return true

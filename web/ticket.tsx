@@ -14,6 +14,7 @@ import {
   createRequest,
 } from './forms.ts'
 import { api, Failure } from './api.ts'
+import { isComposing } from './answers.ts'
 import { filter, tagsOf } from './logic.ts'
 import { ParentLink, ParentPicker, Subtickets } from './subtickets.tsx'
 import { History, References, TicketQuestions } from './references.tsx'
@@ -303,8 +304,7 @@ export function TicketForm({
             ref={titleField}
             rows={1}
             onKeyDown={(e) => {
-              // Safari ends the composition before this event and sets only the key code.
-              if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229) return
+              if (e.key !== 'Enter' || isComposing(e)) return
               e.preventDefault()
               e.currentTarget.form?.requestSubmit()
             }}

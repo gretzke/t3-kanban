@@ -1,7 +1,30 @@
-import { answerBody, blankAnswer, updateAnswer, questionView, type QuestionView, type AnswerAction } from './answers.ts'
-import { useState, useEffect, useRef, useLayoutEffect } from 'preact/hooks'
+import {
+  answerBody,
+  blankAnswer,
+  enterAction,
+  nextQuestion,
+  updateAnswer,
+  questionView,
+  type QuestionView,
+  type AnswerAction,
+} from './answers.ts'
+import { batch } from '@preact/signals'
+import { useState, useEffect, useId, useRef, useLayoutEffect } from 'preact/hooks'
 import { LIMITS, type Question } from '../src/shared/types.ts'
-import { act, drafts, notices, question, questions, removeQuestion, refresh, ticket } from './state.ts'
+import {
+  act,
+  back,
+  boardContent,
+  drafts,
+  go,
+  notices,
+  path,
+  question,
+  questions,
+  removeQuestion,
+  refresh,
+  ticket,
+} from './state.ts'
 import { api } from './api.ts'
 import {
   blocked,
@@ -17,7 +40,8 @@ import {
 } from './push.ts'
 import { Icon } from './icons.tsx'
 import { Gallery } from './media.tsx'
-import { deliveryIssue } from './logic.ts'
+import { deliveryIssue, openQuestions, ticketQueue } from './logic.ts'
+import { enter } from './motion.ts'
 import { Markdown } from './markdown.ts'
 import { TicketName, Project, DeliveryState, Time, Thread, PageHeader, Sheet, Switch, StandingLink } from './common.tsx'
 
@@ -39,8 +63,10 @@ export function Questions() {
   }, [paneReady])
   const [key, setKey] = useState('')
   const [sheet, setSheet] = useState('')
-  const priority = (q: Question) => (q.status === 'open' ? (q.blocking ? 2 : 1) : 0)
-  const sorted = questions.value?.slice().sort((a, b) => priority(b) - priority(a)) ?? []
+  const heading = useRef<HTMLHeadingElement>(null)
+  const all = questions.value ?? []
+  const sorted = [...openQuestions(all), ...all.filter((q) => q.status !== 'open')]
+  const queue = () => openQuestions(questions.value ?? [])
   const active =
     useQuestionView(paneReady ? key : '', paneReady ? sorted.find((q) => q.key === key) : undefined) ?? sorted[0]
   const dialog = useQuestionView(
@@ -53,7 +79,9 @@ export function Questions() {
   return (
     <article class="page inbox">
       <header>
-        <h1>Questions</h1>
+        <h1 ref={heading} tabIndex={-1}>
+          Questions
+        </h1>
       </header>
       <div class="question-browser">
         <div>
@@ -97,7 +125,15 @@ export function Questions() {
         </div>
         {active && paneReady && (
           <aside key={active.key} class="decision-pane">
-            <Answer item={active} pane />
+            <Answer
+              item={active}
+              flow={{
+                view: 'pane',
+                queue,
+                open: (next) => setKey(next.key),
+                done: () => heading.current?.focus({ preventScroll: true }),
+              }}
+            />
           </aside>
         )}
       </div>
@@ -107,7 +143,18 @@ export function Questions() {
           No questions
         </div>
       )}
-      {dialog && <AnswerSheet item={dialog} close={() => setSheet('')} />}
+      {dialog && (
+        <AnswerSheet
+          item={dialog}
+          queue={queue}
+          open={(next) => {
+            // The pane can wait behind the sheet after the window got narrow.
+            if (key === dialog.key) setKey(next.key)
+            setSheet(next.key)
+          }}
+          close={() => setSheet('')}
+        />
+      )}
     </article>
   )
 }
@@ -134,10 +181,31 @@ export function pendingAnswer(key: string) {
   return draft?.sending || !!draft?.receipt
 }
 
-async function submit(item: Question) {
+export interface AnswerFlow {
+  /** The view that sends. Only the same view takes the arrival. */
+  view: 'pane' | 'sheet' | 'page' | 'slip'
+  /** The open questions of the list that the user sees, read from the signals at the moment of the call. */
+  queue: () => Question[]
+  open: (next: Question) => void
+  /** After the receipt of the last answer. */
+  done?: () => void
+}
+
+// The question that opens by itself after an answer. Its view takes this once.
+let arrival: { key: string; view: AnswerFlow['view']; at: number } | null = null
+
+function takeArrival(key: string, view: AnswerFlow['view']) {
+  if (arrival?.key !== key || arrival.view !== view) return null
+  const { at } = arrival
+  arrival = null
+  return at
+}
+
+async function submit(item: Question, flow: AnswerFlow, isShown: () => boolean) {
   const key = item.key
   const body = answerBody(drafts.peek().get(key) ?? blankAnswer)
   if (!body || item.status !== 'open') return
+  const before = flow.queue()
   change(key, { type: 'send' })
   let result: Question
   try {
@@ -146,18 +214,39 @@ async function submit(item: Question) {
     change(key, { type: 'failed', message: (e as Error).message || 'Answer could not be sent' })
     return
   }
+  if (!questions.value) {
+    // Not through the requests of the page, because an event can supersede that load.
+    const list = await api.questions().catch(() => null)
+    questions.value ??= list
+  }
   const text = result.answer?.text ?? (body.option != null ? item.options[body.option] : body.text!)
-  change(key, { type: 'sent', text })
   if (questions.value) questions.value = questions.value.map((q) => (q.key === key ? result : q))
   if (question.value?.key === key) question.value = result
   const detail = ticket.value
   if (detail?.questions.some((q) => q.key === key))
     ticket.value = { ...detail, questions: detail.questions.map((q) => (q.key === key ? result : q)) }
+  const open = isShown() ? flow.queue().filter((q) => !pendingAnswer(q.key)) : []
+  const next = nextQuestion(before, open, key)
+  if (next) {
+    batch(() => {
+      change(key, { type: 'sent', text })
+      change(key, { type: 'clear' })
+    })
+    arrival = { key: next.key, view: flow.view, at: performance.now() }
+    const page = path.value
+    flow.open(next)
+    // A new page refreshes itself.
+    if (path.value === page) void refresh()
+    return
+  }
+  change(key, { type: 'sent', text })
   void refresh()
   window.setTimeout(() => change(key, { type: 'clear' }), 1050)
 }
 
-export function useAnswer(item: QuestionView, close?: () => void) {
+const MODIFIERS = ['Shift', 'Control', 'Alt', 'Meta', 'CapsLock']
+
+export function useAnswer(item: QuestionView, flow: AnswerFlow) {
   const draft = drafts.value.get(item.key)
   const { selected, text, sending, error, receipt } = draft ?? blankAnswer
   // A list can prune the draft before this view receives the closure. Explicit edits,
@@ -166,10 +255,25 @@ export function useAnswer(item: QuestionView, close?: () => void) {
   if (last.current.key !== item.key || draft) last.current = { key: item.key, text }
   const confirmed = useRef(false)
   useLayoutEffect(() => {
-    if (confirmed.current && !receipt) close?.()
+    if (confirmed.current && !receipt) flow.done?.()
     confirmed.current = !!receipt
   }, [receipt])
+  const shown = useRef('')
+  const arrivedAt = useRef<number | null>(null)
+  const touched = useRef(false)
+  useLayoutEffect(() => {
+    shown.current = item.key
+    arrivedAt.current = takeArrival(item.key, flow.view)
+    touched.current = false
+    return () => {
+      shown.current = ''
+    }
+  }, [item.key])
   const busy = sending || !!receipt
+  const send = () => void submit(item, flow, () => shown.current === item.key)
+  const touch = () => {
+    touched.current = true
+  }
   return {
     selected,
     text,
@@ -182,7 +286,22 @@ export function useAnswer(item: QuestionView, close?: () => void) {
       last.current.text = text
       change(item.key, { type: 'write', text })
     },
-    send: () => submit(item),
+    /** The question opened by itself after an answer. For layout effects after this hook. */
+    arrived: () => arrivedAt.current !== null,
+    // The second Enter or tap of a fast pair must not answer the question that just opened.
+    enter: () => {
+      if (arrivedAt.current === null || touched.current) send()
+    },
+    click: () => {
+      if (arrivedAt.current === null || performance.now() - arrivedAt.current >= 500) send()
+    },
+    touches: {
+      onKeyDown: (e: KeyboardEvent) => {
+        if (e.key !== 'Enter' && !MODIFIERS.includes(e.key)) touch()
+      },
+      onInput: touch,
+      onPointerDown: touch,
+    },
   }
 }
 
@@ -214,12 +333,48 @@ export function choices(item: Question) {
     .sort((a, b) => Number(b.recommended) - Number(a.recommended))
 }
 
-export function AnswerSheet({ item, close }: { item: QuestionView; close: () => void }) {
+export function AnswerSheet({
+  item,
+  close,
+  ...list
+}: { item: QuestionView; close: () => void } & Pick<AnswerFlow, 'queue' | 'open'>) {
   return (
     <Sheet title={item.key} close={close}>
-      <Answer key={item.key} item={item} close={close} />
+      <Answer key={item.key} item={item} flow={{ ...list, view: 'sheet', done: close }} />
     </Sheet>
   )
+}
+
+/**
+ * The list that the user came from, and its page if one is there to return to. A push can open a question that is not
+ * in the list of the page before it.
+ */
+function origin(q: Question) {
+  const { from, all: everywhere }: { from?: string; all?: boolean } = history.state ?? {}
+  const all = questions.value ?? []
+  if (everywhere) return { queue: openQuestions(all) }
+  const { related } = boardContent.value
+  if (from === '/' && related.some((r) => r.key === q.key)) return { from, queue: openQuestions(related) }
+  if (q.ticketKey && from === '/t/' + q.ticketKey) return { from, queue: ticketQueue(all, q.ticketKey) }
+  return { from: from === '/q' ? from : undefined, queue: openQuestions(all) }
+}
+
+function pageFlow(q: Question): AnswerFlow {
+  return {
+    view: 'page',
+    queue: () => origin(q).queue,
+    open: (next) => {
+      question.value = next
+      // A later question can be in the list of the page before. It must not narrow the list then.
+      if (!origin(q).from) history.replaceState({ ...history.state, all: true }, '')
+      go('/q/' + next.key, true)
+    },
+    done: () => {
+      const { from } = origin(q)
+      if (from) back(from)
+      else go('/q', true)
+    },
+  }
 }
 
 export function QuestionPage({ item: q }: { item: QuestionView }) {
@@ -233,7 +388,7 @@ export function QuestionPage({ item: q }: { item: QuestionView }) {
           </button>
         )}
       </PageHeader>
-      <Answer item={q} />
+      <Answer item={q} flow={pageFlow(q)} />
     </article>
   )
 }
@@ -246,13 +401,32 @@ export function Recommended() {
   )
 }
 
-function Answer({ item: q, close, pane }: { item: QuestionView; close?: () => void; pane?: boolean }) {
-  const { selected, text, busy, error, receipt, closed, select, write, send } = useAnswer(q, close)
+const touchOnly = () => !matchMedia('(any-pointer: fine)').matches
+
+function Answer({ item: q, flow }: { item: QuestionView; flow: AnswerFlow }) {
+  const reply = useAnswer(q, flow)
+  const { selected, text, busy, error, receipt, closed, select, write } = reply
+  const pane = flow.view === 'pane'
+  const page = flow.view === 'page'
+  const id = useId()
+  const prompt = useRef<HTMLDivElement>(null)
+  const form = useRef<HTMLDivElement>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
+  const field = useRef<HTMLTextAreaElement>(null)
+  useLayoutEffect(() => {
+    if (!reply.arrived()) return
+    // On a phone the keyboard would cover the question.
+    const target = touchOnly() ? heading.current : field.current
+    target?.focus({ preventScroll: true })
+    for (const part of [prompt.current, form.current]) {
+      if (part) enter(part, { opacity: 0, transform: 'translateX(24px)' })
+    }
+  }, [])
   const open = !closed && (busy || q.status === 'open')
   const actions = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     const bar = actions.current
-    if (!bar || pane || close) return
+    if (!bar || !page) return
     const style = document.documentElement.style
     const measure = () => style.setProperty('--answer-height', bar.offsetHeight + 'px')
     const observer = new ResizeObserver(measure)
@@ -265,13 +439,13 @@ function Answer({ item: q, close, pane }: { item: QuestionView; close?: () => vo
   }, [open, !!receipt])
 
   return (
-    <div class={'content answer-body' + (receipt ? ' sent' : '')}>
+    <div class={'content answer-body' + (receipt ? ' sent' : '')} {...reply.touches}>
       {receipt && <h1>{q.question}</h1>}
       <Receipt text={receipt} />
       {!receipt && (
         <>
           <div class="answer-scroll">
-            <div class="prompt">
+            <div ref={prompt} class="prompt">
               <div class="line">
                 <Project id={q.projectId} />
                 {q.ticketKey && (
@@ -279,12 +453,12 @@ function Answer({ item: q, close, pane }: { item: QuestionView; close?: () => vo
                     <TicketName id={q.ticketKey} />
                   </a>
                 )}
-                {!pane && !close && <Thread compact url={q.thread?.link} title={q.thread?.title} />}
+                {page && <Thread compact url={q.thread?.link} title={q.thread?.title} />}
                 <span class="grow" />
                 {pane ? <Thread url={q.thread?.link} title={q.thread?.title} /> : !closed && <Status item={q} />}
               </div>
               {q.standing && <StandingLink task={q.standing} />}
-              <h1>
+              <h1 ref={heading} id={id + '-question'} tabIndex={-1}>
                 {pane && !closed ? (
                   <a href={'/q/' + q.key}>
                     {q.question} <Icon name="link" size={18} />
@@ -296,7 +470,7 @@ function Answer({ item: q, close, pane }: { item: QuestionView; close?: () => vo
               <Markdown text={q.context} />
               <Gallery files={q.media} />
             </div>
-            <div class="reply-form">
+            <div ref={form} class="reply-form">
               {closed && <ClosedAnswer notice={closed} />}
               <div class="options">
                 {choices(q).map(({ text: option, index: i }) => (
@@ -316,7 +490,10 @@ function Answer({ item: q, close, pane }: { item: QuestionView; close?: () => vo
               </div>
               {open ? (
                 <textarea
+                  ref={field}
+                  id={id + '-answer'}
                   aria-label="Your answer"
+                  aria-labelledby={id + '-question ' + id + '-answer'}
                   class={selected === null ? undefined : 'inactive-answer'}
                   onClick={() => {
                     if (selected !== null) select(null)
@@ -326,7 +503,13 @@ function Answer({ item: q, close, pane }: { item: QuestionView; close?: () => vo
                   maxLength={LIMITS.answer}
                   value={text}
                   onInput={(e) => write(e.currentTarget.value)}
-                  disabled={busy}
+                  onKeyDown={(e) => {
+                    const action = enterAction(e, touchOnly())
+                    if (action === 'default') return
+                    e.preventDefault()
+                    if (action === 'send') reply.enter()
+                  }}
+                  readOnly={busy}
                 />
               ) : (
                 <>
@@ -351,8 +534,9 @@ function Answer({ item: q, close, pane }: { item: QuestionView; close?: () => vo
               )}
               <button
                 class="primary confirm"
-                disabled={busy || (selected === null && !text.trim())}
-                onClick={() => void send()}
+                disabled={selected === null && !text.trim()}
+                aria-disabled={busy || undefined}
+                onClick={reply.click}
               >
                 {error ? 'Retry' : 'Send answer'}
               </button>

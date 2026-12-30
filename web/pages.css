@@ -616,6 +616,10 @@ time,
 .page .answer-body.sent {
   display: block;
 }
+/* The next question comes in from the side. It must not add a scrollbar or lose its edge. */
+.question-page .answer-body {
+  overflow-x: clip;
+}
 .answer-body h1 {
   line-height: 1.16;
   text-wrap: balance;
@@ -637,7 +641,9 @@ time,
 }
 dialog .answer-scroll {
   min-height: 0;
-  overflow: auto;
+  margin-inline: -16px;
+  padding-inline: 16px;
+  overflow: hidden auto;
   overscroll-behavior: contain;
 }
 .answer-body :focus-visible {
@@ -1123,7 +1129,7 @@ dialog .answer-body .gallery {
     padding: 14px 24px 24px;
     max-height: max(192px, calc(100dvh - 188px - var(--keyboard, 0px)));
     scroll-padding-bottom: 84px;
-    overflow: auto;
+    overflow: hidden auto;
     min-width: 0;
   }
   .decision-pane .thread {

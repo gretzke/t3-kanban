@@ -1,6 +1,8 @@
 import type { TicketDetail } from '../src/shared/types.ts'
 import { useState } from 'preact/hooks'
 import { AnswerSheet, useQuestionView } from './inbox.tsx'
+import { ticket } from './state.ts'
+import { ticketQueue } from './logic.ts'
 import { dateLabel } from './common.tsx'
 import { Icon } from './icons.tsx'
 
@@ -12,23 +14,28 @@ export function TicketQuestions({ item }: { item: TicketDetail }) {
   )
   return (
     <>
-      {item.questions
-        .filter((q) => q.status === 'open')
-        .map((q) => (
-          <div class="ticket-question" key={q.key}>
-            <a href={'/q/' + q.key}>
-              <Icon name="questions" />
-              <span>
-                {q.blocking && <small>Work blocked</small>}
-                {q.question}
-              </span>
-            </a>
-            <button class="answer" onClick={() => setKey(q.key)}>
-              Answer
-            </button>
-          </div>
-        ))}
-      {active && <AnswerSheet item={active} close={() => setKey('')} />}
+      {ticketQueue(item.questions, item.key).map((q) => (
+        <div class="ticket-question" key={q.key}>
+          <a href={'/q/' + q.key}>
+            <Icon name="questions" />
+            <span>
+              {q.blocking && <small>Work blocked</small>}
+              {q.question}
+            </span>
+          </a>
+          <button class="answer" onClick={() => setKey(q.key)}>
+            Answer
+          </button>
+        </div>
+      ))}
+      {active && (
+        <AnswerSheet
+          item={active}
+          queue={() => ticketQueue(ticket.value?.questions ?? [], item.key)}
+          open={(next) => setKey(next.key)}
+          close={() => setKey('')}
+        />
+      )}
     </>
   )
 }
