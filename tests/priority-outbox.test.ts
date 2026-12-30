@@ -3,11 +3,12 @@ import { renameSync } from 'node:fs'
 import { test, type TestContext } from 'node:test'
 import { HUMAN } from '../src/server/app.ts'
 import { retryDelivery } from '../src/server/outbox.ts'
+import { startDue } from '../src/server/schedule.ts'
 import { editTicket, moveTicket } from '../src/server/tickets.ts'
 import { localTime } from '../src/shared/time.ts'
 import type { Delivery, Priority, Question, TicketDetail } from '../src/shared/types.ts'
 import { Board, CHAT, DEMO, settle, waitFor } from './harness.ts'
-import { MINUTE, ScheduleApp } from './schedule-app.ts'
+import { MINUTE, ScheduleApp, until } from './schedule-app.ts'
 
 const LONG_QUIET = { quietMs: 60_000, quietMaxMs: 60_000 }
 const HOLD = { retry1Ms: 60_000, retry2Ms: 60_000 }
@@ -658,3 +659,28 @@ test('a repeat that waits becomes urgent: it goes out at once, and the chat hear
   assert.equal(newsOf(world.t3.messages(CHAT)[2]!), `${HEAD}\n\nTickets in Todo:\n- ${other} Waits`)
   assert.equal(world.sends, 3)
 })
+
+for (const isOnline of [true, false]) {
+  const name = isOnline ? 'it goes first' : 'without a connection it lets the message pass'
+  test(`an urgent start comes while the board checks the thread for a normal message: ${name}`, async (t) => {
+    const world = await ScheduleApp.open(t)
+    world.registerChat()
+    world.isOnline = isOnline
+    const urgent = world.scheduled('Due', { priority: 'urgent' })
+    world.t3.behave({ show: { isHeld: true } })
+    const ordinary = world.create('Ordinary')
+    const delivered = world.deliver()
+    await until('the check', () => world.t3.calls('show').length === 1)
+    world.advance(MINUTE)
+    startDue(world.app, new Date())
+    world.t3.behave({})
+    await delivered
+    const news = world.t3.messages(CHAT).map(newsOf)
+    assert.equal(news.length, isOnline ? 2 : 1)
+    if (isOnline) assert.ok(news[0]!.startsWith(URGENT(urgent)), news[0])
+    assert.equal(news.at(-1), `${HEAD}\n\nTickets in Todo:\n- ${ordinary} Ordinary`)
+    // The urgent one was tried once, before the other one.
+    assert.deepEqual([world.onlineChecks, world.t3.calls('show').length], [1, 3])
+    assert.equal(world.ticket(urgent).delivery!.state, isOnline ? 'sent' : 'pending')
+  })
+}

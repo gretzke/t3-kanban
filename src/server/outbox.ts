@@ -631,10 +631,14 @@ function nextMessages(open: MessageRow[]): MessageRow[] {
   })
 }
 
-/** An urgent message without started tickets that waits goes before all later ones for the same thread. */
+/**
+ * An urgent message that waits goes before all later ones for the same thread. One with started tickets only does
+ * this when it is due, because it can wait long. Each try that does not send it gives it a new time.
+ */
 function isHeldBack(message: MessageRow, open: MessageRow[]): boolean {
   const first = open.find((other) => {
-    const goesFirst = other.is_urgent && !other.is_start && other.state === 'pending'
+    const canGoFirst = !other.is_start || Date.parse(other.next_try_at) <= Date.now()
+    const goesFirst = other.is_urgent && other.state === 'pending' && canGoFirst
     return other.id === message.id || (goesFirst && other.target === message.target)
   })
   return first !== undefined && first.id !== message.id
