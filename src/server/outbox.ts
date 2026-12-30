@@ -649,7 +649,7 @@ function beginSend(app: App, id: number, threadId: string): { message: MessageRo
   })
 }
 
-/** Why no started ticket and no stall can go to this chat. */
+/** Why no started ticket can go to this chat. */
 function startProblem(app: App, message: MessageRow): string | null {
   if (projectById(app, message.project_id).hidden) return PROJECT_GONE
   return app.t3db.chatState(message.target!) === 'gone' ? CHAT_GONE : null
@@ -682,7 +682,8 @@ function isStallReady(app: App, message: MessageRow): boolean {
     holdBack(app, message, UNREADABLE)
     return false
   }
-  if (startProblem(app, message)) {
+  const chat = app.t3db.chatState(message.target!)
+  if (projectById(app, message.project_id).hidden || chat === 'gone') {
     cancelStallMessage(app, message.id)
     return false
   }
@@ -692,7 +693,7 @@ function isStallReady(app: App, message: MessageRow): boolean {
     holdBack(app, message, null)
     return false
   }
-  const agents = agentsForStalls(app, message, time)
+  const agents = chat === null ? null : agentsForStalls(app, message, time)
   if (!agents) {
     if (messageById(app, message.id)!.state === 'pending') holdBack(app, message, UNREADABLE)
     return false
@@ -712,7 +713,6 @@ function isStallReady(app: App, message: MessageRow): boolean {
 
 /** Null if T3 Code cannot tell now what the agents do. */
 function agentsForStalls(app: App, message: MessageRow, time: Date): T3Agent[] | null {
-  if (app.t3db.chatState(message.target!) === null) return null
   try {
     return app.t3db.readAgents(message.target!, agentsSince(time))
   } catch (error) {

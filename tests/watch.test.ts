@@ -219,6 +219,20 @@ test('a chat that is not in the T3 database gets no message until it is there', 
   assert.equal(app.messages().length, 1)
 })
 
+test('a check reads the state of the chat once: unknown waits, and gone cancels', async (t) => {
+  const app = await WatchApp.open(t)
+  app.agents.addRunning({ id: 'agent', parent: CHAT }, app.world.now())
+  app.pass(20)
+  const answers = [null, 'gone', null, 'gone'] as const
+  let reads = 0
+  app.world.app.t3db.chatState = () => answers[reads++ % answers.length]!
+  await app.world.deliver()
+  assert.deepEqual([app.states(), app.stalls().length, app.world.sends, reads], [['pending'], 1, 0, 1])
+  app.world.advance(MINUTE)
+  await app.world.deliver()
+  assert.deepEqual([app.states(), app.stalls(), app.world.sends, reads], [['cancelled'], [], 0, 2])
+})
+
 /** What ends a stall of the agent while its message waits. */
 const ENDS: Record<string, (app: WatchApp, run: string) => void> = {
   activity: ({ agents, world }) => agents.addItem('agent', { at: world.now() }),

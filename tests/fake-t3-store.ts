@@ -135,7 +135,10 @@ export class FakeT3 {
       CREATE INDEX orchestration_v2_projection_runtime_requests_thread_status_idx
         ON orchestration_v2_projection_runtime_requests(thread_id, status);
       CREATE TABLE orchestration_events (sequence INTEGER PRIMARY KEY AUTOINCREMENT, aggregate_kind TEXT NOT NULL,
-        stream_id TEXT NOT NULL, event_type TEXT NOT NULL, occurred_at TEXT NOT NULL, payload_json TEXT NOT NULL);
+        stream_id TEXT NOT NULL, stream_version INTEGER NOT NULL, event_type TEXT NOT NULL, occurred_at TEXT NOT NULL,
+        payload_json TEXT NOT NULL);
+      CREATE UNIQUE INDEX idx_orch_events_stream_version
+        ON orchestration_events(aggregate_kind, stream_id, stream_version);
       CREATE INDEX idx_orch_events_stream_sequence ON orchestration_events(aggregate_kind, stream_id, sequence);
     `)
     t3.close()

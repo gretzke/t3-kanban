@@ -126,12 +126,14 @@ export class FakeAgents {
 
   addEvent(threadId: string, type: string, at: string, payload = '{}'): void {
     this.run(
-      `INSERT INTO orchestration_events (aggregate_kind, stream_id, event_type, occurred_at, payload_json)
-       VALUES ('thread', ?, ?, ?, ?)`,
+      `INSERT INTO orchestration_events (aggregate_kind, stream_id, stream_version, event_type, occurred_at, payload_json)
+       SELECT 'thread', ?, COALESCE(MAX(stream_version), 0) + 1, ?, ?, ?
+       FROM orchestration_events WHERE aggregate_kind = 'thread' AND stream_id = ?`,
       threadId,
       type,
       at,
       payload,
+      threadId,
     )
   }
 

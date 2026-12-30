@@ -157,8 +157,11 @@ function isMissing(error: unknown): boolean {
 function requireIndexes(database: DatabaseSync): void {
   for (const [name, query] of Object.entries(AGENT_QUERIES)) {
     const plan = database.prepare(`EXPLAIN QUERY PLAN ${query}`).all() as { detail: string }[]
-    const scan = plan.find(({ detail }) => detail.startsWith('SCAN orchestration_'))
-    if (scan) throw new SchemaError(`No index for the query ${name}: ${scan.detail}`)
+    // A sort reads all events of a thread before the first one. A sort of a few runs is fine.
+    const isSlow = (detail: string) =>
+      detail.startsWith('SCAN orchestration_') || (name === 'taskEvents' && detail === 'USE TEMP B-TREE FOR ORDER BY')
+    const slow = plan.find(({ detail }) => isSlow(detail))
+    if (slow) throw new SchemaError(`No index for the query ${name}: ${slow.detail}`)
   }
 }
 

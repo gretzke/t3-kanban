@@ -447,7 +447,11 @@ test('a database that does not match is a SchemaError, and one that is away is n
     ['a missing column', `ALTER TABLE ${p}threads DROP COLUMN title`],
     ['the event log', 'ALTER TABLE orchestration_events RENAME TO events'],
     ['a missing index of the threads', `DROP INDEX ${p}threads_root_thread_idx`],
-    ['a missing index of the events', 'DROP INDEX idx_orch_events_stream_sequence'],
+    ['a missing index of the events, so that another one needs a sort', 'DROP INDEX idx_orch_events_stream_sequence'],
+    [
+      'no index of the events',
+      'DROP INDEX idx_orch_events_stream_sequence; DROP INDEX idx_orch_events_stream_version',
+    ],
     ['an unknown status', `UPDATE ${p}runs SET status = 'paused'`],
     ['a wrong time', `UPDATE ${p}runs SET requested_at = 'soon'`],
     ['a wrong type', `UPDATE ${p}runs SET payload_json = '{"startedAt":5}'`],
