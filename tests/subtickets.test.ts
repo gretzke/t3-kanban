@@ -103,10 +103,15 @@ test('the migration keeps all rows, makes a backup and leaves a clean database',
 
   const db = await openDatabase(home)
   const after = rowsOf(db)
-  before.tickets = before.tickets!.map((row) => ({ ...(row as object), parent_id: null, start_at: null, priority: 'medium' }))
+  const added = { parent_id: null, start_at: null, priority: 'medium', standing_id: null, standing_version: null }
+  before.tickets = before.tickets!.map((row) => ({ ...(row as object), ...added }))
+  for (const table of ['questions', 'notifications']) {
+    before[table] = before[table]!.map((row) => ({ ...(row as object), standing_id: null }))
+  }
   before.message_items = before.message_items!.map((row) => ({ ...(row as object), is_change: 0 }))
   before.messages = before.messages!.map((row) => ({ ...(row as object), is_start: 0, is_stall: 0 }))
   Object.assign(before, { starts: [], chat_starts: [], agent_stalls: [] })
+  Object.assign(before, { standing_tasks: [], standing_versions: [], standing_runs: [], standing_news: [] })
   assert.deepEqual(after, before)
   assert.deepEqual(db.all('PRAGMA foreign_key_check'), [])
   assert.equal(db.get<{ integrity_check: string }>('PRAGMA integrity_check')!.integrity_check, 'ok')

@@ -252,6 +252,7 @@ test('one run of a task at a time, whatever happens', async (t) => {
   await ticks()
   assert.equal(connections.length, 1)
   connections[0]!(true)
+  await until('the check', () => worker.checks === 1)
   await ticks()
   assert.throws(() => runStanding(app, key), /S-1 already runs/)
   assert.equal(worker.checks, 1)

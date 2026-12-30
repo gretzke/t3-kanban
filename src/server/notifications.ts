@@ -227,7 +227,7 @@ export function notifyStandingLimit(app: App, task: StandingRef, starts: number,
     ...aboutStanding(task),
     kind: 'delivery_failed',
     dedupeKey,
-    body: `${starts} ${starts === 1 ? 'start' : 'starts'} today, the limit of the task`,
+    body: `${starts} start${starts === 1 ? '' : 's'} today, the limit of the task`,
   })
 }
 
