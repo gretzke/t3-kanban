@@ -1,3 +1,4 @@
+import { StandingList } from './standing-list.tsx'
 import { computed } from '@preact/signals'
 import { useState, useRef, useEffect, useLayoutEffect, useMemo } from 'preact/hooks'
 import {
@@ -916,6 +917,7 @@ export function Board() {
   return (
     <div class={project.value ? 'board single' : 'board'}>
       <Filters tickets={all} review={review} issues={issues} search={search} setSearch={setSearch} />
+      <StandingList key={project.value} tasks={board.value!.standing.filter(t => !project.value || t.projectId === project.value)} all={!project.value} />
       {!visible.length && !current ? (
         <div class="empty board-empty">
           <span class="empty-mark">

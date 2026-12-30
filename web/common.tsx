@@ -142,6 +142,10 @@ function monogramColor(id: string) {
   return monogramColors[hash % monogramColors.length]
 }
 
+export function StandingLink({ task }: { task: {key:string;name:string} }) {
+  return <a class="standing-link" href={'/s/'+task.key}><Icon name="clock" size={17}/><span>{task.key} {task.name}</span><Icon name="next" size={16}/></a>
+}
+
 export function Project({ id }: { id: string }) {
   const p = projects.value.find((p) => p.id === id)
   // A move changes project counts but leaves the label and icon intact.
@@ -157,7 +161,7 @@ export function Project({ id }: { id: string }) {
             {p?.prefix[0] || '?'}
           </span>
         )}
-        <span>{p?.label || id}</span>
+        <span>{p?.label || 'Hidden project'}</span>
       </span>
     ),
     [id, p?.label, p?.prefix, p?.icon?.kind, p?.icon?.name, p?.icon?.color],

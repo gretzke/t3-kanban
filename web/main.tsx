@@ -16,9 +16,11 @@ import {
   questions,
   reconnect,
   ticket,
+  standing,
 } from './state.ts'
 import { DocumentPage } from './document.tsx'
 import { Archive } from './archive.tsx'
+import { StandingPage } from './standing-page.tsx'
 import { Board } from './board.tsx'
 import { ChatPicker } from './chat.tsx'
 import { MoveSheet } from './common.tsx'
@@ -42,7 +44,7 @@ function Navigation() {
         <a
           href="/"
           aria-current={
-            !inArchive && (route === '/' || route.startsWith('/t/') || route.startsWith('/d/')) ? 'page' : undefined
+            !inArchive && (route === '/' || route.startsWith('/t/') || route.startsWith('/d/') || route.startsWith('/s/')) ? 'page' : undefined
           }
         >
           <Icon name="board" />
@@ -97,6 +99,7 @@ function Content() {
   if (route === '/q') return <Questions />
   if (route === '/n') return <Notifications />
   if (doc.value && route.startsWith('/d/')) return <DocumentPage item={doc.value} />
+  if (standing.value && route === '/s/' + standing.value.key) return <StandingPage key={route} live={standing.value} />
   if (ticket.value && route === '/t/' + ticket.value.key) return <Ticket key={route} item={ticket.value} />
   if (detail) return <QuestionPage key={route} item={detail} />
   return loadError.value || missing ? (
