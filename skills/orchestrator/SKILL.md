@@ -79,7 +79,7 @@ A brief is short and points to files. It contains:
 2. The goal and the decisions that are already made.
 3. The limits, and what needs an approval of the user.
 4. The proof that you expect.
-5. "Do not poll. Start a long command once and let its end wake you."
+5. "Do not poll. Start a long command once, call `t3_background_wait` for it, and let its end wake you."
 6. "Report once, at the end, in at most 10 lines, with file paths for detail. Send no progress messages. If you are blocked, stop and report."
 
 Give long instructions as a file and name the path. Do not copy a doc into the brief.
@@ -94,9 +94,11 @@ Never poll and never wake up in an interval. No `sleep` between calls, no repeat
 | An answer, a comment or a new ticket of the user | End the turn. The board sends a message. |
 | A build, a test run, a download | Start it once in the background. Its end wakes you. |
 | Something outside T3 Code: CI, a deployment, a remote job | One background command that waits, and that ends only at an event on which you act: success, failure or a deadline. |
-| A date or a time | A ticket with a start time (`kanban create --start-at`), if the board has this option. |
+| A date or a time | A ticket with a start time: `kanban create "<title>" --start-at 2030-01-04T01:00`. The board wakes this chat at that time. Do not use the T3 Code scheduler, because it starts a new thread or wakes a fixed one. |
 
 Such a waiting command checks inside the script, not with your calls. It always has a deadline, and it also ends when the job fails or disappears. It prints a few lines only.
+
+T3 Code can count a thread as finished while its background command still runs, and then stop the command. So call `t3_background_wait` with the task ID before the turn ends, if the tool exists. Put this rule into the brief of each agent.
 
 Collect small things. Do not wake a large thread for each of them. If an agent works and you have two small additions, send them in one message, or put them into the next ticket.
 
@@ -106,6 +108,8 @@ An agent can hang without an end. Then nothing wakes you.
 
 - If the board has `kanban agents`, it watches the agents below you and sends you one message when an agent stalls. You need no monitor.
 - If it does not, start one background timer for all running agents when you end your turn. Its time is about twice the time that you expect. One timer, not one per agent. When it ends, check each running agent once.
+
+An agent can also end its turn too early. If its last message says that something still runs ("the checks are running"), it has not finished. Look once after the time that the command needs. If nothing happened, do the last step yourself if it is only a check, or send the agent back.
 
 When an agent stalls:
 

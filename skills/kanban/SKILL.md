@@ -52,6 +52,16 @@ When new requests arrive during the work, add them to the ticket that they belon
 | `review` | The work is ready and the user must look at it, test it or decide. |
 | `done` | Finished. The user has nothing to do. |
 
+A ticket in `backlog` can have a start time. The board moves it to `todo` at that time and wakes the orchestrator chat. If the Mac sleeps or is offline, the ticket starts when it is back.
+
+```sh
+kanban create "Send the report" --start-at 2030-01-04T01:00
+kanban edit DEMO-12 --start-at none
+kanban list --scheduled
+```
+
+A time without an offset is the local time of the Mac. Use a start time only if the user wants it or if the work must wait for a date. Put all that a chat without your context needs into the description, because the work can start weeks later. Claim the ticket when you start, else the board sends it again after an error.
+
 Move a ticket at the moment when its status changes. If work stops for a long time, move the ticket back to `todo` or `backlog` and say why in a comment.
 
 ## Sub-tickets

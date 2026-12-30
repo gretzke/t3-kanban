@@ -426,9 +426,11 @@ print_next_steps() {
   fi
   if [ -f "$HOME_FOLDER/app/skills/kanban/SKILL.md" ]; then
     echo
-    echo "Give the skill to your agents:"
-    echo "   ln -s \"$HOME_FOLDER/app/skills/kanban\" ~/.claude/skills/kanban"
-    echo "   ln -s \"$HOME_FOLDER/app/skills/kanban\" ~/.codex/skills/kanban"
+    echo "Give the skills to your agents:"
+    for skill in kanban orchestrator; do
+      echo "   ln -s \"$HOME_FOLDER/app/skills/$skill\" ~/.claude/skills/$skill"
+      echo "   ln -s \"$HOME_FOLDER/app/skills/$skill\" ~/.codex/skills/$skill"
+    done
   fi
 }
 
