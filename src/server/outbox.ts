@@ -97,7 +97,13 @@ export function addTicketItem(app: App, ticket: { id: number; project_id: string
      WHERE ticket_id = ? AND ${IS_ANNOUNCEMENT} AND ${IS_LIVE}`,
     ticket.id,
   )
-  if (!isTold) addItem(app, ticket, { sends: sendsOfStart(app, ticket.id) })
+  if (isTold) return
+  // The delivery and the next start of the ticket read its newest message.
+  const { after } = app.db.get<{ after: number }>(
+    `SELECT COALESCE(MAX(message_id), 0) AS after FROM message_items WHERE ticket_id = ? AND ${IS_ANNOUNCEMENT}`,
+    ticket.id,
+  )!
+  addItem(app, ticket, { sends: sendsOfStart(app, ticket.id), after })
 }
 
 /** The ticket became urgent. Only the user causes a message, and only one that says something new. */
@@ -153,11 +159,13 @@ interface NewItem {
   /** Only for a started ticket. */
   sends?: number | undefined
   isChange?: boolean
+  /** The item goes into a message that is newer than this one. */
+  after?: number
 }
 
 function addItem(app: App, ticket: { id: number; project_id: string }, item: NewItem): void {
   const { sends } = item
-  const open = sends === undefined ? openMessage(app, ticket.project_id) : openStartMessage(app, ticket, sends)
+  const open = sends === undefined ? openMessage(app, ticket.project_id, item.after ?? 0) : openStartMessage(app, ticket, sends)
   const messageId = open ?? insertMessage(app, 'board', ticket.project_id, null, sends === undefined ? 0 : 1)
   insertItem(app, messageId, ticket.id, item)
   extendQuietTime(app, messageId)
@@ -174,13 +182,14 @@ function insertItem(app: App, messageId: number, ticketId: number, { commentId, 
 }
 
 /** The newest message that has never been sent and has space for one more item. */
-function openMessage(app: App, projectId: string): number | undefined {
+function openMessage(app: App, projectId: string, after: number): number | undefined {
   return app.db.get<{ id: number }>(
     `SELECT id FROM messages
-     WHERE kind = 'board' AND project_id = ? AND is_start = 0 AND state = 'pending' AND first_attempt_at IS NULL
+     WHERE kind = 'board' AND project_id = ? AND id > ? AND is_start = 0 AND state = 'pending' AND first_attempt_at IS NULL
        AND (SELECT COUNT(*) FROM message_items WHERE message_id = messages.id) < ?
      ORDER BY id DESC LIMIT 1`,
     projectId,
+    after,
     MAX_ITEMS,
   )?.id
 }

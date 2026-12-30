@@ -3,7 +3,7 @@ import { renameSync } from 'node:fs'
 import { test, type TestContext } from 'node:test'
 import { HUMAN } from '../src/server/app.ts'
 import { retryDelivery } from '../src/server/outbox.ts'
-import { editTicket } from '../src/server/tickets.ts'
+import { editTicket, moveTicket } from '../src/server/tickets.ts'
 import { localTime } from '../src/shared/time.ts'
 import type { Delivery, Priority, Question, TicketDetail } from '../src/shared/types.ts'
 import { Board, CHAT, DEMO, settle, waitFor } from './harness.ts'
@@ -597,4 +597,25 @@ test('a failed start message: a Retry with an urgent text makes the change needl
   const messages = world.t3.messages(CHAT)
   assert.equal(messages.length, 1)
   assert.match(messages[0]!, /^Urgent: /)
+})
+
+/** New items wait for an hour, except in an urgent message. */
+function setLongQuiet(world: ScheduleApp): void {
+  Object.assign(world.app.config.timing, { quietMs: 60 * MINUTE, quietMaxMs: 60 * MINUTE })
+}
+
+test('an announcement never joins a message that is older than the last one of its ticket', async (t) => {
+  const world = await ScheduleApp.open(t)
+  world.registerChat()
+  setLongQuiet(world)
+  world.create('Waits')
+  const key = world.scheduled('Again', { priority: 'urgent' })
+  await world.run(MINUTE)
+  const first = world.ticket(key).delivery!
+  assert.deepEqual([world.sends, first.state], [1, 'sent'])
+  world.t3.setPending(CHAT, true)
+  for (const status of ['backlog', 'todo'] as const) moveTicket(world.app, HUMAN, key, { status })
+  const second = world.ticket(key).delivery!
+  assert.equal(second.state, 'pending')
+  assert.ok(second.id > first.id)
 })
