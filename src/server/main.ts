@@ -21,6 +21,7 @@ import { agentRoutes } from './routes-agent.ts'
 import { humanRoutes } from './routes-human.ts'
 import { createSchedule } from './schedule.ts'
 import { newWatchState } from './stalls.ts'
+import { createStandingRunner } from './standing-runs.ts'
 import { T3Cli } from './t3-cli.ts'
 import { T3Db } from './t3-db.ts'
 
@@ -44,7 +45,8 @@ async function main(): Promise<void> {
     throw new StartupError(`The path ${socketPath} is too long for a socket. Set KANBAN_HOME to a shorter folder.`)
   }
 
-  for (const folder of [home, join(home, 'run'), join(home, 'media'), join(home, 'previews')]) {
+  for (const name of ['', 'run', 'media', 'previews', 'standing']) {
+    const folder = join(home, name)
     mkdirSync(folder, { recursive: true, mode: 0o700 })
     chmodSync(folder, 0o700)
   }
@@ -79,6 +81,7 @@ async function main(): Promise<void> {
   refreshProjects(app)
 
   const outbox = createOutboxWorker(app)
+  const runner = createStandingRunner(app)
   let isPlanned = false
   db.onChange = (event) => {
     events.send(event)
@@ -88,10 +91,12 @@ async function main(): Promise<void> {
       isPlanned = false
       outbox.pump()
       push.pump()
+      runner.pump()
     })
   }
   archiveDue(app, new Date())
   outbox.recover()
+  void runner.recover()
   const schedule = createSchedule(app)
   void schedule.check(new Date())
   const agentWatch = createAgentWatch(app)
@@ -112,6 +117,7 @@ async function main(): Promise<void> {
     setInterval(push.tick, PUSH_INTERVAL_MS),
     setInterval(() => void schedule.check(new Date()), config.timing.startCheckMs),
     setInterval(checkAgents, config.timing.agentCheckMs),
+    setInterval(() => runner.tick(new Date()), config.timing.standingMs),
   ]
   log('info', 'server.started', { localPort: config.localPort, tailnetPort: config.tailnetPort })
   console.log(`kanban runs on http://127.0.0.1:${config.localPort}`)
@@ -122,7 +128,8 @@ async function main(): Promise<void> {
     listeners.close()
     events.close()
     stopPreviews()
-    await Promise.race([app.t3.stop(), new Promise((resolve) => setTimeout(resolve, STOP_TIMEOUT_MS))])
+    const ended = Promise.all([app.t3.stop(), runner.stop()])
+    await Promise.race([ended, new Promise((resolve) => setTimeout(resolve, STOP_TIMEOUT_MS))])
     log('info', 'server.stopped')
     db.close()
     lock.close()
