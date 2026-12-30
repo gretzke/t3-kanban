@@ -230,6 +230,7 @@ async function seedSideband() {
     description:
       'Dragging the end of a loop can leave a click at the seam. Snap to the closest crossing on release. Keep the playhead moving while I adjust the range.',
     tags: ['editor', 'audio'],
+    priority: 'urgent',
     mediaIds: [await upload(PHOTO, 'loop-editor.jpg'), await upload(CLIP, 'loop-playback.mp4')],
   })
   claimTicket(app, chat, loop, false)
@@ -303,8 +304,11 @@ If neither channel crosses zero, fade the seam over two milliseconds. Never shif
   claimTicket(app, agent(id + '-chat-2'), peaks, false)
   age(peaks, 17 / 60)
   setDelivery(comment(peaks, HUMAN, 'Check memory use with a two-hour recording.').delivery, 'failed', GONE)
-  const flac = todo(id, 'Export selection as FLAC', 'sent', { tags: ['export'] })
+  const flac = todo(id, 'Export selection as FLAC', 'sent', { tags: ['export'], priority: 'high' })
   todo(id, 'Keep markers when trimming a clip', 'uncertain', { tags: ['editor'] })
+  todo(id, 'Recover the take after a crash', 'sent', { tags: ['audio'], priority: 'urgent' })
+  // The board sends no message about a ticket of an agent.
+  ticket(id, 'Tidy up the names of the export presets', { status: 'todo', tags: ['export'], priority: 'low' }, chat)
   const review = ticket(id, 'Keyboard shortcuts for scrubbing', { tags: ['editor'] }, chat)
   moveTicket(app, chat, review, {
     status: 'review',
@@ -350,7 +354,7 @@ async function seedTides() {
       mediaIds: [],
     },
   })
-  ticket(id, 'Pin favorite harbors to the map', { tags: ['map'] })
+  ticket(id, 'Pin favorite harbors to the map', { tags: ['map'], priority: 'high' })
   readNotifications(app, HUMAN, 'all')
   ask(chat, id, 'Which time zone should the chart use?', ['Station time', 'Device time', 'UTC'], {
     ticketKey: chart,
@@ -417,7 +421,7 @@ async function seedRoutes() {
   todo(id, 'Rebuild offline map tiles', 'failed', { tags: ['map'] })
   const route = ticket(id, 'Avoid gravel on commuter routes', { tags: ['routing'], claim: true }, agent(id + '-chat-2'))
   age(route, 47 / 60)
-  ticket(id, 'Mark water stops along a route', { tags: ['map'] })
+  ticket(id, 'Mark water stops along a route', { tags: ['map'], priority: 'low' })
   ticket(id, 'Fix elevation gain on round trips', { status: 'done', tags: ['routing'] })
 }
 
