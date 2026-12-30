@@ -379,6 +379,13 @@ dialog header {
   background: var(--active);
   color: var(--accent);
 }
+.project-divider {
+  width: auto;
+  height: 0;
+  border: 0;
+  border-top: 1px solid color-mix(in srgb, var(--muted) 70%, transparent);
+  margin: 8px 10px;
+}
 dialog:focus {
   outline: none;
 }

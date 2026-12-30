@@ -1,4 +1,4 @@
-type Device = Pick<Navigator, 'userAgent' | 'maxTouchPoints'>
+export type Device = Pick<Navigator, 'userAgent' | 'maxTouchPoints'>
 
 /** An iPad says that it is a Mac, but a Mac has no touch screen. */
 function platform({ userAgent, maxTouchPoints }: Device) {
@@ -10,6 +10,10 @@ function platform({ userAgent, maxTouchPoints }: Device) {
 
 export function isIos(device: Device) {
   return ['iPhone', 'iPad'].includes(platform(device))
+}
+
+export function isMac(device: Device) {
+  return platform(device) === 'Mac'
 }
 
 export function deviceLabel(device: Device) {

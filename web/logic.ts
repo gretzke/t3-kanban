@@ -216,6 +216,12 @@ export function visibleOnBoard(
   return !p.hidden || tickets.some((t) => t.projectId === p.id && t.status !== 'done')
 }
 
+/** Where the projects without a chat start, or -1 if one of the two groups is empty. Expects the order of the server. */
+export function firstWithoutChat(projects: Pick<Project, 'orchestrator'>[]) {
+  const index = projects.findIndex((p) => !p.orchestrator)
+  return index > 0 ? index : -1
+}
+
 export function shouldLoadDoc(ticketKey: string | undefined, change?: ChangeEvent) {
   if (!change) return true
   return (

@@ -369,6 +369,7 @@ Comment from the user on DEMO-4:
 Then this
 
 Read a ticket with \`${command} show <KEY>\`. The kanban board sent this message for the user.
+Do the work and update the board. Then end the turn without any text in the chat.
 Reference: ${board.firstRef()}`)
 
   // A new or removed parent is no news.

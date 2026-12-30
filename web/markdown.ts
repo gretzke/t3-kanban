@@ -2,6 +2,7 @@ import { h, type ComponentChildren } from 'preact'
 import { useMemo } from 'preact/hooks'
 import { decodeHTMLStrict } from 'entities'
 import { lexer, type Token, type Tokens } from 'marked'
+import { outsideLink } from './links.ts'
 
 /** Null for relative, malformed and other URLs. Their label stays text. */
 function webUrl(href: string) {
@@ -14,7 +15,7 @@ function webUrl(href: string) {
 }
 
 function webLink(href: string | null, label: ComponentChildren) {
-  return href ? h('a', { href, target: '_blank', rel: 'noopener noreferrer' }, label) : label
+  return href ? h('a', outsideLink(href), label) : label
 }
 
 function elements(tokens: Token[], depth = 0, inLink = false): ComponentChildren {
