@@ -3,7 +3,7 @@
  * and does what answer.json says: { result?, raw?, error?, exit?, delayMs?, isStubborn?, child? }.
  */
 import { spawn } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { linkSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { text } from 'node:stream/consumers'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -27,10 +27,21 @@ if (answer.child) {
   call.child = child.pid
 }
 
-let number = 1
-while (existsSync(join(folder, `call-${number}.json`))) number++
-writeFileSync(join(folder, 'call.tmp'), JSON.stringify(call))
-renameSync(join(folder, 'call.tmp'), join(folder, `call-${number}.json`))
+// Complete under its name at once. Another worker can write at the same time.
+const file = join(folder, `call-${process.pid}.tmp`)
+writeFileSync(file, JSON.stringify(call))
+for (let number = 1; !tryLink(join(folder, `call-${number}.json`)); number++);
+rmSync(file)
+
+function tryLink(name) {
+  try {
+    linkSync(file, name)
+    return true
+  } catch (error) {
+    if (error.code === 'EEXIST') return false
+    throw error
+  }
+}
 
 await sleep(answer.delayMs ?? 0)
 if (answer.error) process.stderr.write(answer.error)

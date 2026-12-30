@@ -12,13 +12,14 @@ import { HUMAN, type Actor, type App } from '../src/server/app.ts'
 import { loadConfig } from '../src/server/config.ts'
 import { openDatabase } from '../src/server/db.ts'
 import { createLog } from '../src/server/log.ts'
-import { notifyNotDelivered, notifyNotStarted, readNotifications } from '../src/server/notifications.ts'
+import { notifyNotDelivered, notifyNotStarted, notifyStandingFailed, notifyStandingLimit, readNotifications } from '../src/server/notifications.ts'
 import { projectById, refreshProjects } from '../src/server/projects.ts'
 import { createVapid, encrypt, newKeyPair, publicKeyOf } from '../src/server/push-crypto.ts'
 import { isPushEndpoint } from '../src/server/push-endpoint.ts'
 import { createPush, requestPush, type PushRequest } from '../src/server/push.ts'
 import { askQuestion } from '../src/server/questions.ts'
 import { newWatchState } from '../src/server/stalls.ts'
+import { createStanding } from '../src/server/standing.ts'
 import { T3Cli } from '../src/server/t3-cli.ts'
 import { T3Db } from '../src/server/t3-db.ts'
 import { addComment, createTicket, moveTicket, ticketByKey } from '../src/server/tickets.ts'
@@ -335,6 +336,28 @@ test('each notification goes to each device, with the address of its own origin'
     assert.equal(JSON.parse(Buffer.from(claims, 'base64url').toString()).aud, new URL(device.endpoint).origin)
   }
   assert.ok(push.state().subscriptions.every((device) => device.lastSuccessAt !== null))
+})
+
+test('the push of a standing task', async (t) => {
+  const { app, service, push } = await setUp(t)
+  const phone = new Device('https://web.push.apple.com/phone')
+  push.subscribe(HUMAN, PUBLIC, phone.body())
+  const name = 'x'.repeat(100)
+  createStanding(app, AGENT, DEMO, { name, instructions: 'SECRET', check: { kind: 'script', script: 'SECRET' } })
+  notifyStandingFailed(app, { id: 1, project_id: DEMO, name }, 7, 3)
+  notifyStandingLimit(app, { id: 1, project_id: DEMO, name }, 20, '2030-01-04')
+  notifyStandingLimit(app, { id: 1, project_id: DEMO, name }, 20, '2030-01-04')
+  push.pump()
+  await tried(app, 1)
+  const pushes = service.received.map(({ body }) => phone.read(body).notification)
+  assert.deepEqual(
+    pushes.map(({ title, body, navigate }) => [title, body, navigate]).sort(([, a], [, b]) => a.localeCompare(b)),
+    ['20 starts today, the limit of the task', 'Paused after 3 failed runs', 'Ready to start'].map((body) => [
+      `S-1 ${'x'.repeat(75)}…`,
+      body,
+      `${PUBLIC}/s/S-1`,
+    ]),
+  )
 })
 
 test('an expired subscription is deleted, and a read or deleted notification is not sent', async (t) => {

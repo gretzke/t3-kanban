@@ -29,6 +29,8 @@ const FAST_TIMING = {
   retry3Ms: 150,
   inputRetryMs: 200,
   startCheckMs: 100,
+  standingMs: 100,
+  loginRetryMs: 300,
 }
 
 export interface Response {
@@ -124,6 +126,29 @@ export function previewTools(home: string): number[] {
     .map((line) => Number.parseInt(line, 10))
 }
 
+/**
+ * Kills each process that has the folder in its command line, with its group. A command of a standing task outlives a
+ * server that is killed.
+ */
+export function killLeftCommands(folder: string): void {
+  const { stdout } = spawnSync('/bin/ps', ['-axww', '-o', 'pid=,pgid=,command='], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+  const processes = stdout.split('\n').flatMap((line) => {
+    const match = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line)
+    return match ? [{ pid: Number(match[1]), group: Number(match[2]), command: match[3]! }] : []
+  })
+  const ownGroup = processes.find(({ pid }) => pid === process.pid)?.group
+  const left = processes.filter(({ command }) => command.includes(folder))
+  const groups = new Set(left.map(({ group }) => group).filter((group) => group !== ownGroup))
+  for (const { pid, group } of processes) {
+    if (!groups.has(group) && !left.some((process) => process.pid === pid)) continue
+    try {
+      process.kill(pid, 'SIGKILL')
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
+    }
+  }
+}
+
 /** A real server process with its own data folder, ports and fake T3 Code. */
 export class Board {
   readonly home: string
@@ -144,6 +169,7 @@ export class Board {
     let board: Board | undefined
     const home = temporaryFolder(t, async () => {
       await board?.kill()
+      killLeftCommands(home)
       for (const pid of previewTools(home)) {
         try {
           process.kill(pid, 'SIGKILL')
