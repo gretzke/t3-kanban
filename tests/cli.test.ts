@@ -211,7 +211,7 @@ test('agents: text and JSON for each state', async (t) => {
   assert.equal(list.more, 0)
 
   // Hidden without --all: ended agents of agents, and older ones of the chat than the newest 10.
-  add('b-deep', 140, 'Helper', 'completed', { parent: 'a-tests' })
+  add('b-deep', 8, 'Helper', 'completed', { parent: 'a-tests' })
   add('b-deep-lost', 136, 'Helper build', 'completed', { parent: 'a-tests', tasks: ['build'] })
   agents.setTasks('b-deep-lost', [], minutesAgo(135))
   for (let index = 1; index <= 7; index++) add(`b-${index}`, 20 + index, `Older ${index}`, 'completed')
