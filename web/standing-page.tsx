@@ -23,19 +23,23 @@ function Comparison({ task }: { task: StandingDetail }) {
       {diff.map(({ field, lines }) => (
         <div>
           <h3>{field}</h3>
-          <div class="task-code">
-            {lines.map((line) => {
-              const Tag = line.added ? 'ins' : 'del'
-              return (
-                <Tag>
-                  <span aria-label={line.added ? 'Added' : 'Removed'}>
-                    {line.added ? '+' : '−'}
-                    {field === 'Check script' || field === 'Instructions' ? line.number : ''}
-                  </span>
-                  {line.text}
-                </Tag>
-              )
-            })}
+          <div class="task-code" role="region" aria-label={field + ' changes'} tabIndex={0}>
+            {lines.length > 500 ? (
+              <pre>{lines.map((line) => (line.added ? '+' : '−') + line.number + '  ' + line.text).join('\n')}</pre>
+            ) : (
+              lines.map((line) => {
+                const Tag = line.added ? 'ins' : 'del'
+                return (
+                  <Tag>
+                    <span aria-label={line.added ? 'Added' : 'Removed'}>
+                      {line.added ? '+' : '−'}
+                      {field === 'Check script' || field === 'Instructions' ? line.number : ''}
+                    </span>
+                    {line.text}
+                  </Tag>
+                )
+              })
+            )}
           </div>
         </div>
       ))}
@@ -169,9 +173,13 @@ export function StandingPage({ live }: { live: StandingDetail }) {
   const task = stale ? review : live
   const { key, content } = task
   const ended = live.state === 'ended'
+  useLayoutEffect(() => {
+    if (stale || ended || (live.state !== 'active' && dialog === 'hold')) setDialog(null)
+  }, [stale, ended, live.state, dialog])
   const active = task.state === 'active'
   const locked = busy || stale || ended
   const showRuns = task.runs.length > 0 || active || !!task.lastCheckAt
+  const monitor = showRuns && !task.needsApproval
 
   const previousEdit = useRef(editing)
   useLayoutEffect(() => {
@@ -209,7 +217,11 @@ export function StandingPage({ live }: { live: StandingDetail }) {
       if (action === 'start') {
         const approval = await approve(key, result.version)
         result = approval.task
-        if (approval.conflict) notice = 'Nothing started. Review version ' + result.version + '.'
+        if (approval.conflict)
+          notice =
+            result.state === 'ended'
+              ? 'Nothing started. This task ended.'
+              : 'Nothing started. Review version ' + result.version + '.'
       } else if (action !== 'save') {
         result = await api.standingAction(key, action, until)
         if (action === 'run') notice = 'Check requested.'
@@ -288,7 +300,7 @@ export function StandingPage({ live }: { live: StandingDetail }) {
           close={() => edit(false)}
         />
       ) : (
-        <div class="content" data-monitor={showRuns && !task.needsApproval}>
+        <div class="content" data-monitor={monitor}>
           <section class="task-rule">
             <div class="task-heading">
               <div class="task-meta">
@@ -335,9 +347,12 @@ export function StandingPage({ live }: { live: StandingDetail }) {
               <h2>Instructions</h2>
               <Markdown text={content.instructions} />
             </section>
-            {showRuns && <Settings content={content} />}
+            {monitor && <Settings content={content} />}
           </section>
-          {showRuns ? <Runs task={task} /> : <Settings content={content} />}
+          <div class="task-side">
+            {!monitor && <Settings content={content} />}
+            {showRuns && <Runs task={task} />}
+          </div>
         </div>
       )}
       {!locked && dialog && (

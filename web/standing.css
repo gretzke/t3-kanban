@@ -316,6 +316,11 @@
   max-height: 28dvh;
   overflow: auto;
 }
+.task-changes pre {
+  margin: 0;
+  white-space: pre-wrap;
+  font: inherit;
+}
 .task-changes ins,
 .task-changes del {
   display: flex;
@@ -394,7 +399,7 @@ dialog .task-form {
 .task-numbers {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
+  gap: 0 12px;
 }
 .task-form .task-buttons {
   position: sticky;
@@ -462,9 +467,6 @@ dialog .task-form {
     grid-column: auto;
   }
 
-  .task-list[data-details='false'] .task-actions {
-    display: block;
-  }
   .task-list .task-activity time {
     color: var(--text);
     font-weight: 550;
@@ -496,14 +498,15 @@ dialog .task-form {
     gap: 24px;
   }
   .standing-page .content > section,
-  .standing-page .task-form {
+  .standing-page .task-side > section,
+  .standing-page > .task-form {
     margin: 0;
     background: var(--paper);
     padding: 26px 32px;
     border-radius: 22px;
   }
-  .standing-page .task-form,
-  .standing-page:has(.task-form) {
+  .standing-page > .task-form,
+  .standing-page:has(> .task-form) {
     max-width: 740px;
     margin-inline: auto;
   }
@@ -517,6 +520,14 @@ dialog .task-form {
   .task-instructions .markdown {
     font-size: 16px;
     line-height: 1.6;
+  }
+  .task-side {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 24px;
+  }
+  .task-numbers {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
   .task-notice {
     border-radius: 12px;
