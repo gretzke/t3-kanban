@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import type { Question, StandingDetail } from '../src/shared/types.ts'
@@ -66,10 +66,12 @@ test('SIGKILL of the server between a result and its save, and after it', async 
   const { board, worker, start, outcome } = await boardWithTask(t)
   const tickets = async () => (await board.state()).tickets.length
   worker.news('v1')
-  worker.answer({ delayMs: 300, result: { result: 'ticket', log: 'Large', ticket: { title: 'Fix', description: '' } } })
+  const go = join(worker.folder, 'go')
+  worker.answer({ waitFor: go, result: { result: 'ticket', log: 'Large', ticket: { title: 'Fix', description: '' } } })
   await start()
   const { pid } = await waitFor('the worker', () => worker.calls[0])
   process.kill(board.pid, 'SIGSTOP')
+  writeFileSync(go, '')
   await gone(pid)
   await board.kill()
   await board.start()

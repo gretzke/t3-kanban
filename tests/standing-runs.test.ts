@@ -1,14 +1,17 @@
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { HUMAN } from '../src/server/app.ts'
+import { newRunReference } from '../src/server/command.ts'
+import { refreshProjects } from '../src/server/projects.ts'
 import { answerQuestion, deleteQuestion, getQuestion, withdrawQuestion } from '../src/server/questions.ts'
 import { editStanding, endStanding, pauseStanding, runStanding } from '../src/server/standing.ts'
 import { CHAT, DEMO } from './harness.ts'
 import { HOUR, MINUTE, until } from './schedule-app.ts'
-import { AGENT, dataOf, gone, StandingApp } from './standing-app.ts'
+import { AGENT, dataOf, gone, isAlive, StandingApp } from './standing-app.ts'
 
 const DAY = 24 * HOUR
 const WEEK = 7 * 24 * 60
@@ -297,6 +300,38 @@ test('at most 3 runs, and the others wait for their turn', async (t) => {
   await world.idle()
 })
 
+test('an old command that still ends counts as a run', async (t) => {
+  const world = await StandingApp.open(t)
+  const { app, worker } = world
+  const left = await world.started()
+  const folder = join(worker.folder, 'left')
+  mkdirSync(folder)
+  // Started as command.ts does it, but no runner of this process looks after it.
+  const ref = newRunReference()
+  const stubborn = ['/bin/sh', '-c', 'trap "" TERM; echo $$ > new; mv new ready; while :; do sleep 0.1; done', folder]
+  const old = spawn('/bin/sh', ['-c', '"$@"; exit $?', ref, ...stubborn], { cwd: folder, detached: true, stdio: 'ignore' })
+  await until('the old command', () => existsSync(join(folder, 'ready')))
+  const pid = Number(readFileSync(join(folder, 'ready'), 'utf8'))
+  await world.runner.stop()
+  app.db.run('UPDATE standing_tasks SET run_ref = ?, run_group = ?, run_started_at = ? WHERE id = ?', ref, old.pid!, inTime(0), world.row(left).id)
+
+  world.restartRunner()
+  const recovery = world.runner.recover()
+  const slow = script(`echo >> '${worker.folder}/slow'; while [ ! -f '${worker.folder}/go' ]; do sleep 0.05; done`)
+  for (let count = 0; count < 3; count++) world.start(world.create(slow))
+  const running = () => (existsSync(join(worker.folder, 'slow')) ? readFileSync(join(worker.folder, 'slow'), 'utf8').length : 0)
+  await until('2 checks', () => running() === 2)
+  await sleep(300)
+  world.runner.pump()
+  await sleep(200)
+  assert.deepEqual([running(), isAlive(pid)], [2, true])
+  await recovery
+  await until('the third check', () => running() === 3)
+  assert.equal(isAlive(pid), false)
+  writeFileSync(join(worker.folder, 'go'), '')
+  await world.idle()
+})
+
 test('an answer during a run starts a worker directly after it', async (t) => {
   const world = await StandingApp.open(t)
   const { worker, app } = world
@@ -372,6 +407,32 @@ test('a task of a project that is gone waits until it is back', async (t) => {
   setHidden(0)
   await world.pass(1000)
   assert.equal(worker.checks, 2)
+})
+
+test('a project that was archived in T3 Code during the check starts no worker', async (t) => {
+  const world = await StandingApp.open(t)
+  const { worker, app } = world
+  const { t3 } = world.world
+  const projects = (archived: boolean) => t3.setProjects([{ id: DEMO, title: 'Demo', root: '/tmp/demo', archived }])
+  let asked = 0
+  app.connection.isOnline = async () => {
+    if (++asked === 2) projects(true)
+    return true
+  }
+  worker.news('v1')
+  const key = await world.started()
+  assert.deepEqual([asked, worker.checks, worker.calls.length, world.waiting(key), world.row(key).failures], [2, 1, 0, ['v1'], 0])
+  projects(false)
+  refreshProjects(app)
+
+  // An error starts nothing and changes nothing.
+  t3.setProjects([{ id: DEMO, title: 'New name', root: '/tmp/demo' }])
+  app.db.run("CREATE TRIGGER broken BEFORE UPDATE ON projects BEGIN SELECT RAISE(ABORT, 'No space'); END")
+  await world.pass(1000)
+  assert.deepEqual([worker.calls.length, world.task(key).error, world.row(key).run_ref], [0, null, null])
+  app.db.run('DROP TRIGGER broken')
+  await world.pass(1000)
+  assert.equal(worker.calls.length, 1)
 })
 
 test('a pause until a date: the checks go on, and then one worker gets all news', async (t) => {
