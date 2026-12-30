@@ -15,6 +15,7 @@ import type {
   Project,
   Question,
   SearchHit,
+  StandingCheck,
   StandingContent,
   StandingDetail,
   StandingRun,
@@ -382,10 +383,22 @@ function contentText(content: StandingContent): string {
     section('Permissions', content.permissions.length === 0 ? ['  none'] : content.permissions.map((rule) => `  ${rule}`)),
     section('Environment', Object.entries(content.env).map(([name, value]) => `  ${name}=${value}`)),
     `Instructions:\n${content.instructions}`,
-    `Check:\n${content.check.script.trimEnd()}`,
+    checkText(content.check),
   ]
     .filter((part) => part !== '')
     .join('\n\n')
+}
+
+function checkText(check: StandingCheck): string {
+  if (check.kind === 'script') return `Check:\n${check.script.trimEnd()}`
+  const { repos, author, events, withBots } = check
+  return section('Check', [
+    '  Open pull requests on GitHub',
+    `  Repositories: ${repos.length === 0 ? 'all' : repos.join(', ')}`,
+    `  Author: ${author ?? 'all'}`,
+    `  Events: ${events.join(', ')}`,
+    `  Bots: ${withBots ? 'count' : 'do not count'}`,
+  ])
 }
 
 function runText(run: StandingRun): string {

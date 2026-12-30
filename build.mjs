@@ -2,7 +2,7 @@ import { build } from 'esbuild'
 import { build as buildWeb } from 'vite'
 
 await build({
-  entryPoints: { server: 'src/server/main.ts', cli: 'src/cli/main.ts' },
+  entryPoints: { server: 'src/server/main.ts', cli: 'src/cli/main.ts', prs: 'src/checks/prs.ts' },
   outdir: 'dist',
   outExtension: { '.js': '.mjs' },
   bundle: true,

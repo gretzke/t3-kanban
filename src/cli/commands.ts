@@ -6,6 +6,7 @@ import { cutToLine } from '../server/input.ts'
 import { parseTime } from '../shared/time.ts'
 import {
   LIMITS,
+  PR_EVENTS,
   PRIORITIES,
   STATUSES,
   type AddCommitsResult,
@@ -22,6 +23,7 @@ import {
   type Project,
   type Question,
   type SearchHit,
+  type StandingCheck,
   type StandingDetail,
   type StandingSummary,
   type Status,
@@ -93,6 +95,11 @@ const flag = { type: 'boolean' } as const
 const CONTENT_OPTIONS = {
   instructions: text,
   check: text,
+  prs: flag,
+  repo: list,
+  author: text,
+  on: list,
+  'with-bots': flag,
   every: text,
   allow: list,
   model: text,
@@ -102,6 +109,7 @@ const CONTENT_OPTIONS = {
   'check-limit': text,
   'worker-limit': text,
 }
+const PRS_USAGE = '--prs [--repo OWNER/NAME]... [--author LOGIN|@me] [--on EVENT]... [--with-bots]'
 const CONTENT_USAGE =
   '[--every TIME] [--allow RULE]... [--model M] [--env NAME=VALUE]... [--worker JSON] [--max-starts N] ' +
   '[--check-limit TIME] [--worker-limit TIME]'
@@ -503,18 +511,19 @@ export const COMMANDS: Record<string, Command> = {
     },
   },
   'standing create': {
-    usage: `standing create NAME --instructions TEXT|- --check FILE|- ${CONTENT_USAGE}`,
+    usage: `standing create NAME --instructions TEXT|- (--check FILE|- | ${PRS_USAGE}) ${CONTENT_USAGE}`,
     options: CONTENT_OPTIONS,
     args: [1, 1],
     async run({ client, args, values }) {
-      for (const name of ['instructions', 'check']) if (values.text(name) === undefined) throw usageError(`Add --${name}`)
+      if (values.text('instructions') === undefined) throw usageError('Add --instructions')
       const body = { name: args[0], ...(await standingContent(values)) }
+      if (!body.check) throw usageError('Add --check or --prs')
       const task = await client.send<StandingDetail>('POST', '/agent/standing', body)
       return { json: task, text: `${task.key}\n${ONLY_THE_USER}` }
     },
   },
   'standing edit': {
-    usage: `standing edit S-KEY [--name NAME] [--instructions TEXT|-] [--check FILE|-] ${CONTENT_USAGE}`,
+    usage: `standing edit S-KEY [--name NAME] [--instructions TEXT|-] [--check FILE|- | ${PRS_USAGE}] ${CONTENT_USAGE}`,
     options: { name: text, ...CONTENT_OPTIONS },
     args: [1, 1],
     async run({ client, args, values }) {
@@ -611,8 +620,30 @@ async function standingContent(values: Values): Promise<EditStandingBody> {
   if (rules) body.permissions = rules
   if (variables) body.env = Object.fromEntries(variables.map(variableOf))
   if (instructions !== undefined) body.instructions = (await textOrInput(instructions))!
+  const prs = prCheckOf(values)
+  if (file !== undefined && prs) throw usageError('Use --check or --prs, not both')
   if (file !== undefined) body.check = { kind: 'script', script: await textOfFile(file, LIMITS.checkScript) }
+  if (prs) body.check = prs
   return body
+}
+
+/** Null without --prs. */
+function prCheckOf(values: Values): StandingCheck | null {
+  const repos = values.list('repo')
+  const author = values.text('author') ?? null
+  const events = values.list('on')
+  const withBots = values.flag('with-bots')
+  if (!values.flag('prs')) {
+    if (repos.length > 0 || author !== null || events.length > 0 || withBots) {
+      throw usageError('--repo, --author, --on and --with-bots need --prs')
+    }
+    return null
+  }
+  if (repos.length === 0 && author === null) throw usageError('--prs needs --repo or --author')
+  for (const event of events) {
+    if (!PR_EVENTS.some((known) => known === event)) throw usageError(`--on must be one of ${PR_EVENTS.join(', ')}`)
+  }
+  return { kind: 'prs', repos, author, events: PR_EVENTS.filter((event) => events.length === 0 || events.includes(event)), withBots }
 }
 
 /** Null without the option. The word none alone is an empty list. */

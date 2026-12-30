@@ -50,6 +50,7 @@ export const LIMITS = {
   standingName: 100,
   instructions: 20_000,
   checkScript: 100_000,
+  checkRepos: 20,
   permissions: 50,
   permission: 300,
   workerCommand: 40,
@@ -317,7 +318,22 @@ export interface StandingContent {
   workerLimitMinutes: number
 }
 
-export type StandingCheck = { kind: 'script'; script: string }
+export type StandingCheck = { kind: 'script'; script: string } | PrCheck
+
+export const PR_EVENTS = ['approval', 'comments', 'checks', 'conflict', 'closed'] as const
+export type PrEvent = (typeof PR_EVENTS)[number]
+
+/** The built-in check for the open pull requests on GitHub. It has at least one repository or an author. */
+export interface PrCheck {
+  kind: 'prs'
+  /** For example acme/shop. */
+  repos: string[]
+  /** A login, @me, or app/<name>. */
+  author: string | null
+  events: PrEvent[]
+  /** Reviews, comments and threads of bots count too. */
+  withBots: boolean
+}
 
 /** Of input, without the part that came from the cache. */
 export interface Tokens {

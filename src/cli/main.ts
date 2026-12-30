@@ -25,6 +25,9 @@ Exit codes: 0 ok, 1 server error, 2 wrong usage, 3 conflict, 4 not found, 5 serv
 const QUESTION_NOTE = 'Only the user can answer, on the board.'
 const STANDING_NOTE = `TIME is a number with m, h or d, for example 15m, 2h or 1d.
 --check reads the script from FILE once. A later change of the file changes nothing.
+--prs is the built-in check for open pull requests on github.com. It needs gh with a login. EVENT is approval,
+comments, checks, conflict or closed, and without --on it is all of them. Reviews and comments of bots count only
+with --with-bots. In edit, --prs or --check replaces the whole check.
 --allow is a permission rule of Claude Code, for example "Bash(git log *)". In edit it replaces the whole list, and
 "--allow none" empties it.
 --env adds to the environment of "workerEnv" in the config. In edit it builds the environment again from the config

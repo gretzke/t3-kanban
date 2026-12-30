@@ -339,8 +339,8 @@ test('standing tasks: the life of one, and its texts', async (t) => {
   writeFileSync(file, 'echo changed\n')
   const { content } = await json<StandingDetail>(['standing', 'show', 's-1'])
   assert.deepEqual(
-    [content.instructions, content.check.script, content.intervalMinutes, content.permissions, content.model, content.env.SHOP],
-    ['Do it.\nWell.', 'echo first\n', 120, ['Bash(git log *)', 'Read'], 'small', 'a=b'],
+    [content.instructions, content.check, content.intervalMinutes, content.permissions, content.model, content.env.SHOP],
+    ['Do it.\nWell.', { kind: 'script', script: 'echo first\n' }, 120, ['Bash(git log *)', 'Read'], 'small', 'a=b'],
   )
   assert.deepEqual([content.maxStartsPerDay, content.checkLimitMinutes, content.workerLimitMinutes], [5, 3, 60])
   assert.equal(await text(['standing', 'list']), 'S-1  draft  Watch the shop  every 2 h  waits for the user')
@@ -379,8 +379,8 @@ test('standing tasks: the life of one, and its texts', async (t) => {
   assert.match(edited, /^S-1 {2}paused .* {2}a new version waits for the user .*\nS-1 is paused until the user starts the new version\.$/)
   const changed = await json<StandingDetail>(['standing', 'show', 'S-1'])
   assert.deepEqual(
-    [changed.content.permissions, changed.content.env.SHOP, changed.content.check.script, changed.approved!.version],
-    [[], undefined, 'echo second', 2],
+    [changed.content.permissions, changed.content.env.SHOP, changed.content.check, changed.approved!.version],
+    [[], undefined, { kind: 'script', script: 'echo second' }, 2],
   )
   assert.match(await text(['standing', 'show', 'S-1']), /\nVersion 3, approved is version 2\n[^]*\nPermissions:\n {2}none\n/)
   assert.match(await text(['standing', 'show', 'S-1', '--version', '3']), /\nThis is version 3\. The user did not approve it\.\n/)
@@ -400,7 +400,7 @@ test('standing tasks: wrong usage', async (t) => {
   const create = ['standing', 'create', 'A', '--instructions', 'B', '--check', file]
   const wrong: [string[], RegExp][] = [
     [['standing', 'create', 'A', '--check', file], /Add --instructions/],
-    [['standing', 'create', 'A', '--instructions', 'B'], /Add --check/],
+    [['standing', 'create', 'A', '--instructions', 'B'], /Add --check or --prs/],
     [['standing', 'create', 'A', '--instructions', '-', '--check', '-'], /Only one of --instructions and --check/],
     [['standing', 'create', 'A', '--instructions', 'B', '--check', join(board.home, 'none.sh')], /is not a file/],
     [[...create, '--every', '15'], /--every needs a number with m, h or d/],

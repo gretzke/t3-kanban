@@ -1,11 +1,13 @@
 import { hasOffset, parseTime } from '../shared/time.ts'
 import {
   LIMITS,
+  PR_EVENTS,
   PRIORITIES,
   STATUSES,
   STATUS_LABELS,
   type EditStandingBody,
   type EditTicketBody,
+  type PrCheck,
   type Priority,
   type QuestionStatus,
   type StandingBody,
@@ -213,13 +215,38 @@ function countField(fields: Fields, name: string, max: number): number {
 }
 
 function checkField(fields: Fields): StandingCheck {
-  const check = fields.check
-  if (typeof check !== 'object' || check === null || (check as Fields).kind !== 'script') {
-    throw badRequest('"check" must have the kind "script"')
-  }
-  const script = textField(check as Fields, 'script', LIMITS.checkScript)
+  const check = fields.check as Fields | null | undefined
+  if (check?.kind === 'prs') return prCheck(check)
+  if (check?.kind !== 'script') throw badRequest('"check" must have the kind "script" or "prs"')
+  const script = textField(check, 'script', LIMITS.checkScript)
   if (script.trim() === '') throw badRequest('"script" must not be empty')
   return { kind: 'script', script }
+}
+
+/** A repository and an author become a part of a search, so nothing else can stand in them. */
+function prCheck(fields: Fields): PrCheck {
+  const repos = listField(fields, 'repos', LIMITS.checkRepos)
+  for (const repo of repos) {
+    if (repo.length > 150 || !/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(repo)) {
+      throw badRequest('Each entry of "repos" must be OWNER/NAME, for example acme/shop')
+    }
+  }
+  const author = fields.author ?? null
+  if (author !== null && (typeof author !== 'string' || !/^(@me|(app\/)?[A-Za-z0-9][A-Za-z0-9_-]{0,99})$/.test(author))) {
+    throw badRequest('"author" must be a login, @me or app/NAME')
+  }
+  if (repos.length === 0 && author === null) throw badRequest('The check needs a repository or an author')
+  const events = fields.events === undefined ? [...PR_EVENTS] : listField(fields, 'events', 20)
+  if (events.length === 0 || !events.every((event) => PR_EVENTS.some((known) => known === event))) {
+    throw badRequest(`"events" must have one or more of ${PR_EVENTS.join(', ')}`)
+  }
+  return {
+    kind: 'prs',
+    repos: [...new Map(repos.map((repo) => [repo.toLowerCase(), repo])).values()],
+    author,
+    events: PR_EVENTS.filter((event) => events.includes(event)),
+    withBots: booleanField(fields, 'withBots'),
+  }
 }
 
 function commandField(fields: Fields): string[] {

@@ -1,8 +1,9 @@
 import { lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { localTime } from '../shared/time.ts'
-import type { Answer, StandingContent, StandingOutcome } from '../shared/types.ts'
+import type { Answer, StandingCheck, StandingContent, StandingOutcome } from '../shared/types.ts'
 import type { App } from './app.ts'
 import { endLeftCommand, newRunReference, runCommand, type CommandResult, type RunningCommand } from './command.ts'
 import { messageOf } from './errors.ts'
@@ -320,21 +321,33 @@ function startCommand(app: App, run: Run): RunningCommand {
   }
 }
 
-/** The text of the script comes from the approved version. No data is an argument or a variable. */
+/** The check comes from the approved version. No data is an argument or a variable. */
 function startCheck({ ref, content, checkState }: Run, folder: string): RunningCommand {
-  const { script } = content.check
-  const file = join(folder, 'check')
-  writeFileSync(file, script, { mode: 0o700, flag: 'wx' })
   if (checkState) writeFileSync(stateFile(folder), checkState, { mode: 0o600, flag: 'wx' })
   return runCommand({
     ref,
-    argv: script.startsWith('#!') ? [file] : ['/bin/sh', file],
+    argv: checkArguments(content.check, folder),
     env: { ...content.env, KANBAN_STATE: stateFile(folder) },
     folder,
     input: null,
     limitMs: content.checkLimitMinutes * MINUTE_MS,
     maxOutputBytes: MAX_CHECK_BYTES,
   })
+}
+
+function checkArguments(check: StandingCheck, folder: string): string[] {
+  if (check.kind === 'prs') {
+    return [process.execPath, '--disable-warning=ExperimentalWarning', prCheckFile(), JSON.stringify(check)]
+  }
+  const file = join(folder, 'check')
+  writeFileSync(file, check.script, { mode: 0o700, flag: 'wx' })
+  return check.script.startsWith('#!') ? [file] : ['/bin/sh', file]
+}
+
+/** The build puts the check next to the bundled server. */
+function prCheckFile(): string {
+  const isBundled = import.meta.url.endsWith('/server.mjs')
+  return fileURLToPath(new URL(isBundled ? './prs.mjs' : '../checks/prs.ts', import.meta.url))
 }
 
 /** The data goes only to the standard input. */

@@ -3,6 +3,7 @@ import {
   type Author,
   type EditStandingBody,
   type StandingBody,
+  type StandingCheck,
   type StandingContent,
   type StandingDetail,
   type StandingOutcome,
@@ -200,7 +201,7 @@ function finalContent(content: StandingContent): StandingContent {
     name: content.name,
     instructions: content.instructions,
     permissions: content.permissions,
-    check: { kind: 'script', script: content.check.script },
+    check: finalCheck(content.check),
     intervalMinutes: content.intervalMinutes,
     workerCommand: [expandHome(program), ...args],
     env: content.env,
@@ -209,6 +210,12 @@ function finalContent(content: StandingContent): StandingContent {
     checkLimitMinutes: content.checkLimitMinutes,
     workerLimitMinutes: content.workerLimitMinutes,
   }
+}
+
+function finalCheck(check: StandingCheck): StandingCheck {
+  if (check.kind === 'script') return { kind: 'script', script: check.script }
+  const { repos, author, events, withBots } = check
+  return { kind: 'prs', repos, author, events, withBots }
 }
 
 /** The values of the config, and the given ones, which win. */
