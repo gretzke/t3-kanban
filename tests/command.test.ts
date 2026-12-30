@@ -162,14 +162,17 @@ async function leaveCommand(folder: string, script: string): Promise<{ ref: stri
   const file = join(folder, 'parent.mjs')
   writeFileSync(
     file,
-    `import { writeFileSync } from 'node:fs'
+    `import { renameSync, writeFileSync } from 'node:fs'
      import { runCommand } from ${JSON.stringify(join(REPO, 'src/server/command.ts'))}
      const { group } = runCommand(${JSON.stringify(input)})
-     writeFileSync('group', String(group))`,
+     writeFileSync('group.new', String(group))
+     renameSync('group.new', 'group')`,
   )
   const startedAt = new Date().toISOString()
   const parent = spawn(NODE[0], [NODE[1], file], { cwd: folder, stdio: 'ignore' })
   await waitForFile(join(folder, 'ready'))
+  // The command can be ready before its parent saved the group.
+  await waitForFile(join(folder, 'group'))
   const group = Number(readFileSync(join(folder, 'group'), 'utf8'))
   groups.add(group)
   const ended = new Promise((resolve) => parent.once('exit', resolve))
