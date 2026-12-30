@@ -139,7 +139,7 @@ function priorityRule(instructions: string): string {
 /** Only "priority: high" declares one, also with more names. "Never use urgent" declares nothing. */
 export function declaredPriorities(instructions: string): Priority[] {
   const name = `(?:${PRIORITIES.join('|')})\\b`
-  const list = new RegExp(`\\bpriority:\\s*(${name}(?:\\s*(?:,|/|\\bor\\b|\\band\\b)+\\s*${name})*)`, 'gi')
+  const list = new RegExp(`\\bpriority:\\s*(${name}(?:\\s*(?:,\\s*(?:or|and)|[,/]|or|and)\\s*${name})*)`, 'gi')
   const declared = [...instructions.matchAll(list)].map((match) => match[1]!.toLowerCase()).join(' ')
   return PRIORITIES.filter((priority) => new RegExp(`\\b${priority}\\b`).test(declared))
 }
