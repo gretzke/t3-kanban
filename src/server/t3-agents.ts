@@ -44,7 +44,7 @@ type Row = Record<string, unknown>
 const ROOT = "CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.lineage.rootThreadId') END"
 const TASKS = `json_type(payload_json, '$.pendingBackgroundTasks') AS tasks_type,
   json_array_length(payload_json, '$.pendingBackgroundTasks') AS tasks`
-const RUN = `SELECT run_id AS id, ordinal, status, requested_at, completed_at,
+const RUN = `SELECT run_id AS id, status, requested_at, completed_at,
     json_extract(payload_json, '$.startedAt') AS started_at,
     json_extract(payload_json, '$.modelSelection.model') AS model
   FROM orchestration_v2_projection_runs`
@@ -59,12 +59,13 @@ export const AGENT_QUERIES = {
     FROM orchestration_v2_projection_threads
     WHERE ${ROOT} = COALESCE(
       (SELECT ${ROOT} FROM orchestration_v2_projection_threads WHERE thread_id = :chat), :chat)`,
+  /** A run in the queue can keep a smaller number than the one that works, until it starts. */
   activeRun: `${RUN} WHERE thread_id = ? AND status IN (${ACTIVE_STATUSES.map((status) => `'${status}'`).join(', ')})
-    ORDER BY ordinal LIMIT 1`,
+    ORDER BY status = 'queued', ordinal LIMIT 1`,
   lastRun: `${RUN} WHERE thread_id = ? ORDER BY ordinal DESC LIMIT 1`,
-  /** A cancelled run can end before the one that ran at the same time. */
-  endBefore: `SELECT MAX(completed_at) AS at FROM (SELECT completed_at FROM orchestration_v2_projection_runs
-    WHERE thread_id = ? AND ordinal < ? ORDER BY ordinal DESC LIMIT 50)`,
+  /** Not only of the run before, because the numbers do not tell which one ended last. */
+  lastEnd: `SELECT MAX(completed_at) AS at FROM (SELECT completed_at FROM orchestration_v2_projection_runs
+    WHERE thread_id = ? ORDER BY ordinal DESC LIMIT 50)`,
   activity: `SELECT MAX(updated_at) AS at FROM (SELECT updated_at FROM orchestration_v2_projection_turn_items
     WHERE thread_id = ? ORDER BY ordinal DESC LIMIT 50)`,
   /** A thread without a run has items without one. */
@@ -95,7 +96,6 @@ type Queries = Record<keyof typeof AGENT_QUERIES, StatementSync>
 
 interface Run {
   id: string
-  ordinal: number
   status: string
   isActive: boolean
   requestedAt: string
@@ -242,8 +242,7 @@ class AgentReader {
 
   #lastActivity(thread: Thread, run: Run, facts: Facts, below: Below | null): string {
     if (WAITS_FOR_START.includes(run.status)) {
-      const before = this.#queries.endBefore.get(thread.id, run.ordinal) as Row
-      return newest(run.requestedAt, optionalTime(before, 'at'))
+      return newest(run.requestedAt, optionalTime(this.#queries.lastEnd.get(thread.id) as Row, 'at'))
     }
     return newest(run.startedAt ?? run.requestedAt, facts.activityAt, below?.activityAt ?? null)
   }
@@ -296,7 +295,6 @@ function toRun(found: unknown): Run | null {
   if (!STATUSES.includes(status)) throw new SchemaError(`Unknown run status ${JSON.stringify(status)}`)
   return {
     id: text(row, 'id'),
-    ordinal: optionalNumber(row, 'ordinal') ?? wrong('ordinal'),
     status,
     isActive: ACTIVE_STATUSES.includes(status),
     requestedAt: time(row, 'requested_at'),

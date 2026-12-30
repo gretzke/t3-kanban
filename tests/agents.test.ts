@@ -180,6 +180,20 @@ test('a run that waits behind another one is no stall, and its time starts at th
   assert.deepEqual(stallOf(one('agent'), NOW + MINUTE, 0, timing), { kind: 'start', since: at(9) })
 })
 
+test('a run in the queue with a smaller number than the one that works is no stall', (t) => {
+  const timing = defaults(t)
+  const { agents, one } = openChat(t)
+  agents.add({ id: 'agent', parent: CHAT })
+  const queued = agents.addRun('agent', { status: 'queued', requestedAt: at(600) })
+  const working = agents.addRun('agent', { status: 'running', startedAt: at(500) })
+  agents.addItem('agent', { at: at(1) })
+  assert.equal(one('agent').run.id, working)
+  assert.equal(stallOf(one('agent'), NOW, 0, timing), null)
+  agents.endRun(working, at(9))
+  assert.deepEqual([one('agent').run.id, one('agent').lastActivityAt], [queued, at(9)])
+  assert.equal(stallOf(one('agent'), NOW, 0, timing), null)
+})
+
 test('the activity counts from the start of the current run and from the last 50 items', (t) => {
   const { agents, one } = openChat(t)
   const first = agents.addRunning({ id: 'agent', parent: CHAT }, at(90))
