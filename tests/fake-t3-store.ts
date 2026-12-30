@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
+import { FakeAgents } from './fake-agents.ts'
 
 /** State of the fake T3 Code: its threads, and the tables that the board reads from the T3 database. */
 
@@ -74,10 +75,12 @@ export type Behaviors = Partial<Record<'send' | 'show' | 'list' | 'start', Behav
 export class FakeT3 {
   readonly folder: string
   readonly t3Database: string
+  readonly agents: FakeAgents
 
   constructor(folder: string) {
     this.folder = folder
     this.t3Database = join(folder, 't3.sqlite')
+    this.agents = new FakeAgents((use) => this.#withT3(use))
   }
 
   create(projects: FakeProject[]): void {
@@ -99,11 +102,15 @@ export class FakeT3 {
       CREATE INDEX orchestration_v2_projection_messages_thread_created_idx
         ON orchestration_v2_projection_messages(thread_id, created_at, message_id);
       CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT PRIMARY KEY, project_id TEXT NOT NULL,
-        created_at TEXT NOT NULL, updated_at TEXT NOT NULL, archived_at TEXT, deleted_at TEXT, payload_json TEXT NOT NULL);
+        created_at TEXT NOT NULL, updated_at TEXT NOT NULL, archived_at TEXT, deleted_at TEXT, payload_json TEXT NOT NULL,
+        title TEXT NOT NULL, active_provider_thread_id TEXT);
       CREATE INDEX orchestration_v2_projection_threads_project_updated_idx
         ON orchestration_v2_projection_threads(project_id, updated_at);
+      CREATE INDEX orchestration_v2_projection_threads_root_thread_idx ON orchestration_v2_projection_threads(
+        CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.lineage.rootThreadId') END);
       CREATE TABLE orchestration_v2_projection_runs (run_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL,
-        ordinal INTEGER NOT NULL, status TEXT NOT NULL, completed_at TEXT, payload_json TEXT NOT NULL);
+        ordinal INTEGER NOT NULL, status TEXT NOT NULL, completed_at TEXT, payload_json TEXT NOT NULL,
+        requested_at TEXT NOT NULL);
       CREATE UNIQUE INDEX orchestration_v2_projection_runs_thread_ordinal_idx
         ON orchestration_v2_projection_runs(thread_id, ordinal);
       CREATE INDEX orchestration_v2_projection_runs_thread_status_idx
@@ -113,6 +120,23 @@ export class FakeT3 {
         payload_json TEXT NOT NULL);
       CREATE INDEX orchestration_v2_projection_turn_items_thread_run_idx
         ON orchestration_v2_projection_turn_items(thread_id, run_id);
+      CREATE INDEX orchestration_v2_projection_turn_items_thread_ordinal_idx
+        ON orchestration_v2_projection_turn_items(thread_id, ordinal, turn_item_id);
+      CREATE INDEX orchestration_v2_projection_turn_items_thread_type_idx
+        ON orchestration_v2_projection_turn_items(thread_id, type, status);
+      CREATE TABLE orchestration_v2_projection_provider_threads (provider_thread_id TEXT PRIMARY KEY, thread_id TEXT,
+        updated_at TEXT NOT NULL, payload_json TEXT NOT NULL);
+      CREATE TABLE orchestration_v2_projection_provider_turns (provider_turn_id TEXT PRIMARY KEY,
+        provider_thread_id TEXT NOT NULL, ordinal INTEGER NOT NULL, payload_json TEXT NOT NULL);
+      CREATE UNIQUE INDEX orchestration_v2_projection_provider_turns_thread_ordinal_idx
+        ON orchestration_v2_projection_provider_turns(provider_thread_id, ordinal);
+      CREATE TABLE orchestration_v2_projection_runtime_requests (runtime_request_id TEXT PRIMARY KEY,
+        thread_id TEXT NOT NULL, status TEXT NOT NULL);
+      CREATE INDEX orchestration_v2_projection_runtime_requests_thread_status_idx
+        ON orchestration_v2_projection_runtime_requests(thread_id, status);
+      CREATE TABLE orchestration_events (sequence INTEGER PRIMARY KEY AUTOINCREMENT, aggregate_kind TEXT NOT NULL,
+        stream_id TEXT NOT NULL, event_type TEXT NOT NULL, occurred_at TEXT NOT NULL, payload_json TEXT NOT NULL);
+      CREATE INDEX idx_orch_events_stream_sequence ON orchestration_events(aggregate_kind, stream_id, sequence);
     `)
     t3.close()
     this.setProjects(projects)
@@ -170,8 +194,8 @@ export class FakeT3 {
     const time = thread.updatedAt ?? new Date().toISOString()
     this.#withT3((t3) =>
       t3
-        .prepare("INSERT INTO orchestration_v2_projection_threads VALUES (?, ?, ?, ?, NULL, NULL, '{}')")
-        .run(thread.id, thread.projectId, time, time),
+        .prepare("INSERT INTO orchestration_v2_projection_threads VALUES (?, ?, ?, ?, NULL, NULL, ?, ?, NULL)")
+        .run(thread.id, thread.projectId, time, time, JSON.stringify({ lineage: { rootThreadId: thread.id } }), thread.title),
     )
   }
 
@@ -318,11 +342,12 @@ function addRun(t3: DatabaseSync, threadId: string, payload: object): string {
     .prepare('SELECT COALESCE(MAX(ordinal), 0) + 1 AS ordinal FROM orchestration_v2_projection_runs WHERE thread_id = ?')
     .get(threadId) as { ordinal: number }
   const id = `run:thread:${threadId}:ordinal:${ordinal}`
-  t3.prepare("INSERT INTO orchestration_v2_projection_runs VALUES (?, ?, ?, 'queued', NULL, ?)").run(
+  t3.prepare("INSERT INTO orchestration_v2_projection_runs VALUES (?, ?, ?, 'queued', NULL, ?, ?)").run(
     id,
     threadId,
     ordinal,
     JSON.stringify(payload),
+    new Date().toISOString(),
   )
   return id
 }
@@ -345,11 +370,11 @@ function writeTurn(t3: DatabaseSync, threadId: string, runId: string, turn: Fake
       failure: turn.resetAt ? { class: 'usage_limit', resetAt: turn.resetAt } : { class: 'transport_error', resetAt: null },
     })
   }
-  const recovery = turn.willResume ? { limitRecovery: { runId, resetAt: turn.resetAt, autoResume: true } } : {}
-  t3.prepare('UPDATE orchestration_v2_projection_threads SET payload_json = ? WHERE thread_id = ?').run(
-    JSON.stringify(recovery),
-    threadId,
-  )
+  const recovery = turn.willResume ? { runId, resetAt: turn.resetAt, autoResume: true } : null
+  t3.prepare(
+    `UPDATE orchestration_v2_projection_threads
+     SET payload_json = json_set(payload_json, '$.limitRecovery', json(?)) WHERE thread_id = ?`,
+  ).run(JSON.stringify(recovery), threadId)
 }
 
 function withDatabase(file: string, use: (database: DatabaseSync) => void): void {
