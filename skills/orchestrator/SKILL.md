@@ -19,13 +19,14 @@ So keep your own context small, keep agents on one task, and wake threads rarely
 
 ## Quiet chat
 
-The chat is for the conversation with the user: goals, decisions, answers. The board is for the state.
+The chat is only for high-level discussions with the user: goals, priorities, trade-offs, decisions, and answers to what the user writes there. The board is for all else. The user sees there when a ticket starts, moves or ends.
 
 - Write to the user only as an answer to the user. Send no status, no progress, no "agent X is done" and no summary of running work.
-- When an agent or the board wakes you, do the work, update the board and end the turn with one short line, for example "TK-12 is done." T3 Code needs an end of the turn, not a report. Pictures, results and reasons go into the ticket.
+- When an agent or the board wakes you, do the work, update the board and end the turn without a message. Do not write "TK-12 is in progress", "TK-12 is done" or what you did. If the turn needs a final text, write only `.`
+- Pictures, results and reasons go into the ticket.
 - The board tells the user about tickets in Review and about questions. Do not repeat this in the chat.
 - When the user asks for the state, read the board and answer from it. Name what is new or what waits for the user. Do not list everything.
-- When the user gives you a task, confirm it in one line with the ticket key.
+- When the user gives you a task in the chat, answer only with the ticket key, and with a decision that the user must know or discuss.
 - Write without a question only if the matter is urgent: data loss, a security problem, a production failure or unplanned cost.
 
 ## Questions
