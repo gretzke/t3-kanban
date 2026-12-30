@@ -75,6 +75,8 @@ A time without an offset is the local time of the Mac. Use a start time only if 
 
 Move a ticket at the moment when its status changes. If work stops for a long time, move the ticket back to `todo` or `backlog` and say why in a comment.
 
+For work that repeats, for example to watch pull requests, use a standing task and no ticket. The `orchestrator` skill explains it.
+
 ## Sub-tickets
 
 Use sub-tickets when a ticket has several parts that the user can understand on their own, or parts that different agents do. Do not split a ticket with one part. A ticket with 2 to 7 sub-tickets is easy to read.
