@@ -743,8 +743,10 @@ test('medium and urgent again while the change is being sent, and the send fails
   await sendCount(board, 1)
   await setPriority(board, key, 'medium')
   await setPriority(board, key, 'urgent')
-  board.t3.behave({})
+  // The command can read its behavior after its call is visible, so the failure stays until it happened.
+  board.t3.behave({ send: { fail: 'before' } })
   await failedOnce(board, key)
+  board.t3.behave({})
   assert.equal(count(board, 'TRUE'), 1)
   await endPause(board, key)
   const [message] = await board.messages(1)
