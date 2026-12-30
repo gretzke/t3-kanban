@@ -368,6 +368,9 @@ time,
 .composer fieldset.line {
   flex: 1;
 }
+.composer fieldset.line > fieldset {
+  display: contents;
+}
 .composer .attach span {
   display: none;
 }

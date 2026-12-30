@@ -233,7 +233,7 @@ Your comment on a ticket goes to the orchestrator chat of the project, whatever 
 
 An agent asks a question with 2 to 4 prepared answers. You choose one or write your own. The agent continues with other work, and the answer arrives in its thread.
 
-In the answer field, Enter sends the answer and Shift+Enter makes a new line. After an answer, the board opens the next open question. On a device with only a touch keyboard, Enter makes a new line.
+In the answer field, Enter sends the answer and Shift+Enter makes a new line. After an answer, the board opens the next open question. On a device with only a touch keyboard, Enter makes a new line. The comment field of a ticket follows the same keys.
 
 The server saves each message before it sends it. After a crash or an error it looks in the T3 Code database to find out whether the message arrived. It looks twice with a pause of 15 seconds before it sends the message again. If the first message arrives later than that, the chat gets it twice. After 5 sends that did not arrive, the board marks the message as failed. It then waits until you try again.
 
