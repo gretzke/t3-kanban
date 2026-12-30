@@ -142,8 +142,16 @@ function monogramColor(id: string) {
   return monogramColors[hash % monogramColors.length]
 }
 
-export function StandingLink({ task }: { task: {key:string;name:string} }) {
-  return <a class="standing-link" href={'/s/'+task.key}><Icon name="clock" size={17}/><span>{task.key} {task.name}</span><Icon name="next" size={16}/></a>
+export function StandingLink({ task }: { task: { key: string; name: string } }) {
+  return (
+    <a class="standing-link" href={'/s/' + task.key}>
+      <Icon name="clock" size={17} />
+      <span>
+        {task.key} {task.name}
+      </span>
+      <Icon name="next" size={16} />
+    </a>
+  )
 }
 
 export function Project({ id }: { id: string }) {
@@ -168,10 +176,20 @@ export function Project({ id }: { id: string }) {
   )
 }
 
-export function PageHeader({ title, to, children }: { title: string; to: string; children?: ComponentChildren }) {
+export function PageHeader({
+  title,
+  to,
+  children,
+  onBack,
+}: {
+  title: string
+  to: string
+  onBack?: () => void
+  children?: ComponentChildren
+}) {
   return (
     <header class="page-head">
-      <button type="button" aria-label="Back" onClick={() => back(to)}>
+      <button type="button" aria-label="Back" onClick={onBack ?? (() => back(to))}>
         <Icon name="back" />
       </button>
       <h2>{title}</h2>

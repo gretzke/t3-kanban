@@ -44,7 +44,10 @@ function Navigation() {
         <a
           href="/"
           aria-current={
-            !inArchive && (route === '/' || route.startsWith('/t/') || route.startsWith('/d/') || route.startsWith('/s/')) ? 'page' : undefined
+            !inArchive &&
+            (route === '/' || route.startsWith('/t/') || route.startsWith('/d/') || route.startsWith('/s/'))
+              ? 'page'
+              : undefined
           }
         >
           <Icon name="board" />

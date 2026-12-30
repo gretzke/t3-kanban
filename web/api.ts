@@ -43,10 +43,12 @@ async function request<T>(path: string, method = 'GET', body?: unknown): Promise
 }
 
 export const api = {
-  standing: (key:string)=>request<StandingDetail>('standing/'+key),
-  editStanding: (key:string,body:EditStandingBody)=>request<StandingDetail>('standing/'+key,'PATCH',body),
-  startStanding: (key:string,version:number)=>request<StandingDetail>('standing/'+key+'/start','POST',{version}),
-  standingAction: (key:string,action:'run'|'pause'|'end',until?:string)=>request<StandingDetail>('standing/'+key+'/'+action,'POST',{until}),
+  standing: (key: string) => request<StandingDetail>('standing/' + key),
+  editStanding: (key: string, body: EditStandingBody) => request<StandingDetail>('standing/' + key, 'PATCH', body),
+  startStanding: (key: string, version: number) =>
+    request<StandingDetail>('standing/' + key + '/start', 'POST', { version }),
+  standingAction: (key: string, action: 'run' | 'pause' | 'end', until?: string) =>
+    request<StandingDetail>('standing/' + key + '/' + action, 'POST', { until }),
   state: () => request<BoardState>('state'),
   archive: (query: ArchiveQuery) =>
     request<TicketSummary[]>('archive?' + new URLSearchParams(query as Record<string, string>)),

@@ -917,7 +917,11 @@ export function Board() {
   return (
     <div class={project.value ? 'board single' : 'board'}>
       <Filters tickets={all} review={review} issues={issues} search={search} setSearch={setSearch} />
-      <StandingList key={project.value} tasks={board.value!.standing.filter(t => !project.value || t.projectId === project.value)} all={!project.value} />
+      <StandingList
+        key={project.value}
+        tasks={board.value!.standing.filter((t) => !project.value || t.projectId === project.value)}
+        all={!project.value}
+      />
       {!visible.length && !current ? (
         <div class="empty board-empty">
           <span class="empty-mark">
