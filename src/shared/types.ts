@@ -530,6 +530,8 @@ export interface Agent {
 export interface AgentList {
   orchestrator: ThreadRef | null
   agents: Agent[]
+  /** Ended agents that are not in the list. 0 with all=1. */
+  more: number
 }
 
 /** POST /agent/tickets/:key/docs */

@@ -163,11 +163,12 @@ kanban edit DEMO-13 --parent none
 
 ## Agents
 
-An orchestrator chat starts other threads, and these can start more. `kanban agents` lists all of them below the orchestrator chat of the project. It shows the agents at work first, then the ones that ended in the last 24 hours.
+An orchestrator chat starts other threads, and these can start more. `kanban agents` shows the ones below the orchestrator chat of the project, at all levels: first each agent that works or waits, then the ones that ended in the last 24 hours. Of the ended ones it shows each agent that lost its background task, and the last 10 others that the chat itself started. The last line tells how many more there are. `--all` shows all of them.
 
 ```
 running  Fix the login  claude-opus-5-6  active 3 min ago  124k of 1000k tokens (12%)  cache warm for 41 min  <thread id>
-completed  Tests for search  (started by Owner: search)  claude-opus-5-6  active 2 h ago  310k of 1000k tokens (31%)  cache cold  <thread id>
+completed  Owner: search  claude-opus-5-6  active 2 h ago  310k of 1000k tokens (31%)  cache cold  <thread id>
+52 more with --all
 ```
 
 - The state is `starting`, `running`, `completed`, `failed`, `interrupted`, `cancelled` or `rolled back`, or the agent waits for the user, for a limit, for a background task or for its agents. `lost its background task` means that the agent ended its turn to wait for a task, and the task is gone.
@@ -294,7 +295,7 @@ kanban commit add KEY [REV|RANGE]...
 kanban lookup PATH|COMMIT [--path|--commit]
 kanban search WORDS... [--all] [--limit N]
 kanban projects
-kanban agents
+kanban agents [--all]
 kanban orchestrator
 kanban orchestrator register [--replace]
 kanban question ask QUESTION --option TEXT --option TEXT [...] [--recommend N] [--context TEXT|-]
