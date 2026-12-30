@@ -78,6 +78,30 @@
 .action.chat-link {
   display: none;
 }
+.ticket-head,
+.ticket-project {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ticket-head {
+  flex-wrap: wrap;
+}
+.ticket-project {
+  flex: 1;
+  min-width: 0;
+  justify-content: space-between;
+}
+@media (max-width: 560px) {
+  .ticket-project {
+    flex-basis: 100%;
+  }
+}
+.priority-picker[aria-disabled='true'] {
+  opacity: 0.65;
+  cursor: wait;
+}
+.priority-picker,
 .status {
   font-size: 14px;
   flex: none;
@@ -395,18 +419,23 @@ time,
   width: 25%;
 }
 .selects {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 175px 150px;
   gap: 8px;
+}
+.selects .priority-picker {
+  border-radius: 10px;
+  font-size: 16px;
+  font-weight: 400;
+  justify-content: start;
+}
+.selects .priority-picker > svg {
+  margin-left: auto;
 }
 .selects label {
   display: flex;
   position: relative;
   min-width: 0;
-  flex: 1;
-}
-.selects label:last-child {
-  width: 42%;
-  flex: none;
 }
 .selects label > svg {
   position: absolute;
@@ -482,13 +511,13 @@ time,
   color: var(--muted);
 }
 
-.selects label:last-child .dial {
+.selects .dial {
   position: absolute;
   left: 12px;
   top: 14px;
   pointer-events: none;
 }
-.editor .selects label:last-child select {
+.editor .selects .dial + select {
   padding-left: 36px;
 }
 .editor .attach {
@@ -814,16 +843,20 @@ dialog .answer-body .gallery {
   .inbox h3 {
     font-size: 16px;
   }
-  .selects label:last-child {
-    width: 46%;
+  .selects {
+    grid-template-columns: 1fr 1fr;
   }
+  .selects label:first-child {
+    grid-column: 1 / -1;
+  }
+  .selects .priority-picker,
   .selects select {
     font-size: 15px;
   }
-  .editor .selects label:last-child select {
+  .editor .selects .dial + select {
     padding-left: 32px;
   }
-  .selects label:last-child .dial {
+  .selects .dial {
     left: 9px;
   }
 }
@@ -851,12 +884,6 @@ dialog .answer-body .gallery {
   }
   .editor textarea.title {
     font-size: 32px;
-  }
-  .page.editor .selects label {
-    max-width: 230px;
-  }
-  .editor .selects label:last-child {
-    max-width: 175px;
   }
   .notice,
   .question-row {
@@ -902,10 +929,10 @@ dialog .answer-body .gallery {
 }
 
 @media (max-width: 370px) {
-  .selects label:last-child .dial {
+  .selects .dial {
     display: none;
   }
-  .editor .selects label:last-child select {
+  .editor .selects .dial + select {
     padding-left: 10px;
   }
   .options button {
@@ -1299,7 +1326,6 @@ dialog .answer-body .gallery {
     padding: 0 6px;
     gap: 3px;
   }
-  .ticket .content > section:first-child > .line:first-child,
   .question-page .prompt > .line {
     flex-wrap: nowrap;
     gap: 6px;
@@ -1310,9 +1336,6 @@ dialog .answer-body .gallery {
   .question-page .prompt .action {
     flex: none;
   }
-  .ticket .content > section:first-child > .line:has(.archived) {
-    flex-wrap: wrap;
-  }
   @media (max-width: 370px) {
     .content .chat-link {
       padding: 0 2px;
@@ -1321,12 +1344,12 @@ dialog .answer-body .gallery {
       font-size: 13px;
       gap: 4px;
     }
+    .ticket .priority-picker,
     .ticket .status {
       font-size: 13px;
       gap: 4px;
       padding-inline: 8px;
     }
-    .ticket .content > section:first-child > .line:first-child,
     .question-page .prompt > .line {
       gap: 4px;
     }

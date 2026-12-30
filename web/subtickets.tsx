@@ -15,6 +15,7 @@ import {
 } from './part-queue.ts'
 import { StartLabel } from './start.tsx'
 import { draft } from './forms.ts'
+import { PriorityMark } from './priority.tsx'
 import { Icon } from './icons.tsx'
 import { deliveryIssue, parentChoices } from './logic.ts'
 import { act, board, go, moving, projects, questions, refresh, ticket, path } from './state.ts'
@@ -92,7 +93,10 @@ function PartRow({ item, archived, answerIssue }: { item: TicketSummary; archive
         }}
       >
         <span class="part-title">
-          <strong>{item.title}</strong>
+          <strong>
+            <PriorityMark value={item.priority} />
+            {item.title}
+          </strong>
           <StartLabel item={item} />
         </span>
         {item.openQuestions > 0 && (

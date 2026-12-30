@@ -35,6 +35,7 @@ import { AnswerSheet, Recommended, choices, useAnswer, Receipt, useQuestionView,
 import { ChatRow } from './chat.tsx'
 import { motion, reducedMotion, enter } from './motion.ts'
 import { StartLabel } from './start.tsx'
+import { PriorityMark } from './priority.tsx'
 import { Icon } from './icons.tsx'
 
 function showProject(id: string) {
@@ -390,7 +391,10 @@ function TicketCard({ item, sparse, moved, badge }: CardProps) {
       )}
       <a class="open-card" draggable={false} href={'/t/' + item.key}>
         {!sparse && !running && !project.value && <Project id={item.projectId} />}
-        <h3>{item.title}</h3>
+        <h3>
+          <PriorityMark value={item.priority} />
+          {item.title}
+        </h3>
         <div class="meta">
           <StartLabel item={item} />
           {issue && (

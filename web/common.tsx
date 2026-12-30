@@ -124,7 +124,7 @@ export function Sheet({
       <div>
         <header>
           <h2>{title}</h2>
-          <button aria-label="Close" disabled={!close} onClick={close}>
+          <button type="button" aria-label="Close" disabled={!close} onClick={close}>
             <Icon name="close" />
           </button>
         </header>

@@ -25,6 +25,9 @@ const paths: Record<string, string> = {
   bell: 'M5 10a7 7 0 0 1 14 0c0 4 2 5 2 7H3c0-2 2-3 2-7 M10 20q2 2 4 0',
   plus: 'M5 12h14 M12 5v14',
   close: 'M6 6l12 12M6 18 18 6',
+  'priority-urgent': 'm6 11 6-5 6 5M6 18l6-5 6 5',
+  'priority-high': 'm4 15 8-7 8 7',
+  'priority-low': 'm4 9 8 7 8-7',
   down: 'm6 9 6 6 6-6',
   back: 'M20 12H4m7-7-7 7 7 7',
   filter:

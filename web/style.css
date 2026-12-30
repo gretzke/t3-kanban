@@ -596,3 +596,32 @@ button:disabled:not(.primary) {
     bottom: calc(var(--answer-height, 70px) + 10px + var(--keyboard, 0px));
   }
 }
+
+.priority-mark,
+.priority-slot {
+  display: inline-flex;
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+.priority-mark {
+  vertical-align: -0.15em;
+}
+.priority-mark svg {
+  stroke-width: 3;
+}
+.priority-mark.urgent {
+  background: var(--bad);
+  color: var(--paper);
+  border-radius: 5px;
+}
+.priority-mark.high {
+  color: var(--amber);
+}
+.priority-mark.low {
+  color: var(--blue);
+}
+.open-card .priority-mark,
+.part-title .priority-mark {
+  margin-right: 6px;
+}

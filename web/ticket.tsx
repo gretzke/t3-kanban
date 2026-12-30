@@ -1,5 +1,5 @@
 import { useState, useLayoutEffect, useRef } from 'preact/hooks'
-import { LIMITS, STATUSES, STATUS_LABELS, type TicketDetail, type Status } from '../src/shared/types.ts'
+import { LIMITS, PRIORITY_LABELS, STATUSES, STATUS_LABELS, type TicketDetail, type Status } from '../src/shared/types.ts'
 import { act, changeArchive, board, go, moving, problem, project, projects, ticketsByKey, removeTicket } from './state.ts'
 import {
   draft,
@@ -22,6 +22,7 @@ import { Project, DeliveryState, Time, Thread, PageHeader, Dial, Sheet } from '.
 import { Gallery, useFiles } from './media.tsx'
 import { StartField, StartLabel, TicketStart } from './start.tsx'
 import { isStartError } from './schedule.ts'
+import { PriorityMark, PriorityPicker } from './priority.tsx'
 import { Icon } from './icons.tsx'
 
 function TagEditor({
@@ -286,6 +287,7 @@ export function TicketForm({
                 </select>
                 <Icon name="down" size={16} />
               </label>
+              <PriorityPicker value={data.priority} onChange={(priority) => setData({ ...data, priority })} />
             </div>
           )}
           {!item && (
@@ -574,15 +576,20 @@ export function Ticket({ item: t }: { item: TicketDetail }) {
         </PageHeader>
         <div class="content">
           <section>
-            <div class="line">
-              <Project id={t.projectId} />
-              <Thread compact url={t.thread?.link} title={t.thread?.title} />
-              <span class="grow" />
+            <div class="ticket-head">
+              <div class="ticket-project">
+                <Project id={t.projectId} />
+                <Thread compact url={t.thread?.link} title={t.thread?.title} />
+              </div>
               {t.archivedAt ? (
                 <>
                   <span class="archived">
                     <Icon name="archive" size={16} />
                     Archived
+                  </span>
+                  <span class="archived">
+                    <PriorityMark value={t.priority} decorative />
+                    {PRIORITY_LABELS[t.priority]} priority
                   </span>
                   {!t.parent && (
                     <button class="action restore" onClick={() => void changeArchive(t.key, 'restore')}>
@@ -591,11 +598,19 @@ export function Ticket({ item: t }: { item: TicketDetail }) {
                   )}
                 </>
               ) : (
-                <button class="status" onClick={() => (moving.value = { key: t.key })}>
-                  <Dial status={t.status} />
-                  {STATUS_LABELS[t.status]}
-                  <Icon name="down" size={16} />
-                </button>
+                <>
+                  <button class="status" onClick={() => (moving.value = { key: t.key })}>
+                    <Dial status={t.status} />
+                    {STATUS_LABELS[t.status]}
+                    <Icon name="down" size={16} />
+                  </button>
+                  <PriorityPicker
+                    value={t.priority}
+                    onChange={async (priority) => {
+                      await act(() => api.edit(t.key, { priority }))
+                    }}
+                  />
+                </>
               )}
             </div>
             {t.parent && <ParentLink parent={t.parent} />}
