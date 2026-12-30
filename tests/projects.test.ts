@@ -166,3 +166,45 @@ test('counts per project', async (t) => {
   assert.deepEqual(project.counts, { backlog: 1, todo: 0, in_progress: 0, review: 0, done: 1 })
   assert.notEqual(project.lastUsedAt, null)
 })
+
+test('the projects with an orchestrator chat come first, on the board and in the command', async (t) => {
+  const project = (id: string, title: string) => ({ id, title, root: `/sample/${id}` })
+  const projects = [
+    project('orchard', 'orchard'),
+    project('ferry', 'Ferry'),
+    project('twin-1', 'Library'),
+    project('twin-2', 'Library'),
+    project('bakery', 'Bakery'),
+  ]
+  const board = await Board.create(t, { projects })
+  const expectOrder = async (...expected: string[]) => {
+    const ids = (list: Project[]) => list.map(({ id }) => id)
+    assert.deepEqual(ids((await board.state()).projects), expected)
+    const { code, stdout, stderr } = await runCli(board.home, ['projects', '--json'])
+    assert.equal(code, 0, stderr)
+    assert.deepEqual(ids(JSON.parse(stdout)), expected)
+  }
+  await expectOrder('bakery', 'ferry', 'twin-1', 'twin-2', 'orchard')
+
+  await board.registerChat('chat-orchard', 'orchard')
+  await board.registerChat('chat-twin-2', 'twin-2')
+  await expectOrder('twin-2', 'orchard', 'bakery', 'ferry', 'twin-1')
+
+  board.t3.endThread('chat-orchard', 'archived_at')
+  board.t3.endThread('chat-twin-2', 'deleted_at')
+  board.t3.removeThread('chat-twin-2')
+  await expectOrder('twin-2', 'orchard', 'bakery', 'ferry', 'twin-1')
+
+  for (const id of ['twin-1', 'ferry', 'bakery']) await board.registerChat(`chat-${id}`, id)
+  await expectOrder('bakery', 'ferry', 'twin-1', 'twin-2', 'orchard')
+
+  await board.web('PUT', '/api/projects/ferry/orchestrator', { threadId: null })
+  await expectOrder('bakery', 'twin-1', 'twin-2', 'orchard', 'ferry')
+
+  await board.createTicket('Prune the trees', { projectId: 'orchard', status: 'review' })
+  await board.kill()
+  board.t3.setProjects(projects.filter(({ id }) => id !== 'orchard'))
+  await board.start()
+  assert.equal((await board.state()).projects.find(({ id }) => id === 'orchard')!.hidden, true)
+  await expectOrder('bakery', 'twin-1', 'twin-2', 'orchard', 'ferry')
+})

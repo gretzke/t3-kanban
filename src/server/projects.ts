@@ -105,12 +105,15 @@ export function projectById(app: App, id: string): ProjectRow {
   return project
 }
 
-/** Not archived or deleted in T3 Code, or with tickets, also archived ones. */
+/**
+ * Not archived or deleted in T3 Code, or with tickets, also archived ones. The projects with an orchestrator chat come
+ * first.
+ */
 export function listProjects(app: App): Project[] {
   const rows = app.db.all<ProjectRow>(
     `SELECT * FROM projects WHERE hidden = 0
        OR EXISTS (SELECT 1 FROM tickets WHERE project_id = projects.id)
-     ORDER BY title COLLATE NOCASE, prefix`,
+     ORDER BY orchestrator_thread_id IS NULL, title COLLATE NOCASE, prefix`,
   )
   const counts = ticketCounts(app)
   return rows.map((row) => toProject(app, row, rows, counts))
