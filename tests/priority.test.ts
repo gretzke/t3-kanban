@@ -339,9 +339,10 @@ test('the priority on both routes', async (t) => {
       }
     }
     assert.equal((await read(send('PATCH', `/tickets/${key}`, { priority: 'low' }))).priority, 'low')
-    assert.equal((await read(send('PATCH', `/tickets/${key}`, { title: 'Other' }))).priority, 'low')
+    const renamed = await read(send('PATCH', `/tickets/${key}`, { title: 'Other' }))
+    assert.equal(renamed.priority, 'low')
     const same = await read(send('PATCH', `/tickets/${key}`, { title: 'Other', priority: 'low' }))
-    assert.equal(same.updatedAt, (await board.ticket(key)).updatedAt)
+    assert.equal(same.updatedAt, renamed.updatedAt)
     await board.web('POST', `/api/tickets/${key}/archive`)
     const archived = await send('PATCH', `/tickets/${key}`, { title: 'No', priority: 'high' })
     assert.deepEqual([archived.status, errorOf(archived).message], [409, `${key} is archived. Restore it first.`])
