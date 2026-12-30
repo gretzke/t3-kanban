@@ -684,3 +684,69 @@ for (const isOnline of [true, false]) {
     assert.equal(world.ticket(urgent).delivery!.state, isOnline ? 'sent' : 'pending')
   })
 }
+
+/* A change item is no announcement. */
+
+test('a restore announces a ticket of which the chat only heard that it became urgent', async (t) => {
+  const board = await boardWithChat(t)
+  const { key } = await board.agent<TicketDetail>('agent-1', 'POST', '/agent/tickets', { title: 'Of an agent' })
+  await setPriority(board, key, 'urgent')
+  await board.messages(1)
+  await archive(board, key)
+  await restore(board, key)
+  const [first, second] = await board.messages(2)
+  assert.equal(newsOf(first!), changeOf(key, `${key} Of an agent (todo)`))
+  assert.equal(newsOf(second!), announcementOf(key, `${key} Of an agent (urgent)`))
+})
+
+test('an uncertain change does not stop a new start time', async (t) => {
+  const board = await boardWithChat(t)
+  hideT3(board)
+  board.t3.behave({ send: { fail: 'after' } })
+  const { key } = await inProgress(board, 'Unclear')
+  await setPriority(board, key, 'urgent')
+  await board.ticketState(key, 'uncertain')
+  await board.move(key, 'backlog')
+  const startAt = `${new Date().getUTCFullYear() + 2}-01-04T00:00:00.000Z`
+  await board.web('PATCH', `/api/tickets/${key}`, { startAt })
+  assert.equal((await board.ticket(key)).startAt, startAt)
+})
+
+test('a started ticket joins an older message than its change: a failed turn still causes a repeat', async (t) => {
+  const world = await ScheduleApp.open(t)
+  world.registerChat()
+  world.isOnline = false
+  world.scheduled('First')
+  await world.run(MINUTE)
+  const key = world.create('Changed', { status: 'in_progress' })
+  makeUrgent(world, key)
+  await world.deliver()
+  assert.equal(world.sends, 1)
+  world.endTurn('completed')
+  moveTicket(world.app, HUMAN, key, { status: 'backlog' })
+  editTicket(world.app, HUMAN, key, { startAt: world.now(MINUTE) })
+  await world.run(MINUTE)
+  assert.equal(messageCount(world), 2)
+  world.isOnline = true
+  await world.run(MINUTE)
+  assert.equal(world.sends, 2)
+  world.endTurn('failed')
+  await world.run(MINUTE)
+  assert.match(world.t3.messages(CHAT)[2]!, new RegExp(`- ${key} Changed \\(urgent\\) .+ message 2 because`))
+})
+
+test('medium and urgent again while the change is being sent, and the send fails: one message', async (t) => {
+  const board = await boardWithChat(t, HOLD)
+  board.t3.behave({ send: { isHeld: true, fail: 'before' } })
+  const { key } = await inProgress(board, 'Crash')
+  await setPriority(board, key, 'urgent')
+  await sendCount(board, 1)
+  await setPriority(board, key, 'medium')
+  await setPriority(board, key, 'urgent')
+  board.t3.behave({})
+  await failedOnce(board, key)
+  assert.equal(count(board, 'TRUE'), 1)
+  await endPause(board, key)
+  const [message] = await board.messages(1)
+  assert.equal(newsOf(message!), changeOf(key, `${key} Crash (in progress)`))
+})
