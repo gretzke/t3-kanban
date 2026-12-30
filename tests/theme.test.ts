@@ -10,6 +10,7 @@ import { openDatabase } from '../src/server/db.ts'
 import type { LogFields } from '../src/server/log.ts'
 import { savedValue, writeSettings } from '../src/server/settings.ts'
 import { PALETTES } from '../src/server/t3-palettes.ts'
+import { readDesktopTheme } from '../src/server/t3-theme.ts'
 import { boardTheme, createThemeWatch } from '../src/server/theme.ts'
 import { themeHead, type BoardTheme, type ThemeId } from '../src/shared/theme.ts'
 import type { ChangeEvent, Settings } from '../src/shared/types.ts'
@@ -46,7 +47,12 @@ async function openWatch(t: TestContext) {
   const app = { home, config: loadConfig(home).config, db, log } as unknown as App
   const events: ChangeEvent[] = []
   db.onChange = (event) => events.push(event)
-  let watch = createThemeWatch(app)
+  let reads = 0
+  const readDesktop = (folder: string) => {
+    reads++
+    return readDesktopTheme(folder)
+  }
+  let watch = createThemeWatch(app, readDesktop)
   return {
     app,
     logs,
@@ -54,8 +60,9 @@ async function openWatch(t: TestContext) {
     storage,
     macPreferences,
     check: () => watch.check(),
+    reads: () => reads,
     /** As a new server process. */
-    restart: () => void (watch = createThemeWatch(app)),
+    restart: () => void (watch = createThemeWatch(app, readDesktop)),
     theme: () => boardTheme(app),
     desktop: (values: DesktopValues) => writeDesktop(storage, values),
     environment: (settings: unknown) => writeFileSync(join(t3Folder, 'settings.json'), JSON.stringify(settings)),
@@ -102,13 +109,14 @@ test('T3 Code follows the system: the appearance of the Mac counts on all device
 })
 
 test('no read without a changed file', async (t) => {
-  const { app, check, desktop, restart, theme } = await openWatch(t)
+  const { app, check, desktop, reads, restart, theme } = await openWatch(t)
   desktop({ theme: 'iris', mode: 'dark' })
   await check()
   const forget = () => app.db.run("DELETE FROM settings WHERE key = 't3Theme'")
   forget()
   await check()
   assert.equal(savedValue(app, 't3Theme'), null)
+  assert.equal(reads(), 1)
   desktop({ theme: 'iris', mode: 'dark' })
   await check()
   assert.deepEqual(theme(), fixed('iris', 'dark'))
@@ -118,13 +126,44 @@ test('no read without a changed file', async (t) => {
   assert.deepEqual(theme(), fixed('iris', 'dark'))
 })
 
+test('no second read without the desktop app and without the preferences of the Mac', async (t) => {
+  const { check, desktop, macPreferences, reads, storage, theme } = await openWatch(t)
+  await check()
+  await check()
+  assert.equal(reads(), 1)
+  rmSync(macPreferences)
+  await check()
+  await check()
+  assert.equal(reads(), 2)
+  // Files that appear later count.
+  desktop({ theme: 'iris', mode: 'system' })
+  writeMac(macPreferences, 'dark')
+  await check()
+  await check()
+  assert.equal(reads(), 3)
+  assert.deepEqual(theme(), fixed('iris', 'dark'))
+  // Without an answer each check tries again.
+  writeFileSync(macPreferences, '<plist')
+  await check()
+  await check()
+  assert.equal(reads(), 5)
+  writeMac(macPreferences, 'dark')
+  rmSync(join(storage, 'CURRENT'))
+  mkdirSync(join(storage, 'CURRENT'))
+  await check()
+  await check()
+  assert.equal(reads(), 7)
+})
+
 test('a second try after a file was not readable for a moment', async (t) => {
   const { app, check, desktop, theme, logs } = await openWatch(t)
   desktop({ theme: 'iris', mode: 'dark' })
-  atRead(app.config, 't3DesktopStorage', () => join(app.home, 'gone'))
+  const broken = join(app.home, 'broken')
+  mkdirSync(join(broken, 'CURRENT'), { recursive: true })
+  atRead(app.config, 't3DesktopStorage', () => broken)
   await check()
   assert.deepEqual(theme(), fixed('t3-code', 'light'))
-  assert.deepEqual(logs[0], ['theme.unreadable', { code: 'missing' }])
+  assert.deepEqual(logs[0], ['theme.unreadable', { code: 'io' }])
   await check()
   assert.deepEqual(theme(), fixed('iris', 'dark'))
 })
@@ -144,9 +183,10 @@ test('a storage that changes during the read is read again', async (t) => {
 })
 
 test('one check at a time', async (t) => {
-  const { check, desktop, events } = await openWatch(t)
+  const { check, desktop, events, reads } = await openWatch(t)
   desktop({ theme: 'grove' })
   await Promise.all([check(), check(), check()])
+  assert.equal(reads(), 1)
   assert.equal(events.length, 1)
 })
 
@@ -202,18 +242,32 @@ test('the environment is the second source', async (t) => {
 
 test('a saved theme of another version of the board counts as missing', async (t) => {
   const { app, theme } = await openWatch(t)
-  for (const value of ['{', 'null', '{"theme":{"mode":"dark"}}', '{"theme":{"mode":"dark","light":{},"dark":{}}}']) {
+  const { light, dark } = PALETTES.iris
+  const lists = Object.fromEntries(Object.entries(dark).map(([role, color]) => [role, [color]]))
+  const wrong = [
+    { source: 'desktop', theme: { mode: 'dark', light, dark: lists } },
+    { source: 'other', theme: { mode: 'dark', light, dark } },
+    { theme: { mode: 'dark', light, dark } },
+    { source: 'desktop', theme: { mode: ['dark'], light, dark } },
+  ].map((value) => JSON.stringify(value))
+  for (const value of [...wrong, '{', 'null', '{"theme":{"mode":"dark"}}', '{"theme":{"mode":"dark","light":{},"dark":{}}}']) {
     app.db.run("INSERT INTO settings VALUES ('t3Theme', ?) ON CONFLICT DO UPDATE SET value = excluded.value", value)
     assert.deepEqual(theme(), following('t3-code'), value)
   }
 })
 
 test('a check never throws', async (t) => {
-  const { app, check, desktop, logs } = await openWatch(t)
+  const { app, check, desktop, logs, restart } = await openWatch(t)
   desktop({ theme: 'iris' })
   app.db.close()
   await check()
   assert.deepEqual(logs, [['theme.unreadable', { code: 'unknown' }]])
+  app.log = () => {
+    throw new Error('No space left on device')
+  }
+  restart()
+  writeFileSync(join(app.config.t3DesktopStorage, 'CURRENT'), 'damaged')
+  await check()
 })
 
 /* With a real server */

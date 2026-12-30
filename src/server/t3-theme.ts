@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 import { mix, parseColor, toHex, type Rgb } from './colors.ts'
 import { readLatest, readSmallFile } from './leveldb.ts'
-import { deriveColors, PALETTES, rgb, ROLES, type Palette } from './t3-palettes.ts'
+import { deriveColors, PALETTES, rgb, ROLES, type Palette, type Role } from './t3-palettes.ts'
 
 /** The theme that T3 Code shows on this Mac. A theme of the user is untrusted: only its literal colors count. */
 
@@ -37,7 +37,7 @@ const MAX_VALUE_BYTES = 8 * 1024 * 1024
 const MAX_FILE_BYTES = 1024 * 1024
 const APPEARANCES = ['light', 'dark'] as const
 const STOCK = 't3-code'
-/** These ids show the stock look. */
+/** As the id of a theme each one shows the stock look. */
 const MODES = ['system', 'light', 'dark'] as const
 const OLD_IDS = new Map([
   ['t3-chat-dark', 't3-chat'],
@@ -73,10 +73,8 @@ export async function readDesktopTheme(folder: string): Promise<T3Theme | null> 
   if (theme === null && mode === null && !isObject(halves)) return null
 
   const choice = { theme, mode: asMode(mode), halves: readHalves(halves) }
-  const ids = [theme, ...Object.values(choice.halves)]
-  const themes = [...list(KEYS.ownThemes), ...list(KEYS.environmentThemes)]
-    .filter((item) => isObject(item) && ids.some((id) => id === item.id))
-    .flatMap((item) => readOwnTheme(item as Fields) ?? [])
+  const ids = [theme ?? '', ...Object.values(choice.halves)]
+  const themes = findOwnThemes([...list(KEYS.ownThemes), ...list(KEYS.environmentThemes)], ids)
   const follow = text(KEYS.followSystem)
   return resolveTheme({ ...choice, themes, followSystem: follow === 'true' ? true : follow === 'false' ? false : null })
 }
@@ -98,17 +96,28 @@ function readHalves(value: unknown): Choice['halves'] {
   return halves
 }
 
+/** The first valid one with each id. The others stay as they are, because the list can be long. */
+export function findOwnThemes(list: unknown[], ids: string[]): OwnTheme[] {
+  return [...new Set(ids)].flatMap((id) => {
+    for (const item of list) {
+      const theme = isObject(item) && item.id === id ? readOwnTheme(item) : null
+      if (theme) return [theme]
+    }
+    return []
+  })
+}
+
 function readOwnTheme(theme: Fields): OwnTheme | null {
   const { id, label, colors, variants } = theme
   const appearance = asAppearance(theme.appearance)
   if (typeof id !== 'string' || !isOwnId(id) || !isName(label) || !appearance || !isObject(colors)) return null
-  const palettes = { [appearance]: ownPalette(PALETTES['t3-chat'][appearance], colors) }
-  if (variants === undefined) return { id, appearance, palettes }
+  if (variants !== undefined && !(isObject(variants) && Object.keys(variants).every(asAppearance))) return null
   const other = otherOf(appearance)
-  if (!isObject(variants) || !Object.keys(variants).every(asAppearance)) return null
-  const variant = variants[other]
-  if (!isObject(variant)) return null
-  return { id, appearance, palettes: { ...palettes, [other]: ownPalette(PALETTES['t3-chat'][other], variant) } }
+  const variant = variants?.[other]
+  if (variant !== undefined && !isObject(variant)) return null
+  const palettes: OwnTheme['palettes'] = { [appearance]: ownPalette(PALETTES['t3-chat'][appearance], colors) }
+  if (variant) palettes[other] = ownPalette(PALETTES['t3-chat'][other], variant)
+  return { id, appearance, palettes }
 }
 
 /* The theme of the environment */
@@ -150,7 +159,13 @@ function readPublishedTheme(id: string, theme: Fields): OwnTheme | null {
 }
 
 function hasColor(colors: unknown): boolean {
-  return isObject(colors) && ROLES.some((role) => parseColor(colors[role]))
+  return isObject(colors) && ROLES.some((role) => readColor(colors, role))
+}
+
+/** The canvas has nothing behind it, so it must be opaque. */
+function readColor(colors: Fields, role: Role): ReturnType<typeof parseColor> {
+  const color = parseColor(colors[role])
+  return role === 'canvas' && color?.alpha !== 1 ? null : color
 }
 
 async function readJsonFile(path: string): Promise<Fields | null> {
@@ -165,22 +180,19 @@ async function readJsonFile(path: string): Promise<Fields | null> {
 /* The rules of T3 Code */
 
 export function resolveTheme({ theme, mode, followSystem, halves, themes }: Choice): T3Theme {
-  /** Null for an id that nobody knows. */
-  const palettesOf = (id: string | undefined): OwnTheme['palettes'] | null => {
-    const name = currentId(id ?? '')
+  /** Null for an id that nobody knows and for the stock look, which is no theme in T3 Code. */
+  const palettesOf = (id = ''): OwnTheme['palettes'] | null => {
+    const name = currentId(id)
     const known = themes.find((candidate) => candidate.id === name)
-    if (known) return known.palettes
-    if (name === STOCK || isMode(name)) return PALETTES[STOCK]
-    return isBuiltIn(name) ? PALETTES[name] : null
+    return known?.palettes ?? (isBuiltIn(name) ? PALETTES[name] : null)
   }
-  const id = theme !== null && palettesOf(theme) ? theme : 'system'
-  const main = palettesOf(id)!
+  const main = palettesOf(theme ?? '') ?? PALETTES[STOCK]
   const half = (appearance: Appearance) => palettesOf(halves[appearance])?.[appearance]
   const look = (wanted: Appearance) => {
     const shown = half(wanted) || main[wanted] ? wanted : otherOf(wanted)
     return half(shown) ?? main[shown]!
   }
-  return { mode: mode ?? defaultMode(id, followSystem, themes), light: look('light'), dark: look('dark') }
+  return { mode: mode ?? defaultMode(theme ?? '', followSystem, themes), light: look('light'), dark: look('dark') }
 }
 
 /** For a user who chose a theme, but no mode. */
@@ -190,8 +202,8 @@ function defaultMode(id: string, followSystem: boolean | null, themes: OwnTheme[
   if (id === 'light' || id === 'dark') return id
   const known = themes.find((candidate) => candidate.id === id)
   if (known) return known.appearance
-  if (id === 'system' || id === STOCK) return followSystem === false ? 'light' : 'system'
-  return 'light'
+  // The stock look follows the system.
+  return isBuiltIn(currentId(id)) || followSystem === false ? 'light' : 'system'
 }
 
 function currentId(id: string): string {
@@ -209,12 +221,10 @@ function isOwnId(id: string): boolean {
 
 /** The start palette with each color that is valid. */
 function ownPalette(start: Palette, colors: Fields): Palette {
-  const read = (role: string) => parseColor(colors[role])
-  const canvas = read('canvas')
-  const background: Rgb = canvas?.alpha === 1 ? canvas.color : rgb(start.canvas)
-  const palette = { ...start, canvas: toHex(background) }
+  const background: Rgb = readColor(colors, 'canvas')?.color ?? rgb(start.canvas)
+  const palette = { ...start }
   for (const role of ROLES) {
-    const color = role === 'canvas' ? null : read(role)
+    const color = readColor(colors, role)
     if (color) palette[role] = toHex(mix(background, color.color, color.alpha))
   }
   return palette
@@ -234,7 +244,7 @@ function parseJson(text: string | null): unknown {
   }
 }
 
-function isMode(value: unknown): value is Mode {
+export function isMode(value: unknown): value is Mode {
   return MODES.some((mode) => mode === value)
 }
 
