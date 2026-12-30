@@ -1,8 +1,15 @@
-import type { ComponentChildren } from 'preact'
+import type { ComponentChildren, VNode } from 'preact'
 import { useLayoutEffect, useRef, useMemo, useState } from 'preact/hooks'
-import { STATUSES, STATUS_LABELS, type Status, type Delivery, type Progress } from '../src/shared/types.ts'
+import {
+  STATUSES,
+  STATUS_LABELS,
+  type Status,
+  type Delivery,
+  type Progress,
+  type Project as ProjectSummary,
+} from '../src/shared/types.ts'
 import { chatProject, act, board, ticket, back, moving, move, projects, ticketsByKey } from './state.ts'
-import { deliveryIssue } from './logic.ts'
+import { deliveryIssue, firstWithoutChat } from './logic.ts'
 import { Icon, hasIcon } from './icons.tsx'
 import { api } from './api.ts'
 import { outsideLink } from './links.ts'
@@ -188,6 +195,14 @@ export function Project({ id }: { id: string }) {
       </span>
     ),
     [id, p?.label, p?.prefix, p?.icon?.kind, p?.icon?.name, p?.icon?.color],
+  )
+}
+
+// One flat list with keys, so that a project keeps its element when it changes its group.
+export function projectItems(projects: ProjectSummary[], item: (project: ProjectSummary) => VNode) {
+  const others = firstWithoutChat(projects)
+  return projects.flatMap((p, i) =>
+    i === others ? [<hr key="others" class="project-divider" />, item(p)] : [item(p)],
   )
 }
 

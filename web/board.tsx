@@ -31,7 +31,7 @@ import {
   loadError,
 } from './state.ts'
 import { boardRows, deliveryIssue, filter, groups, tagsOf, place, openQuestionsByTicket } from './logic.ts'
-import { ProgressMark, Project, Sheet, Dial, Switch, useMediaQuery } from './common.tsx'
+import { ProgressMark, Project, projectItems, Sheet, Dial, Switch, useMediaQuery } from './common.tsx'
 import { api } from './api.ts'
 import { AnswerSheet, Recommended, choices, useAnswer, Receipt, useQuestionView, pendingAnswer } from './inbox.tsx'
 import { ChatRow } from './chat.tsx'
@@ -57,7 +57,7 @@ function ProjectPicker({ close }: { close: () => void }) {
         <span class="grow" />
         {!project.value && <Icon name="check" />}
       </button>
-      {boardProjects.value.map((p) => (
+      {projectItems(boardProjects.value, (p) => (
         <div key={p.id}>
           <button class="row" aria-pressed={p.id === project.value} onClick={() => choose(p.id)}>
             <Project id={p.id} />

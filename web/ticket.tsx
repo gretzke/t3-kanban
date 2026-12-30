@@ -18,7 +18,7 @@ import { filter, tagsOf } from './logic.ts'
 import { ParentLink, ParentPicker, Subtickets } from './subtickets.tsx'
 import { History, References, TicketQuestions } from './references.tsx'
 import { Markdown } from './markdown.ts'
-import { Project, DeliveryState, Time, Thread, PageHeader, Dial, Sheet, StandingLink } from './common.tsx'
+import { Project, projectItems, DeliveryState, Time, Thread, PageHeader, Dial, Sheet, StandingLink } from './common.tsx'
 import { Gallery, useFiles } from './media.tsx'
 import { StartField, StartLabel, TicketStart } from './start.tsx'
 import { isStartError } from './schedule.ts'
@@ -264,8 +264,8 @@ export function TicketForm({
                         {available.length ? 'Choose project' : 'No projects'}
                       </option>
                     )}
-                    {available.map((p) => (
-                      <option value={p.id}>{p.label}</option>
+                    {projectItems(available, (p) => (
+                      <option key={p.id} value={p.id}>{p.label}</option>
                     ))}
                   </select>
                 )}

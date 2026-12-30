@@ -195,6 +195,9 @@
   .archive-projects .row[aria-pressed='true'] :is(.project, .glyph, svg) {
     color: inherit;
   }
+  .archive-projects .project-divider {
+    margin: 4px 14px;
+  }
   .archive-rows {
     background: var(--paper);
     border-radius: 18px;
