@@ -539,7 +539,7 @@ dialog .task-form {
   flex: 1;
   min-width: 0;
 }
-.task-end > [type='datetime-local'] {
+.task-end > input[type='datetime-local'] {
   flex: 2;
 }
 .task-end :is(select, input) {
