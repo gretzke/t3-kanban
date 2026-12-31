@@ -1,5 +1,5 @@
 import type { App } from './app.ts'
-import { notFound } from './errors.ts'
+import { badRequest, notFound } from './errors.ts'
 
 /*
  * An area is a part of a project with an own orchestrator: the main part, or one sub-project. Each area has at most one
@@ -68,6 +68,15 @@ export function areaOf(app: App, projectId: string, subProjectId: number | null)
   return toArea(row)
 }
 
+/** For a request of the web app. Null is the main part. */
+export function requestedArea(app: App, projectId: string, subProjectId: number | null): Area {
+  if (subProjectId === null) return areaOf(app, projectId, null)
+  const row = app.db.get<AreaRow>(`SELECT * FROM ${AREAS} WHERE sub_project_id = ? AND deleted = 0`, subProjectId)
+  if (!row) throw notFound('This sub-project does not exist')
+  if (row.project_id !== projectId) throw badRequest('This sub-project belongs to another project')
+  return toArea(row)
+}
+
 export function isDeleted(app: App, { projectId, subProjectId }: AreaId): boolean {
   return findArea(app, projectId, subProjectId)?.deleted === 1
 }
@@ -105,6 +114,21 @@ export function areaOfOrchestrator(app: App, threadId: string): Area | undefined
   return row && toArea(row)
 }
 
+/** The area of the thread as a dispatcher, also of an earlier one, and also a deleted area. */
+export function areaOfDispatcher(app: App, threadId: string): Area | undefined {
+  const id = app.db.get<AreaId>(
+    'SELECT project_id AS projectId, sub_project_id AS subProjectId FROM dispatchers WHERE thread_id = ?',
+    threadId,
+  )
+  return id && areaOf(app, id.projectId, id.subProjectId)
+}
+
+/** The area that an agent means if it names none: its own one as the chat or a dispatcher, else the main part. */
+export function areaOfCaller(app: App, projectId: string, threadId: string | null): Area {
+  const own = threadId === null ? undefined : (areaOfOrchestrator(app, threadId) ?? areaOfDispatcher(app, threadId))
+  return own?.projectId === projectId ? own : areaOf(app, projectId, null)
+}
+
 /**
  * The area whose chat or dispatcher the thread is or was, also a deleted one. The last registration as a chat counts
  * first.
@@ -132,6 +156,11 @@ export function saveAreaThreads(app: App, area: AreaId, chat: string | null, dis
     { chat, dispatcher, id: id! },
   )
   return changed > 0
+}
+
+/** The log names the sub-project. */
+export function logFieldsOf({ projectId, subProjectId }: AreaId): { project: string; subProject?: number } {
+  return { project: projectId, ...(subProjectId === null ? {} : { subProject: subProjectId }) }
 }
 
 /** A sub-ticket has the area of its parent. */

@@ -1,6 +1,6 @@
 import type { Agent, AgentList, AgentState } from '../shared/types.ts'
 import type { App } from './app.ts'
-import { mainPart } from './areas.ts'
+import { areaOf, areasWithChat, logFieldsOf, type Area, type AreaId } from './areas.ts'
 import { AppError, messageOf } from './errors.ts'
 import { cutToLine } from './input.ts'
 import {
@@ -26,10 +26,17 @@ const LIMIT_MS = 8 * 24 * 3_600_000
 const KEPT_STALLS_MS = 30 * 24 * 3_600_000
 
 /** Without all, only the agents that matter now and the last ended ones of the chat and of its dispatchers. */
-export function listAgents(app: App, project: ProjectRow, time: Date, all: boolean): AgentList {
-  const chatId = project.orchestrator_thread_id
+export function listAgents(
+  app: App,
+  project: ProjectRow,
+  time: Date,
+  all: boolean,
+  subProjectId: number | null = null,
+): AgentList {
+  const area = areaOf(app, project.id, subProjectId)
+  const { chat: chatId } = area
   if (chatId === null) return { orchestrator: null, agents: [], more: 0 }
-  const tree = treeOf(app, mainPart(project.id))
+  const tree = treeOf(app, area)
   const agents = agentsOrError(app, chatId, agentsSince(time), tree.dispatcher)
     .filter((agent) => !tree.buffers.has(agent.threadId))
     .map((agent) => toAgent(agent, tree, time.getTime()))
@@ -142,34 +149,28 @@ export function createAgentWatch(app: App): AgentWatch {
   return {
     check(time) {
       noteTime(time.getTime())
-      for (const project of watchedProjects(app)) {
+      for (const area of areasWithChat(app)) {
+        if (area.hidden) continue
         try {
-          const agents = agentsNow(app, project.chat, project.dispatcher, time)
-          checkDispatcher(app, project, agents, time.getTime())
-          if (agents) saveStalls(app, project, agents, time)
+          const agents = agentsNow(app, area.chat, area.dispatcher, time)
+          checkDispatcher(app, area, agents, time.getTime())
+          if (agents) saveStalls(app, area, agents, time)
         } catch (error) {
-          app.log('error', 'agents.check', { project: project.id, error: messageOf(error) })
+          app.log('error', 'agents.check', { ...logFieldsOf(area), error: messageOf(error) })
         }
       }
     },
   }
 }
 
-type WatchedProject = Pick<ProjectRow, 'id'> & { chat: string; dispatcher: string | null }
-
-function watchedProjects(app: App): WatchedProject[] {
-  return app.db.all<WatchedProject>(
-    `SELECT id, orchestrator_thread_id AS chat, dispatcher_thread_id AS dispatcher FROM projects
-     WHERE hidden = 0 AND orchestrator_thread_id IS NOT NULL ORDER BY id`,
-  )
-}
+type WatchedArea = Area & { chat: string }
 
 /** Also without the agents, if the watch for stalls is off. */
-function checkDispatcher(app: App, project: WatchedProject, agents: T3Agent[] | null, time: number): void {
-  const dispatcher = project.dispatcher === null ? undefined : currentDispatcher(app, project.dispatcher)
+function checkDispatcher(app: App, area: WatchedArea, agents: T3Agent[] | null, time: number): void {
+  const dispatcher = area.dispatcher === null ? undefined : currentDispatcher(app, area.dispatcher)
   if (!dispatcher) return
   // No turn ends a handover, so it does not matter whether the board can read the last one.
-  if (dispatcher.lost_reason === 'handed_over') return app.db.tx(() => tellLoss(app, project, time))
+  if (dispatcher.lost_reason === 'handed_over') return app.db.tx(() => tellLoss(app, area, time))
   const turn = app.t3db.lastTurn(dispatcher.thread_id)
   if (!turn) return
   const agent = agents?.find(({ threadId }) => threadId === dispatcher.thread_id)
@@ -182,38 +183,38 @@ function checkDispatcher(app: App, project: WatchedProject, agents: T3Agent[] | 
     if (loss === 'back') return endLoss(app, dispatcher)
     if (loss === 'wait') return
     if (loss) saveLoss(app, dispatcher.thread_id, loss)
-    tellLoss(app, project, time)
+    tellLoss(app, area, time)
   })
 }
 
 /** The chat hears of a loss only after some time, because a new dispatcher can take over before that. */
-function tellLoss(app: App, project: WatchedProject, time: number): void {
-  const dispatcher = currentDispatcher(app, project.dispatcher!)!
+function tellLoss(app: App, area: WatchedArea, time: number): void {
+  const dispatcher = currentDispatcher(app, area.dispatcher!)!
   if (dispatcher.lost_since === null || dispatcher.alert_id !== null) return
   const lostMs = time - Math.max(Date.parse(dispatcher.lost_since), app.agentWatch.awakeSince)
-  if (lostMs < app.config.timing.dispatcherLostMs || app.t3db.chatState(project.chat) !== 'live') return
-  addLoss(app, mainPart(project.id), dispatcher.thread_id)
+  if (lostMs < app.config.timing.dispatcherLostMs || app.t3db.chatState(area.chat) !== 'live') return
+  addLoss(app, area, dispatcher.thread_id)
 }
 
-function saveStalls(app: App, project: WatchedProject, agents: T3Agent[], time: Date): void {
+function saveStalls(app: App, area: WatchedArea, agents: T3Agent[], time: Date): void {
   // A stall of an archived chat would be saved and dropped in each check. The one of a settled chat could only wait.
-  const state = app.t3db.chatState(project.chat)
+  const state = app.t3db.chatState(area.chat)
   if (state === 'gone' || state === 'settled') return
-  const tree = treeOf(app, mainPart(project.id))
+  const tree = treeOf(app, area)
   app.db.tx(() => {
     for (const agent of agents) {
       const stall = stallOf(agent, time.getTime(), app.agentWatch.awakeSince, app.config.timing)
       if (!stall || !canStall(tree, agent.threadId, stall.kind) || isKnown(app, agent.run.id, stall.since)) continue
-      addStall(app, mainPart(project.id), {
+      addStall(app, area, {
         ...stall,
         thread_id: agent.threadId,
         run_id: agent.run.id,
-        chat_id: project.chat,
+        chat_id: area.chat,
         title: cutToLine(agent.title, MAX_TITLE),
         parent_title: parentTitleOf(agent, tree),
       })
     }
-    forgetOldStalls(app, project.id, agents, time)
+    forgetOldStalls(app, area, agents, time)
   })
 }
 
@@ -222,12 +223,13 @@ function isKnown(app: App, runId: string, since: string): boolean {
   return app.db.get('SELECT 1 FROM agent_stalls WHERE run_id = ? AND since >= ?', runId, since) !== undefined
 }
 
-function forgetOldStalls(app: App, projectId: string, agents: T3Agent[], time: Date): void {
+function forgetOldStalls(app: App, { projectId, subProjectId }: AreaId, agents: T3Agent[], time: Date): void {
   app.db.run(
     `DELETE FROM agent_stalls WHERE created_at < ? AND run_id NOT IN (SELECT value FROM json_each(?))
-       AND message_id IN (SELECT id FROM messages WHERE project_id = ?)`,
+       AND message_id IN (SELECT id FROM messages WHERE project_id = ? AND sub_project_id IS ?)`,
     new Date(time.getTime() - KEPT_STALLS_MS).toISOString(),
     JSON.stringify(agents.map(({ run }) => run.id)),
     projectId,
+    subProjectId,
   )
 }
