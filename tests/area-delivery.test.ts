@@ -452,3 +452,20 @@ test('the offer of a dispatcher is for each chat that never had one', async (t) 
   const hasOffer = (thread: string) => a.t3.messages(thread).map((text) => text.includes('the user wants that a dispatcher takes'))
   assert.deepEqual([hasOffer('main'), hasOffer('web')], [[false], [true]])
 })
+
+test('the delivery of one ticket needs no scan of all messages', async (t) => {
+  const a = await AreaApp.open(t)
+  const key = a.create('Web')
+  await a.deliver()
+  const { db } = a.app
+  const queries = new Set<string>()
+  const get = db.get.bind(db)
+  t.mock.method(db, 'get', (query: string, ...values: never[]) => {
+    queries.add(query)
+    return get(query, ...values)
+  })
+  assert.equal(a.delivery(key)!.state, 'sent')
+  const plans = [...queries].filter((query) => /\bmessages\b/.test(query)).flatMap((query) => db.all<{ detail: string }>(`EXPLAIN QUERY PLAN ${query}`))
+  assert.ok(plans.some(({ detail }) => /^SEARCH messages\b/.test(detail)))
+  assert.deepEqual(plans.filter(({ detail }) => /^SCAN messages\b/.test(detail)), [])
+})
