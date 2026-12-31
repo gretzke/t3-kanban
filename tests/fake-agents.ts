@@ -123,9 +123,40 @@ export class FakeAgents {
   setTasks(threadId: string, tasks: unknown, at: string, providerThread = `provider-${threadId}`): void {
     const list = Array.isArray(tasks) ? tasks.map((taskId) => ({ taskId, kind: 'command' })) : tasks
     const payload = JSON.stringify({ id: providerThread, pendingBackgroundTasks: list })
-    this.run(`INSERT OR REPLACE INTO ${PREFIX}provider_threads VALUES (?, ?, ?, ?)`, providerThread, threadId, at, payload)
+    this.run(
+      `INSERT INTO ${PREFIX}provider_threads VALUES (?, ?, ?, ?, NULL)
+       ON CONFLICT DO UPDATE SET updated_at = excluded.updated_at, payload_json = excluded.payload_json`,
+      providerThread,
+      threadId,
+      at,
+      payload,
+    )
     if (providerThread === `provider-${threadId}`) this.#activate(threadId, providerThread)
     this.addEvent(threadId, 'provider-thread.updated', at, payload)
+  }
+
+  /** The kind of provider that runs the thread. Without it the board does not know it. */
+  setDriver(threadId: string, driver: string): void {
+    const providerThread = `provider-${threadId}`
+    this.run(
+      `INSERT INTO ${PREFIX}provider_threads VALUES (?, ?, ?, '{}', ?) ON CONFLICT DO UPDATE SET driver = excluded.driver`,
+      providerThread,
+      threadId,
+      new Date().toISOString(),
+      driver,
+    )
+    this.#activate(threadId, providerThread)
+  }
+
+  /** The message with which the thread began, a moment ago for the clock of the test. */
+  setTask(threadId: string, text: string): void {
+    this.run(
+      `INSERT INTO ${PREFIX}messages VALUES (?, ?, NULL, 'user', ?, ?)`,
+      crypto.randomUUID(),
+      threadId,
+      new Date().toISOString(),
+      JSON.stringify({ createdBy: 'agent', text }),
+    )
   }
 
   addEvent(threadId: string, type: string, at: string, payload = '{}'): void {

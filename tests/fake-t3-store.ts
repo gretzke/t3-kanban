@@ -127,7 +127,7 @@ export class FakeT3 {
       CREATE INDEX orchestration_v2_projection_turn_items_thread_type_idx
         ON orchestration_v2_projection_turn_items(thread_id, type, status);
       CREATE TABLE orchestration_v2_projection_provider_threads (provider_thread_id TEXT PRIMARY KEY, thread_id TEXT,
-        updated_at TEXT NOT NULL, payload_json TEXT NOT NULL);
+        updated_at TEXT NOT NULL, payload_json TEXT NOT NULL, driver TEXT);
       CREATE TABLE orchestration_v2_projection_provider_turns (provider_turn_id TEXT PRIMARY KEY,
         provider_thread_id TEXT NOT NULL, ordinal INTEGER NOT NULL, payload_json TEXT NOT NULL);
       CREATE UNIQUE INDEX orchestration_v2_projection_provider_turns_thread_ordinal_idx
