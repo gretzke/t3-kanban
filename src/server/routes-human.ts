@@ -9,6 +9,7 @@ import {
   settingsFields,
 } from './archive.ts'
 import { deleteDoc, getDoc } from './docs.ts'
+import { deleteDraft, getDraft, listDrafts, saveDraft } from './drafts.ts'
 import { badRequest, notFound } from './errors.ts'
 import type { Events } from './events.ts'
 import { created, noContent, ok, route, type Call, type Route } from './http.ts'
@@ -16,6 +17,9 @@ import {
   clientIdField,
   deleteOptions,
   docVersion,
+  draftFields,
+  draftReference,
+  draftVersion,
   lineField,
   listField,
   mediaIdsField,
@@ -31,6 +35,7 @@ import {
   textField,
   ticketChanges,
   timeField,
+  uuidField,
   versionField,
   type Fields,
 } from './input.ts'
@@ -88,6 +93,7 @@ export function humanRoutes(app: App, events: Events, push: Push): Route[] {
           tags: listField(fields, 'tags', LIMITS.tagsPerRequest),
           mediaIds: mediaIdsField(fields),
           claim: false,
+          draft: draftReference(fields),
         }),
       )
     }),
@@ -135,6 +141,18 @@ export function humanRoutes(app: App, events: Events, push: Push): Route[] {
     ),
     route('GET', '/api/settings', () => ok(getSettings(app))),
     route('PUT', '/api/settings', async ({ body }) => ok(setSettings(app, HUMAN, settingsFields(await body())))),
+
+    route('GET', '/api/drafts', () => ok(listDrafts(app, HUMAN))),
+    route('GET', '/api/drafts/:id', (call) => ok(getDraft(app, HUMAN, draftId(call)))),
+    route('PUT', '/api/drafts/:id', async (call) =>
+      ok(saveDraft(app, HUMAN, draftId(call), draftFields(await call.body()))),
+    ),
+    route('DELETE', '/api/drafts/:id', (call) => {
+      const version = draftVersion(Number(call.query.get('version') ?? Number.NaN), 'version')
+      const writer = uuidField({ writer: call.query.get('writer') }, 'writer')
+      deleteDraft(app, HUMAN, draftId(call), version, writer)
+      return noContent()
+    }),
 
     route('GET', '/api/docs/:key', ({ params, query }) => ok(getDoc(app, params[0]!, docVersion(query)))),
     route('DELETE', '/api/docs/:key', ({ params }) => {
@@ -249,6 +267,10 @@ function notificationIds(fields: Fields): number[] | 'all' {
 function numberParam({ params }: Call): number {
   if (!/^\d{1,15}$/.test(params[0]!)) throw notFound('Not found')
   return Number(params[0])
+}
+
+function draftId({ params }: Call): string {
+  return uuidField({ id: params[0] }, 'id')
 }
 
 function hashParam({ params }: Call): string {

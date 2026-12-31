@@ -10,6 +10,7 @@ import { promisify } from 'node:util'
 import type { Media, MediaKind } from '../shared/types.ts'
 import { requireHuman, type Actor, type App } from './app.ts'
 import { now } from './db.ts'
+import { isInDraft, removeFromDrafts } from './drafts.ts'
 import { AppError, badRequest, messageOf, notFound } from './errors.ts'
 import { hasControlCharacter } from './input.ts'
 
@@ -131,16 +132,23 @@ export function mediaOf(app: App, column: OwnerColumn, ownerId: number): MediaRo
   return app.db.all<MediaRow>(`SELECT * FROM media WHERE ${column} = ? ORDER BY created_at, rowid`, ownerId)
 }
 
-/** Gives uploaded files to a ticket, a comment or a question. It runs in the transaction of the caller. */
-export function assignMedia(app: App, ids: string[], column: OwnerColumn, ownerId: number): void {
+/** A file that no ticket, comment or question has. */
+export const FREE = 'ticket_id IS NULL AND comment_id IS NULL AND question_id IS NULL'
+
+/**
+ * Gives uploaded files to a ticket, a comment or a question. It runs in the transaction of the caller. Only the user
+ * can take a file out of the drafts.
+ */
+export function assignMedia(app: App, actor: Actor, ids: string[], column: OwnerColumn, ownerId: number): void {
   for (const id of new Set(ids)) {
-    const changed = app.db.run(
-      `UPDATE media SET ${column} = ?
-       WHERE id = ? AND ticket_id IS NULL AND comment_id IS NULL AND question_id IS NULL`,
+    const isAllowed = actor.type === 'human' || !isInDraft(app, id)
+    const changed = isAllowed && app.db.run(
+      `UPDATE media SET ${column} = ? WHERE id = ? AND ${FREE}`,
       ownerId,
       id,
     )
-    if (changed === 0) throw badRequest('A file in "mediaIds" does not exist or is already in use')
+    if (!changed) throw badRequest('A file in "mediaIds" does not exist or is already in use')
+    removeFromDrafts(app, id)
   }
 }
 
@@ -164,6 +172,7 @@ export function deleteMedia(app: App, actor: Actor, id: string): void {
   app.db.tx(() => {
     const row = app.db.get<MediaRow>('SELECT * FROM media WHERE id = ?', id)
     if (!row) throw notFound('This file does not exist')
+    removeFromDrafts(app, id)
     app.db.run('DELETE FROM media WHERE id = ?', id)
     removeFilesAfterCommit(app, [id])
     reportOwnerChange(app, row)
@@ -173,6 +182,7 @@ export function deleteMedia(app: App, actor: Actor, id: string): void {
 function reportOwnerChange(app: App, row: MediaRow): void {
   if (row.ticket_id ?? row.comment_id) app.db.changed('tickets')
   if (row.question_id) app.db.changed('questions')
+  if (isInDraft(app, row.id)) app.db.changed('drafts')
 }
 
 export async function uploadMedia(app: App, actor: Actor, req: IncomingMessage): Promise<Media> {
@@ -415,7 +425,7 @@ export async function sweepMedia(app: App): Promise<void> {
   app.db.tx(() => {
     const abandoned = app.db.all<{ id: string }>(
       `SELECT id FROM media
-       WHERE ticket_id IS NULL AND comment_id IS NULL AND question_id IS NULL AND created_at < ?`,
+       WHERE ${FREE} AND created_at < ? AND NOT EXISTS (SELECT 1 FROM draft_media WHERE media_id = media.id)`,
       new Date(limit).toISOString(),
     )
     for (const { id } of abandoned) app.db.run('DELETE FROM media WHERE id = ?', id)

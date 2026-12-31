@@ -10,6 +10,7 @@ import {
   type PrCheck,
   type Priority,
   type QuestionStatus,
+  type SaveDraftBody,
   type StandingBody,
   type StandingCheck,
   type Status,
@@ -151,10 +152,14 @@ export function statusLabel(status: Status): string {
   return STATUS_LABELS[status]
 }
 
-export function clientIdField(fields: Fields): string {
-  const value = textField(fields, 'clientId', 36).toLowerCase()
-  if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value)) throw badRequest('"clientId" must be a UUID')
+export function uuidField(fields: Fields, name: string): string {
+  const value = textField(fields, name, 36).toLowerCase()
+  if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value)) throw badRequest(`"${name}" must be a UUID`)
   return value
+}
+
+export function clientIdField(fields: Fields): string {
+  return uuidField(fields, 'clientId')
 }
 
 export function parentKeyField(fields: Fields): string | undefined {
@@ -169,6 +174,37 @@ export function ticketChanges(fields: Fields): EditTicketBody {
   if (fields.startAt !== undefined) changes.startAt = fields.startAt === null ? null : timeField(fields, 'startAt')!
   if (fields.priority !== undefined) changes.priority = priorityValue(fields.priority)
   return changes
+}
+
+/** A draft can be incomplete, so nothing is trimmed, and nobody checks that the project, the parent or the tags exist. */
+export function draftFields(fields: Fields): SaveDraftBody {
+  return {
+    title: textField(fields, 'title', LIMITS.title),
+    description: textField(fields, 'description', LIMITS.description),
+    projectId: textField(fields, 'projectId', 200),
+    parentKey: fields.parentKey === null ? null : textField(fields, 'parentKey', 100),
+    status: statusValue(fields.status),
+    priority: priorityValue(fields.priority),
+    startInput: textField(fields, 'startInput', 40),
+    tags: listField(fields, 'tags', LIMITS.draftTags).map((tag) => textField({ tags: tag }, 'tags', LIMITS.tag)),
+    tagInput: textField(fields, 'tagInput', LIMITS.tag),
+    baseVersion: draftVersion(fields.baseVersion, 'baseVersion'),
+    writer: uuidField(fields, 'writer'),
+    mediaIds: listField(fields, 'mediaIds', LIMITS.draftFiles),
+  }
+}
+
+/** 0 is a draft that the browser did not get an answer for yet. */
+export function draftVersion(value: unknown, name: string): number {
+  return value === 0 ? 0 : versionField({ [name]: value }, name)
+}
+
+/** The draft that becomes a ticket. */
+export function draftReference(fields: Fields): { id: string; version: number } | undefined {
+  if (fields.draft === undefined) return undefined
+  if (typeof fields.draft !== 'object' || fields.draft === null) throw badRequest('"draft" must be an object')
+  const draft = fields.draft as Fields
+  return { id: uuidField(draft, 'id'), version: versionField(draft, 'version') }
 }
 
 /** A new standing task. */
