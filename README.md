@@ -147,12 +147,20 @@ Then open http://127.0.0.1:4170 on your Mac.
 
 The board sends new work to one chat of the project, the orchestrator chat. You decide which chat this is. There are two ways:
 
-- Tell a chat of the project that it is the orchestrator now. It then runs `kanban orchestrator register`.
+- Tell a chat of the project that it is the orchestrator now. It then runs `kanban orchestrator register --user-asked`.
 - Open “Board” in the web app. Use the chat button next to the project to choose a chat, or the pencil to change it.
 
-A second chat can take over only with `kanban orchestrator register --replace`, or if you choose it in the web app. A delegated thread cannot be the orchestrator chat.
+The option `--user-asked` states a fact: you said it in this chat. Without the option the command refuses, so that no chat becomes the orchestrator on its own. A chat that is registered already does not need it.
 
-Without an orchestrator chat, tickets and comments wait on the board. They go out when a chat registers. The board starts a chat itself in one case only: a ticket with a [start time](#start-later) is due and the project has no orchestrator chat, or only an archived or deleted one.
+A second chat can take over only with `kanban orchestrator register --user-asked --replace`, or if you choose it in the web app. `--replace` is not necessary if the registered chat is settled, archived or deleted. A delegated thread cannot be the orchestrator chat.
+
+Without an orchestrator chat, tickets and comments wait on the board. They go out when a chat registers.
+
+A chat that is settled, archived or deleted in T3 Code is not the orchestrator chat, but it stays registered. Its tickets and comments wait on the board. When you reopen the chat, it is the orchestrator chat again and everything goes out once. A new message in the chat also reopens it. The board never writes to a settled chat, because this would reopen it.
+
+T3 Code can settle idle chats itself. The setting is "Auto-settle inactive threads", 7 days by default. With a [dispatcher](#dispatcher) the chat is often idle for a long time, and after a settle the board keeps all messages. So switch the setting off, or look at the chat before that time.
+
+The board starts a chat itself in one case only: a ticket with a [start time](#start-later) is due and the project has no orchestrator chat, or only an archived or deleted one. It starts no other chat for a settled one.
 
 ### Dispatcher
 
@@ -165,6 +173,8 @@ orchestrator chat > buffer > dispatcher > agents that do the work
 ```
 
 The chat starts the buffer, the buffer starts the dispatcher, and the dispatcher runs `kanban dispatcher register`. The board refuses a thread that is directly below the chat or not below it. The first end of a new buffer wakes the chat one time. After that, no end of a dispatcher does. Another dispatcher takes over with `--replace`. `--replace` is not necessary if the present one is lost or has handed over. `kanban dispatcher remove` sends the messages to the chat again. If another orchestrator chat takes over, the project has no dispatcher until one registers.
+
+If the orchestrator chat is settled in T3 Code, the dispatcher gets nothing and the board keeps the messages until you reopen the chat. If the chat is archived or deleted, the dispatcher still gets them.
 
 | Message | Receiver with a dispatcher |
 |---|---|
@@ -297,7 +307,7 @@ A move out of Backlog, a claim and the archive remove the time. The time is an i
 
 If the Mac sleeps, the server is off or there is no connection, the ticket starts when all of them are back. The start counts only when somebody claims the ticket or moves it out of Todo. If the turn of the chat fails before that, the board sends the ticket again after 1, 5, 30 and 120 minutes, and after a usage limit not before its end. It sends a ticket at most 5 times on its own, and each Retry sends it once more. It does not send it again if the turn completed or if you stopped it. If a turn was cancelled before it ran, the board does not send the ticket again, but you get a notification.
 
-If the project has no orchestrator chat, or if its chat is archived or deleted, the board starts one chat and registers it. A project that is archived in T3 Code gets no chat. The board tries this at most once an hour and three times in 24 hours. You get one notification if a limit is reached, if a message does not arrive, or if nobody takes the ticket in 24 hours of online time.
+If the project has no orchestrator chat, or if its chat is archived or deleted, the board starts one chat and registers it. A settled chat causes no new chat: the ticket waits until you reopen that chat or choose another one. A project that is archived in T3 Code gets no chat. The board tries this at most once an hour and three times in 24 hours. You get one notification if a limit is reached, if a message does not arrive, or if nobody takes the ticket in 24 hours of online time.
 
 ### Standing tasks
 
@@ -560,7 +570,7 @@ kanban search WORDS... [--all] [--limit N]
 kanban projects
 kanban agents [--all]
 kanban orchestrator
-kanban orchestrator register [--replace]
+kanban orchestrator register --user-asked [--replace]
 kanban dispatcher
 kanban dispatcher register [--replace]
 kanban dispatcher remove
@@ -586,7 +596,7 @@ kanban standing end S-KEY --yes
 
 A ticket key looks like `DEMO-12`, a question key like `Q-3`, a doc key like `D-7` and the key of a standing task like `S-1`. The statuses are `backlog`, `todo`, `in-progress`, `review` and `done`. The priorities are `urgent`, `high`, `medium` and `low`. A `-` as TEXT or FILE reads the standard input. WHEN is a date and time such as `2030-01-04T01:00`. Without an offset it is the local time of this Mac. TIME is a number with `m`, `h` or `d`, for example `15m`.
 
-The command finds the project from the T3 thread or from the current folder, also in a git worktree. `--project` selects another one by name, prefix, id or path. `kanban projects` lists the projects with an orchestrator chat first. It also lists a project that is gone in T3 Code, as long as it has open tickets. You can select it, but not create tickets in it. `--json` prints the full object. `--thread` replaces the thread id from `T3CODE_THREAD_ID`.
+The command finds the project from the T3 thread or from the current folder, also in a git worktree. `--project` selects another one by name, prefix, id or path. `kanban projects` lists the projects with an orchestrator chat first, and in both groups the project that you opened last in the web app is the first one. It also lists a project that is gone in T3 Code, as long as it has open tickets. You can select it, but not create tickets in it. `--json` prints the full object. `--thread` replaces the thread id from `T3CODE_THREAD_ID`.
 
 | Exit code | Meaning |
 |---|---|

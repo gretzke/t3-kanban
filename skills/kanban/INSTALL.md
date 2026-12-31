@@ -55,7 +55,7 @@ Check: start a new agent session. The skill list contains `kanban` and `orchestr
 
 ## 4. Connect the projects
 
-Each project has one orchestrator chat. It gets the new tickets and the comments of the user. Only the user makes a chat the orchestrator: the user chooses it in the web app, or tells a chat that it is the orchestrator now. This chat then runs `kanban orchestrator register`. Do not register a chat for another reason.
+Each project has one orchestrator chat. It gets the new tickets and the comments of the user. Only the user makes a chat the orchestrator: the user chooses it in the web app, or tells a chat that it is the orchestrator now. This chat then runs `kanban orchestrator register --user-asked`. The option states a fact: the user said it in this chat. Do not register a chat for another reason.
 
 Check: `kanban orchestrator` prints the chat.
 
