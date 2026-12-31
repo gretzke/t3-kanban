@@ -172,7 +172,9 @@ export function renewOrHandOver(app: App, actor: Actor, project: ProjectRow): Ha
     if (area.dispatcher !== threadId) throw forbidden(`Only the dispatcher of ${areaLabel(app, area)} can hand over.`)
     if (hasHandedOver(app, area, threadId)) return handOverText(app.command)
     if (hasOpenWake(app, area, threadId)) return renewText()
-    const command = renewalCommand(app.t3db.driverOf(threadId))
+    const driver = app.t3db.driverOf(threadId)
+    if (driver === undefined) throw new AppError('unavailable', UNREADABLE)
+    const command = renewalCommand(driver)
     if (command === null) {
       handOver(app, threadId)
       return handOverText(app.command)

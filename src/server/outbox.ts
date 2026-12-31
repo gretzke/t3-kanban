@@ -1898,7 +1898,9 @@ function endOf(app: App, message: MessageRow): End | null {
 function fullContextOf(app: App, threadId: string): Extract<End, { receiver: 'dispatcher' }>['full'] {
   const context = app.t3db.contextOfThread(threadId)
   if (context === null || context.usedTokens < app.config.dispatcherMaxTokens || pauseOf(app, threadId)) return null
-  return { tokens: context.usedTokens, renews: renewalCommand(app.t3db.driverOf(threadId)) !== null }
+  const driver = app.t3db.driverOf(threadId)
+  // The next message can say which way the dispatcher has to go.
+  return driver === undefined ? null : { tokens: context.usedTokens, renews: renewalCommand(driver) !== null }
 }
 
 /** The time since the last renewal of a dispatcher and until the next one. Null if one is possible now. */

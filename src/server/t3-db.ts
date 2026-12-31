@@ -211,13 +211,17 @@ export class T3Db {
     }, MESSAGE_QUERIES)
   }
 
-  /** The kind of provider that runs the thread, for example codex. Null if it is not known. */
-  driverOf(threadId: string): string | null {
-    return this.#useThreads((database) => {
+  /**
+   * The kind of provider that runs the thread, for example codex. Null if T3 Code does not say it, undefined if it cannot
+   * be read.
+   */
+  driverOf(threadId: string): string | null | undefined {
+    const provider = this.#useThreads((database) => {
       const id = providerThreadOf(database, threadId)
-      const provider = id ? (database.prepare(DRIVER_QUERIES.driver).get(id) as { driver: string | null }) : undefined
-      return provider?.driver ?? null
+      const row = id ? database.prepare(DRIVER_QUERIES.driver).get(id) : undefined
+      return { driver: (row as { driver: string | null } | undefined)?.driver ?? null }
     }, DRIVER_QUERIES)
+    return provider?.driver
   }
 
   /** The only place that decides the state of a chat. A thread is not in the map if its state is not known. */

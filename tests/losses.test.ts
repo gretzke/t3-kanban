@@ -136,7 +136,7 @@ test('the driver, the first task and a command in a thread', (t) => {
   agents.setDriver(CHAT, 'codex')
   agents.setTasks(CHAT, [], at(1))
   agents.setDriver('other', 'claudeAgent')
-  assert.deepEqual([CHAT, 'other'].map((id) => renewalCommand(db.driverOf(id))), ['/compact', '/clear'])
+  assert.deepEqual([CHAT, 'other'].map((id) => renewalCommand(db.driverOf(id)!)), ['/compact', '/clear'])
   assert.deepEqual([renewalCommand('other'), renewalCommand(null)], [null, null])
 
   const start = new Date().toISOString()

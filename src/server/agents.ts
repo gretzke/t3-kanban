@@ -217,8 +217,11 @@ function takeBackHandover(app: App, area: WatchedArea, dispatcher: DispatcherRow
   const { thread_id: id } = dispatcher
   if (app.t3db.chatState(id) === 'gone') return saveLoss(app, id, goneLoss(app.t3db.lastTurn(id)))
   if (!canWake(app, area)) return
+  const driver = app.t3db.driverOf(id)
+  // The next check can read it.
+  if (driver === undefined) return
   endLoss(app, dispatcher)
-  addWake(app, area, id, 'no_successor', renewalCommand(app.t3db.driverOf(id)))
+  addWake(app, area, id, 'no_successor', renewalCommand(driver))
 }
 
 /** The context stays, because it has work that is in no ticket yet. */
