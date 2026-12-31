@@ -409,6 +409,8 @@ function laneHeight(element: HTMLElement | null) {
   if (!element) return
   const grid = element.parentElement!
   const property = element.classList.contains('todo') ? '--todo-height' : '--decisions-height'
+  // Back restores the page scroll before the first ResizeObserver callback.
+  grid.style.setProperty(property, element.getBoundingClientRect().height + 'px')
   const observer = new ResizeObserver(([entry]) => {
     grid.style.setProperty(property, entry.borderBoxSize[0].blockSize + 'px')
   })
@@ -838,7 +840,6 @@ function Decisions({
 }
 
 export function Board() {
-  // Put the question ahead of Review in the phone's reading and tab order.
   const phone = useMediaQuery('(max-width: 759px)')
   const wide = useMediaQuery('(min-width: 1080px)')
   const search = boardSearch.value
@@ -851,7 +852,7 @@ export function Board() {
   useEffect(() => {
     if (moved && lastMove.peek() === moved) lastMove.value = null
   }, [moved])
-  const single = !!project.value && !grouped.value
+  const sideQuestion = wide && !grouped.value
   const query = search.trim()
   const { tickets: all, visible, related, issues, family, matchesQuestion } = boardContent.value
   const open = openQuestions(related)
@@ -866,9 +867,9 @@ export function Board() {
     questions.value?.find((q) => q.key === sheet),
   )
   const statuses = new Set(visible.map((t) => t.status))
-  const docs = single ? family.filter((t) => t.docCount > 0) : []
-  const answers = single ? related.filter((q) => q.answer) : []
-  const hasHistory = !!(docs.length || answers.length)
+  const docs = project.value ? family.filter((t) => t.docCount > 0) : []
+  const answers = project.value ? related.filter((q) => q.answer) : []
+  const history = (docs.length || answers.length) ? <ProjectHistory docs={docs} answers={answers} /> : null
   // Keep the board in the same layout until the answer receipt clears.
   const pinnedClosed = current && current.status !== 'open'
   const sparse = !grouped.value && !query && !tag.value && visible.length + open.length + (pinnedClosed ? 1 : 0) <= 4
@@ -890,7 +891,7 @@ export function Board() {
       <Filters tickets={all} issues={issues} search={search} setSearch={setSearch}>
         {phone && question}
       </Filters>
-      {phone && statuses.size > 1 && <ColumnLinks tickets={visible} />}
+      {phone && !grouped.value && statuses.size > 1 && <ColumnLinks tickets={visible} />}
       <StandingList
         phone={phone}
         key={project.value}
@@ -933,8 +934,8 @@ export function Board() {
           class={grouped.value ? 'workspace grouped' : 'workspace'}
           data-sparse={sparse || undefined}
         >
-          {!phone && !sections.length && question}
-          {sections.map((group, index) => {
+          {!phone && !sideQuestion && question}
+          {sections.map((group) => {
             const column = (status: Status, measure = false) => {
               const tickets = group.tickets.filter((t) => t.status === status)
               return tickets.length ? (
@@ -946,8 +947,21 @@ export function Board() {
             const running = column('in_progress')
             const review = column('review')
             const done = column('done')
-            const decisions = !phone && index === 0 && question
-            const lanes = [todo || backlog, running, decisions || review || done || hasHistory].filter(Boolean).length
+            const decisions = sideQuestion && question
+            const historyHere = !grouped.value && history
+            const finished = (done || historyHere) && (
+              <div class="finished">
+                {done}
+                {historyHere}
+              </div>
+            )
+            const upperRight = (decisions || review) && (
+              <div ref={wide && finished ? laneHeight : undefined} class="decisions">
+                {decisions}
+                {review}
+              </div>
+            )
+            const lanes = [todo || backlog, running, upperRight || finished].filter(Boolean).length
             return (
               <div key={group.label} class={group.label ? 'tag-group' : undefined}>
                 {group.label && (
@@ -957,25 +971,16 @@ export function Board() {
                   </h2>
                 )}
                 <div class="columns" data-lanes={lanes}>
-                  {todo}
+                  {todo || (wide && backlog)}
                   {running}
-                  {(decisions || review) && (
-                    <div ref={wide && (done || hasHistory) ? laneHeight : undefined} class="decisions">
-                      {decisions}
-                      {review}
-                    </div>
-                  )}
-                  {backlog}
-                  {(done || hasHistory) && (
-                    <div class="finished">
-                      {done}
-                      {hasHistory && <ProjectHistory docs={docs} answers={answers} />}
-                    </div>
-                  )}
+                  {upperRight || (wide && finished)}
+                  {(!wide || todo) && backlog}
+                  {(!wide || upperRight) && finished}
                 </div>
               </div>
             )
           })}
+          {grouped.value && history}
         </div>
       )}
       {active && (
