@@ -13,7 +13,7 @@ import {
 } from './state.ts'
 import { tagsOf } from './logic.ts'
 import { Icon } from './icons.tsx'
-import { Project, projectItems, Dial, dateLabel, ProgressMark } from './common.tsx'
+import { Project, projectItems, Dial, dateLabel, ProgressMark, useKeptOrder } from './common.tsx'
 
 function ArchiveSetting() {
   const pending = preferences.pending.value.archiveDoneDays
@@ -43,6 +43,7 @@ function ArchiveSetting() {
 
 function Filters() {
   const [values, setValues] = useState(archiveQuery.value)
+  const listed = useKeptOrder(projects.value)
   useEffect(() => {
     if (values === archiveQuery.value) return
     const timer = window.setTimeout(() => {
@@ -71,7 +72,7 @@ function Filters() {
           <Icon name="board" size={18} />
           All projects
         </button>
-        {projectItems(projects.value, (p) => (
+        {projectItems(listed, (p) => (
           <button
             key={p.id}
             class="row"
@@ -89,7 +90,7 @@ function Filters() {
           onChange={(e) => setValues({ ...values, projectId: e.currentTarget.value })}
         >
           <option value="">All projects</option>
-          {projectItems(projects.value, (p) => (
+          {projectItems(listed, (p) => (
             <option key={p.id} value={p.id}>{p.label}</option>
           ))}
         </select>

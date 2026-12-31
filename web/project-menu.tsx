@@ -1,7 +1,7 @@
 import type { TargetedKeyboardEvent } from 'preact'
 import { useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { ChatControls } from './chat.tsx'
-import { Dial, Project, projectItems, Sheet, useMediaQuery } from './common.tsx'
+import { Dial, Project, projectItems, Sheet, useKeptOrder, useMediaQuery } from './common.tsx'
 import { Icon } from './icons.tsx'
 import { boardProjects, go, path, project, selectProject } from './state.ts'
 import './project-menu.css'
@@ -56,6 +56,7 @@ function ProjectList({ close }: { close: (restoreFocus?: boolean) => void }) {
   const overview = useRef<HTMLButtonElement>(null)
   const grid = useRef<HTMLDivElement>(null)
   const scroll = useRef(0)
+  const listed = useKeptOrder(boardProjects.value)
   useLayoutEffect(() => {
     if (document.activeElement === document.body && focused.current) {
       const target = focused.current.isConnected
@@ -95,7 +96,7 @@ function ProjectList({ close }: { close: (restoreFocus?: boolean) => void }) {
         ref={grid}
         onScroll={(event) => (scroll.current = event.currentTarget.scrollTop)}
       >
-        {projectItems(boardProjects.value, (p) => (
+        {projectItems(listed, (p) => (
           <div class="project-entry" key={p.id}>
             <button
               class="project-choice"

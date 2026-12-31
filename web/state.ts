@@ -71,7 +71,10 @@ effect(() => {
 export function selectProject(id: string) {
   project.value = id
   tag.value = ''
-  if (id) rememberProject(id)
+  if (!id) return
+  rememberProject(id)
+  // Only the order of the projects depends on it, so a failure does not matter.
+  api.opened(id).catch(() => {})
 }
 
 export function rememberProject(id: string) {

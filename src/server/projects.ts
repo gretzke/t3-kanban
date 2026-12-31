@@ -1,7 +1,7 @@
 import { realpathSync } from 'node:fs'
 import { basename, dirname, isAbsolute } from 'node:path'
 import { STATUSES, type AgentContext, type Project, type ProjectIcon, type Status, type ThreadRef } from '../shared/types.ts'
-import type { App } from './app.ts'
+import { requireHuman, type Actor, type App } from './app.ts'
 import { stateOfChat } from './chats.ts'
 import { now } from './db.ts'
 import { badRequest, notFound } from './errors.ts'
@@ -113,15 +113,25 @@ export function projectById(app: App, id: string): ProjectRow {
   return project
 }
 
+/** The user chose the board of this project. */
+export function openProject(app: App, actor: Actor, id: string): void {
+  requireHuman(actor)
+  const project = projectById(app, id)
+  app.db.tx(() => {
+    app.db.run('UPDATE projects SET last_opened_at = ? WHERE id = ?', now(), project.id)
+    app.db.changed('projects')
+  })
+}
+
 /**
  * Not archived or deleted in T3 Code, or with tickets, also archived ones. The projects with an orchestrator chat that
- * works come first.
+ * works come first. In both groups the project that the user opened last is the first one.
  */
 export function listProjects(app: App): Project[] {
   const rows = app.db.all<ListedProject>(
     `SELECT *, ${stateOfChat('orchestrator_thread_id')} AS chat_state FROM projects WHERE hidden = 0
        OR EXISTS (SELECT 1 FROM tickets WHERE project_id = projects.id)
-     ORDER BY chat_state IS 'live' DESC, title COLLATE NOCASE, prefix`,
+     ORDER BY chat_state IS 'live' DESC, last_opened_at DESC, title COLLATE NOCASE, prefix`,
   )
   const counts = ticketCounts(app)
   return rows.map((row) => toProject(app, row, rows, counts))

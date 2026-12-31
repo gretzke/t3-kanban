@@ -9,7 +9,7 @@ import {
   type Project as ProjectSummary,
 } from '../src/shared/types.ts'
 import { chatProject, act, board, ticket, back, moving, move, projects, ticketsByKey } from './state.ts'
-import { deliveryIssue, firstWithoutChat } from './logic.ts'
+import { deliveryIssue, firstWithoutChat, keepOrder } from './logic.ts'
 import { Icon, Mark, hasIcon } from './icons.tsx'
 import { formatDate } from './dates.ts'
 import { api } from './api.ts'
@@ -210,6 +210,15 @@ export function Project({ id }: { id: string }) {
     ),
     [id, p?.label, p?.prefix, p?.icon?.kind, p?.icon?.name, p?.icon?.color],
   )
+}
+
+// The user or another device can open a project while a list is open. The list takes the new order when it opens again.
+export function useKeptOrder(projects: ProjectSummary[]) {
+  const order = useRef<string[]>([])
+  const kept = keepOrder(projects, order.current)
+  const known = new Set(order.current)
+  order.current = [...order.current, ...kept.map((p) => p.id).filter((id) => !known.has(id))]
+  return kept
 }
 
 // One flat list with keys, so that a project keeps its element when it changes its group.

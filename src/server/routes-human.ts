@@ -41,6 +41,7 @@ import {
 } from './notifications.ts'
 import { projectThreads, setOrchestrator } from './orchestrator.ts'
 import { resolveDelivery, retryDelivery } from './outbox.ts'
+import { openProject } from './projects.ts'
 import { answerQuestion, deleteQuestion, getQuestion, listQuestions } from './questions.ts'
 import { MAX_ENDPOINT } from './push-endpoint.ts'
 import type { Push } from './push.ts'
@@ -155,6 +156,10 @@ export function humanRoutes(app: App, events: Events, push: Push): Route[] {
       return noContent()
     }),
 
+    route('POST', '/api/projects/:id/opened', ({ params }) => {
+      openProject(app, HUMAN, params[0]!)
+      return noContent()
+    }),
     route('GET', '/api/projects/:id/threads', async ({ params }) => ok(await projectThreads(app, params[0]!))),
     route('PUT', '/api/projects/:id/orchestrator', async ({ params, body }) =>
       ok(await setOrchestrator(app, HUMAN, params[0]!, threadIdField(await body()))),

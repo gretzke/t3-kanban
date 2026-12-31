@@ -52,6 +52,7 @@ import { Markdown } from './markdown.ts'
 import {
   Project,
   projectItems,
+  useKeptOrder,
   DeliveryState,
   Loading,
   Time,
@@ -239,6 +240,7 @@ function TicketForm({
   children?: ComponentChildren
 }) {
   const available = projects.value.filter((p) => !p.hidden)
+  const listed = useKeptOrder(available)
   const last = project.value || localStorage.getItem('project')
   const fallback =
     available.find((p) => p.id === last) ??
@@ -460,7 +462,7 @@ function TicketForm({
                         {available.length ? 'Choose project' : 'No projects'}
                       </option>
                     )}
-                    {projectItems(available, (p) => (
+                    {projectItems(listed, (p) => (
                       <option key={p.id} value={p.id}>{p.label}</option>
                     ))}
                   </select>

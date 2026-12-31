@@ -231,6 +231,16 @@ export function visibleOnBoard(
   return !p.hidden || tickets.some((t) => t.projectId === p.id && t.status !== 'done')
 }
 
+/**
+ * Keeps the order that an open list had. The projects with a chat still come first, so one that gets or loses its chat
+ * changes its group at once. New projects come last in their group, in the order of the server.
+ */
+export function keepOrder<T extends Pick<Project, 'id' | 'orchestrator'>>(projects: T[], order: string[]): T[] {
+  const places = new Map(order.map((id, index) => [id, index]))
+  const placeOf = (p: T) => places.get(p.id) ?? order.length
+  return [...projects].sort((a, b) => Number(!a.orchestrator) - Number(!b.orchestrator) || placeOf(a) - placeOf(b))
+}
+
 /** Where the projects without a chat start, or -1 if one of the two groups is empty. Expects the order of the server. */
 export function firstWithoutChat(projects: Pick<Project, 'orchestrator'>[]) {
   const index = projects.findIndex((p) => !p.orchestrator)
