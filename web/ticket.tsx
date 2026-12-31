@@ -144,6 +144,12 @@ export function NewTicket() {
     focusButton.current = false
     document.querySelector<HTMLElement>('.drafts-button')?.focus()
   }, [current])
+  // Without this the sheet opens again with the next draft.
+  useLayoutEffect(() => {
+    if (!isListOpen || count) return
+    setListOpen(false)
+    document.querySelector<HTMLElement>('.editor textarea.title')?.focus()
+  }, [count])
   function open(id: string) {
     focusButton.current = isListOpen && id !== openDraft
     setListOpen(false)
