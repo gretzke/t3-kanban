@@ -66,8 +66,8 @@ test('a database of version 6 keeps all rows, and refuses an active task without
   for (const [index, table] of tables.entries()) {
     const kept = db.all<Record<string, unknown>>(`SELECT * FROM ${table}`)
     for (const [number, row] of kept.entries()) {
-      const { standing_id: task, standing_version: version = null, dispatcher_thread_id: dispatcher = null, ...rest } = row
-      assert.equal(dispatcher, null)
+      const { standing_id: task, standing_version: version = null, dispatcher_thread_id: dispatcher = null, draft_id: draft = null, ...rest } = row
+      assert.deepEqual([dispatcher, draft], [null, null])
       if (table !== 'projects') assert.deepEqual([task, version], [null, null], table)
       assert.deepEqual({ ...rest }, { ...rows[index]![number] }, table)
     }
