@@ -50,7 +50,10 @@ export function shouldUploadPaste(text: string, files: ArrayLike<{ name: string 
 export function routePath(path: string, search = '') {
   const page = path.replace(/^\/(t|q|d|s)\/([^/]+)$/, (_, kind, key) => '/' + kind + '/' + key.toUpperCase())
   if (page === '/new') {
-    const parent = new URLSearchParams(search).get('parent')
+    const params = new URLSearchParams(search)
+    const draft = params.get('draft')
+    if (draft) return '/new?draft=' + encodeURIComponent(draft)
+    const parent = params.get('parent')
     if (parent) return '/new?parent=' + encodeURIComponent(parent.toUpperCase())
   }
   return page.startsWith('/d/') ? page + search : page

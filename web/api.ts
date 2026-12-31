@@ -17,6 +17,9 @@ import type {
   MoveTicketBody,
   AnswerBody,
   ApiError,
+  Draft,
+  ErrorCode,
+  SaveDraftBody,
   PushDevice,
   PushState,
   SubscribeBody,
@@ -24,19 +27,39 @@ import type {
 
 export class Failure extends Error {
   status: number
+  code: ErrorCode | undefined
   reason: string
   constructor(status: number, body?: ApiError) {
     super([body?.error?.message || 'Request failed (' + status + ')', body?.error?.hint].filter(Boolean).join(' '))
     this.status = status
+    this.code = body?.error?.code
     this.reason = body?.error?.message || this.message
   }
 }
 
-async function request<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
+/** Browsers refuse a larger body in a request that outlives its page. */
+const KEEPALIVE_BYTES = 60_000
+/** The form for a new ticket waits for these requests, and one without an end would block it. */
+const DRAFT_LIMIT_MS = 30_000
+
+interface RequestOptions {
+  outlivesPage?: boolean
+  hasLimit?: boolean
+}
+
+async function request<T>(
+  path: string,
+  method = 'GET',
+  body?: unknown,
+  { outlivesPage = false, hasLimit = outlivesPage }: RequestOptions = {},
+): Promise<T> {
+  const text = JSON.stringify(body)
   const response = await fetch('/api/' + path, {
     method,
     headers: method === 'GET' ? {} : { 'X-Kanban': '1', 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
+    body: text,
+    keepalive: outlivesPage && new TextEncoder().encode(text ?? '').length < KEEPALIVE_BYTES,
+    signal: hasLimit ? AbortSignal.timeout(DRAFT_LIMIT_MS) : null,
   })
   if (!response.ok) throw new Failure(response.status, await response.json().catch(() => undefined))
   return response.status === 204 ? (undefined as T) : response.json()
@@ -49,6 +72,17 @@ export const api = {
     request<StandingDetail>('standing/' + key + '/start', 'POST', { version }),
   standingAction: (key: string, action: 'run' | 'pause' | 'end', until?: string) =>
     request<StandingDetail>('standing/' + key + '/' + action, 'POST', { until }),
+  drafts: () => request<Draft[]>('drafts', 'GET', undefined, { hasLimit: true }),
+  draft: (id: string) => request<Draft>('drafts/' + encodeURIComponent(id), 'GET', undefined, { hasLimit: true }),
+  saveDraft: (id: string, body: SaveDraftBody) =>
+    request<Draft>('drafts/' + encodeURIComponent(id), 'PUT', body, { outlivesPage: true }),
+  deleteDraft: (id: string, version: number, writer: string, seq: number) =>
+    request<void>(
+      'drafts/' + encodeURIComponent(id) + '?version=' + version + '&writer=' + writer + '&seq=' + seq,
+      'DELETE',
+      undefined,
+      { outlivesPage: true },
+    ),
   state: () => request<BoardState>('state'),
   archive: (query: ArchiveQuery) =>
     request<TicketSummary[]>('archive?' + new URLSearchParams(query as Record<string, string>)),
@@ -68,7 +102,7 @@ export const api = {
   push: () => request<PushState>('push'),
   subscribe: (body: SubscribeBody) => request<PushDevice>('push/subscriptions', 'POST', body),
   unsubscribe: (hash: string) => request('push/subscriptions/' + hash, 'DELETE'),
-  create: (body: CreateTicketBody) => request<TicketDetail>('tickets', 'POST', body),
+  create: (body: CreateTicketBody) => request<TicketDetail>('tickets', 'POST', body, { hasLimit: !!body.draft }),
   edit: (key: string, body: EditTicketBody) => request<TicketDetail>('tickets/' + key, 'PATCH', body),
   tags: (key: string, tags: string[]) => request<TicketDetail>('tickets/' + key + '/tags', 'PUT', { tags }),
   move: (key: string, body: MoveTicketBody) => request<TicketDetail>('tickets/' + key + '/move', 'POST', body),

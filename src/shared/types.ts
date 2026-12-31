@@ -63,6 +63,9 @@ export const LIMITS = {
   startsPerDay: 500,
   checkLimitMinutes: 10,
   workerLimitMinutes: 120,
+  /** More than a ticket can have, because the form lets the user add more. */
+  draftTags: 1000,
+  draftFiles: 1000,
 } as const
 
 /** For the fields that a new standing task does not name. The config has the others. */
@@ -414,6 +417,32 @@ export interface StandingDetail extends StandingSummary {
   runs: StandingRun[]
 }
 
+/** What the form for a new ticket holds. It can be incomplete. */
+export interface DraftContent {
+  title: string
+  description: string
+  /** Empty if none is chosen. */
+  projectId: string
+  parentKey: string | null
+  status: Status
+  priority: Priority
+  /** The text of the date field, in the local time of the device: empty or 2030-01-04T09:00. */
+  startInput: string
+  tags: string[]
+  /** The unfinished text of the tag field. */
+  tagInput: string
+}
+
+/** GET /api/drafts gives all, the last changed first. Only the user has drafts. No agent route shows them. */
+export interface Draft extends DraftContent {
+  /** UUID, chosen by the browser. */
+  id: string
+  /** It grows with each stored change. */
+  version: number
+  files: Media[]
+  updatedAt: string
+}
+
 export type NotificationKind = 'question' | 'review' | 'delivery_failed'
 
 export interface Notification {
@@ -496,6 +525,8 @@ export type ErrorCode =
   | 'forbidden'
   | 'not_found'
   | 'conflict'
+  /** The draft changed, was deleted or became a ticket. */
+  | 'draft_conflict'
   | 'too_large'
   | 'unavailable'
   | 'internal'
@@ -504,7 +535,7 @@ export interface ApiError {
   error: { code: ErrorCode; message: string; hint?: string }
 }
 
-export type Topic = 'projects' | 'tickets' | 'questions' | 'notifications' | 'settings' | 'standing' | 'theme'
+export type Topic = 'projects' | 'tickets' | 'questions' | 'notifications' | 'settings' | 'standing' | 'theme' | 'drafts'
 
 /** Data of the SSE event "change" on GET /api/events. Missing keys mean: load all of that topic. */
 export interface ChangeEvent {
@@ -537,6 +568,19 @@ export interface CreateTicketBody {
   priority?: Priority
   tags?: string[]
   mediaIds?: string[]
+  /** The draft that becomes the ticket. It disappears together with the creation. */
+  draft?: { id: string; version: number }
+}
+
+/** PUT /api/drafts/:id. The answer has version 0 and no files if the files are gone and nothing else is in the draft. */
+export interface SaveDraftBody extends DraftContent {
+  /** The version that the browser knows. 0 for a new draft. */
+  baseVersion: number
+  /** UUID of the form that writes. */
+  writer: string
+  /** Grows with each request of the form, so that a late one cannot replace newer text. */
+  seq: number
+  mediaIds: string[]
 }
 
 /** PATCH /api/tickets/:key */

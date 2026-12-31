@@ -105,8 +105,9 @@ test('the update of a database of version 3 keeps all rows, and the database gua
   assert.ok(tickets!.every(({ priority }) => priority === 'medium'))
   assert.ok(items!.every(({ is_change: isChange }) => isChange === 0))
   assert.ok(tickets!.every(({ standing_id: id, standing_version: version }) => id === null && version === null))
+  assert.ok(tickets!.every(({ draft_id: draft }) => draft === null))
   const without = (key: string, list: Record<string, unknown>[]) => list.map(({ [key]: _, ...row }) => row)
-  const oldTickets = ['priority', 'start_at', 'standing_id', 'standing_version'].reduce((list, key) => without(key, list), tickets!)
+  const oldTickets = ['priority', 'start_at', 'standing_id', 'standing_version', 'draft_id'].reduce((list, key) => without(key, list), tickets!)
   assert.deepEqual(
     [
       without('dispatcher_thread_id', projects!),

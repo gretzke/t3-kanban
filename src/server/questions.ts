@@ -152,7 +152,8 @@ function insertQuestion(
     input.blocking ? 1 : 0,
     now(),
   )
-  assignMedia(app, input.mediaIds, 'question_id', number)
+  // Only agents and workers ask.
+  assignMedia(app, { type: 'agent', threadId: from.threadId }, input.mediaIds, 'question_id', number)
   notifyQuestion(app, { number, projectId, text: input.question }, projectLabel(app, projectId))
   const row = questionByNumber(app, number)
   reportChange(app, row)

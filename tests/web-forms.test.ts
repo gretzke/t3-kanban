@@ -4,9 +4,9 @@ import type { Media, TicketDetail } from '../src/shared/types.ts'
 import { Failure } from '../web/api.ts'
 import {
   availableProject,
+  blankContent,
   commentDraft,
   createRequest,
-  draft,
   editBaseline,
   mergeTags,
   needsExactRetry,
@@ -22,31 +22,23 @@ test('ambiguous submissions lock the exact request, rejected ones stay editable'
   assert.equal(needsExactRetry(new TypeError('Network interruption')), true)
   for (const status of [500, 502, 503]) assert.equal(needsExactRetry(new Failure(status)), true)
   for (const status of [400, 403, 409, 413]) assert.equal(needsExactRetry(new Failure(status)), false)
-  const data = { ...draft('A', null), ...original }
-  const { clientId, title, projectId } = data
-  const retry = { clientId, title, projectId, mediaIds: ['photo'] }
-  const saved = JSON.stringify({ ...data, retry })
-  assert.equal(draft('B', saved).clientId, clientId)
-  assert.deepEqual(draft('B', saved).retry, retry)
+  const clientId = 'original'
   const comment = { clientId, body: 'My comment', mediaIds: ['clip'] }
   assert.equal(commentDraft(JSON.stringify({ clientId, files: [], retry: comment })).clientId, clientId)
   assert.deepEqual(commentDraft(JSON.stringify({ clientId, files: [], retry: comment })).retry, comment)
+  const saved = JSON.stringify({ clientId, files: [], retry: comment })
   assert.equal(sameIntent(saved, clientId), true)
-  assert.equal(sameIntent(saved, draft('B', null).clientId), false)
+  assert.equal(sameIntent(saved, 'another'), false)
   assert.equal(sameIntent(null, clientId), false)
 })
 
-test('a draft keeps its priority, and one without or with an unknown priority gets medium', () => {
-  const data = draft('A', null)
+test('a creation sends the priority and the unfinished tag', () => {
+  const data = { ...blankContent('A'), title: 'Crash', tags: ['oven'], tagInput: ' heat ' }
   assert.equal(data.priority, 'medium')
-  const { priority: _, ...old } = data
-  assert.equal(draft('A', JSON.stringify(old)).priority, 'medium')
-  assert.equal(draft('A', JSON.stringify({ ...data, priority: 'asap' })).priority, 'medium')
-  const saved = draft('A', JSON.stringify({ ...data, title: 'Crash', priority: 'urgent' }))
-  assert.equal(saved.priority, 'urgent')
-  const intent = createRequest(saved, 'A', undefined, [], false)
+  const intent = createRequest({ ...data, priority: 'urgent' }, 'A', undefined, [], false, 'client')
   assert.ok('request' in intent)
   assert.equal(intent.request.priority, 'urgent')
+  assert.deepEqual(intent.request.tags, ['oven', 'heat'])
 })
 
 test('editable comments restore with a separate id in each tab', () => {
@@ -81,8 +73,7 @@ test('restoring an upload at the 24-hour boundary keeps only unexpired files', (
   const now = Date.now()
   const files = [0, 1, 24, 25].map((h) => ({ id: String(h), createdAt: new Date(now - h * 3600000).toISOString() }))
   assert.deepEqual(recentFiles(files as Media[], now), files.slice(0, 2))
-  const saved = JSON.stringify({ ...draft('A', null), files })
-  assert.deepEqual(draft('A', saved).files, files.slice(0, 2))
+  const saved = JSON.stringify({ clientId: 'original', files })
   assert.deepEqual(commentDraft(saved).files, files.slice(0, 2))
 })
 
@@ -108,7 +99,7 @@ test('declining a conflict does not save other steps', async () => {
   const base = editBaseline(original)
   const live = { ...original, title: 'Remote' } as TicketDetail
   const client = { ticket: async () => live, ...unusedWrites }
-  const local = { ...draft('A', null), ...original, title: 'My title', tags: ['new'] }
+  const local = { ...blankContent('A'), ...original, title: 'My title', tags: ['new'] }
   assert.equal(await saveEdit('A-1', base, local, [], () => false, client), false)
   assert.deepEqual(base, original)
 })
@@ -138,7 +129,7 @@ test('a partial save advances each baseline and skips files already attached', a
       throw new Error('reply lost')
     },
   }
-  const data = { ...draft('A', null), ...original, title: 'Updated', tags: ['red', 'local'] }
+  const data = { ...blankContent('A'), ...original, title: 'Updated', tags: ['red', 'local'] }
   const save = () => saveEdit('A-1', base, data, files, () => assert.fail('no conflict'), client)
   await assert.rejects(save(), /tags failed/)
   assert.equal(base.title, 'Updated')
@@ -159,7 +150,7 @@ test('a partial save advances each baseline and skips files already attached', a
 
 test('reverting a lost PATCH compares against the live write and still detects a third value', async () => {
   const base = editBaseline(original)
-  const data = { ...draft('A', null), ...original, title: 'Attempt', description: 'Edited' }
+  const data = { ...blankContent('A'), ...original, title: 'Attempt', description: 'Edited' }
   let live = { ...original, media: [] } as unknown as TicketDetail
   const client = {
     ...unusedWrites,
@@ -184,7 +175,7 @@ test('reverting a lost PATCH compares against the live write and still detects a
 test('reverting a lost tag PUT restores only the touched memberships', async () => {
   const base = editBaseline(original)
   let live = { ...original, tags: ['red', 'blue', 'remote'], media: [] } as unknown as TicketDetail
-  const data = { ...draft('A', null), ...original, tags: ['blue', '#New Tag'] }
+  const data = { ...blankContent('A'), ...original, tags: ['blue', '#New Tag'] }
   const client = {
     ...unusedWrites,
     ticket: async () => live,

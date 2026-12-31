@@ -18,6 +18,7 @@ import { requireThread, type Actor, type App } from './app.ts'
 import { commitsOfTicket } from './commits.ts'
 import { now } from './db.ts'
 import { docsOfTicket } from './docs.ts'
+import { takeDraft } from './drafts.ts'
 import { badRequest, conflict, notFound } from './errors.ts'
 import { statusLabel, type DeleteOptions } from './input.ts'
 import { assignMedia, mediaOf, removeFilesAfterCommit, toMedia, type MediaRow } from './media.ts'
@@ -283,6 +284,8 @@ export interface NewTicket {
   tags: string[]
   mediaIds: string[]
   claim: boolean
+  /** The draft that becomes the ticket. Only the user has drafts. */
+  draft?: { id: string; version: number } | undefined
   /** The standing task whose worker makes the ticket, with its approved version. */
   standing?: { id: number; version: number }
 }
@@ -291,6 +294,7 @@ export function createTicket(app: App, actor: Actor, input: NewTicket): TicketDe
   return app.db.tx(() => {
     const earlier = input.clientId && idOfClient(app, 'tickets', input.clientId)
     if (earlier) return ticketDetail(app, actor, earlier)
+    if (input.draft) takeDraft(app, actor, input.draft.id, input.draft.version)
     const { startAt = null } = input
     if (startAt !== null) {
       if (input.claim) throw badRequest('A ticket with a start time cannot be claimed now')
@@ -308,8 +312,8 @@ export function createTicket(app: App, actor: Actor, input: NewTicket): TicketDe
     const id = app.db.insert(
       `INSERT INTO tickets (project_id, number, title, description, status, position, created_by, created_by_thread,
          client_id, created_at, updated_at, status_changed_at, done_at, parent_id, start_at, priority,
-         standing_id, standing_version)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         standing_id, standing_version, draft_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       project.id,
       number,
       input.title,
@@ -328,9 +332,10 @@ export function createTicket(app: App, actor: Actor, input: NewTicket): TicketDe
       input.priority ?? 'medium',
       input.standing?.id ?? null,
       input.standing?.version ?? null,
+      input.draft?.id ?? null,
     )
     insertTags(app, { id, project_id: project.id }, input.tags.map(normalizeTag))
-    assignMedia(app, input.mediaIds, 'ticket_id', id)
+    assignMedia(app, actor, input.mediaIds, 'ticket_id', id)
     if (actor.type === 'human') {
       app.db.run('UPDATE projects SET last_used_at = ? WHERE id = ?', time, project.id)
       if (input.status === 'todo') addTicketItem(app, { id, project_id: project.id })
@@ -438,7 +443,7 @@ export function attachMedia(app: App, actor: Actor, key: string, mediaIds: strin
   if (mediaIds.length === 0) throw badRequest('"mediaIds" must not be empty')
   return app.db.tx(() => {
     const ticket = ticketByKey(app, key)
-    assignMedia(app, mediaIds, 'ticket_id', ticket.id)
+    assignMedia(app, actor, mediaIds, 'ticket_id', ticket.id)
     touchTicket(app, ticket)
     return ticketDetail(app, actor, ticket.id)
   })
@@ -724,7 +729,7 @@ function insertComment(app: App, actor: Actor, ticket: TicketRow, input: NewComm
     input.clientId,
     now(),
   )
-  assignMedia(app, input.mediaIds, 'comment_id', id)
+  assignMedia(app, actor, input.mediaIds, 'comment_id', id)
   if (actor.type === 'human') addCommentItem(app, ticket, id)
   touchTicket(app, ticket)
   return id

@@ -41,6 +41,7 @@ const STATUS_OF: Record<ErrorCode, number> = {
   forbidden: 403,
   not_found: 404,
   conflict: 409,
+  draft_conflict: 409,
   too_large: 413,
   unavailable: 503,
   internal: 500,
