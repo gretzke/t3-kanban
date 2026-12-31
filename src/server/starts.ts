@@ -1,6 +1,6 @@
 import type { App } from './app.ts'
 import { now } from './db.ts'
-import { notifyNotStarted, readStartNotification } from './notifications.ts'
+import { notifyNotStarted, endStartNotification } from './notifications.ts'
 import type { Step } from './start-step.ts'
 
 /**
@@ -47,7 +47,7 @@ export function sendsOfStart(app: App, ticketId: number): number | undefined {
 }
 
 export function endStart(app: App, ticketId: number): void {
-  if (app.db.run('DELETE FROM starts WHERE ticket_id = ?', ticketId) > 0) readStartNotification(app, ticketId)
+  if (app.db.run('DELETE FROM starts WHERE ticket_id = ?', ticketId) > 0) endStartNotification(app, ticketId)
 }
 
 export function startsOfProject(app: App, projectId: string): StartRow[] {

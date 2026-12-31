@@ -26,10 +26,10 @@ import {
   type TicketStart,
 } from './messages.ts'
 import {
-  closeDeliveryNotifications,
+  endDeliveryNotifications,
   moveDeliveryNotifications,
   notifyNotDelivered,
-  readDeliveryNotifications,
+  releaseDeliveryNotifications,
 } from './notifications.ts'
 import { projectById, projectLabel, showThread, threadRef } from './projects.ts'
 import { answerOf, questionByNumber } from './questions.ts'
@@ -433,9 +433,9 @@ export function dropStaleItems(app: App, messageId: number, arrivalChecked = fal
     now(),
     messageId,
   )
-  if (cancelled > 0) readDeliveryNotifications(app, messageId)
+  if (cancelled > 0) endDeliveryNotifications(app, messageId)
   else if (isOnlyArchived(app, messageId)) {
-    closeDeliveryNotifications(app, messageId)
+    releaseDeliveryNotifications(app, messageId)
     // After a restore the count to the next notification starts again.
     app.db.run('UPDATE messages SET failures = 0 WHERE id = ?', messageId)
   }
@@ -1165,7 +1165,7 @@ function finish(app: App, message: MessageRow, state: 'sent' | 'failed' | 'uncer
     message.id,
   )
   if (state === 'failed') dropStaleItems(app, message.id)
-  if (state === 'sent') readDeliveryNotifications(app, message.id)
+  if (state === 'sent') endDeliveryNotifications(app, message.id)
   else {
     if (message.news === 'starts') for (const start of startsOfMessage(app, message.id)) makeLate(app, start.ticket_id)
     notifyUser(app, message.id)

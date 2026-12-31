@@ -2,13 +2,13 @@ import { lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { localTime } from '../shared/time.ts'
+import { dayOf } from '../shared/time.ts'
 import { CHECK_LIMITS, type Answer, type StandingCheck, type StandingContent, type StandingOutcome } from '../shared/types.ts'
 import type { App } from './app.ts'
 import { endLeftCommand, newRunReference, runCommand, type CommandResult, type RunningCommand } from './command.ts'
 import { messageOf } from './errors.ts'
 import { cutToLine } from './input.ts'
-import { notifyStandingFailed, notifyStandingLimit } from './notifications.ts'
+import { endStandingLimits, notifyStandingFailed, notifyStandingLimit } from './notifications.ts'
 import { addTicketItem } from './outbox.ts'
 import { refreshProjects } from './projects.ts'
 import { answerOf, askStandingQuestion, optionsOf, questionByNumber } from './questions.ts'
@@ -91,6 +91,7 @@ export function createStandingRunner(app: App, clock: () => Date = () => new Dat
     if (isStopped) return
     try {
       endHolds(app, time)
+      endStandingLimits(app, dayOf(time))
       const tasks = activeTasks(app).filter(({ id, run_ref }) => run_ref === null && !places.has(id))
       for (const task of tasks) tellDayLimit(app, task, time)
       const due = tasks.flatMap((task) => {
@@ -266,7 +267,7 @@ function latest(a: string, b: string | null): string {
 
 function tellDayLimit(app: App, task: ActiveTask, time: Date): void {
   if (!wantsWorker(task, time) || startsOfDay(app, task.id, time) < task.max_starts) return
-  app.db.tx(() => notifyStandingLimit(app, task, task.max_starts, localTime(time).slice(0, 10)))
+  app.db.tx(() => notifyStandingLimit(app, task, task.max_starts, dayOf(time)))
 }
 
 function endHolds(app: App, time: Date): void {

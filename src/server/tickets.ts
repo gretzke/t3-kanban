@@ -22,7 +22,7 @@ import { takeDraft } from './drafts.ts'
 import { badRequest, conflict, notFound } from './errors.ts'
 import { statusLabel, type DeleteOptions } from './input.ts'
 import { assignMedia, mediaOf, removeFilesAfterCommit, toMedia, type MediaRow } from './media.ts'
-import { boardCounts, notifyReview } from './notifications.ts'
+import { boardCounts, endReviewNotification, notifyReview } from './notifications.ts'
 import {
   addCommentItem,
   addTicketItem,
@@ -580,6 +580,7 @@ function setStatus(app: App, ticket: TicketRow, status: Status, position: number
       { status, position, time, id: ticket.id },
     )
     endStart(app, ticket.id)
+    if (ticket.status === 'review') endReviewNotification(app, ticket.id)
     if (status === 'todo' || status === 'backlog') {
       // The ticket is free again. The orchestrator chat decides who works on it.
       app.db.run('UPDATE tickets SET thread_id = NULL, claimed_at = NULL WHERE id = ?', ticket.id)
