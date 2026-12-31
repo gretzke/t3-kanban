@@ -8,6 +8,7 @@ import {
   countWake,
   currentDispatcher,
   goneLoss,
+  hasWorkedSinceWake,
   isStarting,
   MAX_WAKES,
   nextLoss,
@@ -18,7 +19,7 @@ import {
   type DispatcherRow,
   type DispatcherTree,
 } from './losses.ts'
-import { addStall, addWake, agentsNow, endLoss, hasOpenWake } from './outbox.ts'
+import { addStall, addWake, agentsNow, endLoss } from './outbox.ts'
 import { threadRef, type ProjectRow } from './projects.ts'
 import { isAwake, stallOf } from './stalls.ts'
 import { ACTIVE_STATUSES, SchemaError, type T3Agent } from './t3-agents.ts'
@@ -185,16 +186,16 @@ function checkDispatcher(app: App, area: WatchedArea, agents: T3Agent[] | null, 
   const { timing } = app.config
   // Both reads have their own moment, and a new run can start between them.
   const stall = agent && agent.run.id === turn.run?.id ? stallOf(agent, time, awakeSince, timing) : null
+  const hasWorked = dispatcher.wakes > 0 && hasWorkedSinceWake(app, dispatcher)
+  // Without it the board does not know which failures the wakes were for.
+  if (hasWorked === null) return
   app.db.tx(() => {
+    if (hasWorked) resetWakes(app, area, dispatcher.thread_id)
     const loss = nextLoss(dispatcher, turn, stall, time, awakeSince, timing)
     if (loss === 'back') endLoss(app, dispatcher)
     else if (loss && loss !== 'wait') saveLoss(app, dispatcher.thread_id, loss)
     const current = currentDispatcher(app, dispatcher.thread_id)!
-    if (current.lost_reason === null) {
-      const hasCompleted = turn.run?.status === 'completed' && !hasOpenWake(app, area, current.thread_id)
-      if (current.wakes > 0 && hasCompleted) resetWakes(app, current.thread_id)
-      return
-    }
+    if (current.lost_reason === null) return
     if (loss !== 'wait') wakeAfterFailure(app, area, current, time)
     // The time alone changes what the board shows of a start.
     if (current.wake_id !== null || current.alert_id !== null) reportReceivers(app)

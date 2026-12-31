@@ -90,6 +90,9 @@ export const THREAD_QUERIES = {
   activity: AGENT_QUERIES.activity,
   /** Only the runs that wait in the queue. */
   queuedRun: `SELECT 1 FROM orchestration_v2_projection_runs WHERE thread_id = ? AND status = 'queued' LIMIT 1`,
+  /** A turn completed after this time. */
+  completed: `SELECT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs
+    WHERE thread_id = ? AND status = 'completed' AND completed_at > ?) AS found`,
   /** How a run ended. */
   end: `SELECT EXISTS (SELECT 1 FROM orchestration_v2_projection_turn_items
          WHERE thread_id = :thread AND run_id = :run AND type = 'run_interrupt_request') AS stopped,
@@ -222,6 +225,14 @@ export class T3Db {
       return { driver: (row as { driver: string | null } | undefined)?.driver ?? null }
     }, DRIVER_QUERIES)
     return provider?.driver
+  }
+
+  /** Whether a turn of the thread completed after this time. Null if it cannot be read. */
+  hasCompletedSince(threadId: string, since: string): boolean | null {
+    return this.#useThreads((database) => {
+      const { found } = database.prepare(THREAD_QUERIES.completed).get(threadId, since) as { found: number }
+      return found === 1
+    })
   }
 
   /** The only place that decides the state of a chat. A thread is not in the map if its state is not known. */

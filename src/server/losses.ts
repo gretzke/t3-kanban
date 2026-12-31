@@ -252,20 +252,38 @@ export function countWake(app: App, threadId: string): void {
   app.db.run('UPDATE dispatchers SET wakes = wakes + 1 WHERE thread_id = ?', threadId)
 }
 
-/** A turn of the dispatcher completed, so the next failure is a new one. */
-export function resetWakes(app: App, threadId: string): void {
+/**
+ * A turn completed since the last wake, so the next failure is a new one. The only definition of that. Other runs can
+ * follow between two checks, so the last run does not tell it. Null if it cannot be read.
+ */
+export function hasWorkedSinceWake(app: App, { thread_id: id, wake_id: wakeId }: DispatcherRow): boolean | null {
+  const wake = app.db.get<{ since: string }>('SELECT COALESCE(attempt_at, created_at) AS since FROM messages WHERE id = ?', wakeId)
+  return app.t3db.hasCompletedSince(id, wake?.since ?? '')
+}
+
+/** A wake that still waits was for the failure before the turn that completed. */
+export function resetWakes(app: App, area: AreaId, threadId: string): void {
   app.db.run('UPDATE dispatchers SET wakes = 0 WHERE thread_id = ?', threadId)
+  cancelFailedWake(app, area)
+}
+
+/** The first condition for the state is the one of the index, because the table keeps all old messages. */
+const cancelWaiting = (condition: string) => `UPDATE messages SET state = 'cancelled', error = NULL, waits_for_input = 0, updated_at = ?
+  WHERE project_id = ? AND sub_project_id IS ? AND state IN ('pending', 'sending') AND state = 'pending' AND ${condition}`
+
+export const CANCEL_WAKES = {
+  all: cancelWaiting("news IN ('clear', 'wake')"),
+  failed: cancelWaiting("news = 'wake' AND body = 'failed'"),
 }
 
 /** The area gets another dispatcher or none, or its dispatcher is gone, so nobody waits for these messages any more. */
 export function cancelWakes(app: App, { projectId, subProjectId }: AreaId): void {
-  app.db.run(
-    `UPDATE messages SET state = 'cancelled', error = NULL, waits_for_input = 0, updated_at = ?
-     WHERE project_id = ? AND sub_project_id IS ? AND news IN ('clear', 'wake') AND state = 'pending'`,
-    now(),
-    projectId,
-    subProjectId,
-  )
+  app.db.run(CANCEL_WAKES.all, now(), projectId, subProjectId)
+}
+
+/** The dispatcher works again, so it needs no wake after its failed turn. */
+export function cancelFailedWake(app: App, { projectId, subProjectId }: AreaId): void {
+  if (app.db.run(CANCEL_WAKES.failed, now(), projectId, subProjectId) > 0) reportReceivers(app)
 }
 
 /** Who gets the messages changed, or the reason why they wait, or whether the board shows it. */
