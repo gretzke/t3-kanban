@@ -152,7 +152,7 @@ test('a board message that waits for its next try holds back the next one', asyn
   assert.match(two!, /Tickets in Todo:\n- DEMO-2 Second\n\n/)
 })
 
-test('a notification follows the tickets that are left in the message, and is read without any', async (t) => {
+test('a notification follows the tickets that are left in the message, and goes without any', async (t) => {
   const board = await Board.create(t, { timing: { quietMs: 1500, quietMaxMs: 60_000 } })
   await board.registerChat()
   board.t3.behave({ show: { fail: 'before' } })
@@ -171,7 +171,7 @@ test('a notification follows the tickets that are left in the message, and is re
   await board.web('DELETE', `/api/tickets/${b}`)
   assert.deepEqual(await shown(), [c, `${c} C`, true])
   await board.move(c, 'backlog')
-  assert.deepEqual(await shown(), [c, `${c} C`, false])
+  assert.deepEqual(await board.notifications(), [])
   assert.equal(messageState(board), 'cancelled')
 })
 
@@ -268,7 +268,7 @@ test('while t3 fails the message waits with one notification, and arrives later'
   assert.equal(notification!.readAt, null)
   board.t3.behave({})
   await board.messages(1)
-  assert.notEqual((await board.notifications())[0]!.readAt, null)
+  assert.deepEqual(await board.notifications(), [])
 })
 
 test('a notification that the user deleted does not come back while t3 fails', async (t) => {
@@ -319,7 +319,7 @@ test('five failed sends end the tries, and a retry first looks for a late arriva
   await board.web('POST', `/api/deliveries/${id}/retry`)
   await board.ticketState(late.key, 'sent')
   await board.messages(2)
-  assert.notEqual((await board.notifications())[0]!.readAt, null)
+  assert.deepEqual(await board.notifications(), [])
   const again = await board.webRaw('POST', `/api/deliveries/${id}/retry`)
   assert.equal(again.status, 409)
   assert.match(errorOf(again).message, /^The message is sent, /)
@@ -350,8 +350,10 @@ test('without the T3 database a message is uncertain after a crash, and the user
   board.t3.behave({ send: { fail: 'after' } })
   const second = await board.createTicket('Also unclear')
   const uncertain = await board.ticketState(second.key, 'uncertain')
+  assert.deepEqual((await board.notifications()).map(({ ticketKey }) => ticketKey), [second.key])
   const resolved = await board.web<Delivery>('POST', `/api/deliveries/${uncertain.id}/resolve`)
   assert.equal(resolved.state, 'sent')
+  assert.deepEqual(await board.notifications(), [])
   await board.messages(3)
   assert.equal((await board.webRaw('POST', `/api/deliveries/${uncertain.id}/resolve`)).status, 409)
 })

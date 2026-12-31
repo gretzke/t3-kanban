@@ -108,6 +108,10 @@ test('the migration keeps all rows, makes a backup and leaves a clean database',
   for (const table of ['questions', 'notifications']) {
     before[table] = before[table]!.map((row) => ({ ...(row as object), standing_id: null }))
   }
+  // The ticket is not in Review.
+  const [notification] = after.notifications as { deleted_at: string }[]
+  assert.notEqual(notification!.deleted_at, null)
+  before.notifications = before.notifications!.map((row) => ({ ...(row as object), deleted_at: notification!.deleted_at }))
   before.message_items = before.message_items!.map((row) => ({ ...(row as object), is_change: 0 }))
   before.messages = before.messages!.map((row, index) => ({ ...(row as object), news: index === 0 ? 'tickets' : null, body: null }))
   before.projects = before.projects!.map((row) => ({ ...(row as object), dispatcher_thread_id: null }))
@@ -404,9 +408,10 @@ test('a review of a sub-ticket is quiet, the parent never moves, and the command
   await finishParent('0/2', 'Open sub-tickets: DEMO-2 (in_progress), DEMO-3 (todo)')
   await kanban('restore', 'DEMO-1')
   const reviews = async () => (await board.notifications()).map(({ kind, ticketKey }) => [kind, ticketKey])
-  assert.deepEqual(await reviews(), [['review', 'DEMO-1']])
+  // The parent left Review.
+  assert.deepEqual(await reviews(), [])
   assert.deepEqual(await kanban('move', 'DEMO-2', 'review'), ['DEMO-2  review  One  (sub-ticket of DEMO-1)'])
-  assert.deepEqual(await reviews(), [['review', 'DEMO-1']])
+  assert.deepEqual(await reviews(), [])
 
   await board.move('DEMO-1', 'in_progress')
   for (const key of ['DEMO-2', 'DEMO-3']) await kanban('move', key, 'done')

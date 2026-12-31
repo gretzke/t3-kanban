@@ -378,20 +378,20 @@ test('the content has final values, and a later config changes nothing', async (
 test('the notifications of a version that waits', async (t) => {
   const world = await StandingApp.open(t, false)
   const { app } = world
-  const unread = () =>
-    listNotifications(app).filter(({ readAt }) => readAt === null).map(({ kind, title, body, standingKey }) => [kind, title, body, standingKey])
+  const shown = () =>
+    listNotifications(app).map(({ kind, title, body, standingKey }) => [kind, title, body, standingKey])
   const key = world.create()
-  assert.deepEqual(unread(), [['review', 'S-1 Watch the shop', 'Ready to start', 'S-1']])
+  assert.deepEqual(shown(), [['review', 'S-1 Watch the shop', 'Ready to start', 'S-1']])
   editStanding(app, AGENT, key, { name: 'Two' })
-  assert.equal(unread().length, 1)
+  assert.equal(shown().length, 1)
   world.start(key)
-  assert.deepEqual(unread(), [])
+  assert.deepEqual(shown(), [])
   editStanding(app, HUMAN, key, { name: 'Three' })
-  assert.deepEqual(unread(), [])
+  assert.deepEqual(shown(), [])
   editStanding(app, AGENT, key, { name: 'Four' })
-  assert.deepEqual(unread(), [['review', 'S-1 Four', 'Changed', 'S-1']])
+  assert.deepEqual(shown(), [['review', 'S-1 Four', 'Changed', 'S-1']])
   endStanding(app, key)
-  assert.deepEqual(unread(), [])
+  assert.deepEqual(shown(), [])
 })
 
 test('the list, the board and the end', async (t) => {
