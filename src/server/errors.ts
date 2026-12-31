@@ -15,6 +15,9 @@ export const badRequest = (message: string, hint?: string) => new AppError('bad_
 export const notFound = (message: string, hint?: string) => new AppError('not_found', message, hint)
 export const conflict = (message: string, hint?: string) => new AppError('conflict', message, hint)
 
+/** For somebody who asked the board for something that needs the state of a thread. */
+export const UNREADABLE_THREADS = 'The board cannot read the threads of T3 Code'
+
 /** A reason to stop the server before it starts. It is printed without a stack. */
 export class StartupError extends Error {}
 

@@ -16,11 +16,10 @@ import {
   type AreaId,
 } from './areas.ts'
 import { now } from './db.ts'
-import { AppError, conflict } from './errors.ts'
+import { AppError, conflict, UNREADABLE_THREADS } from './errors.ts'
 import {
   cancelFailedWake,
   cancelWakes,
-  countWake,
   currentDispatcher,
   hasHandedOver,
   insertDispatcher,
@@ -43,6 +42,7 @@ import {
   orderedText,
   pauseOf,
   refreshChats,
+  refreshDispatcher,
   settledText,
   targetOfDelivery,
 } from './outbox.ts'
@@ -57,7 +57,6 @@ import { renewalCommand } from './t3-db.ts'
 
 const MAX_NOTES = 10
 const MAX_AGENTS = 5
-const UNREADABLE = 'The board cannot read the threads of T3 Code'
 
 /** Without an area the one of the thread. */
 export function dispatcherInfo(app: App, project: ProjectRow, threadId: string | null, named?: AreaId): DispatcherInfo {
@@ -118,7 +117,7 @@ function areaAbove(app: App, project: ProjectRow, threadId: string): { area: Are
   if (areas.length === 0) throw conflict(`${label} has no orchestrator chat. Only the user makes a chat the orchestrator.`)
   const found = areas.flatMap((area) => {
     const buffers = app.t3db.threadsAbove(threadId, area.chat!)
-    if (buffers === null) throw new AppError('unavailable', UNREADABLE)
+    if (buffers === null) throw new AppError('unavailable', UNREADABLE_THREADS)
     return buffers === 'outside' ? [] : [{ area, buffers }]
   })
   const nearest = found.sort((a, b) => a.buffers.length - b.buffers.length)[0]
@@ -174,7 +173,7 @@ export function renewOrHandOver(app: App, actor: Actor, project: ProjectRow): Ha
     if (hasHandedOver(app, area, threadId)) return handOverText(app.command)
     if (hasOpenRenewal(app, area, threadId)) return renewText()
     const driver = app.t3db.driverOf(threadId)
-    if (driver === undefined) throw new AppError('unavailable', UNREADABLE)
+    if (driver === undefined) throw new AppError('unavailable', UNREADABLE_THREADS)
     // The dispatcher works again.
     cancelFailedWake(app, area)
     const command = renewalCommand(driver)
@@ -208,7 +207,7 @@ const minutes = (count: number) => `${count} ${count === 1 ? 'minute' : 'minutes
  */
 function handOver(app: App, threadId: string): void {
   const busy = busyAgentsBelow(app, threadId, new Date())
-  if (!busy) throw new AppError('unavailable', UNREADABLE)
+  if (!busy) throw new AppError('unavailable', UNREADABLE_THREADS)
   if (busy.length > 0) {
     const titles = busy.slice(0, MAX_AGENTS).map((title) => `"${title}"`).join(', ')
     const more = busy.length > MAX_AGENTS ? ` and ${busy.length - MAX_AGENTS} more` : ''
@@ -223,7 +222,7 @@ function handOver(app: App, threadId: string): void {
 
 function checkOwnWork(app: App, threadId: string): void {
   const own = app.t3db.openWorkOf(threadId)
-  if (!own) throw new AppError('unavailable', UNREADABLE)
+  if (!own) throw new AppError('unavailable', UNREADABLE_THREADS)
   if (own.hasBackgroundTask) {
     throw conflict('You still have a background task. Stop it, or wait for it. Then run this command again.')
   }
@@ -241,9 +240,7 @@ function checkOwnWork(app: App, threadId: string): void {
  */
 export function repairDispatcher(app: App, actor: Actor, { projectId, subProjectId }: AreaId): Project {
   requireHuman(actor)
-  // The user can have reopened or settled the chat a moment ago. Not in the transaction, because a conflict undoes that.
-  refreshChats(app)
-  app.db.tx(() => repair(app, areaOf(app, projectId, subProjectId)))
+  repairArea(app, () => areaOf(app, projectId, subProjectId))
   return projectView(app, projectId)
 }
 
@@ -253,17 +250,34 @@ export function repairDispatcher(app: App, actor: Actor, { projectId, subProject
  */
 export function repairOfDelivery(app: App, actor: Actor, messageId: number): Delivery {
   requireHuman(actor)
-  refreshChats(app)
-  app.db.tx(() => {
+  repairArea(app, () => {
     const target = targetOfDelivery(app, messageId)
     const area = target === null ? undefined : areaOfDispatcher(app, target)
     if (!area || area.dispatcher !== target) throw conflict('This message does not wait for a dispatcher.')
-    repair(app, area)
+    return area
   })
   return deliveryOf(app, messageId)
 }
 
-/** In the transaction of the caller, which has read the state of the chats. */
+/**
+ * The user can have reopened or settled the chat a moment ago, and the dispatcher can work again since the last check.
+ * Not in the transaction of the repair, because a conflict undoes that.
+ */
+function repairArea(app: App, find: () => Area): void {
+  refreshChats(app)
+  app.db.tx(() => refreshShownLoss(app, find()))
+  app.db.tx(() => repair(app, find()))
+}
+
+function refreshShownLoss(app: App, area: Area): void {
+  const dispatcher = area.dispatcher === null ? undefined : currentDispatcher(app, area.dispatcher)
+  const time = Date.now()
+  if (!dispatcher || !isShown(app, dispatcher, time)) return
+  // One that is still gone has no turn that matters.
+  if (dispatcher.lost_reason === 'gone' && app.t3db.chatState(dispatcher.thread_id) === 'gone') return
+  if (refreshDispatcher(app, dispatcher, time) === 'unreadable') throw new AppError('unavailable', UNREADABLE_THREADS)
+}
+
 function repair(app: App, area: Area): void {
   if (area.dispatcher === null) throw conflict(`${areaLabel(app, area)} has no dispatcher.`)
   const dispatcher = currentDispatcher(app, area.dispatcher)!
@@ -273,7 +287,6 @@ function repair(app: App, area: Area): void {
   if (!isShown(app, dispatcher, time)) throw conflict('The dispatcher works.')
   if (isRepairing(app, dispatcher, time)) throw conflict('The board already starts the dispatcher.')
   if (dispatcher.lost_reason === 'failed' && dispatcher.wakes === MAX_WAKES) {
-    countWake(app, area.dispatcher)
     addWake(app, area, area.dispatcher, 'failed', null)
   } else {
     if (chat.state !== 'live') throw conflict('Choose an orchestrator chat first.')

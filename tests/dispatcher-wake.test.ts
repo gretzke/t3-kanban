@@ -96,6 +96,67 @@ test('while the board cannot read whether a turn completed, it sends no more wak
   assertQuietChat(world)
 })
 
+for (const at of ['the dispatcher', 'a ticket'] as const) {
+  test(`a turn that completed before the click at ${at}: the dispatcher works, and the next failure is a new one`, async (t) => {
+    const app = await DispatcherApp.open(t)
+    const { world } = app
+    await app.failForGood()
+    const key = world.create('Waits')
+    await world.deliver()
+    const click = () => (at === 'a ticket' ? app.repairAt(key) : app.repair())
+    app.t3.addTurn(DISPATCHER, { status: 'completed', endedAt: world.now(1000) })
+    const { t3db } = world.app
+    const lastTurn = t3db.lastTurn.bind(t3db)
+    t3db.lastTurn = () => null
+    assert.throws(click, { code: 'unavailable', message: 'The board cannot read the threads of T3 Code' })
+    t3db.lastTurn = lastTurn
+    assert.deepEqual([app.loss, app.wakeCount], ['failed', 2])
+
+    assert.throws(click, { code: 'conflict', message: 'The dispatcher works.' })
+    assert.deepEqual([app.loss, app.wakeCount, app.wakes.length], [null, 0, 2])
+    app.failTurns(1000)
+    await world.deliver()
+    assert.equal(app.delivery(key).state, 'sent')
+    await app.passFailing(33)
+    assert.deepEqual([app.loss, app.wakeCount, app.wakes.length], ['failed', 2, 4])
+    assertQuietChat(world)
+  })
+}
+
+test('a completed and a failed turn before the click: the board wakes the dispatcher itself again', async (t) => {
+  const app = await DispatcherApp.open(t)
+  await app.failForGood()
+  app.t3.addTurn(DISPATCHER, { status: 'completed', endedAt: app.world.now(1000) })
+  app.t3.addTurn(DISPATCHER, { status: 'failed', endedAt: app.world.now(2000) })
+  assert.throws(() => app.repair(), { code: 'conflict', message: 'The dispatcher works.' })
+  assert.deepEqual([app.loss, app.wakeCount, app.wakes.length], [null, 0, 2])
+  await app.passFailing(12)
+  assert.deepEqual([app.loss, app.wakeCount, app.wakes.length], [null, 1, 3])
+  assertQuietChat(app.world)
+})
+
+test('a wake that waits while a turn completes and another one fails: the board starts to count again', async (t) => {
+  const app = await DispatcherApp.open(t)
+  const { world } = app
+  world.isOnline = false
+  app.addTurn('failed')
+  await app.pass(30)
+  // The board sees both turns only in the last look before the send.
+  world.app.connection.isOnline = async () => {
+    if (app.wakeCount === 1) {
+      app.addTurn('completed', { endedAt: world.now(-12 * MINUTE) })
+      app.addTurn('failed', { endedAt: world.now(-11 * MINUTE) })
+    }
+    return true
+  }
+  world.advance(MINUTE)
+  await world.deliver()
+  assert.deepEqual([app.wakes, app.wakeCount, world.sends], [[{ news: 'wake', body: 'failed', state: 'cancelled' }], 0, 0])
+  await app.passFailing(1)
+  assert.deepEqual([app.wakes.length, app.wakeCount, world.sends], [2, 1, 1])
+  assertQuietChat(world)
+})
+
 test('a new failure while a wake waits: the wake goes out only after the time for that failure', async (t) => {
   const app = await DispatcherApp.open(t)
   const { world } = app

@@ -5,11 +5,12 @@ import { requireHuman, type Actor, type App } from './app.ts'
 import { areaOf, AREAS, areasWithChat, areaOfTicket, isDispatcherNow, type AreaId } from './areas.ts'
 import { isInactiveChat, savedState, saveChatStates } from './chats.ts'
 import { now } from './db.ts'
-import { conflict, messageOf, notFound } from './errors.ts'
+import { AppError, conflict, messageOf, notFound, UNREADABLE_THREADS } from './errors.ts'
 import { mediaOf, mediaPath } from './media.ts'
 import {
   canStall,
   clearLoss,
+  countWake,
   currentDispatcher,
   goneLoss,
   isDispatcher,
@@ -18,6 +19,7 @@ import {
   keepsAll,
   MAX_WAKES,
   nextLoss,
+  refreshWakes,
   reportReceivers,
   saveLoss,
   treeOf,
@@ -55,7 +57,7 @@ import {
 } from './projects.ts'
 import { answerOf, questionByNumber } from './questions.ts'
 import { receivingArea, withReceivers } from './receivers.ts'
-import { isAwake, isStillStalled, type StallRow } from './stalls.ts'
+import { isAwake, isStillStalled, type Stall, type StallRow } from './stalls.ts'
 import { MAX_SENDS, stepBeforeRepeat, type StartFacts, type Step } from './start-step.ts'
 import {
   applyStep,
@@ -71,7 +73,7 @@ import {
 } from './starts.ts'
 import { SchemaError, type T3Agent } from './t3-agents.ts'
 import type { T3Calls } from './t3-cli.ts'
-import { agentsSince, renewalCommand, searchStart, type ChatState, type RenewalCommand } from './t3-db.ts'
+import { agentsSince, renewalCommand, searchStart, type ChatState, type LastTurn, type RenewalCommand } from './t3-db.ts'
 import { parentOf, reportTicket, STANDING_NAME, standingOf, ticketById, type TicketRow } from './tickets.ts'
 
 /*
@@ -413,9 +415,12 @@ export function addLoss(app: App, area: AreaId, dispatcherId: string): void {
 
 /**
  * Starts the dispatcher again, with a command before that if its context must be empty. Both are due at once, and all
- * other messages to this thread wait for them. In the transaction of the caller.
+ * other messages to this thread wait for them. In the transaction of the caller. The new wake replaces the last one, and
+ * with it the time that shows whether a turn completed since then. So the count changes only here and in refreshWakes.
  */
 export function addWake(app: App, area: AreaId, dispatcherId: string, reason: WakeReason, command: RenewalCommand | null): void {
+  if (!refreshWakes(app, currentDispatcher(app, dispatcherId)!)) throw new AppError('unavailable', UNREADABLE_THREADS)
+  if (reason === 'failed') countWake(app, dispatcherId)
   const insert = (news: 'clear' | 'wake', body: string) => {
     const id = insertMessage(app, 'board', area, null, news)
     app.db.run('UPDATE messages SET body = ? WHERE id = ?', body, id)
@@ -1513,7 +1518,8 @@ function isWakeReady(app: App, message: MessageRow): boolean {
     if (dispatcher.lost_reason === 'failed') {
       if (!refreshLoss(app, message, dispatcher)) return false
       const current = currentDispatcher(app, dispatcher.thread_id)!
-      if (current.lost_reason === 'failed') {
+      // Without a wake to count, a turn completed since then, and the watch wakes it after the new failure.
+      if (current.lost_reason === 'failed' && current.wakes > 0) {
         // It can have failed again while the wake waited, for example at a usage limit. The user does not wait for that.
         if (current.wakes > MAX_WAKES || isQuiet(app, current, Date.now())) return true
         holdBack(app, message, null)
@@ -1527,19 +1533,29 @@ function isWakeReady(app: App, message: MessageRow): boolean {
 
 /** The last look at a lost dispatcher before a message about it. Returns false if the message has to wait. */
 function refreshLoss(app: App, message: MessageRow, dispatcher: DispatcherRow): boolean {
+  const result = refreshDispatcher(app, dispatcher, Date.now())
+  if (result === 'done') return true
+  holdBack(app, message, result === 'unreadable' ? UNREADABLE : null)
+  return false
+}
+
+/**
+ * Saves what the last turns changed for the dispatcher: a loss, its end, or the count of the wakes. Each decision about a
+ * loss needs it. In the transaction of the caller. 'wait' if another run failed, but its end is not known yet.
+ */
+export function refreshDispatcher(
+  app: App,
+  dispatcher: DispatcherRow,
+  time: number,
+  stallIn: (turn: LastTurn) => Stall | null = () => null,
+): 'done' | 'wait' | 'unreadable' {
   const turn = app.t3db.lastTurn(dispatcher.thread_id)
-  if (!turn) {
-    holdBack(app, message, UNREADABLE)
-    return false
-  }
-  const loss = nextLoss(dispatcher, turn, null, Date.now(), app.agentWatch.awakeSince, app.config.timing)
-  if (loss === 'wait') {
-    holdBack(app, message, null)
-    return false
-  }
+  if (!turn || !refreshWakes(app, dispatcher)) return 'unreadable'
+  const loss = nextLoss(dispatcher, turn, stallIn(turn), time, app.agentWatch.awakeSince, app.config.timing)
+  if (loss === 'wait') return 'wait'
   if (loss === 'back') endLoss(app, dispatcher)
   else if (loss) saveLoss(app, dispatcher.thread_id, loss)
-  return true
+  return 'done'
 }
 
 function lossOfMessage(app: App, message: MessageRow): (DispatcherRow & { lost_since: string }) | undefined {

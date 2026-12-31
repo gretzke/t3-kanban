@@ -362,6 +362,29 @@ test('while the board cannot read the provider, it neither renews nor takes a ha
   assertQuietChat(world)
 })
 
+for (const driver of ['claudeAgent', null]) {
+  const [name, wake] = driver ? ['renews itself', 'renewed'] : ['hands over and gets no successor', 'no_successor']
+  test(`after a wake a dispatcher ${name}, and that turn completes: a failure after it is a new one`, async (t) => {
+    const app = await DispatcherApp.open(t, driver)
+    const { world } = app
+    app.addTurn('failed')
+    await app.passFailing(20)
+    assert.equal(app.wakeCount, 2)
+    app.addTurn('running', { endedAt: null })
+    app.handOver()
+    app.t3.setTurn(DISPATCHER, { status: 'completed', endedAt: world.now(1) })
+    // The command and the message go out before the next check, and both turns fail.
+    app.failTurns(MINUTE)
+    await world.deliver()
+    await app.passFailing(driver ? 1 : 10)
+    assert.equal(app.wakes.at(-1)!.body, wake)
+    assert.equal(app.wakeCount, 0)
+    await app.passFailing(12)
+    assert.deepEqual([app.wakes.at(-1), app.wakeCount], [{ news: 'wake', body: 'failed', state: 'sent' }, 1])
+    assertQuietChat(world)
+  })
+}
+
 /* A renewal that cannot go out. */
 
 const OFFLINE = 'This Mac has no internet connection. The board sends the message when it is back.'

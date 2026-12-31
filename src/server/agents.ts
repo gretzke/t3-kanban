@@ -5,26 +5,22 @@ import { AppError, messageOf } from './errors.ts'
 import { cutToLine } from './input.ts'
 import {
   canStall,
-  countWake,
   currentDispatcher,
   goneLoss,
-  hasWorkedSinceWake,
   isQuiet,
   isStarting,
   MAX_WAKES,
-  nextLoss,
   reportReceivers,
-  resetWakes,
   saveLoss,
   treeOf,
   type DispatcherRow,
   type DispatcherTree,
 } from './losses.ts'
-import { addStall, addWake, agentsNow, endLoss } from './outbox.ts'
+import { addStall, addWake, agentsNow, endLoss, refreshDispatcher } from './outbox.ts'
 import { threadRef, type ProjectRow } from './projects.ts'
 import { isAwake, stallOf } from './stalls.ts'
 import { ACTIVE_STATUSES, SchemaError, type T3Agent } from './t3-agents.ts'
-import { agentsSince, renewalCommand } from './t3-db.ts'
+import { agentsSince, renewalCommand, type LastTurn } from './t3-db.ts'
 
 /** The agents of the orchestrator chats, and the watch that finds the ones that stalled and the dispatchers that are lost. */
 
@@ -180,24 +176,16 @@ function checkDispatcher(app: App, area: WatchedArea, agents: T3Agent[] | null, 
   if (!dispatcher) return
   // No turn ends a handover, so it does not matter whether the board can read the last one.
   if (dispatcher.lost_reason === 'handed_over') return app.db.tx(() => takeBackHandover(app, area, dispatcher, time))
-  const turn = app.t3db.lastTurn(dispatcher.thread_id)
-  if (!turn) return
   const agent = agents?.find(({ threadId }) => threadId === dispatcher.thread_id)
-  const { awakeSince } = app.agentWatch
-  const { timing } = app.config
   // Both reads have their own moment, and a new run can start between them.
-  const stall = agent && agent.run.id === turn.run?.id ? stallOf(agent, time, awakeSince, timing) : null
-  const hasWorked = dispatcher.wakes > 0 && hasWorkedSinceWake(app, dispatcher)
-  // Without it the board does not know which failures the wakes were for.
-  if (hasWorked === null) return
+  const stallIn = ({ run }: LastTurn) =>
+    agent && agent.run.id === run?.id ? stallOf(agent, time, app.agentWatch.awakeSince, app.config.timing) : null
   app.db.tx(() => {
-    if (hasWorked) resetWakes(app, area, dispatcher.thread_id)
-    const loss = nextLoss(dispatcher, turn, stall, time, awakeSince, timing)
-    if (loss === 'back') endLoss(app, dispatcher)
-    else if (loss && loss !== 'wait') saveLoss(app, dispatcher.thread_id, loss)
+    const result = refreshDispatcher(app, dispatcher, time, stallIn)
+    if (result === 'unreadable') return
     const current = currentDispatcher(app, dispatcher.thread_id)!
     if (current.lost_reason === null) return
-    if (loss !== 'wait') wakeAfterFailure(app, area, current, time)
+    if (result === 'done') wakeAfterFailure(app, area, current, time)
     // The time alone changes what the board shows of a start.
     if (current.wake_id !== null || current.alert_id !== null) reportReceivers(app)
   })
@@ -226,7 +214,6 @@ function wakeAfterFailure(app: App, area: WatchedArea, dispatcher: DispatcherRow
   const { thread_id: id, lost_reason: reason, wakes, wake_id: wakeId } = dispatcher
   if (reason !== 'failed' || wakes >= MAX_WAKES || isStarting(app, wakeId, time)) return
   if (!isQuiet(app, dispatcher, time) || !canWake(app, area)) return
-  countWake(app, id)
   addWake(app, area, id, 'failed', null)
 }
 

@@ -260,18 +260,20 @@ export function countWake(app: App, threadId: string): void {
 }
 
 /**
- * A turn completed since the last wake, so the next failure is a new one. The only definition of that. Other runs can
- * follow between two checks, so the last run does not tell it. Null if it cannot be read.
+ * If a turn completed since the board ordered the last wake, the next failure is a new one. The only definition of that.
+ * Other runs can follow between two checks, so the last run does not tell it. A wake that still waits was for the failure
+ * before that turn. In the transaction of the caller. Returns false if the board cannot read it.
  */
-export function hasWorkedSinceWake(app: App, { thread_id: id, wake_id: wakeId }: DispatcherRow): boolean | null {
-  const wake = app.db.get<{ since: string }>('SELECT COALESCE(attempt_at, created_at) AS since FROM messages WHERE id = ?', wakeId)
-  return app.t3db.hasCompletedSince(id, wake?.since ?? '')
-}
-
-/** A wake that still waits was for the failure before the turn that completed. */
-export function resetWakes(app: App, area: AreaId, threadId: string): void {
-  app.db.run('UPDATE dispatchers SET wakes = 0 WHERE thread_id = ?', threadId)
-  cancelFailedWake(app, area)
+export function refreshWakes(app: App, { thread_id: id, wake_id: wakeId, wakes }: DispatcherRow): boolean {
+  if (wakes === 0) return true
+  // The time of the order and not of the send, because the turn that orders a renewal completes between them.
+  const wake = app.db.get<{ at: string }>('SELECT created_at AS at FROM messages WHERE id = ?', wakeId)
+  const hasWorked = app.t3db.hasCompletedSince(id, wake?.at ?? '')
+  if (hasWorked) {
+    app.db.run('UPDATE dispatchers SET wakes = 0 WHERE thread_id = ?', id)
+    cancelFailedWake(app, areaOfDispatcher(app, id)!)
+  }
+  return hasWorked !== null
 }
 
 /** The first condition for the state is the one of the index, because the table keeps all old messages. */
