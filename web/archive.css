@@ -33,7 +33,7 @@
   padding: 8px 16px 14px;
   background: var(--paper);
   position: sticky;
-  top: var(--top);
+  top: calc(var(--bar-top) + 64px);
   z-index: 1;
   border-bottom: 1px solid var(--line);
 }
@@ -133,6 +133,9 @@
     width: 100%;
     justify-content: space-between;
   }
+  .archive-filters {
+    top: calc(var(--bar-top) + 108px);
+  }
   .archive header {
     padding: 0 16px;
     gap: 0;
@@ -160,7 +163,7 @@
     grid-column: 1/-1;
   }
   .archive .archive-filters {
-    top: 92px;
+    top: calc(92px + var(--pan));
     display: flex;
     flex-direction: column;
     gap: 10px;

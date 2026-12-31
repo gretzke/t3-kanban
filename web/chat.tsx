@@ -2,34 +2,41 @@ import { useState, useEffect } from 'preact/hooks'
 import type { Project, ProjectThread } from '../src/shared/types.ts'
 import { api } from './api.ts'
 import { board, chatProject, projects, refresh } from './state.ts'
-import { Sheet, Thread, Time } from './common.tsx'
+import { Sheet, Time } from './common.tsx'
+import { isWebLink, outsideLink } from './links.ts'
 import { Icon } from './icons.tsx'
 
-export function ChatRow({ item, close }: { item: Project; close: () => void }) {
+export function ChatControls({ item, close }: { item: Project; close: () => void }) {
   const chat = item.orchestrator
   const waiting = board.value!.tickets.filter(
     (t) => t.projectId === item.id && t.delivery?.reason === 'no_orchestrator',
   ).length
+  const action = (chat ? 'Change' : 'Choose') + ' orchestrator for ' + item.label
+  const link = 'Open chat for ' + item.label
   return (
-    <div class="chat-row">
-      {chat?.link ? (
-        <Thread url={chat.link} title={chat.title} />
-      ) : (
-        <span class={waiting ? 'blocked' : ''}>
-          {chat?.title || (waiting ? waiting + ' waiting' : 'No orchestrator')}
-        </span>
+    <>
+      {chat && isWebLink(chat.link) && (
+        <a class="chat-control" aria-label={link} title={chat.title || link} {...outsideLink(chat.link)}>
+          <Icon name="comment" size={17} />
+        </a>
       )}
-      {item.dispatcher?.lost && <span class="blocked lost">Dispatcher lost</span>}
       <button
-        aria-label={'Choose orchestrator for ' + item.label}
+        class="chat-control"
+        aria-label={action}
+        title={action}
         onClick={() => {
           close()
           chatProject.value = item.id
         }}
       >
-        {chat ? 'Change' : 'Choose chat'}
+        {chat ? <Icon name="edit" size={16} /> : (
+          <>
+            {!!waiting && <span class="failed">{waiting} waiting</span>}
+            <Icon name="add-chat" size={18} />
+          </>
+        )}
       </button>
-    </div>
+    </>
   )
 }
 
