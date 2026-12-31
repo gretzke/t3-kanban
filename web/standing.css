@@ -539,6 +539,12 @@ dialog .task-form {
   flex: 1;
   min-width: 0;
 }
+.task-end > [type='datetime-local'] {
+  flex: 2;
+}
+.task-end :is(select, input) {
+  height: 44px;
+}
 .task-end select {
   appearance: none;
   padding-right: 34px;
