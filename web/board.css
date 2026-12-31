@@ -986,6 +986,7 @@ dialog:has(.tag-list) [role='switch'] {
     top: var(--top);
     z-index: 4;
     height: 60px;
+    container-type: inline-size;
     flex: none;
     margin: 0 calc(-1 * var(--gutter)) 10px;
     padding-inline: calc(var(--gutter) - 8px);
@@ -1225,12 +1226,14 @@ dialog:has(.tag-list) [role='switch'] {
     margin-bottom: 0;
   }
 }
-@media (max-width: 370px) {
+@container (max-width: 350px) {
   .project-menu {
     padding: 0 6px;
     font-size: 14px;
     gap: 3px;
   }
+}
+@media (max-width: 370px) {
   .slip .line {
     gap: 4px;
   }
@@ -1325,11 +1328,11 @@ body.dragging .drop-shelf {
   gap: 10px;
   position: fixed;
   bottom: calc(var(--nav) + 18px);
-  left: 50%;
-  transform: translateX(-50%);
+  inset-inline: var(--left) var(--right);
+  margin-inline: auto;
   z-index: 6;
   width: max-content;
-  max-width: 94vw;
+  max-width: calc(94vw - var(--left) - var(--right));
   padding: 10px;
   background: var(--paper);
   border-radius: 20px;

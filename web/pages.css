@@ -1420,7 +1420,7 @@ dialog .answer-body .gallery {
     align-items: center;
     margin: 0;
     background: var(--paper);
-    padding: 12px 16px calc(12px + var(--bottom));
+    padding: 12px 16px max(12px, var(--bottom));
   }
   .editor .form-actions .primary {
     margin-left: auto;
@@ -1437,7 +1437,7 @@ dialog .answer-body .gallery {
     position: fixed;
     inset: auto var(--right) var(--keyboard, 0px) var(--left);
     border-top: 1px solid var(--line);
-    padding: 12px 16px calc(12px + var(--bottom));
+    padding: 12px 16px max(12px, var(--bottom));
     z-index: 3;
   }
   .question-page .answer-body:has(.answer-actions) {

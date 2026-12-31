@@ -17,8 +17,10 @@
   --top: env(safe-area-inset-top, 0px);
   --left: env(safe-area-inset-left, 0px);
   --right: env(safe-area-inset-right, 0px);
-  --bottom: env(safe-area-inset-bottom, 0px);
-  --nav: calc(68px + var(--bottom));
+  /* The home indicator needs clearance, but the bars already have padding. */
+  --bottom: min(18px, env(safe-area-inset-bottom, 0px));
+  --nav-extra: max(0px, var(--bottom) - 10px);
+  --nav: calc(68px + var(--nav-extra));
   font:
     15px/1.45 Schibsted,
     system-ui,
@@ -246,10 +248,10 @@ nav {
   display: flex;
   align-items: center;
   position: fixed;
-  inset: auto 0 0;
+  inset: auto var(--right) 0 var(--left);
   z-index: 5;
   height: var(--nav);
-  padding: 0 max(6px, var(--right)) var(--bottom) max(6px, var(--left));
+  padding: 0 6px var(--nav-extra);
   background: var(--paper);
   box-shadow: 0 -1px 0 var(--line);
   justify-content: space-around;
@@ -268,9 +270,12 @@ nav > a svg,
   width: 22px;
   height: 22px;
 }
+nav > a:nth-child(2),
+nav > a:nth-child(3) {
+  flex: 1.28;
+}
 nav > a:nth-child(3) {
   order: 4;
-  flex: 1.28;
 }
 nav > a:nth-child(4) {
   order: 5;
@@ -331,8 +336,8 @@ body:has(.composer) .alert {
   max-height: 35dvh;
   overflow-y: auto;
   bottom: calc(var(--nav) + 10px);
-  left: 50%;
-  transform: translateX(-50%);
+  inset-inline: var(--left) var(--right);
+  margin-inline: auto;
   background: var(--text);
   color: var(--paper);
   padding: 6px 12px;
@@ -341,7 +346,7 @@ body:has(.composer) .alert {
   align-items: center;
   border-radius: 12px;
   width: max-content;
-  max-width: 94vw;
+  max-width: calc(94vw - var(--left) - var(--right));
   z-index: 9;
 }
 .connection button:focus-visible {
@@ -359,9 +364,10 @@ dialog {
   color: var(--text);
   border: 0;
   border-radius: 22px 22px 0 0;
-  width: 100%;
+  inset-inline: var(--left) var(--right);
+  width: calc(100% - var(--left) - var(--right));
   max-width: 100%;
-  max-height: 92dvh;
+  max-height: min(92dvh, 100dvh - var(--top));
   margin: auto auto 0;
   padding: 0;
   overscroll-behavior: contain;
@@ -373,7 +379,7 @@ dialog::backdrop {
   backdrop-filter: blur(4px);
 }
 dialog > div {
-  padding: 0 16px calc(16px + var(--bottom));
+  padding: 0 16px max(16px, var(--bottom));
 }
 dialog header {
   justify-content: space-between;
@@ -515,7 +521,12 @@ dialog:focus {
     color: var(--paper);
   }
 }
-@media (max-width: 370px) {
+@media (max-width: 849px) {
+  nav {
+    container-type: inline-size;
+  }
+}
+@container (max-width: 358px) {
   nav > a,
   .board-button {
     font-size: 10px;
@@ -578,6 +589,12 @@ body:has(.page) .mast {
   }
 }
 @media (max-width: 849px) {
+  .alert,
+  body.dragging .drop-shelf {
+    width: auto;
+    max-width: none;
+    justify-content: center;
+  }
   html {
     scroll-padding-top: calc(68px + var(--top));
     scroll-padding-bottom: calc(80px + var(--bottom) + var(--keyboard, 0px));
