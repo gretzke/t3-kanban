@@ -124,10 +124,12 @@ export const api = {
     request<Project>('projects/' + encodeURIComponent(id) + '/orchestrator', 'PUT', { threadId, subProjectId }),
   startChat: (id: string, subProjectId?: number) =>
     request<Project>('projects/' + encodeURIComponent(id) + '/orchestrator/start', 'POST', { subProjectId }),
+  repairDispatcher: (id: string, subProjectId?: number) =>
+    request<Project>('projects/' + encodeURIComponent(id) + '/dispatcher/repair', 'POST', { subProjectId }),
   attach: (key: string, mediaIds: string[]) => request('tickets/' + key + '/media', 'POST', { mediaIds }),
   comment: (key: string, body: CreateCommentBody) => request('tickets/' + key + '/comments', 'POST', body),
   answer: (key: string, body: AnswerBody) => request<Question>('questions/' + key + '/answer', 'POST', body),
-  delivery: (id: number, action: 'retry' | 'resolve') => request('deliveries/' + id + '/' + action, 'POST', {}),
+  delivery: (id: number, action: 'retry' | 'resolve' | 'repair') => request('deliveries/' + id + '/' + action, 'POST', {}),
   remove: (
     kind: 'tickets' | 'questions',
     key: string,

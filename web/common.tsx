@@ -373,7 +373,16 @@ export function DeliveryState({ item, projectId, subProjectId }: { item?: Delive
   const wait = chatWait(item, projects.value.find((p) => p.id === projectId), subProjectId)
   const unclear = item.state === 'uncertain'
   const missing = item.reason === 'no_orchestrator'
-  if (item.reason === 'no_dispatcher') return <div class="delivery error">{issue}</div>
+  if (item.reason === 'no_dispatcher') {
+    return (
+      <div class="delivery error">
+        {issue}
+        <div class="actions">
+          <button onClick={() => void act(() => api.delivery(item.id, 'repair'))}>Start again</button>
+        </div>
+      </div>
+    )
+  }
   return (
     <div class={wait ? 'delivery chat-wait' : 'delivery error'}>
       {wait || issue}

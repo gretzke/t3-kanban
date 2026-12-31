@@ -83,6 +83,7 @@ function Chooser({ item, part }: Props) {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const starting = area.chatStart === 'starting'
+  const lost = area.dispatcher?.lost
   const close = () => (projectSheet.value = null)
   async function save(next: ProjectThread | 'new' | null) {
     if (busy || starting) return
@@ -94,13 +95,24 @@ function Chooser({ item, part }: Props) {
           : 'Clear the orchestrator chat for ' + name + '?'
     if (!confirm(question)) return
     const target = projectSheet.value
-    setBusy(true)
-    setError('')
-    try {
+    await change(async () => {
       if (next === 'new') await api.startChat(item.id, part?.id)
       else await api.orchestrator(item.id, next?.id ?? null, part?.id)
       await refresh()
       if (projectSheet.value === target) close()
+    })
+  }
+  function repair() {
+    return change(async () => {
+      await api.repairDispatcher(item.id, part?.id)
+      await refresh()
+    })
+  }
+  async function change(run: () => Promise<void>) {
+    setBusy(true)
+    setError('')
+    try {
+      await run()
     } catch (error) {
       setError((error as Error).message)
     } finally {
@@ -131,6 +143,11 @@ function Chooser({ item, part }: Props) {
           )
         )}
         <ChatStatus area={area} />
+        {lost && (
+          <button class="row" disabled={busy || lost.isRepairing} onClick={() => void repair()}>
+            <Icon name="play" size={17} /> {lost.isRepairing ? 'Starting…' : 'Start again'}
+          </button>
+        )}
         {!item.hidden && !chat && !starting && (
           <button class="row" disabled={busy} onClick={() => void save('new')}>
             <Icon name="add-chat" size={17} /> New chat
