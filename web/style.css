@@ -80,6 +80,9 @@ button:is(:disabled, [aria-disabled='true']) {
   opacity: 1;
   cursor: default;
 }
+button:where(:disabled, [aria-disabled='true']) {
+  color: var(--muted);
+}
 ::selection {
   color: var(--paper);
   background: var(--accent);
@@ -126,7 +129,7 @@ h3 {
   background: var(--primary);
   color: var(--on-primary);
 }
-.primary:is(:disabled, [aria-disabled='true']) {
+:is(.primary, .quick-send):is(:disabled, [aria-disabled='true']) {
   background: var(--active);
   color: var(--muted);
 }
@@ -580,9 +583,6 @@ body:has(.page) .mast {
   display: grid;
   place-items: center;
   min-height: 60dvh;
-}
-:where(button:is(:disabled, [aria-disabled='true']):not(.primary)) {
-  color: var(--muted);
 }
 :where(button:enabled:not([aria-disabled='true']), a, summary, select):active {
   box-shadow: inset 0 0 0 2px currentColor;

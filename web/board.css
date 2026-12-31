@@ -517,7 +517,7 @@
 }
 @media (hover: hover) {
   .open-card:hover,
-  .other-questions button:hover,
+  .other-questions button:enabled:not([aria-disabled='true']):hover,
   .issue-link:hover {
     background: var(--active);
   }
@@ -873,7 +873,7 @@ dialog:has(.tag-list) [role='switch'] {
   gap: 10px;
   min-height: 44px;
 }
-.slip h3 button:hover {
+.slip h3 button:enabled:not([aria-disabled='true']):hover {
   color: inherit;
   text-decoration: underline;
   text-decoration-thickness: 1px;
@@ -925,7 +925,7 @@ dialog:has(.tag-list) [role='switch'] {
   color: var(--yellow);
   background: var(--ink);
 }
-.quick button:hover {
+.quick button:enabled:not([aria-disabled='true']):hover {
   box-shadow: inset 0 0 0 2px var(--ink);
 }
 .quick-send {
