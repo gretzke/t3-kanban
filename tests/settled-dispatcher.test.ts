@@ -7,7 +7,7 @@ import type { DispatcherInfo, OrchestratorInfo, Question } from '../src/shared/t
 import { runCli } from './cli-runner.ts'
 import { DISPATCHER, DispatcherApp, dispatcherBoard, note, readDispatcher } from './dispatcher-app.ts'
 import { minutesAgo } from './fake-agents.ts'
-import { type Board, CHAT, DEMO, settle, waitFor } from './harness.ts'
+import { Board, CHAT, DEMO, settle, waitFor } from './harness.ts'
 import { until } from './schedule-app.ts'
 
 /** A settled chat stops its dispatcher too. An archived one does not. */
@@ -114,6 +114,17 @@ test('the texts of the command with a settled and an archived chat', async (t) =
   assert.equal(await run(['dispatcher'], DISPATCHER), `${dispatcher}  (this thread)\n\nLast messages of the orchestrator chat:\n${await lastNote(board)}`)
 })
 
+test('the texts of the command without a dispatcher do not say that a settled or archived chat gets messages', async (t) => {
+  const board = await Board.create(t)
+  await board.registerChat()
+  const head = async () => (await runCli(board.home, ['dispatcher'], { thread: CHAT })).stdout.trimEnd()
+  assert.equal(await head(), 'Demo has no dispatcher. The messages of the board go to the orchestrator chat.')
+  board.t3.settle(CHAT)
+  assert.equal(await head(), `Demo has no dispatcher.\n${SETTLED} The board keeps all messages until the user reopens it.`)
+  board.t3.endThread(CHAT, 'archived_at')
+  assert.equal(await head(), 'Demo has no dispatcher.')
+})
+
 async function lastNote(board: Board): Promise<string> {
   const { stdout } = await runCli(board.home, ['dispatcher', '--json'], { thread: DISPATCHER })
   const { messages } = JSON.parse(stdout) as DispatcherInfo
@@ -211,6 +222,16 @@ const ANSWERS: Record<string, Row> = {
       hide(app)
     },
     expected: { live: CHAT, settled: NOBODY, archived: NOBODY },
+  },
+  'the registered chat of a hidden project with a dispatcher': {
+    asker: CHAT,
+    prepare: hide,
+    expected: { live: CHAT, settled: NOBODY, archived: NOBODY },
+  },
+  'the dispatcher of a hidden project': {
+    asker: DISPATCHER,
+    prepare: hide,
+    expected: { live: DISPATCHER, settled: NOBODY, archived: DISPATCHER },
   },
   'a former chat of a hidden project': {
     asker: 'former',

@@ -249,8 +249,11 @@ const LOSSES = {
   handed_over: 'it handed over, and the next one is not registered yet',
 } as const
 
-function dispatcherLine({ label, dispatcher }: Project, isThisThread: boolean, handedOverAt: string | null = null): string {
-  if (!dispatcher) return `${label} has no dispatcher. The messages of the board go to the orchestrator chat.`
+function dispatcherLine(project: Project, isThisThread: boolean, handedOverAt: string | null = null): string {
+  const { label, dispatcher, inactiveOrchestrator } = project
+  if (!dispatcher) {
+    return `${label} has no dispatcher.${inactiveOrchestrator ? '' : ' The messages of the board go to the orchestrator chat.'}`
+  }
   const { lost } = dispatcher
   const loss = lost ? `lost since ${localTime(new Date(lost.since))}: ${LOSSES[lost.reason]}` : ''
   return line(

@@ -156,7 +156,7 @@ A second chat can take over only with `kanban orchestrator register --user-asked
 
 Without an orchestrator chat, tickets and comments wait on the board. They go out when a chat registers.
 
-A chat that is settled, archived or deleted in T3 Code is not the orchestrator chat, but it stays registered. Its tickets and comments wait on the board. When you reopen the chat, it is the orchestrator chat again and everything goes out once. A new message in the chat also reopens it. The board never writes to a settled chat, because this would reopen it.
+A chat that is settled, archived or deleted in T3 Code is not the orchestrator chat, but it stays registered. Its tickets and comments wait on the board. When you reopen the chat, it is the orchestrator chat again and everything goes out once. A new message in the chat also reopens it. The board never writes to the registered chat while it is settled, because this would reopen it. If the project has no dispatcher and no orchestrator chat, or only an archived or deleted one, the answer to a question of a former chat still goes to that former chat, and this reopens it.
 
 T3 Code can settle idle chats itself. The setting is "Auto-settle inactive threads", 7 days by default. With a [dispatcher](#dispatcher) the chat is often idle for a long time, and after a settle the board keeps all messages. So switch the setting off, or look at the chat before that time.
 
