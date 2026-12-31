@@ -1,4 +1,4 @@
-import { localTime } from '../shared/time.ts'
+import { lengthText, localTime } from '../shared/time.ts'
 import type {
   AddTagsResult,
   Agent,
@@ -19,6 +19,7 @@ import type {
   StandingCheck,
   StandingContent,
   StandingDetail,
+  StandingEnd,
   StandingRun,
   StandingSummary,
   Tag,
@@ -352,10 +353,11 @@ export function standingLine(task: StandingSummary, time: number): string {
     key,
     state,
     name,
-    `every ${interval(task.intervalMinutes)}`,
+    `every ${lengthText(task.intervalMinutes)}`,
     ...standingNotes(task, time),
     lastCheckAt === null ? '' : `last check ${duration(time - Date.parse(lastCheckAt))} ago`,
     state === 'active' ? nextCheck(task.nextCheckAt, time) : '',
+    endNote(task, time),
     used === 0 ? '' : `${thousands(used)} tokens in 7 days`,
   )
 }
@@ -383,9 +385,10 @@ function nextCheck(at: string | null, time: number): string {
   return ms <= 0 ? 'next is due' : `next in ${duration(ms)}`
 }
 
-function interval(minutes: number): string {
-  if (minutes % 1440 === 0) return `${minutes / 1440} d`
-  return minutes % 60 === 0 ? `${minutes / 60} h` : `${minutes} min`
+function endNote({ state, endsAt, isEnding, endedByTime }: StandingSummary, time: number): string {
+  if (endedByTime) return 'ended by time'
+  if (endsAt === null || state === 'ended') return ''
+  return isEnding ? 'is ending' : `ends in ${duration(Date.parse(endsAt) - time)}`
 }
 
 const RUNS_NOTE =
@@ -394,7 +397,7 @@ const RUNS_NOTE =
 export function standingText(task: StandingDetail, time: number): string {
   const { shown, runs, error } = task
   const sections = [
-    `${standingLine(task, time)}\n${versionNote(task)}`,
+    `${standingLine(task, time)}\n${versionNote(task)}${runningEnd(task)}`,
     shown && `This is version ${shown.version}. ${shown.approvedAt ? `The user approved it at ${shown.approvedAt}.` : 'The user did not approve it.'}`,
     contentText(shown?.content ?? task.content),
     (error !== null || runs.length > 0) &&
@@ -408,13 +411,24 @@ function versionNote({ version, approvedVersion }: StandingSummary): string {
   return `Version ${version}, ${approvedVersion === null ? 'not approved' : `approved is version ${approvedVersion}`}`
 }
 
+function runningEnd({ state, endsAt, endedByTime }: StandingSummary): string {
+  if (endsAt === null || (state === 'ended' && !endedByTime)) return ''
+  return `\n${endedByTime ? 'Ended by time at' : 'Ends at'} ${localTime(new Date(endsAt))}`
+}
+
+function endText(end: StandingEnd | null): string {
+  if (end === null) return 'none'
+  return end.kind === 'after' ? `${lengthText(end.minutes)} after Start` : localTime(new Date(end.at))
+}
+
 function contentText(content: StandingContent): string {
   return [
     [
       `Name: ${content.name}`,
-      `Interval: ${interval(content.intervalMinutes)}`,
-      `Limit of the check: ${interval(content.checkLimitMinutes)}`,
-      `Limit of the worker: ${interval(content.workerLimitMinutes)}`,
+      `Interval: ${lengthText(content.intervalMinutes)}`,
+      `End: ${endText(content.end)}`,
+      `Limit of the check: ${lengthText(content.checkLimitMinutes)}`,
+      `Limit of the worker: ${lengthText(content.workerLimitMinutes)}`,
       `Most starts in a day: ${content.maxStartsPerDay}`,
       `Model: ${content.model}`,
       `Worker: ${JSON.stringify(content.workerCommand)}`,

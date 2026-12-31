@@ -219,12 +219,18 @@ export function notifyStandingApproval(app: App, task: StandingRef, version: num
   })
 }
 
-export function notifyStandingFailed(app: App, task: StandingRef, runId: number, failures: number): void {
+export function notifyStandingFailed(
+  app: App,
+  task: StandingRef,
+  runId: number,
+  failures: number,
+  what: 'Paused' | 'Ended',
+): void {
   notify(app, {
     ...aboutStanding(task),
     kind: 'delivery_failed',
     dedupeKey: `standing-failed:${runId}`,
-    body: `Paused after ${failures} failed runs`,
+    body: `${what} after ${failures} failed runs`,
   })
 }
 

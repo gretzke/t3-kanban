@@ -6,6 +6,7 @@ import {
   type StandingCheck,
   type StandingContent,
   type StandingDetail,
+  type StandingEnd,
   type StandingOutcome,
   type StandingRun,
   type StandingState,
@@ -29,6 +30,7 @@ const DEFAULT_PATH = '~/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bi
 const ONLY_THE_USER = 'Only the user can start it, on the board.'
 const LISTED_RUNS = 50
 const RUNS_IN_SUMMARY = 3
+const MINUTE_MS = 60_000
 const TOKEN_DAYS_MS = 7 * 24 * 3_600_000
 
 export interface StandingRow {
@@ -52,6 +54,8 @@ export interface StandingRow {
   is_login_retry: number
   limited_until: string | null
   error: string | null
+  ends_at: string | null
+  ended_by_time: number
   created_at: string
   updated_at: string
 }
@@ -105,7 +109,13 @@ function versionOf(app: App, id: number, version: number): VersionRow {
 }
 
 function contentOf(app: App, id: number, version: number): StandingContent {
-  return JSON.parse(versionOf(app, id, version).content_json) as StandingContent
+  return parseContent(versionOf(app, id, version).content_json)
+}
+
+/** A version from before the end of a task has no field for it. */
+function parseContent(json: string): StandingContent {
+  const parsed = JSON.parse(json) as StandingContent
+  return { ...parsed, end: parsed.end ?? null }
 }
 
 /** The name in the newest version. */
@@ -126,7 +136,7 @@ export function readyContent(app: App, id: number): { version: number; content: 
        AND p.hidden = 0`,
     id,
   )
-  return row ? { version: row.version, content: JSON.parse(row.content_json) as StandingContent } : null
+  return row ? { version: row.version, content: parseContent(row.content_json) } : null
 }
 
 /* Changes. Each one runs in one transaction. */
@@ -141,8 +151,9 @@ export function createStanding(app: App, actor: Actor, projectId: string, input:
     const project = projectById(app, projectId)
     if (project.hidden) throw badRequest('The project is archived or deleted in T3 Code')
     const { workerCommand, workerModel: model } = app.config
-    const defaults = { ...STANDING_DEFAULTS, permissions: [], workerCommand, model }
+    const defaults = { ...STANDING_DEFAULTS, permissions: [], workerCommand, model, end: null }
     const content = finalContent({ ...defaults, ...input, env: newEnvironment(app, input.env ?? {}) })
+    checkNewEnd(content.end)
     const time = now()
     const id = app.db.insert(
       "INSERT INTO standing_tasks (project_id, state, version, created_at, updated_at) VALUES (?, 'draft', 0, ?, ?)",
@@ -158,7 +169,7 @@ export function createStanding(app: App, actor: Actor, projectId: string, input:
 export function editStanding(app: App, actor: Actor, key: string, input: EditStandingBody): StandingDetail {
   return app.db.tx(() => {
     const row = standingByKey(app, key)
-    checkNotEnded(row)
+    checkCanChange(row)
     const { baseVersion, env, ...changes } = input
     if (baseVersion !== undefined && baseVersion !== row.version) {
       throw conflict(`${standingKey(row.id)} changed since you opened it`)
@@ -166,6 +177,7 @@ export function editStanding(app: App, actor: Actor, key: string, input: EditSta
     const old = contentOf(app, row.id, row.version)
     const newEnv = env === undefined ? {} : { env: newEnvironment(app, env) }
     const content = finalContent({ ...old, ...changes, ...newEnv })
+    if (!isSameEnd(content.end, old.end)) checkNewEnd(content.end)
     if (JSON.stringify(content) !== JSON.stringify(old)) {
       if (row.state === 'active') pause(app, row.id, actor.type, 'change')
       if (row.state === 'paused') app.db.run("UPDATE standing_tasks SET pause_reason = 'change' WHERE id = ?", row.id)
@@ -209,6 +221,7 @@ function finalContent(content: StandingContent): StandingContent {
     maxStartsPerDay: content.maxStartsPerDay,
     checkLimitMinutes: content.checkLimitMinutes,
     workerLimitMinutes: content.workerLimitMinutes,
+    end: finalEnd(content.end),
   }
 }
 
@@ -217,6 +230,21 @@ function finalCheck(check: StandingCheck): StandingCheck {
   const { repos, author, events, withBots } = check
   // Their order has no meaning, and a new version would forget the state of the check.
   return { kind: 'prs', repos: repos.toSorted(), author, events, withBots }
+}
+
+/** A time is cut to the minute, because the form shows no seconds. */
+function finalEnd(end: StandingEnd | null): StandingEnd | null {
+  if (end === null) return null
+  if (end.kind === 'after') return { kind: 'after', minutes: end.minutes }
+  return { kind: 'at', at: new Date(Math.floor(Date.parse(end.at) / MINUTE_MS) * MINUTE_MS).toISOString() }
+}
+
+function checkNewEnd(end: StandingEnd | null): void {
+  if (end?.kind === 'at' && end.at <= now()) throw badRequest('The end is in the past')
+}
+
+function isSameEnd(a: StandingEnd | null, b: StandingEnd | null): boolean {
+  return JSON.stringify(a) === JSON.stringify(b)
 }
 
 /** The values of the config, and the given ones, which win. */
@@ -237,13 +265,14 @@ function newEnvironment(app: App, given: Record<string, string>): Record<string,
  * The only place that approves a version and makes a task active. Only the user can call it, and the version is
  * the one that the user saw. An agent route must never reach it.
  */
-export function startStanding(app: App, actor: Actor, key: string, version: number): StandingDetail {
+export function startStanding(app: App, actor: Actor, key: string, version: number, showsEnd: boolean): StandingDetail {
   requireHuman(actor)
   return app.db.tx(() => {
     const row = standingByKey(app, key)
-    checkNotEnded(row)
+    checkCanChange(row)
     if (row.version !== version) throw conflict(`${standingKey(row.id)} has a newer version. Read it before you start it.`)
     const time = now()
+    const endsAt = endOfStart(app, row, time, showsEnd)
     if (row.approved_version !== null && hasOtherCheck(app, row)) forgetCheck(app, row.id)
     // A start of a held task that runs already orders the worker now. In all other cases the date stays.
     const endsHold = row.state === 'active' || (row.held_until !== null && row.held_until <= time)
@@ -256,14 +285,32 @@ export function startStanding(app: App, actor: Actor, key: string, version: numb
     app.db.run(
       `UPDATE standing_tasks SET state = 'active', approved_version = version, paused_by = NULL, pause_reason = NULL,
          held_until = CASE WHEN :ends THEN NULL ELSE held_until END, held_by = CASE WHEN :ends THEN NULL ELSE held_by END,
-         failures = 0, is_login_retry = 0, retry_at = NULL, error = NULL, limited_until = NULL, next_check_at = :time
+         failures = 0, is_login_retry = 0, retry_at = NULL, error = NULL, limited_until = NULL, next_check_at = :time,
+         ends_at = :endsAt
        WHERE id = :id`,
-      { ends: Number(endsHold), time, id: row.id },
+      { ends: Number(endsHold), time, endsAt, id: row.id },
     )
     endStandingNotifications(app, row.id)
     reportStanding(app, row.id)
     return standingDetail(app, row.id)
   })
+}
+
+/** Only a new or changed end counts from this start. So a pause does not move the end. */
+function endOfStart(app: App, row: StandingRow, time: string, showsEnd: boolean): string | null {
+  const { end } = contentOf(app, row.id, row.version)
+  const approved = row.approved_version === null ? null : contentOf(app, row.id, row.approved_version).end
+  // Such a page would call a version without a visible change the same.
+  if (!showsEnd && (end !== null || approved !== null)) {
+    throw conflict(`Load the board again. This page does not show the end of ${standingKey(row.id)}.`)
+  }
+  if (isSameEnd(end, approved)) return row.ends_at
+  if (end === null) return null
+  const endsAt = end.kind === 'at' ? end.at : new Date(Date.parse(time) + end.minutes * MINUTE_MS).toISOString()
+  if (hasReachedEnd({ ends_at: endsAt }, time)) {
+    throw conflict(`The end of ${standingKey(row.id)} is in the past. Change it first.`)
+  }
+  return endsAt
 }
 
 function hasOtherCheck(app: App, row: StandingRow): boolean {
@@ -281,6 +328,7 @@ function forgetCheck(app: App, id: number): void {
 export function pauseStanding(app: App, actor: Actor, key: string, until: string | undefined): StandingDetail {
   return app.db.tx(() => {
     const row = standingByKey(app, key)
+    checkCanChange(row)
     if (until !== undefined) hold(app, actor, row, until)
     else if (row.state === 'active') pause(app, row.id, actor.type, null)
     else if (row.state !== 'paused') throw conflict(notActive(row))
@@ -307,6 +355,7 @@ function hold(app: App, actor: Actor, row: StandingRow, until: string): void {
 export function resumeStanding(app: App, key: string): StandingDetail {
   return app.db.tx(() => {
     const row = standingByKey(app, key)
+    checkCanChange(row)
     const isOwnPause = row.paused_by === 'agent' && row.pause_reason === null && row.approved_version === row.version
     if (row.state === 'active') {
       if (row.held_by === 'human') throw conflict(`${heldByUser(row)} ${ONLY_THE_USER}`)
@@ -323,6 +372,7 @@ export function resumeStanding(app: App, key: string): StandingDetail {
 export function runStanding(app: App, key: string): StandingDetail {
   return app.db.tx(() => {
     const row = standingByKey(app, key)
+    checkCanChange(row)
     if (row.state !== 'active') throw conflict(notActive(row))
     if (row.held_until !== null) throw conflict(`${standingKey(row.id)} starts no worker before ${row.held_until}`)
     if (row.run_ref !== null) throw conflict(`${standingKey(row.id)} already runs`)
@@ -340,21 +390,56 @@ export function endStanding(app: App, key: string): StandingDetail {
   return app.db.tx(() => {
     const row = standingByKey(app, key)
     checkNotEnded(row)
-    app.db.run(
-      `UPDATE standing_tasks SET state = 'ended', paused_by = NULL, pause_reason = NULL, held_until = NULL, held_by = NULL
-       WHERE id = ?`,
-      row.id,
-    )
-    app.db.run('DELETE FROM standing_news WHERE standing_id = ?', row.id)
-    withdrawStandingQuestions(app, row.id, `${standingKey(row.id)} ended`)
-    endStandingNotifications(app, row.id)
-    reportStanding(app, row.id)
+    finish(app, row.id, false)
     return standingDetail(app, row.id)
   })
 }
 
+/** Only for the runner. Nothing of the task runs, and no last worker is left. */
+export function endByTime(app: App, id: number): void {
+  app.db.tx(() => finish(app, id, true))
+}
+
+function finish(app: App, id: number, isByTime: boolean): void {
+  app.db.run(
+    `UPDATE standing_tasks SET state = 'ended', paused_by = NULL, pause_reason = NULL, held_until = NULL, held_by = NULL,
+       ended_by_time = ?
+     WHERE id = ?`,
+    Number(isByTime),
+    id,
+  )
+  app.db.run('DELETE FROM standing_news WHERE standing_id = ?', id)
+  withdrawQuestions(app, id)
+  endStandingNotifications(app, id)
+  reportStanding(app, id)
+}
+
+const withdrawQuestions = (app: App, id: number) => withdrawStandingQuestions(app, id, `${standingKey(id)} ended`)
+
+/** The end has passed, but the task still runs or a last worker is left. In the transaction of the runner. */
+export function endChecks(app: App, id: number): void {
+  app.db.run('UPDATE standing_tasks SET next_check_at = NULL WHERE id = ?', id)
+  withdrawQuestions(app, id)
+  reportStanding(app, id)
+}
+
+/** Whether the time is the end of the task or later. A task without an end never reaches it. */
+export function hasReachedEnd({ ends_at: end }: Pick<StandingRow, 'ends_at'>, time: string): boolean {
+  return end !== null && end <= time
+}
+
 function checkNotEnded(row: StandingRow): void {
   if (row.state === 'ended') throw conflict(`${standingKey(row.id)} has ended`)
+}
+
+export function checkEndNotReached(row: StandingRow): void {
+  if (hasReachedEnd(row, now())) throw conflict(`${standingKey(row.id)} has reached its end`)
+}
+
+/** After its end a task takes no order, so nothing starts it again. */
+function checkCanChange(row: StandingRow): void {
+  checkNotEnded(row)
+  checkEndNotReached(row)
 }
 
 function heldByUser(row: StandingRow): string {
@@ -408,7 +493,7 @@ function standingDetail(app: App, id: number, shownVersion?: number): StandingDe
     approved: approved === null || approved === version ? null : { version: approved, content: contentOf(app, id, approved) },
     shown: shown && {
       version: shown.version,
-      content: JSON.parse(shown.content_json) as StandingContent,
+      content: parseContent(shown.content_json),
       approvedAt: shown.approved_at,
     },
     author,
@@ -419,6 +504,9 @@ function standingDetail(app: App, id: number, shownVersion?: number): StandingDe
 
 function toSummary(app: App, row: StandingRow, content: StandingContent): StandingSummary {
   const isActive = row.state === 'active'
+  const time = now()
+  const nextCheckAt = latest(row.next_check_at, row.retry_at)
+  const hasNextCheck = isActive && nextCheckAt !== null && !hasReachedEnd(row, latest(nextCheckAt, time)!)
   const newest = runsOf(app, row.id, "r.kind = 'worker'", 1)[0]
   const isWorker = newest !== undefined && newest.endedAt === null
   return {
@@ -437,7 +525,10 @@ function toSummary(app: App, row: StandingRow, content: StandingContent): Standi
     running: row.run_ref === null ? null : isWorker ? 'worker' : 'check',
     waitsFor: isActive ? limitOf(app, row, content.maxStartsPerDay) : null,
     lastCheckAt: row.last_check_at,
-    nextCheckAt: isActive ? latest(row.next_check_at, row.retry_at) : null,
+    nextCheckAt: hasNextCheck ? nextCheckAt : null,
+    endsAt: row.ends_at,
+    isEnding: isActive && hasReachedEnd(row, time),
+    endedByTime: row.ended_by_time === 1,
     error: row.error,
     lastRuns: runsOf(app, row.id, "r.outcome IS NOT 'nothing'", RUNS_IN_SUMMARY),
     tokens: tokensOf(app, row.id),

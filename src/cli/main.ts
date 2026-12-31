@@ -34,6 +34,9 @@ with --with-bots. In edit, --prs or --check replaces the whole check.
 and the given values, and "--env none" keeps only those of the config. The board stores and shows the values, so use
 no secrets.
 --worker is a JSON list with the program and its arguments.
+--for is the time from the start by the user to the end of the task, and --end-at is a date. At the end no check
+starts any more. News that waits gets one last worker. In edit, "none" removes the end, and a new version keeps a
+running end if its own end is the same.
 
 Only the user can start a standing task or a new version, on the board.`
 
