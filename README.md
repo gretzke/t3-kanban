@@ -146,11 +146,37 @@ Then open http://127.0.0.1:4170 on your Mac.
 The board sends new work to one chat of the project, the orchestrator chat. You decide which chat this is. There are two ways:
 
 - Tell a chat of the project that it is the orchestrator now. It then runs `kanban orchestrator register`.
-- Choose one of the chats of the project in the web app.
+- Open “Board” in the web app. Use the chat button next to the project to choose a chat, or the pencil to change it.
 
 A second chat can take over only with `kanban orchestrator register --replace`, or if you choose it in the web app. A delegated thread cannot be the orchestrator chat.
 
 Without an orchestrator chat, tickets and comments wait on the board. They go out when a chat registers. The board starts a chat itself in one case only: a ticket with a [start time](#start-later) is due and the project has no orchestrator chat, or only an archived or deleted one.
+
+### Dispatcher
+
+Each message of the board starts a turn in the orchestrator chat, also while you talk with it. A dispatcher prevents that. It is a background agent below the orchestrator chat that gets the messages of the board in place of the chat. Then only you start turns in the chat. The only exception is a message that the dispatcher is lost. A dispatcher is optional.
+
+T3 Code wakes an agent when an agent that it started ends a turn. So the dispatcher must not be directly below the chat. An agent between them, the buffer, takes these wakes and does nothing else:
+
+```
+orchestrator chat > buffer > dispatcher > agents that do the work
+```
+
+The chat starts the buffer, the buffer starts the dispatcher, and the dispatcher runs `kanban dispatcher register`. The board refuses a thread that is directly below the chat or not below it. Another dispatcher takes over with `--replace`. `kanban dispatcher remove` sends the messages to the chat again. If another orchestrator chat takes over, the project has no dispatcher until one registers.
+
+| Message | Receiver with a dispatcher |
+|---|---|
+| Ticket in Todo, urgent ticket, comment, ticket with a start time | Dispatcher |
+| [Stalled agent](#agents) | Dispatcher |
+| Answer to a question of the chat, or of a dispatcher of the project | Dispatcher |
+| Answer to a question of another agent | That agent |
+| Loss of the dispatcher | Orchestrator chat |
+
+The chat tells the dispatcher what you decided with `kanban dispatcher send`. `kanban dispatcher` shows the dispatcher and the last 10 of these messages, so a new dispatcher can read what the chat told the one before.
+
+A dispatcher is lost if its thread is archived or deleted, if its last turn failed and nothing starts for 10 minutes, or if it [stalled](#agents). The board then keeps its messages and shows `Dispatcher lost`. After 10 minutes the chat gets one message about the loss. The messages go out when the dispatcher works again, when another one registers, or after `kanban dispatcher remove`. A message of the chat also goes to a lost dispatcher that still exists, because it can start that agent again.
+
+This depends on how T3 Code wakes agents. T3 Code does not document that, and an update can change it.
 
 ### Other devices
 
@@ -229,11 +255,11 @@ launchctl kickstart -k gui/$(id -u)/io.github.t3-kanban
 | `macPreferences` | `~/Library/Preferences/.GlobalPreferences.plist` | File with the appearance of this Mac |
 | `maxUploadMB` | `4096` | Largest upload |
 | `allowChildOrchestrator` | `false` | Lets a delegated thread be the orchestrator chat, only for tests |
-| `connectionChecks` | an address of Apple and one of Google | Addresses that show whether the Mac is online. The board asks them only while a ticket with a start time is due and not late, before it sends such a ticket, and before each run of an active [standing task](#standing-tasks). The request is a `GET` without data about you, your projects or the board. The operator of the address sees the IP address of your Mac. An address must not contain a user name or a password. `[]` switches the check off, and the board then always counts as online |
+| `connectionChecks` | an address of Apple and one of Google | Addresses that show whether the Mac is online. The board asks them only while a ticket with a start time is due and not late, before it sends such a ticket, before it tells the orchestrator chat that its [dispatcher](#dispatcher) is lost, and before each run of an active [standing task](#standing-tasks). The request is a `GET` without data about you, your projects or the board. The operator of the address sees the IP address of your Mac. An address must not contain a user name or a password. `[]` switches the check off, and the board then always counts as online |
 | `workerCommand` | `claude -p` with only the approved permissions | Program and arguments of the worker of a new [standing task](#standing-tasks), as a list of texts. `{model}`, `{tools}`, `{settings}` and `{schema}` are replaced at each start |
 | `workerModel` | `sonnet` | Model of the worker |
 | `workerEnv` | `{}` | Environment of the check and of the worker, for example `CLAUDE_CONFIG_DIR`. Without a `PATH` the board uses the usual folders for programs |
-| `timing` | `{}` | Intervals in milliseconds. You can change the values that start with `agent`, see [Agents](#agents). All others are only for tests |
+| `timing` | `{}` | Intervals in milliseconds. You can change `dispatcherLostMs` (10 minutes, see [Dispatcher](#dispatcher)) and the values that start with `agent`, see [Agents](#agents). All others are only for tests |
 
 ### How a ticket reaches an agent
 
@@ -242,6 +268,8 @@ The board has five columns: Backlog, Todo, In progress, Review and Done. Backlog
 When you create a ticket in Todo or move it there, the server sends its key and title to the orchestrator chat. The chat reads the ticket with `kanban show`. It then does the work itself or gives it to another agent. A ticket that an agent creates or moves causes no message, except when it has a start time or comes from a [standing task](#standing-tasks).
 
 The server waits 10 seconds after each new ticket or comment, but not longer than 30 seconds in total. Close tickets and comments thus arrive as one message with at most 20 entries. A ticket that leaves Todo before the send is not in the message. A message with an [urgent](#priority) ticket does not wait the 10 seconds.
+
+The form for a new ticket saves its text as a draft while you type, also if you leave the form. The list of drafts is next to the form, and on a phone behind the button at the top. You can continue a draft on another device. If two devices change the same draft, the board keeps both texts as separate drafts. A draft disappears when you create its ticket, delete it or remove its text. Agents cannot see drafts.
 
 An agent claims a ticket with `kanban claim` before it starts. A second claim fails, also from the same chat. A ticket that goes back to Todo or Backlog is free again.
 
@@ -382,7 +410,7 @@ kanban edit DEMO-13 --parent none
 
 ### Agents
 
-An orchestrator chat starts other threads, and these can start more. `kanban agents` shows the ones below the orchestrator chat of the project, at all levels: first each agent that works or waits, then the ones that ended in the last 24 hours. Of the ended ones it shows each agent that lost its background task, and the last 10 others that the chat itself started. The last line tells how many more there are. `--all` shows all of them.
+An orchestrator chat starts other threads, and these can start more. `kanban agents` shows the ones below the orchestrator chat of the project, at all levels: first each agent that works or waits, then the ones that ended in the last 24 hours. Of the ended ones it shows each agent that lost its background task, and the last 10 others that the chat or its [dispatcher](#dispatcher) started. It always shows the dispatcher and never a buffer. The last line tells how many more there are. `--all` shows all of them.
 
 ```
 running  Fix the login  claude-opus-5-6  active 3 min ago  124k of 1000k tokens (12%)  cache warm for 41 min  <thread id>
@@ -395,7 +423,7 @@ completed  Owner: search  claude-opus-5-6  active 2 h ago  310k of 1000k tokens 
 - The tokens are the size of its context. `compacts at` is the size at which the provider makes the context shorter.
 - A warm cache means that the next message to the agent costs less. `unknown` means that T3 Code does not have the value.
 
-Once a minute the board looks for agents that stalled, and tells the orchestrator chat. An agent stalled if one of these times passed without activity:
+Once a minute the board looks for agents that stalled, and tells the orchestrator chat or its dispatcher. An agent stalled if one of these times passed without activity:
 
 | Name in `timing` | Default | The agent |
 |---|---|---|
@@ -406,7 +434,7 @@ Once a minute the board looks for agents that stalled, and tells the orchestrato
 
 `agentCheckMs` is the time between two checks. An agent that waits for the user or for the end of a usage limit has not stalled. After a sleep of the Mac all times start again.
 
-The chat gets one message for each stall. If the agent works again before the send, there is no message. The board sends no notification to you, and it never stops or restarts an agent. If the board cannot read the T3 Code database, the message waits.
+The chat or the dispatcher gets one message for each stall. A buffer never stalls. A dispatcher that does not start or shows no activity is lost, see [Dispatcher](#dispatcher). If the agent works again before the send, there is no message. The board sends no notification to you, and it never stops or restarts an agent. If the board cannot read the T3 Code database, the message waits.
 
 If a T3 Code update changes the database, the board stops the search for stalls until its next start and writes the line `agents.off` to the log. `kanban agents` then ends with an error. All other parts of the board continue to work.
 
@@ -472,11 +500,11 @@ A person who can put a ticket into Todo gives instructions to an agent with full
 - The local port and the tailnet port are separate. A request from another device cannot use the rules of the local port.
 - The tailnet port accepts only the logins in `allowedLogins`. Tailscale Serve removes a forged `Tailscale-User-Login` header and sets the real one. Without a configured login the port refuses all requests.
 - Other websites in your browser cannot use the board. The server checks `Host`, `Origin` and the fetch metadata, and a change needs a custom header.
-- The `kanban` command uses the socket. The socket has no route to answer a question, to send a message to a thread, or to change a notification or a setting. There are two exceptions. The server sends a ticket with a start time to the orchestrator chat when it is due, and it sends a ticket from a standing task that you started.
+- The `kanban` command uses the socket. The socket has no route to answer a question, to send a message to a thread, or to change a notification or a setting. There are three exceptions. The server sends a ticket with a start time to the orchestrator chat when it is due. It sends a ticket from a standing task that you started. The orchestrator chat can send a message to its own dispatcher. The thread id comes from the caller, also when a chat or a dispatcher registers. So each process of your user on this Mac can give another one.
 - The board runs commands of a standing task only after you approved that version in the web app. The check has the full access of your user. The worker of Claude Code has only the permissions that you approved, and it does not load your settings, hooks, plugins and `CLAUDE.md` files.
 - The worker gets the output of a check as data and not as instructions. The board marks a ticket or a question of a worker, because its text can come from other people.
 - A due ticket with a start time can start a chat with full access to your Mac, also if an agent set the time. The board starts no chat for another reason.
-- The server asks the addresses in `connectionChecks` whether the Mac is online, but only for due tickets with a start time and for active standing tasks. The request has no data of yours.
+- The server asks the addresses in `connectionChecks` whether the Mac is online, but only for due tickets with a start time, for the message about a lost dispatcher and for active standing tasks. The request has no data of yours.
 - The server sends push requests only to the known push services of Apple, Google, Mozilla and Microsoft.
 - An uploaded file never runs script in the origin of the board. HTML, SVG and PDF files are only downloads.
 - The `kanban` command reads the git repository. The server never does. No argument reaches git as an option or through a shell.
@@ -523,6 +551,10 @@ kanban projects
 kanban agents [--all]
 kanban orchestrator
 kanban orchestrator register [--replace]
+kanban dispatcher
+kanban dispatcher register [--replace]
+kanban dispatcher remove
+kanban dispatcher send TEXT|-
 kanban question ask QUESTION --option TEXT --option TEXT [...] [--recommend N] [--context TEXT|-]
                     [--ticket KEY] [--blocking] [--attach FILE]...
 kanban question list [--all] [--status open|answered|withdrawn]
@@ -569,7 +601,7 @@ ln -s ~/.kanban/app/skills/orchestrator ~/.codex/skills/orchestrator
 
 The server stores the config, the database `kanban.db`, the push key, the original files in `media` and the logs in `~/.kanban`. An update that changes the database first saves a copy in `backups`. The newest 5 copies stay. There is no other backup, so include the folder in the backup of your Mac.
 
-Your browser stores drafts of new tickets and comments on the device where you write them.
+The server also stores the drafts of new tickets. Without a connection, the browser keeps the last changes and saves them later. The browser stores drafts of comments on the device where you write them.
 
 ### Update and uninstall
 
@@ -587,6 +619,7 @@ git pull
 - The board runs on one Mac. While the Mac sleeps, the board is offline and sends nothing. A ticket whose start time passes starts after the wake, and a standing task makes one check after it.
 - The board depends on the output of the `t3` command and on the internal T3 Code database. Both can change with a T3 Code update.
 - The board finds a stalled agent only below the registered orchestrator chat of a project.
+- The board does not start a lost dispatcher again. It only tells the orchestrator chat.
 
 ### Development
 

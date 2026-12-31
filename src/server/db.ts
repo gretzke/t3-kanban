@@ -353,6 +353,56 @@ export const MIGRATIONS = [
   ALTER TABLE questions ADD COLUMN standing_id INTEGER REFERENCES standing_tasks(id);
   ALTER TABLE notifications ADD COLUMN standing_id INTEGER REFERENCES standing_tasks(id);
   `,
+  `
+  ALTER TABLE projects ADD COLUMN dispatcher_thread_id TEXT;
+  -- Each thread that is or was the dispatcher of a project.
+  CREATE TABLE dispatchers (
+    thread_id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id),
+    -- The threads between the orchestrator chat and the dispatcher.
+    buffers_json TEXT NOT NULL,
+    registered_at TEXT NOT NULL,
+    lost_reason TEXT CHECK (lost_reason IN ('gone', 'failed', 'stalled')),
+    lost_since TEXT,
+    lost_run_id TEXT,
+    -- The message to the chat about this loss.
+    alert_id INTEGER REFERENCES messages(id) ON DELETE SET NULL
+  );
+  -- What a board message is about. Null for an answer.
+  ALTER TABLE messages ADD COLUMN news TEXT CHECK (news IN ('tickets', 'starts', 'stalls', 'notes', 'loss'));
+  UPDATE messages SET news = CASE WHEN is_stall THEN 'stalls' WHEN is_start THEN 'starts' ELSE 'tickets' END
+    WHERE kind = 'board';
+  ALTER TABLE messages DROP COLUMN is_start;
+  ALTER TABLE messages DROP COLUMN is_stall;
+  -- The text of a note.
+  ALTER TABLE messages ADD COLUMN body TEXT;
+  `,
+  `
+  CREATE TABLE drafts (
+    id TEXT PRIMARY KEY,
+    version INTEGER NOT NULL,
+    -- DraftContent. The project, the parent and the tags are only names, because a draft must stay when they go.
+    content_json TEXT NOT NULL,
+    -- The form that wrote last, and the version before its first change in a row. A lost answer is no conflict with itself.
+    writer TEXT NOT NULL,
+    writer_since INTEGER NOT NULL,
+    -- The last request of this form. An older one can arrive later.
+    writer_seq INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  -- Two drafts can hold the same file after a conflict.
+  CREATE TABLE draft_media (
+    draft_id TEXT NOT NULL REFERENCES drafts(id) ON DELETE CASCADE,
+    media_id TEXT NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL,
+    PRIMARY KEY (draft_id, media_id)
+  );
+  CREATE INDEX draft_media_file ON draft_media(media_id);
+  -- The draft that became this ticket.
+  ALTER TABLE tickets ADD COLUMN draft_id TEXT;
+  CREATE INDEX tickets_draft ON tickets(draft_id) WHERE draft_id IS NOT NULL;
+  `,
 ]
 
 export async function openDatabase(home: string, migrations: string[] = MIGRATIONS): Promise<Db> {

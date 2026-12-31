@@ -16,7 +16,7 @@ import {
   act,
   back,
   boardContent,
-  drafts,
+  answerDrafts,
   go,
   notices,
   path,
@@ -163,12 +163,12 @@ export function Questions() {
 
 // Keep drafts in memory across route changes, sheet dismissal and pane switches.
 function change(key: string, action: AnswerAction) {
-  drafts.value = updateAnswer(drafts.peek(), key, action)
+  answerDrafts.value = updateAnswer(answerDrafts.peek(), key, action)
 }
 
 export function useQuestionView(key: string, item?: Question) {
   const previous = useRef<QuestionView | undefined>(undefined)
-  const draft = key ? drafts.value.get(key) : undefined
+  const draft = key ? answerDrafts.value.get(key) : undefined
   const prior = previous.current?.key === key ? previous.current : undefined
   const view = questionView(prior, item, draft)
   previous.current = view
@@ -179,7 +179,7 @@ export function useQuestionView(key: string, item?: Question) {
 }
 
 export function pendingAnswer(key: string) {
-  const draft = drafts.value.get(key)
+  const draft = answerDrafts.value.get(key)
   return draft?.sending || !!draft?.receipt
 }
 
@@ -205,7 +205,7 @@ function takeArrival(key: string, view: AnswerFlow['view']) {
 
 async function submit(item: Question, flow: AnswerFlow, isShown: () => boolean, onReceipt: () => void) {
   const key = item.key
-  const body = answerBody(drafts.peek().get(key) ?? blankAnswer)
+  const body = answerBody(answerDrafts.peek().get(key) ?? blankAnswer)
   if (!body || item.status !== 'open') return
   const before = flow.queue()
   change(key, { type: 'send' })
@@ -251,7 +251,7 @@ async function submit(item: Question, flow: AnswerFlow, isShown: () => boolean, 
 const MODIFIERS = ['Shift', 'Control', 'Alt', 'Meta', 'CapsLock']
 
 export function useAnswer(item: QuestionView, flow: AnswerFlow) {
-  const draft = drafts.value.get(item.key)
+  const draft = answerDrafts.value.get(item.key)
   const { selected, text, sending, error, receipt } = draft ?? blankAnswer
   // A list can prune the draft before this view receives the closure. Explicit edits,
   // including clearing the field, still replace the text kept for the notice.

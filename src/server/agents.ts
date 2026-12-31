@@ -2,24 +2,34 @@ import type { Agent, AgentList, AgentState } from '../shared/types.ts'
 import type { App } from './app.ts'
 import { AppError, messageOf } from './errors.ts'
 import { cutToLine } from './input.ts'
-import { addStall, turnOffWatch } from './outbox.ts'
+import {
+  canStall,
+  currentDispatcher,
+  nextLoss,
+  saveLoss,
+  treeOf,
+  type DispatcherTree,
+} from './losses.ts'
+import { addLoss, addStall, agentsNow, endLoss } from './outbox.ts'
 import { threadRef, type ProjectRow } from './projects.ts'
 import { isAwake, stallOf } from './stalls.ts'
 import { ACTIVE_STATUSES, SchemaError, type T3Agent } from './t3-agents.ts'
 import { agentsSince } from './t3-db.ts'
 
-/** The agents of the orchestrator chats, and the watch that finds the ones that stalled. */
+/** The agents of the orchestrator chats, and the watch that finds the ones that stalled and the dispatchers that are lost. */
 
 const MAX_TITLE = 100
 const MAX_ENDED = 10
 const KEPT_STALLS_MS = 30 * 24 * 3_600_000
 
-/** Without all, only the agents that matter now and the last ended ones that the chat itself started. */
+/** Without all, only the agents that matter now and the last ended ones of the chat and of its dispatchers. */
 export function listAgents(app: App, project: ProjectRow, time: Date, all: boolean): AgentList {
   const chatId = project.orchestrator_thread_id
   if (chatId === null) return { orchestrator: null, agents: [], more: 0 }
-  const agents = agentsOrError(app, chatId, agentsSince(time))
-    .map((agent) => toAgent(agent, time.getTime()))
+  const tree = treeOf(app, project.id)
+  const agents = agentsOrError(app, chatId, agentsSince(time), tree.dispatcher)
+    .filter((agent) => !tree.buffers.has(agent.threadId))
+    .map((agent) => toAgent(agent, tree, time.getTime()))
     .filter((agent) => agent !== null)
     .sort((a, b) => Number(isAtWork(b)) - Number(isAtWork(a)) || b.lastActivityAt.localeCompare(a.lastActivityAt))
   const shown = all ? agents : withoutOldOnes(agents)
@@ -28,15 +38,15 @@ export function listAgents(app: App, project: ProjectRow, time: Date, all: boole
 
 /** The agents are in the order of the list, so the newest ended ones come first. */
 function withoutOldOnes(agents: Agent[]): Agent[] {
-  const isImportant = (agent: Agent) => isAtWork(agent) || agent.lostTask
+  const isImportant = (agent: Agent) => isAtWork(agent) || agent.lostTask || agent.isDispatcher
   const ended = agents.filter((agent) => !isImportant(agent) && agent.parent === null).slice(0, MAX_ENDED)
   return agents.filter((agent) => isImportant(agent) || ended.includes(agent))
 }
 
-function agentsOrError(app: App, chatId: string, endedSince: string): T3Agent[] {
+function agentsOrError(app: App, chatId: string, endedSince: string, dispatcherId: string | null): T3Agent[] {
   let agents: T3Agent[] | null = null
   try {
-    agents = app.t3db.readAgents(chatId, endedSince)
+    agents = app.t3db.readAgents(chatId, endedSince, dispatcherId)
   } catch (error) {
     if (!(error instanceof SchemaError)) throw error
   }
@@ -48,16 +58,24 @@ function isAtWork({ state }: Agent): boolean {
   return state === 'starting' || state === 'running' || state === 'waiting'
 }
 
-/** Null if it ended earlier and waits for nothing. */
-function toAgent(agent: T3Agent, time: number): Agent | null {
-  const { run, parentTitle } = agent
+/** The title of the agent that started it. Null if the chat, a dispatcher or a buffer did. */
+function parentTitleOf({ parentId, parentTitle }: T3Agent, tree: DispatcherTree): string | null {
+  return parentTitle === null || tree.members.has(parentId) ? null : cutToLine(parentTitle, MAX_TITLE)
+}
+
+/** Null if it ended earlier and waits for nothing, except for the dispatcher. */
+function toAgent(agent: T3Agent, tree: DispatcherTree, time: number): Agent | null {
+  const { run } = agent
+  const parentTitle = parentTitleOf(agent, tree)
   const waitsFor = reasonToWait(agent, time)
-  if (!agent.isRecent && waitsFor === null) return null
+  const isDispatcher = agent.threadId === tree.dispatcher
+  if (!agent.isRecent && waitsFor === null && !isDispatcher) return null
   const state = waitsFor === null ? stateOf(run.status) : 'waiting'
   return {
     threadId: agent.threadId,
     title: cutToLine(agent.title, MAX_TITLE),
-    parent: parentTitle === null ? null : { threadId: agent.parentId, title: cutToLine(parentTitle, MAX_TITLE) },
+    parent: parentTitle === null ? null : { threadId: agent.parentId, title: parentTitle },
+    isDispatcher,
     model: agent.model,
     state,
     waitsFor,
@@ -96,42 +114,70 @@ export function createAgentWatch(app: App): AgentWatch {
     check(time) {
       noteTime(time.getTime())
       for (const project of watchedProjects(app)) {
-        if (app.agentWatch.isOff) return
         try {
-          saveStalls(app, project, time)
+          const agents = agentsNow(app, project.chat, project.dispatcher, time)
+          checkDispatcher(app, project, agents, time.getTime())
+          if (agents) saveStalls(app, project, agents, time)
         } catch (error) {
-          if (error instanceof SchemaError) turnOffWatch(app, error)
-          else app.log('error', 'agents.check', { project: project.id, error: messageOf(error) })
+          app.log('error', 'agents.check', { project: project.id, error: messageOf(error) })
         }
       }
     },
   }
 }
 
-type WatchedProject = Pick<ProjectRow, 'id'> & { chat: string }
+type WatchedProject = Pick<ProjectRow, 'id'> & { chat: string; dispatcher: string | null }
 
 function watchedProjects(app: App): WatchedProject[] {
   return app.db.all<WatchedProject>(
-    `SELECT id, orchestrator_thread_id AS chat FROM projects
+    `SELECT id, orchestrator_thread_id AS chat, dispatcher_thread_id AS dispatcher FROM projects
      WHERE hidden = 0 AND orchestrator_thread_id IS NOT NULL ORDER BY id`,
   )
 }
 
-function saveStalls(app: App, project: WatchedProject, time: Date): void {
-  const agents = app.t3db.readAgents(project.chat, agentsSince(time))
-  // An archived chat gets no message, so a stall would be saved and dropped in each check.
-  if (!agents || app.t3db.chatState(project.chat) === 'gone') return
+/** Also without the agents, if the watch for stalls is off. */
+function checkDispatcher(app: App, project: WatchedProject, agents: T3Agent[] | null, time: number): void {
+  const dispatcher = project.dispatcher === null ? undefined : currentDispatcher(app, project.dispatcher)
+  const turn = dispatcher && app.t3db.lastTurn(dispatcher.thread_id)
+  if (!turn) return
+  const agent = agents?.find(({ threadId }) => threadId === dispatcher.thread_id)
+  const { awakeSince } = app.agentWatch
+  const { timing } = app.config
+  // Both reads have their own moment, and a new run can start between them.
+  const stall = agent && agent.run.id === turn.run?.id ? stallOf(agent, time, awakeSince, timing) : null
+  app.db.tx(() => {
+    const loss = nextLoss(dispatcher, turn, stall, time, awakeSince, timing)
+    if (loss === 'back') return endLoss(app, dispatcher)
+    if (loss === 'wait') return
+    if (loss) saveLoss(app, dispatcher.thread_id, loss)
+    tellLoss(app, project, time)
+  })
+}
+
+/** The chat hears of a loss only after some time, because a new dispatcher can take over before that. */
+function tellLoss(app: App, project: WatchedProject, time: number): void {
+  const dispatcher = currentDispatcher(app, project.dispatcher!)!
+  if (dispatcher.lost_since === null || dispatcher.alert_id !== null) return
+  const lostMs = time - Math.max(Date.parse(dispatcher.lost_since), app.agentWatch.awakeSince)
+  if (lostMs < app.config.timing.dispatcherLostMs || app.t3db.chatState(project.chat) !== 'live') return
+  addLoss(app, project.id, dispatcher.thread_id)
+}
+
+function saveStalls(app: App, project: WatchedProject, agents: T3Agent[], time: Date): void {
+  // A stall of an archived chat would be saved and dropped in each check.
+  if (app.t3db.chatState(project.chat) === 'gone') return
+  const tree = treeOf(app, project.id)
   app.db.tx(() => {
     for (const agent of agents) {
       const stall = stallOf(agent, time.getTime(), app.agentWatch.awakeSince, app.config.timing)
-      if (!stall || isKnown(app, agent.run.id, stall.since)) continue
+      if (!stall || !canStall(tree, agent.threadId, stall.kind) || isKnown(app, agent.run.id, stall.since)) continue
       addStall(app, project.id, {
         ...stall,
         thread_id: agent.threadId,
         run_id: agent.run.id,
         chat_id: project.chat,
         title: cutToLine(agent.title, MAX_TITLE),
-        parent_title: agent.parentTitle === null ? null : cutToLine(agent.parentTitle, MAX_TITLE),
+        parent_title: parentTitleOf(agent, tree),
       })
     }
     forgetOldStalls(app, project.id, agents, time)

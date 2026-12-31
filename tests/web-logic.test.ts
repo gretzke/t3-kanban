@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { draft } from '../web/forms.ts'
 import {
   archivePages,
   openQuestions,
@@ -43,18 +42,6 @@ test('paste uploads files with no text or only the names copied by Finder', () =
   assert.equal(shouldUploadPaste('See demo.png', files.slice(1)), false)
 })
 
-test('editable drafts restore edits and uploaded files with an independent id per tab', () => {
-  const first = draft('A', null)
-  assert.equal(first.status, 'todo')
-  const saved = { ...first, tags: ['red'], title: 'Fix', files: [{ id: 'one', createdAt: new Date().toISOString() }] }
-  const restored = draft('B', JSON.stringify(saved))
-  assert.notEqual(restored.clientId, first.clientId)
-  assert.notEqual(restored.clientId, draft('B', JSON.stringify(saved)).clientId)
-  assert.deepEqual(restored, { ...saved, clientId: restored.clientId })
-  assert.notEqual(draft('A', null).clientId, first.clientId)
-  assert.equal(draft('A', '{').title, '')
-})
-
 test('filters intersect and groups include tickets in each tag and untagged', () => {
   assert.deepEqual(filter(tickets, 'B', 'red'), [tickets[1]])
   assert.deepEqual(filter(tickets, '', 'red'), tickets.slice(0, 2))
@@ -78,6 +65,7 @@ test('normal delivery stays quiet and blocked or unclear messages stay visible',
   assert.equal(deliveryIssue(pending), null)
   assert.equal(deliveryIssue({ ...pending, state: 'sent' }), null)
   assert.equal(deliveryIssue({ ...pending, reason: 'no_orchestrator' }), 'No orchestrator')
+  assert.equal(deliveryIssue({ ...pending, reason: 'no_dispatcher' }), 'Dispatcher lost')
   assert.equal(deliveryIssue({ ...pending, reason: 'thread_input' }), 'Waiting for input in T3')
   assert.equal(deliveryIssue({ ...pending, state: 'uncertain' }), 'Delivery unknown')
   assert.equal(deliveryIssue({ ...pending, error: 'Offline' }), 'Not delivered')

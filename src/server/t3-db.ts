@@ -1,7 +1,17 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { messageOf } from './errors.ts'
 import type { Log } from './log.ts'
-import { ACTIVE_STATUSES, agentsBelow, SchemaError, type T3Agent } from './t3-agents.ts'
+import {
+  ACTIVE_STATUSES,
+  AGENT_QUERIES,
+  agentsBelow,
+  optionalTime,
+  requireIndexes,
+  SchemaError,
+  toRun,
+  type Row,
+  type T3Agent,
+} from './t3-agents.ts'
 import { isThreadId } from './t3-cli.ts'
 
 const LOG_INTERVAL_MS = 3_600_000
@@ -30,6 +40,55 @@ export interface Turn {
   resetAt: string | null
 }
 
+/** The state of a thread and of its active run, or else of its last one. */
+export interface LastTurn {
+  /** When it was archived or deleted. */
+  goneAt: string | null
+  run: { id: string; status: string; endedAt: string | null } | null
+  /** Somebody stopped the run. */
+  isStopped: boolean
+  /** End of the usage limit at which the run failed. */
+  resetAt: string | null
+  /** Of the thread itself, without the agents below it. */
+  lastActivityAt: string | null
+}
+
+const MAX_LEVELS = 50
+
+export const THREAD_QUERIES = {
+  /** The parents of a thread, nearest first. It ends at the chat, or at a step that is not from a subagent. */
+  above: `WITH RECURSIVE above (id, level) AS (
+      SELECT json_extract(payload_json, '$.lineage.parentThreadId'), 1 FROM orchestration_v2_projection_threads
+      WHERE thread_id = :thread AND json_extract(payload_json, '$.lineage.relationshipToParent') = 'subagent'
+      UNION ALL
+      SELECT json_extract(payload_json, '$.lineage.parentThreadId'), level + 1
+      FROM above CROSS JOIN orchestration_v2_projection_threads ON thread_id = above.id
+      WHERE above.id <> :chat AND level < ${MAX_LEVELS}
+        AND json_extract(payload_json, '$.lineage.relationshipToParent') = 'subagent')
+    SELECT id FROM above ORDER BY level`,
+  gone: `SELECT COALESCE(archived_at, deleted_at) AS at FROM orchestration_v2_projection_threads WHERE thread_id = ?`,
+  activeRun: AGENT_QUERIES.activeRun,
+  lastRun: AGENT_QUERIES.lastRun,
+  activity: AGENT_QUERIES.activity,
+  /** How a run ended. */
+  end: `SELECT EXISTS (SELECT 1 FROM orchestration_v2_projection_turn_items
+         WHERE thread_id = :thread AND run_id = :run AND type = 'run_interrupt_request') AS stopped,
+       EXISTS (SELECT 1 FROM orchestration_v2_projection_threads
+         WHERE thread_id = :thread AND json_extract(payload_json, '$.limitRecovery.runId') = :run
+           AND json_extract(payload_json, '$.limitRecovery.autoResume') = 1) AS resumes,
+       (SELECT CASE WHEN json_extract(payload_json, '$.failure.class') = 'usage_limit'
+           THEN json_extract(payload_json, '$.failure.resetAt') END
+         FROM orchestration_v2_projection_turn_items
+         WHERE thread_id = :thread AND run_id = :run AND type = 'error' AND status = 'failed'
+         ORDER BY updated_at DESC, ordinal DESC LIMIT 1) AS reset_at`,
+}
+
+interface EndRow {
+  stopped: number
+  resumes: number
+  reset_at: string | null
+}
+
 interface RunRow {
   id: string
   status: string
@@ -54,6 +113,7 @@ export class T3Db {
   readonly #file: string
   readonly #log: Log
   #lastLogAt = 0
+  readonly #knownProblems = new Set<string>()
 
   constructor(file: string, log: Log) {
     this.#file = file
@@ -108,19 +168,7 @@ export class T3Db {
     const [first, ...later] = runs
     if (!first) return 'none'
     const last = later.reduce((run, next) => (continues(threadId, next, run) ? next : run), first)
-    const details = this.#read<{ stopped: number; resumes: number; reset_at: string | null }>(
-      `SELECT EXISTS (SELECT 1 FROM orchestration_v2_projection_turn_items
-           WHERE thread_id = :thread AND run_id = :run AND type = 'run_interrupt_request') AS stopped,
-         EXISTS (SELECT 1 FROM orchestration_v2_projection_threads
-           WHERE thread_id = :thread AND json_extract(payload_json, '$.limitRecovery.runId') = :run
-             AND json_extract(payload_json, '$.limitRecovery.autoResume') = 1) AS resumes,
-         (SELECT CASE WHEN json_extract(payload_json, '$.failure.class') = 'usage_limit'
-             THEN json_extract(payload_json, '$.failure.resetAt') END
-           FROM orchestration_v2_projection_turn_items
-           WHERE thread_id = :thread AND run_id = :run AND type = 'error' AND status = 'failed'
-           ORDER BY updated_at DESC, ordinal DESC LIMIT 1) AS reset_at`,
-      { thread: threadId, run: last.id },
-    )?.[0]
+    const details = this.#read<EndRow>(THREAD_QUERIES.end, { thread: threadId, run: last.id })?.[0]
     if (!details) return null
     return {
       status: last.status,
@@ -130,6 +178,41 @@ export class T3Db {
       willResume: details.resumes === 1,
       resetAt: details.reset_at,
     }
+  }
+
+  /** Null if it cannot be read or has a value that the board does not know, or if the thread is not in the database. */
+  lastTurn(threadId: string): LastTurn | null {
+    return this.#useThreads((database) => {
+      // One view of the data for all queries, because T3 Code writes at the same time.
+      database.exec('BEGIN')
+      const get = (query: string, ...values: SQLInputValue[] | [Record<string, SQLInputValue>]) =>
+        database.prepare(query).get(...(values as SQLInputValue[])) as Row | undefined
+      const gone = get(THREAD_QUERIES.gone, threadId)
+      if (!gone) return null
+      const lastRun = toRun(get(THREAD_QUERIES.lastRun, threadId))
+      const run = toRun(get(THREAD_QUERIES.activeRun, threadId)) ?? lastRun
+      const end = run && get(THREAD_QUERIES.end, { thread: threadId, run: run.id })!
+      return {
+        goneAt: optionalTime(gone, 'at'),
+        run: run && { id: run.id, status: run.status, endedAt: run.completedAt },
+        isStopped: end?.stopped === 1,
+        resetAt: end && optionalTime(end, 'reset_at'),
+        lastActivityAt: optionalTime(get(THREAD_QUERIES.activity, threadId)!, 'at'),
+      }
+    })
+  }
+
+  /**
+   * The threads between a thread and the chat above it, nearest first. 'outside' if the thread is not an agent below
+   * the chat. Null if it cannot be read.
+   */
+  threadsAbove(threadId: string, chatId: string): string[] | 'outside' | null {
+    const rows = this.#useThreads(
+      (database) => database.prepare(THREAD_QUERIES.above).all({ thread: threadId, chat: chatId }) as { id: string }[],
+    )
+    if (!rows) return null
+    const ids = rows.map(({ id }) => id)
+    return ids.pop() === chatId ? ids : 'outside'
   }
 
   hasActiveTurn(threadId: string): boolean | null {
@@ -157,13 +240,28 @@ export class T3Db {
     return thread && isThreadId(thread.id) ? { id: thread.id, isLive: thread.live === 1 } : null
   }
 
-  /** Throws a SchemaError if T3 Code changed its database. All times are ISO texts. */
-  readAgents(chatId: string, endedSince: string): T3Agent[] | null {
-    return this.#use((database) => agentsBelow(database, chatId, endedSince))
+  /** Throws a SchemaError if T3 Code changed its database. All times are ISO texts. The thread keptId is always there. */
+  readAgents(chatId: string, endedSince: string, keptId: string | null = null): T3Agent[] | null {
+    return this.#use((database) => agentsBelow(database, chatId, endedSince, keptId))
   }
 
   #read<T>(query: string, ...values: SQLInputValue[] | [Record<string, SQLInputValue>]): T[] | null {
     return this.#use((database) => database.prepare(query).all(...(values as SQLInputValue[])) as T[])
+  }
+
+  /** For the queries about one thread. Null also if T3 Code changed its database, for example without an index. */
+  #useThreads<T>(read: (database: DatabaseSync) => T): T | null {
+    try {
+      return this.#use((database) => {
+        requireIndexes(database, THREAD_QUERIES)
+        return read(database)
+      })
+    } catch (error) {
+      if (!(error instanceof SchemaError)) throw error
+      if (!this.#knownProblems.has(error.message)) this.#log('warn', 't3-db.changed', { error: error.message })
+      this.#knownProblems.add(error.message)
+      return null
+    }
   }
 
   #use<T>(read: (database: DatabaseSync) => T): T | null {

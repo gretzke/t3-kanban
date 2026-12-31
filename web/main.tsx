@@ -1,6 +1,7 @@
 import { effect } from '@preact/signals'
 import { render } from 'preact'
 import { useLayoutEffect, useRef } from 'preact/hooks'
+import { viewportGaps } from './device.ts'
 import { enter } from './motion.ts'
 import {
   doc,
@@ -24,9 +25,11 @@ import { DocumentPage } from './document.tsx'
 import { Archive } from './archive.tsx'
 import { StandingPage } from './standing-page.tsx'
 import { Board } from './board.tsx'
+import { ProjectMenu } from './project-menu.tsx'
 import { ChatPicker } from './chat.tsx'
-import { MoveSheet } from './common.tsx'
-import { Ticket, TicketForm } from './ticket.tsx'
+import { Loading, MoveSheet } from './common.tsx'
+import { startDrafts } from './draft-session.ts'
+import { NewTicket, Ticket } from './ticket.tsx'
 import { Questions, QuestionPage, Notifications, useQuestionView } from './inbox.tsx'
 import { startPush } from './push.ts'
 import { Icon, Mark } from './icons.tsx'
@@ -44,18 +47,12 @@ function Navigation() {
         T3 Kanban
       </a>
       <nav>
-        <a
-          href="/"
-          aria-current={
+        <ProjectMenu
+          current={
             !inArchive &&
             (route === '/' || route.startsWith('/t/') || route.startsWith('/d/') || route.startsWith('/s/'))
-              ? 'page'
-              : undefined
           }
-        >
-          <Icon name="board" />
-          Board
-        </a>
+        />
         <a href="/q" aria-current={route.startsWith('/q') ? 'page' : undefined}>
           <Icon name="questions" />
           Questions{!!counts?.openQuestions && <b>{counts.openQuestions}</b>}
@@ -77,14 +74,6 @@ function Navigation() {
   )
 }
 
-function Loading() {
-  return (
-    <div class="loading-page" role="status" aria-label="Loading">
-      <Mark size={36} />
-    </div>
-  )
-}
-
 function Content() {
   const route = path.value
   const key = route.startsWith('/q/') ? route.slice(3) : ''
@@ -97,11 +86,7 @@ function Content() {
   if (!loadError.value && (waitingForQuestions || waitingForNotices)) return <Loading />
   if (route === '/') return <Board />
   if (route === '/archive') return <Archive />
-  if (route === '/new') return <TicketForm key={route} />
-  if (route.startsWith('/new?parent=')) {
-    const parentKey = decodeURIComponent(route.slice('/new?parent='.length))
-    return <TicketForm key={route} parentKey={parentKey} />
-  }
+  if (route.startsWith('/new')) return <NewTicket />
   if (route === '/q') return <Questions />
   if (route === '/n') return <Notifications />
   if (doc.value && route.startsWith('/d/')) return <DocumentPage item={doc.value} />
@@ -127,7 +112,9 @@ function App() {
   const previous = useRef(route)
   const main = useRef<HTMLElement>(null)
   useLayoutEffect(() => {
-    if (previous.current !== route && ['/', '/q', '/n', '/archive', '/new'].includes(route)) {
+    // The address of the form changes while the user types.
+    const isSameForm = route.startsWith('/new') && previous.current.startsWith('/new')
+    if (previous.current !== route && !isSameForm && ['/', '/q', '/n', '/archive', '/new'].includes(route)) {
       enter(main.current!, { opacity: 0.4 })
     }
     previous.current = route
@@ -180,9 +167,15 @@ document.addEventListener('click', (event) => {
 // Safari pans the visual viewport when the keyboard covers a fixed action bar.
 const viewport = window.visualViewport
 if (viewport) {
+  // On iOS innerHeight can shrink while fixed elements still span the layout viewport.
+  const box = document.createElement('div')
+  box.style.cssText = 'position:fixed;inset:0;visibility:hidden;pointer-events:none'
+  document.body.append(box)
   const inset = () => {
-    const bottom = Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop)
-    document.documentElement.style.setProperty('--keyboard', viewport.scale === 1 ? bottom + 'px' : '0px')
+    const { pan, keyboard } = viewportGaps(box.getBoundingClientRect(), viewport, window.scrollY)
+    const style = document.documentElement.style
+    style.setProperty('--pan', pan + 'px')
+    style.setProperty('--keyboard', keyboard + 'px')
   }
   viewport.addEventListener('resize', inset)
   viewport.addEventListener('scroll', inset)
@@ -191,6 +184,7 @@ if (viewport) {
 effect(() => {
   if (board.value) applyTheme(board.value.theme)
 })
+startDrafts()
 connect()
 void startPush()
 render(<App />, document.getElementById('app')!)

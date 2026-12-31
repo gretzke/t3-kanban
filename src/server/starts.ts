@@ -67,9 +67,12 @@ export function projectsWithStarts(app: App): string[] {
     .map(({ id }) => id)
 }
 
-export function countSend(app: App, messageId: number): void {
+/** Minus 1 takes a send back. */
+export function countSend(app: App, messageId: number, change: 1 | -1 = 1): void {
   app.db.run(
-    'UPDATE starts SET sends = sends + 1 WHERE ticket_id IN (SELECT ticket_id FROM message_items WHERE message_id = ?)',
+    `UPDATE starts SET sends = MAX(sends + ?, 0)
+     WHERE ticket_id IN (SELECT ticket_id FROM message_items WHERE message_id = ?)`,
+    change,
     messageId,
   )
 }

@@ -1,8 +1,34 @@
+import type { ComponentChildren } from 'preact'
+import type { Signal } from '@preact/signals'
 import { useState, useLayoutEffect, useRef } from 'preact/hooks'
-import { LIMITS, PRIORITY_LABELS, STATUSES, STATUS_LABELS, type TicketDetail, type Status } from '../src/shared/types.ts'
-import { act, changeArchive, board, go, moving, problem, project, projects, ticketsByKey, removeTicket } from './state.ts'
+import { isEmptyDraft } from '../src/shared/drafts.ts'
 import {
-  draft,
+  LIMITS,
+  PRIORITY_LABELS,
+  STATUSES,
+  STATUS_LABELS,
+  type CreateTicketBody,
+  type DraftContent,
+  type TicketDetail,
+  type Status,
+} from '../src/shared/types.ts'
+import {
+  act,
+  changeArchive,
+  board,
+  drafts,
+  go,
+  moving,
+  path,
+  problem,
+  project,
+  projects,
+  rememberProject,
+  ticketsByKey,
+  removeTicket,
+} from './state.ts'
+import {
+  blankContent,
   chooseColumn,
   chooseStart,
   availableProject,
@@ -14,13 +40,28 @@ import {
   createRequest,
 } from './forms.ts'
 import { api, Failure } from './api.ts'
+import { discardDraft, session, type DraftSession } from './draft-session.ts'
+import { NoticeShown } from './draft-sync.ts'
+import { DraftList } from './drafts.tsx'
 import { enterAction, ignoreRepeat, isComposing, submitAction } from './answers.ts'
 import { moveFocus, touchOnly } from './device.ts'
 import { filter, tagsOf } from './logic.ts'
 import { ParentLink, ParentPicker, Subtickets } from './subtickets.tsx'
 import { History, References, TicketQuestions } from './references.tsx'
 import { Markdown } from './markdown.ts'
-import { Project, projectItems, DeliveryState, Time, Thread, PageHeader, Dial, Sheet, StandingLink } from './common.tsx'
+import {
+  Project,
+  projectItems,
+  DeliveryState,
+  Loading,
+  Time,
+  Thread,
+  PageHeader,
+  Dial,
+  Sheet,
+  StandingLink,
+  useMediaQuery,
+} from './common.tsx'
 import { Gallery, useFiles } from './media.tsx'
 import { StartField, StartLabel, TicketStart } from './start.tsx'
 import { isStartError } from './schedule.ts'
@@ -90,17 +131,130 @@ function TagEditor({
   )
 }
 
-export function TicketForm({
+/** The form with the list of the drafts, which stays when another draft opens. */
+export function NewTicket() {
+  const current = session.value
+  const layout = useRef<HTMLDivElement>(null)
+  const previous = useRef<HTMLFormElement | null>(null)
+  // Keep the unmounted form visible but inert during a short fetch. Its
+  // document shortcuts are already gone and the controls keep their values.
+  useLayoutEffect(() => {
+    const page = layout.current!
+    if (current) {
+      previous.current = page.querySelector('form.editor')
+      return
+    }
+    const preview = page.querySelector('.draft-preview')
+    if (!preview || !previous.current) return
+    preview.append(previous.current)
+    previous.current = null
+    const timer = window.setTimeout(() => preview.replaceChildren(), 180)
+    return () => clearTimeout(timer)
+  }, [current])
+  const count = drafts.value?.length ?? 0
+  const isWide = useMediaQuery('(min-width: 1080px)')
+  const [isListOpen, setListOpen] = useState(false)
+  const focusButton = useRef(false)
+  const openDraft = new URLSearchParams(path.value.split('?')[1]).get('draft')
+  useLayoutEffect(() => {
+    if (!current || !focusButton.current) return
+    focusButton.current = false
+    document.querySelector<HTMLElement>('.drafts-button')?.focus()
+  }, [current])
+  // Without this the sheet opens again with the next draft.
+  useLayoutEffect(() => {
+    if (!isListOpen || count) return
+    setListOpen(false)
+    document.querySelector<HTMLElement>('.editor textarea.title')?.focus()
+  }, [count])
+  function open(id: string) {
+    focusButton.current = isListOpen && id !== openDraft
+    setListOpen(false)
+    go('/new?draft=' + id)
+  }
+  const list = count > 0 && <DraftList current={openDraft} onOpen={open} />
+  return (
+    <div ref={layout} class="new-ticket">
+      {current ? (
+        <TicketForm key={current.key} session={current}>
+          {!isWide && count > 0 && (
+            <button type="button" class="drafts-button" aria-label={'Drafts, ' + count} onClick={() => setListOpen(true)}>
+              <Icon name="document" size={18} />
+              Drafts <span>{count}</span>
+            </button>
+          )}
+        </TicketForm>
+      ) : (
+        <div>
+          <div class="draft-preview" inert />
+          <div class="editor page">
+            <PageHeader title="New ticket" to="/" />
+            <Loading />
+          </div>
+        </div>
+      )}
+      {isWide && list && (
+        <aside class="drafts" aria-label="Drafts">
+          <h2>
+            Drafts <span>{count}</span>
+          </h2>
+          {list}
+        </aside>
+      )}
+      {!isWide && isListOpen && list && (
+        <Sheet title="Drafts" close={() => setListOpen(false)}>
+          {list}
+        </Sheet>
+      )}
+    </div>
+  )
+}
+
+function DraftNotice({ text }: { text: Signal<string> }) {
+  return (
+    <div role="status">
+      {text.value && (
+        <div class="draft-notice">
+          <Icon name="failed" size={18} />
+          <span>{text.value}</span>
+          <button type="button" aria-label="Dismiss" onClick={() => (text.value = '')}>
+            <Icon name="close" size={18} />
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** Edits an existing ticket, or the draft of the session. */
+function TicketForm({
   item,
-  parentKey,
+  session,
   cancel,
+  children,
 }: {
   item?: TicketDetail
-  parentKey?: string
+  session?: DraftSession
   cancel?: () => void
+  children?: ComponentChildren
 }) {
-  // Keep the draft and its storage key even if the parent leaves the board.
-  const storage = parentKey ? 'draft:' + parentKey : 'draft'
+  const available = projects.value.filter((p) => !p.hidden)
+  const last = project.value || localStorage.getItem('project')
+  const fallback =
+    available.find((p) => p.id === last) ??
+    [...available].sort((a, b) => (b.lastUsedAt || '').localeCompare(a.lastUsedAt || ''))[0]
+  function withProject(content: DraftContent, fileCount: number) {
+    if (content.projectId || !isEmptyDraft(content, fileCount)) return content
+    const parent = content.parentKey === null ? undefined : ticketsByKey.value.get(content.parentKey)
+    return { ...content, projectId: parent?.projectId ?? fallback?.id ?? '' }
+  }
+  const baseline = useRef(item && editBaseline(item))
+  const [data, setData] = useState(() =>
+    session
+      ? withProject(session.sync.content, session.sync.files.length)
+      : { ...blankContent(item!.projectId), ...editBaseline(item!) },
+  )
+  const { parentKey } = data
   const candidate = parentKey ? ticketsByKey.value.get(parentKey) : undefined
   const parent = candidate?.parent ? undefined : candidate
   const unavailable = !!parentKey && !parent
@@ -124,41 +278,32 @@ export function TicketForm({
     }
   }, [parentKey, !!candidate])
   const home = parent ? '/t/' + parent.key : '/'
-  const available = projects.value.filter((p) => !p.hidden)
-  const last = project.value || localStorage.getItem('project')
-  const fallback =
-    available.find((p) => p.id === last) ??
-    [...available].sort((a, b) => (b.lastUsedAt || '').localeCompare(a.lastUsedAt || ''))[0]
   const titleField = useRef<HTMLTextAreaElement>(null)
   const form = useRef<HTMLFormElement>(null)
   // A second submit can come before the next render.
   const sending = useRef(false)
-  const baseline = useRef(item && editBaseline(item))
-  const [data, setData] = useState(() => {
-    const d = draft(parent?.projectId ?? fallback?.id ?? '', item ? null : localStorage.getItem(storage))
-    return item ? { ...d, ...editBaseline(item), projectId: item.projectId } : d
-  })
-  const { files, pending, picker, list } = useFiles(data.files)
+  const { files, replace, pending, picker, list } = useFiles(session?.sync.files)
+  // The exact request of a creation without an answer.
+  const [retry, setRetry] = useState<CreateTicketBody>()
+  const clientId = useRef<string>(crypto.randomUUID())
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
   const projectId = item?.projectId ?? parent?.projectId ?? availableProject(data.projectId, available)
   const [startError, setStartError] = useState('')
-  const locked = !!data.retry
+  const locked = !!retry
   const canSubmit = (locked || !!(projectId && data.title.trim())) && !pending && !busy
 
   useLayoutEffect(() => {
-    if (item || data.retry) return
-    if (
-      data.title ||
-      data.description ||
-      data.tagInput ||
-      data.tags.length ||
-      files.length ||
-      data.status !== 'todo' ||
-      data.priority !== 'medium'
-    )
-      localStorage.setItem(storage, JSON.stringify({ ...data, files }))
-    else clearIntent(storage, data.clientId)
+    if (!session) return
+    session.show = (content, files) => {
+      setData(withProject(content, files.length))
+      replace(files)
+      setStartError('')
+    }
+    return () => (session.show = undefined)
+  }, [])
+  useLayoutEffect(() => {
+    session?.sync.edit(data, files)
   }, [data, files])
 
   useLayoutEffect(() => {
@@ -213,10 +358,31 @@ export function TicketForm({
     if (form.current?.isConnected && document.activeElement instanceof HTMLElement) document.activeElement.blur()
   }
 
+  /** Undefined if the form shows a notice instead. */
+  async function create(request: CreateTicketBody) {
+    const { sync } = session!
+    try {
+      return await sync.create((draft) => {
+        const exact = retry ?? { ...request, draft }
+        setRetry(exact)
+        return api.create(exact)
+      })
+    } catch (error) {
+      if (!sync.isUncertain) setRetry(undefined)
+      if (!(error instanceof NoticeShown)) throw error
+      clientId.current = crypto.randomUUID()
+      return undefined
+    }
+  }
+
   async function submit() {
     if (!canSubmit || sending.current) return
     const badInput = !!form.current?.querySelector<HTMLInputElement>('[type=datetime-local]')?.validity.badInput
-    const intent = item ? null : createRequest(data, projectId, parent?.key, files, badInput)
+    const intent = item
+      ? null
+      : retry
+        ? { request: retry }
+        : createRequest(data, projectId, parent?.key, files, badInput, clientId.current)
     if (intent && 'error' in intent) return setStartError(intent.error)
     setStartError('')
     sending.current = true
@@ -235,11 +401,9 @@ export function TicketForm({
         cancel?.()
         return
       }
-      const result = await postIntent(storage, { ...data, files }, intent.request, api.create, (retry) =>
-        setData({ ...data, retry }),
-      )
-      if (!form.current?.isConnected) return
-      if (projectId) localStorage.setItem('project', projectId)
+      const result = await create(intent.request)
+      if (!result || !form.current?.isConnected) return
+      if (projectId) rememberProject(projectId)
       if (project.value) project.value = projectId
       leaveFocus()
       go('/t/' + result.key, true)
@@ -265,9 +429,12 @@ export function TicketForm({
           <h2>{item.key}</h2>
         </header>
       ) : (
-        <PageHeader title={parent ? 'New sub-ticket' : 'New ticket'} to={home} />
+        <PageHeader title={parent ? 'New sub-ticket' : 'New ticket'} to={home}>
+          {children}
+        </PageHeader>
       )}
       <div class="fields">
+        {session && <DraftNotice text={session.notice} />}
         <fieldset disabled={busy || locked}>
           {parent && <ParentLink parent={parent} />}
           {unavailable && (
@@ -284,7 +451,7 @@ export function TicketForm({
                     aria-label="Project"
                     value={projectId}
                     onChange={(e) => {
-                      localStorage.setItem('project', e.currentTarget.value)
+                      rememberProject(e.currentTarget.value)
                       setData({ ...data, projectId: e.currentTarget.value, tags: [], tagInput: '' })
                     }}
                   >
@@ -368,10 +535,7 @@ export function TicketForm({
               disabled={busy}
               type="button"
               onClick={() => {
-                if (confirm('Discard draft?')) {
-                  clearIntent(storage, data.clientId)
-                  go(home, true)
-                }
+                if (confirm('Discard draft?')) void discardDraft(home)
               }}
             >
               Discard

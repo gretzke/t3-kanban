@@ -79,7 +79,7 @@ async function jobsFor(appearance) {
       width: 900,
       height: 916,
       items: [
-        device(await phone(fillTicket), { x: 20, y: 14 }),
+        device(await phone(openDraft), { x: 20, y: 14 }),
         device(await phone((page) => page.goto(`/t/${working}`), PHONE, 330), { x: 468, y: 14 }),
       ],
     }
@@ -185,9 +185,10 @@ async function settle(page) {
 
 async function openProject(page, name) {
   await page.goto('/')
-  await page.getByLabel('Choose project').first().click()
-  await page.getByRole('dialog').getByRole('button', { name }).first().click()
-  await page.getByRole('dialog').waitFor({ state: 'detached' })
+  await page.getByRole('button', { name: 'Board', exact: true }).click()
+  const projects = page.getByRole('dialog', { name: 'Projects' })
+  await projects.locator('.project-choice', { hasText: name }).click()
+  await projects.waitFor({ state: 'detached' })
 }
 
 /** A browser without a window has no push, so the page gets the answers of a phone with push. */
@@ -204,16 +205,12 @@ async function openNotifications(page) {
   await page.locator('.push').getByRole('switch', { checked: true }).waitFor()
 }
 
-/** The form with the text, the priority and the photo of a real ticket of the demo. */
-async function fillTicket(page) {
-  await page.goto('/new')
-  await page.getByLabel('Project').selectOption('switchpath')
-  await page.getByRole('button', { name: /^Priority/ }).click()
-  await page.getByRole('dialog').getByRole('button', { name: 'Urgent' }).click()
-  await page.getByLabel('Title').fill('The route goes down a stairway')
-  await page.getByLabel('Description').fill('At the station it sends me down 40 steps with the bike. Please fix this first.')
-  await page.locator('input[type=file]').first().setInputFiles(join(import.meta.dirname, '../demo/stairs.jpg'))
-  await page.locator('form img').first().waitFor()
+/** The demo has the draft of a ticket that is already on the board, so this picture writes nothing. */
+async function openDraft(page) {
+  const title = 'The route goes down a stairway'
+  const drafts = await api('/api/drafts')
+  await page.goto(`/new?draft=${drafts.find((draft) => draft.title === title).id}`)
+  await page.locator('form.editor img').first().waitFor()
   await page.evaluate(() => {
     document.activeElement.blur()
     scrollTo(0, 0)

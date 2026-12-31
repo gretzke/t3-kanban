@@ -8,6 +8,11 @@ import type { StandingCheck } from '../../src/shared/types.ts'
 import { DEMO_NOW } from './clock.ts'
 import { agent, DAY, HOUR, type Player } from './player.ts'
 
+const STAIRWAY = {
+  title: 'The route goes down a stairway',
+  description: 'At the station it sends me down 40 steps with the bike. Please fix this first.',
+}
+
 export function tellStories(player: Player): void {
   tellSideband(player)
   tellTidalAtlas(player)
@@ -16,6 +21,7 @@ export function tellStories(player: Player): void {
   tellSwitchpath(player)
   tellLeafIndex(player)
   tellArchive(player)
+  tellDrafts(player)
 }
 
 /** A time of day some days after the present, in the local time zone. */
@@ -293,8 +299,8 @@ function tellSwitchpath(player: Player): void {
   const project = player.project('switchpath')
 
   project
-    .ticket(31, 'The route goes down a stairway', {
-      description: 'At the station it sends me down 40 steps with the bike. Please fix this first.',
+    .ticket(31, STAIRWAY.title, {
+      description: STAIRWAY.description,
       tags: ['routing'],
       priority: 'urgent',
       files: ['stairs.jpg'],
@@ -354,6 +360,40 @@ function tellArchive(player: Player): void {
     const ago = (9 + index * 2) * DAY
     player.project(id).ticket(ago + 3 * DAY, title, { tags: [tag] }).claim(ago + 2 * DAY).move(ago, 'done').archive(ago - 7 * DAY)
   }
+}
+
+function tellDrafts(player: Player): void {
+  player.draft(55, {
+    projectId: 'tidal',
+    description: 'The legend covers the last hour of the chart on a small phone.\nMove it below?',
+    tags: ['charts'],
+  })
+  player.draft(
+    25 * HOUR,
+    {
+      projectId: 'sideband',
+      title: 'Show the loop length in beats',
+      description: 'Seconds are not useful when I match the loop to a song.',
+      tags: ['editor'],
+      status: 'backlog',
+    },
+    ['photo.jpg'],
+  )
+}
+
+/** The form of this ticket, a moment before the user created it. Only the pictures need it. */
+export function tellStairwayDraft(player: Player): void {
+  player.draft(
+    1,
+    {
+      projectId: 'switchpath',
+      title: STAIRWAY.title,
+      description: STAIRWAY.description,
+      priority: 'urgent',
+      tags: ['routing'],
+    },
+    ['stairs.jpg'],
+  )
 }
 
 interface StandingStory {

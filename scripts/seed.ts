@@ -19,7 +19,7 @@ import { createFakeT3 } from '../tests/harness.ts'
 import { HOUR, Player } from './demo/player.ts'
 import { PROJECTS, STATE_PROJECTS, THREADS } from './demo/projects.ts'
 import { tellMany, tellStates } from './demo/states.ts'
-import { tellStories } from './demo/stories.ts'
+import { tellStairwayDraft, tellStories } from './demo/stories.ts'
 import { DEV_PORT, devHome } from './dev-home.ts'
 
 const isForPictures = process.env.KANBAN_SEED === 'pictures'
@@ -36,7 +36,8 @@ nameThreads()
 
 const player = new Player(app)
 tellStories(player)
-if (!isForPictures) tellStates(player, fake)
+if (isForPictures) tellStairwayDraft(player)
+else tellStates(player, fake)
 tellMany(player, Number(process.env.KANBAN_SEED_TICKETS ?? 0))
 await player.play()
 // The user read the older notifications.

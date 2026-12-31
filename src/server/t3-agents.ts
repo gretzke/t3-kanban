@@ -4,7 +4,7 @@ import type { DatabaseSync, StatementSync } from 'node:sqlite'
 
 export const ACTIVE_STATUSES = ['queued', 'preparing', 'starting', 'running', 'waiting']
 const STATUSES = [...ACTIVE_STATUSES, 'completed', 'failed', 'interrupted', 'cancelled', 'rolled_back']
-const WAITS_FOR_START = ['queued', 'preparing', 'starting']
+export const WAITS_FOR_START = ['queued', 'preparing', 'starting']
 
 /** T3 Code changed its database, so the board cannot tell what the agents do. */
 export class SchemaError extends Error {}
@@ -40,7 +40,7 @@ export interface T3Agent {
   cacheExpiresAt: string | null
 }
 
-type Row = Record<string, unknown>
+export type Row = Record<string, unknown>
 
 /** The expression of an index of T3 Code. It must stay the same text. */
 const ROOT = "CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.lineage.rootThreadId') END"
@@ -136,13 +136,21 @@ interface Below {
   isActive: boolean
 }
 
-/** All agents of the chat that work, or whose last run ended later than endedSince, or that have such a thread below. */
-export function agentsBelow(database: DatabaseSync, chatId: string, endedSince: string): T3Agent[] {
+/**
+ * All agents of the chat that work, or whose last run ended later than endedSince, or that have such a thread below,
+ * and the one with the id keptId.
+ */
+export function agentsBelow(
+  database: DatabaseSync,
+  chatId: string,
+  endedSince: string,
+  keptId: string | null,
+): T3Agent[] {
   try {
     // One view of the data for all queries, because T3 Code writes at the same time.
     database.exec('BEGIN')
-    requireIndexes(database)
-    return new AgentReader(database, chatId, endedSince).read()
+    requireIndexes(database, AGENT_QUERIES)
+    return new AgentReader(database, chatId, endedSince, keptId).read()
   } catch (error) {
     throw isMissing(error) ? new SchemaError((error as Error).message) : error
   }
@@ -154,8 +162,8 @@ function isMissing(error: unknown): boolean {
 }
 
 /** The database has many gigabytes. Without the index of a query the board would read all of a table each minute. */
-function requireIndexes(database: DatabaseSync): void {
-  for (const [name, query] of Object.entries(AGENT_QUERIES)) {
+export function requireIndexes(database: DatabaseSync, queries: Record<string, string>): void {
+  for (const [name, query] of Object.entries(queries)) {
     const plan = database.prepare(`EXPLAIN QUERY PLAN ${query}`).all() as { detail: string }[]
     // A sort reads all events of a thread before the first one. A sort of a few runs is fine.
     const isSlow = (detail: string) =>
@@ -169,15 +177,17 @@ class AgentReader {
   readonly #queries: Queries
   readonly #chatId: string
   readonly #endedSince: string
+  readonly #keptId: string | null
   readonly #threads: Map<string, Thread>
   readonly #children = new Map<string, Thread[]>()
   readonly #agents: T3Agent[] = []
 
-  constructor(database: DatabaseSync, chatId: string, endedSince: string) {
+  constructor(database: DatabaseSync, chatId: string, endedSince: string, keptId: string | null) {
     const prepared = Object.entries(AGENT_QUERIES).map(([name, query]) => [name, database.prepare(query)])
     this.#queries = Object.fromEntries(prepared) as Queries
     this.#chatId = chatId
     this.#endedSince = endedSince
+    this.#keptId = keptId
     const threads = (this.#queries.threads.all({ chat: chatId }) as Row[]).map(toThread)
     this.#threads = new Map(threads.map((thread) => [thread.id, thread]))
     for (const thread of threads) {
@@ -206,7 +216,8 @@ class AgentReader {
     if (thread.isGone) return below
     const run = this.#currentRun(thread.id)
     const isRecent = this.#isRecent(thread, run)
-    if (!isRecent && (run === null || below === null)) return below
+    const isKept = thread.id === this.#keptId
+    if (!isRecent && !isKept && (run === null || below === null)) return below
     const facts = this.#factsOf(thread, run)
     if (run) this.#agents.push(this.#toAgent(thread, run, isRecent, facts, below))
     // T3 Code can forget to close the task of a thread that ended long ago.
@@ -318,7 +329,7 @@ function toThread(row: Row): Thread {
   }
 }
 
-function toRun(found: unknown): Run | null {
+export function toRun(found: unknown): Run | null {
   if (found === undefined) return null
   const row = found as Row
   const status = text(row, 'status')
@@ -375,7 +386,7 @@ function time(row: Row, name: string): string {
 }
 
 /** All in the same form, so that two texts compare as times. */
-function optionalTime(row: Row, name: string): string | null {
+export function optionalTime(row: Row, name: string): string | null {
   const value = optionalText(row, name)
   if (value === null) return null
   const parsed = Date.parse(value)

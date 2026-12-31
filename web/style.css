@@ -15,8 +15,16 @@
   --edge: 0 0 0 1px color-mix(in srgb, var(--line) 65%, transparent);
   --note-control: color-mix(in srgb, var(--yellow) 92%, var(--ink));
   --top: env(safe-area-inset-top, 0px);
-  --bottom: env(safe-area-inset-bottom, 0px);
-  --nav: calc(68px + var(--bottom));
+  --pan: 0px;
+  --keyboard: 0px;
+  --bar-top: calc(var(--top) + var(--pan));
+  --visible-height: calc(100dvh - var(--pan) - var(--keyboard));
+  --left: env(safe-area-inset-left, 0px);
+  --right: env(safe-area-inset-right, 0px);
+  /* The home indicator needs clearance, but the bars already have padding. */
+  --bottom: min(18px, env(safe-area-inset-bottom, 0px));
+  --nav-extra: max(0px, var(--bottom) - 10px);
+  --nav: calc(68px + var(--nav-extra));
   font:
     15px/1.45 Schibsted,
     system-ui,
@@ -38,7 +46,7 @@ fieldset {
 }
 body {
   overflow-wrap: anywhere;
-  padding: var(--top) env(safe-area-inset-right) var(--nav) env(safe-area-inset-left);
+  padding: var(--top) var(--right) var(--nav) var(--left);
 }
 button,
 input,
@@ -53,8 +61,10 @@ fieldset {
   padding: 0;
 }
 html {
-  scroll-padding-top: 145px;
-  scroll-padding-bottom: calc(68px + var(--nav));
+  /* Stop Safari from moving the viewport and its bars at either end. */
+  overscroll-behavior-y: none;
+  scroll-padding-top: calc(145px + var(--pan));
+  scroll-padding-bottom: calc(68px + var(--nav) + var(--keyboard));
 }
 button,
 a,
@@ -66,7 +76,7 @@ select {
 button,
 a.action,
 .primary,
-nav a {
+nav > a {
   min-width: 44px;
   min-height: 44px;
   display: inline-flex;
@@ -242,15 +252,16 @@ nav {
   display: flex;
   align-items: center;
   position: fixed;
-  inset: auto 0 0;
+  inset: auto var(--right) 0 var(--left);
   z-index: 5;
   height: var(--nav);
-  padding: 0 max(6px, env(safe-area-inset-right)) var(--bottom) max(6px, env(safe-area-inset-left));
+  padding: 0 6px var(--nav-extra);
   background: var(--paper);
   box-shadow: 0 -1px 0 var(--line);
   justify-content: space-around;
 }
-nav a {
+nav > a,
+.board-button {
   position: relative;
   font-size: 11px;
   gap: 4px;
@@ -258,21 +269,25 @@ nav a {
   color: var(--muted);
   flex: 1;
 }
-nav a svg {
+nav > a svg,
+.board-button > svg:first-child {
   width: 22px;
   height: 22px;
 }
-nav a:nth-child(3) {
-  order: 4;
+nav > a:nth-child(2),
+nav > a:nth-child(3) {
   flex: 1.28;
 }
-nav a:nth-child(4) {
+nav > a:nth-child(3) {
+  order: 4;
+}
+nav > a:nth-child(4) {
   order: 5;
 }
 nav .primary span {
   display: none;
 }
-nav b {
+nav > a b {
   text-align: center;
   font-variant-numeric: tabular-nums;
   position: absolute;
@@ -287,11 +302,12 @@ nav b {
   padding: 0 4px;
   box-shadow: 0 0 0 2px var(--paper);
 }
-nav a[href='/q'] b {
+nav > a[href='/q'] b {
   background: var(--yellow);
   color: var(--ink);
 }
-nav [aria-current] {
+nav [aria-current],
+.board-button[aria-expanded='true'] {
   color: var(--accent);
   font-weight: 700;
 }
@@ -324,8 +340,8 @@ body:has(.composer) .alert {
   max-height: 35dvh;
   overflow-y: auto;
   bottom: calc(var(--nav) + 10px);
-  left: 50%;
-  transform: translateX(-50%);
+  inset-inline: var(--left) var(--right);
+  margin-inline: auto;
   background: var(--text);
   color: var(--paper);
   padding: 6px 12px;
@@ -334,7 +350,7 @@ body:has(.composer) .alert {
   align-items: center;
   border-radius: 12px;
   width: max-content;
-  max-width: 94vw;
+  max-width: calc(94vw - var(--left) - var(--right));
   z-index: 9;
 }
 .connection button:focus-visible {
@@ -344,7 +360,7 @@ body:has(.composer) .alert {
 .alert button:focus-visible {
   outline-color: var(--paper);
 }
-body:has(dialog[open]) {
+body:has(dialog:modal) {
   overflow: hidden;
 }
 dialog {
@@ -352,9 +368,10 @@ dialog {
   color: var(--text);
   border: 0;
   border-radius: 22px 22px 0 0;
-  width: 100%;
+  inset-inline: var(--left) var(--right);
+  width: calc(100% - var(--left) - var(--right));
   max-width: 100%;
-  max-height: 92dvh;
+  max-height: min(92dvh, 100dvh - var(--top));
   margin: auto auto 0;
   padding: 0;
   overscroll-behavior: contain;
@@ -366,7 +383,7 @@ dialog::backdrop {
   backdrop-filter: blur(4px);
 }
 dialog > div {
-  padding: 0 16px calc(16px + var(--bottom));
+  padding: 0 16px max(16px, var(--bottom));
 }
 dialog header {
   justify-content: space-between;
@@ -430,7 +447,7 @@ dialog:focus {
   }
   .mast {
     position: sticky;
-    top: 0;
+    top: var(--pan);
     z-index: 5;
     background: var(--paper);
     height: 68px;
@@ -447,8 +464,9 @@ dialog:focus {
     justify-content: flex-start;
     box-shadow: none;
   }
-  nav a,
-  nav a:nth-child(n) {
+  nav > a,
+  nav > a:nth-child(n),
+  .board-button {
     order: 0;
     flex: none;
     font-size: 14px;
@@ -456,20 +474,22 @@ dialog:focus {
     flex-direction: row;
     padding: 0 clamp(6px, 1vw, 18px);
   }
-  nav a svg {
+  nav > a svg,
+  .board-button > svg:first-child {
     width: 19px;
     height: 19px;
   }
-  nav [aria-current] {
+  nav [aria-current],
+  .board-button[aria-expanded='true'] {
     background: var(--active);
     color: var(--accent);
     font-weight: 680;
   }
-  nav b {
+  nav > a b {
     position: static;
     box-shadow: none;
   }
-  nav a.primary {
+  nav > a.primary {
     margin: 0 0 0 auto;
     width: auto;
     height: 44px;
@@ -496,7 +516,7 @@ dialog:focus {
   }
 }
 @media (hover: hover) {
-  :where(button:enabled:not([aria-disabled='true']), nav a, a.action):hover {
+  :where(button:enabled:not([aria-disabled='true']), nav > a, a.action):hover {
     background: var(--active);
     color: var(--accent);
   }
@@ -505,11 +525,17 @@ dialog:focus {
     color: var(--paper);
   }
 }
-@media (max-width: 370px) {
-  nav a {
+@media (max-width: 849px) {
+  nav {
+    container-type: inline-size;
+  }
+}
+@container (max-width: 358px) {
+  nav > a,
+  .board-button {
     font-size: 10px;
   }
-  nav a.primary {
+  nav > a.primary {
     margin: 0 3px;
     width: 44px;
     height: 44px;
@@ -536,7 +562,8 @@ body:has(.page) .mast {
     padding-inline: 14px;
     gap: 12px;
   }
-  nav a:nth-child(n) {
+  nav > a:nth-child(n),
+  .board-button {
     padding-inline: 6px;
     gap: 5px;
     font-size: 13px;
@@ -551,34 +578,7 @@ body:has(.page) .mast {
   .mast .brand {
     display: none;
   }
-  body:has(.board) .brand {
-    display: flex;
-    position: absolute;
-    top: calc(var(--top) + 8px);
-    left: max(16px, env(safe-area-inset-left));
-    font-size: 13px;
-    gap: 6px;
-    font-weight: 620;
-    color: var(--muted);
-  }
-  .brand svg {
-    width: 24px;
-    height: 24px;
-  }
 }
-@media (max-width: 370px) {
-  body:has(.board) .brand {
-    left: 12px;
-    font-size: 13px;
-    gap: 4px;
-  }
-}
-@media (min-width: 760px) and (max-width: 849px) {
-  body:has(.board) .brand {
-    top: calc(var(--top) + 6px);
-  }
-}
-
 .loading-page {
   display: grid;
   place-items: center;
@@ -593,8 +593,33 @@ body:has(.page) .mast {
   }
 }
 @media (max-width: 849px) {
+  .alert,
+  body.dragging .drop-shelf {
+    width: auto;
+    max-width: none;
+    justify-content: center;
+  }
   html {
-    scroll-padding-top: calc(64px + var(--top));
+    scroll-padding-top: calc(68px + var(--bar-top));
+    scroll-padding-bottom: calc(80px + var(--bottom) + var(--keyboard));
+  }
+  html:has(.archive.page) {
+    scroll-padding-top: calc(192px + var(--bar-top));
+    @media (max-width: 500px) {
+      scroll-padding-top: calc(236px + var(--bar-top));
+    }
+  }
+  :is(.inbox, .archive) > header {
+    position: sticky;
+    top: var(--bar-top);
+    z-index: 2;
+    background: var(--paper);
+  }
+  :is(.page-head, .inbox > header, .archive > header, .filter-controls)::before {
+    content: '';
+    position: absolute;
+    inset: calc(-1 * var(--top)) 0 100%;
+    background: inherit;
   }
   body:has(.editor, .ticket, .question-page, .standing-page) nav {
     display: none;
@@ -603,10 +628,10 @@ body:has(.page) .mast {
     --nav: 0px;
   }
   body:has(.editor) .alert {
-    bottom: calc(80px + var(--bottom) + var(--keyboard, 0px));
+    bottom: calc(80px + var(--bottom) + var(--keyboard));
   }
   body:has(.question-page .answer-actions) .alert {
-    bottom: calc(var(--answer-height, 70px) + 10px + var(--keyboard, 0px));
+    bottom: calc(var(--answer-height, 70px) + 10px + var(--keyboard));
   }
 }
 

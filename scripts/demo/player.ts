@@ -8,11 +8,12 @@ import { HUMAN, type Actor, type App } from '../../src/server/app.ts'
 import { archiveTicket } from '../../src/server/archive.ts'
 import { addCommits } from '../../src/server/commits.ts'
 import { addDoc, updateDoc } from '../../src/server/docs.ts'
+import { saveDraft } from '../../src/server/drafts.ts'
 import { uploadMedia } from '../../src/server/media.ts'
 import { projectById } from '../../src/server/projects.ts'
 import { answerQuestion, askQuestion, type NewQuestion } from '../../src/server/questions.ts'
 import { addComment, claimTicket, createTicket, moveTicket, type NewTicket } from '../../src/server/tickets.ts'
-import type { Delivery, Status } from '../../src/shared/types.ts'
+import type { Delivery, DraftContent, Status } from '../../src/shared/types.ts'
 import { DEMO_NOW, setTime } from './clock.ts'
 
 const MEDIA = fileURLToPath(new URL('.', import.meta.url))
@@ -58,6 +59,28 @@ export class Player {
     }
     this.#steps.length = 0
     setTime(DEMO_NOW)
+  }
+
+  /** The user started a new ticket and left the form. */
+  draft(ago: number, content: Partial<DraftContent>, files: string[] = []): void {
+    this.at(ago, async () => {
+      saveDraft(this.app, HUMAN, crypto.randomUUID(), {
+        title: '',
+        description: '',
+        projectId: '',
+        parentKey: null,
+        status: 'todo',
+        priority: 'medium',
+        startInput: '',
+        tags: [],
+        tagInput: '',
+        ...content,
+        baseVersion: 0,
+        seq: 1,
+        writer: crypto.randomUUID(),
+        mediaIds: await uploadAll(this.app, files),
+      })
+    })
   }
 
   project(id: string): ProjectStory {

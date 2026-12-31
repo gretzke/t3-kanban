@@ -6,6 +6,7 @@ import type {
   Comment,
   Commit,
   Delivery,
+  DispatcherInfo,
   DocSummary,
   LookupMatch,
   LookupResult,
@@ -21,6 +22,7 @@ import type {
   StandingRun,
   StandingSummary,
   Tag,
+  ThreadRef,
   TicketDetail,
   TicketSummary,
   UpdateDocResult,
@@ -221,10 +223,36 @@ export function projectList(projects: Project[]): string {
 
 export function orchestratorText({ project, orchestrator, isThisThread }: OrchestratorInfo): string {
   if (!orchestrator) {
-    return `${project.label} has no orchestrator chat. Register this chat with: kanban orchestrator register`
+    return `${project.label} has no orchestrator chat. Only the user makes a chat the orchestrator.`
   }
-  const name = [orchestrator.title, orchestrator.link ?? orchestrator.id].filter(Boolean).join('  ')
-  return `Orchestrator chat of ${project.label}: ${name}${isThisThread ? '  (this chat)' : ''}`
+  const chat = `Orchestrator chat of ${project.label}: ${threadName(orchestrator)}${isThisThread ? '  (this chat)' : ''}`
+  return project.dispatcher ? `${chat}\n${dispatcherLine(project, false)}` : chat
+}
+
+function threadName({ title, link, id }: ThreadRef): string {
+  return line(title ?? '', link ?? id)
+}
+
+const LOSSES = { gone: 'archived or deleted', failed: 'its last turn failed', stalled: 'no activity' } as const
+
+function dispatcherLine({ label, dispatcher }: Project, isThisThread: boolean): string {
+  if (!dispatcher) return `${label} has no dispatcher. The messages of the board go to the orchestrator chat.`
+  const { lost } = dispatcher
+  return line(
+    `Dispatcher of ${label}: ${threadName(dispatcher)}`,
+    isThisThread ? '(this thread)' : '',
+    lost ? `lost since ${localTime(new Date(lost.since))}: ${LOSSES[lost.reason]}` : '',
+  )
+}
+
+export function dispatcherText({ project, isThisThread, messages }: DispatcherInfo): string {
+  const head = dispatcherLine(project, isThisThread)
+  if (messages.length === 0) return head
+  const notes = messages.map(({ body, createdAt, state }) => {
+    const time = localTime(new Date(createdAt))
+    return [state === 'sent' ? time : `${time} (waits)`, ...body.split('\n').map((text) => `  ${text}`)].join('\n')
+  })
+  return `${head}\n\nLast messages of the orchestrator chat:\n${notes.join('\n')}`
 }
 
 export function agentList({ agents, more }: AgentList, time: number): string {
@@ -237,6 +265,7 @@ function agentLine(agent: Agent, time: number): string {
   return line(
     agentState(agent),
     agent.title,
+    agent.isDispatcher ? '(dispatcher)' : '',
     agent.parent ? `(started by ${agent.parent.title})` : '',
     agent.model ?? '',
     `active ${duration(time - Date.parse(agent.lastActivityAt))} ago`,

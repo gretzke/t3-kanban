@@ -4,6 +4,7 @@ import { STATUSES, type AgentContext, type Project, type ProjectIcon, type Statu
 import type { App } from './app.ts'
 import { now } from './db.ts'
 import { badRequest, notFound } from './errors.ts'
+import { currentDispatcher } from './losses.ts'
 import type { T3Project } from './t3-db.ts'
 import type { T3Calls, T3Result, T3Thread } from './t3-cli.ts'
 
@@ -16,6 +17,7 @@ export interface ProjectRow {
   root: string
   icon_json: string | null
   orchestrator_thread_id: string | null
+  dispatcher_thread_id: string | null
   prefix: string
   hidden: number
   last_used_at: string | null
@@ -161,9 +163,15 @@ function toProject(
     icon: parseIcon(row.icon_json),
     hidden: row.hidden === 1,
     orchestrator: row.orchestrator_thread_id === null ? null : threadRef(app, row.orchestrator_thread_id),
+    dispatcher: row.dispatcher_thread_id === null ? null : dispatcherRef(app, row.dispatcher_thread_id),
     lastUsedAt: row.last_used_at,
     counts: counts.get(row.id) ?? noTickets(),
   }
+}
+
+function dispatcherRef(app: App, threadId: string): Project['dispatcher'] {
+  const { lost_reason: reason, lost_since: since } = currentDispatcher(app, threadId)!
+  return { ...threadRef(app, threadId), lost: reason === null ? null : { reason, since: since! } }
 }
 
 function labelOf(row: ProjectRow, visible: ProjectRow[]): string {

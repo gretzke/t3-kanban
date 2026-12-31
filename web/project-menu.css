@@ -1,0 +1,171 @@
+.board-switch {
+  flex: 1;
+  min-width: 44px;
+}
+.board-button {
+  width: 100%;
+}
+.board-button > svg:last-child {
+  display: none;
+}
+.project-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.project-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(290px, 100%), 1fr));
+  overflow-y: auto;
+  overflow-anchor: none;
+  overscroll-behavior: contain;
+  gap: 2px 20px;
+  padding: 4px;
+}
+.project-grid .project-divider {
+  grid-column: 1/-1;
+  border-color: var(--line);
+}
+.project-entry {
+  display: flex;
+  align-items: stretch;
+}
+.project-choice {
+  flex: 1;
+  min-width: 0;
+  justify-content: start;
+  padding: 4px 10px;
+  gap: 9px;
+  text-align: left;
+}
+.project-name {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+.project-name .failed {
+  padding-left: 34px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.project-choice .project {
+  font-size: 15px;
+  font-weight: 610;
+  letter-spacing: -0.02em;
+  gap: 10px;
+}
+.project-choice .glyph {
+  width: 24px;
+}
+.project-choice .project > span:last-child {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.3;
+}
+.project-choice[aria-pressed='true'] {
+  color: var(--accent);
+  background: var(--active);
+}
+.project-choice[aria-pressed='true'] .project {
+  color: inherit;
+}
+.project-count {
+  display: inline-flex;
+  align-items: center;
+  margin-left: auto;
+  font-size: 13px;
+  gap: 5px;
+  font-variant-numeric: tabular-nums;
+}
+.project-count .dial {
+  width: 14px;
+  height: 14px;
+}
+.chat-control {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 10px;
+  color: var(--muted);
+  font-size: 12px;
+  flex: none;
+}
+.chat-control:hover {
+  background: var(--active);
+  color: var(--accent);
+}
+.project-choice.overview {
+  flex: none;
+  align-self: flex-start;
+  font-weight: 660;
+  padding: 0 13px;
+  gap: 12px;
+}
+dialog:has(.project-list) > div {
+  display: flex;
+  flex-direction: column;
+  max-height: inherit;
+}
+dialog:has(.project-list) header {
+  flex: none;
+}
+dialog .project-list {
+  min-height: 0;
+  padding-top: 4px;
+}
+/* The fixed nav already excludes both side insets. Keep the path from
+   its button to the preview inside the same hover target. */
+@media (max-width: 849px) {
+  .board-switch {
+    display: flex;
+    align-items: center;
+    align-self: stretch;
+  }
+}
+/* A taller sheet would clamp scrollTop when pinned at the end of the grid. */
+.board-switch[data-from-preview] dialog,
+.board-switch dialog[open]:not(:modal) {
+  max-height: calc(100dvh - var(--nav) - var(--top) - 12px);
+}
+.board-switch dialog[open]:not(:modal) {
+  position: absolute;
+  inset: auto 0 100%;
+  width: 100%;
+  box-shadow: var(--edge), 0 -12px 32px var(--shade);
+}
+@media (min-width: 850px) {
+  .board-switch {
+    flex: none;
+  }
+  .board-button > svg:last-child {
+    display: block;
+  }
+  .board-button[aria-expanded='true'] > svg:last-child {
+    transform: rotate(180deg);
+  }
+  .project-panel {
+    --width: min(calc(100% - 48px), var(--columns) * 350px);
+    position: absolute;
+    top: 100%;
+    width: var(--width);
+    left: min(16%, 232px, 100% - var(--width) - 24px);
+    border-radius: 0 0 18px 18px;
+    background: var(--paper);
+    box-shadow: var(--edge), 0 14px 32px var(--shade);
+  }
+  /* Cover the gap below the navigation buttons on a diagonal approach. */
+  .project-panel::before {
+    content: '';
+    position: absolute;
+    inset: -12px 0 100%;
+  }
+  .project-list {
+    max-height: calc(100dvh - 92px);
+    padding: 12px 18px 18px;
+  }
+  body:has(.project-panel[data-pinned]) {
+    overflow: hidden;
+  }
+}

@@ -50,7 +50,10 @@ export function shouldUploadPaste(text: string, files: ArrayLike<{ name: string 
 export function routePath(path: string, search = '') {
   const page = path.replace(/^\/(t|q|d|s)\/([^/]+)$/, (_, kind, key) => '/' + kind + '/' + key.toUpperCase())
   if (page === '/new') {
-    const parent = new URLSearchParams(search).get('parent')
+    const params = new URLSearchParams(search)
+    const draft = params.get('draft')
+    if (draft) return '/new?draft=' + encodeURIComponent(draft)
+    const parent = params.get('parent')
     if (parent) return '/new?parent=' + encodeURIComponent(parent.toUpperCase())
   }
   return page.startsWith('/d/') ? page + search : page
@@ -70,6 +73,7 @@ export function deliveryIssue(item?: Delivery | null) {
   if (item.state === 'failed') return 'Delivery failed'
   if (item.state !== 'pending') return null
   if (item.reason === 'no_orchestrator') return 'No orchestrator'
+  if (item.reason === 'no_dispatcher') return 'Dispatcher lost'
   if (item.reason === 'thread_input') return 'Waiting for input in T3'
   return item.error ? 'Not delivered' : null
 }

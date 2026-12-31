@@ -2,7 +2,9 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { HUMAN } from '../../src/server/app.ts'
+import { registerDispatcher } from '../../src/server/dispatcher.ts'
 import { addDoc, updateDoc } from '../../src/server/docs.ts'
+import { saveLoss } from '../../src/server/losses.ts'
 import { notifyNotDelivered, notifyStandingFailed } from '../../src/server/notifications.ts'
 import { askQuestion, answerQuestion, withdrawQuestion } from '../../src/server/questions.ts'
 import { projectById } from '../../src/server/projects.ts'
@@ -22,7 +24,7 @@ import { agent, DAY, HOUR, setDelivery, type Player, type ProjectStory } from '.
 const GONE = 'Thread is no longer available'
 const UNCERTAIN = 'The T3 Code database cannot be read, so it is not known whether the message arrived'
 
-/** "attic" has no orchestrator chat, and the chat of "night" is gone. */
+/** "attic" has no orchestrator chat, the chat of "night" is gone, and "switchpath" lost its dispatcher. */
 export function tellStates(player: Player, fake: FakeT3): void {
   const attic = player.project('attic')
   const night = player.project('night')
@@ -63,6 +65,15 @@ export function tellStates(player: Player, fake: FakeT3): void {
   player.at(40, () => fake.removeThread('night-chat-1'))
   player.at(39, () => fake.setPending('kiln-chat-1', true))
 
+  player.at(30, () => addDispatcher(player, fake, 'sideband'))
+  player.at(30, () => {
+    const dispatcher = addDispatcher(player, fake, 'switchpath')
+    todo(player.project('switchpath'), 'Show the wind along a route', { tags: ['map'] })
+    fake.endThread(dispatcher, 'archived_at')
+    saveLoss(player.app, dispatcher, { reason: 'gone', since: new Date().toISOString(), runId: null })
+  })
+  player.draft(190, { projectId: 'kiln', title: 'Show the time difference at the peak', priority: 'high' })
+
   // A doc with each element of Markdown, in the archive.
   const cart = night.ticket(30 * DAY, 'Keep the cart still while the prices load', { tags: ['shop'] })
   cart.claim(29 * DAY)
@@ -82,6 +93,15 @@ export function tellStates(player: Player, fake: FakeT3): void {
     }
   }
   player.at(30, () => stoppedTasks(player))
+}
+
+/** A buffer and a dispatcher below the orchestrator chat. */
+function addDispatcher({ app }: Player, fake: FakeT3, projectId: string): string {
+  const [buffer, dispatcher] = [`${projectId}-buffer`, `${projectId}-dispatcher`]
+  fake.agents.add({ id: buffer, parent: `${projectId}-chat-1`, title: 'Buffer' })
+  fake.addAgentThread({ id: dispatcher, parent: buffer, projectId, title: 'Dispatcher' })
+  registerDispatcher(app, agent(dispatcher), projectById(app, projectId), false)
+  return dispatcher
 }
 
 function todo(project: ProjectStory, title: string, fields: Partial<NewTicket> = {}): string {

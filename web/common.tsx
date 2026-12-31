@@ -10,9 +10,9 @@ import {
 } from '../src/shared/types.ts'
 import { chatProject, act, board, ticket, back, moving, move, projects, ticketsByKey } from './state.ts'
 import { deliveryIssue, firstWithoutChat } from './logic.ts'
-import { Icon, hasIcon } from './icons.tsx'
+import { Icon, Mark, hasIcon } from './icons.tsx'
 import { api } from './api.ts'
-import { outsideLink } from './links.ts'
+import { isWebLink, outsideLink } from './links.ts'
 
 // Match reading and keyboard order to layouts that move interactive sections.
 export function useMediaQuery(query: string) {
@@ -79,16 +79,20 @@ document.addEventListener(
 )
 
 export function Sheet({
+  preview = false,
   title,
   close,
   children,
 }: {
+  preview?: boolean
   title: string
   close: (() => void) | undefined
   children: ComponentChildren
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   useLayoutEffect(() => {
+    // A mouse preview must leave focus and the trigger available.
+    if (preview) return
     const el = dialog.current!
     const opener = pointerOpener ?? document.activeElement
     pointerOpener = null
@@ -110,14 +114,15 @@ export function Sheet({
         if (document.activeElement !== document.body || document.querySelector('dialog[open]')) return
         const target =
           document.querySelector<HTMLElement>('.project-menu, .question-row a, .page-head button') ??
-          document.querySelector<HTMLElement>('nav a[aria-current], nav .primary')
+          document.querySelector<HTMLElement>('nav [aria-current], nav .primary')
         target?.focus({ preventScroll: true })
       })
     }
-  }, [])
+  }, [preview])
   return (
     <dialog
       ref={dialog}
+      open={preview || undefined}
       tabIndex={-1}
       aria-label={title}
       onCancel={(event) => {
@@ -162,6 +167,14 @@ function monogramColor(id: string) {
   let hash = 0
   for (const char of id) hash = (Math.imul(31, hash) + char.codePointAt(0)!) >>> 0
   return monogramColors[hash % monogramColors.length]
+}
+
+export function Loading() {
+  return (
+    <div class="loading-page" role="status" aria-label="Loading">
+      <Mark size={36} />
+    </div>
+  )
 }
 
 export function StandingLink({ task }: { task: { key: string; name: string } }) {
@@ -237,7 +250,7 @@ export function Thread({
   title?: string | null
   compact?: boolean
 }) {
-  if (!url || !/^https?:\/\//i.test(url)) return null
+  if (!isWebLink(url)) return null
   return (
     <a
       class={compact ? 'action thread chat-link' : 'action thread'}
@@ -349,6 +362,7 @@ export function DeliveryState({ item, projectId }: { item?: Delivery | null; pro
   }
   const unclear = item.state === 'uncertain'
   const missing = item.reason === 'no_orchestrator'
+  if (item.reason === 'no_dispatcher') return <div class="delivery error">{issue}</div>
   return (
     <div class="delivery error">
       {issue}

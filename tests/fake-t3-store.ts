@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
-import { FakeAgents } from './fake-agents.ts'
+import { FakeAgents, type NewFakeAgent } from './fake-agents.ts'
 
 /** State of the fake T3 Code: its threads, and the tables that the board reads from the T3 database. */
 
@@ -186,25 +186,14 @@ export class FakeT3 {
   }
 
   addThread(thread: NewFakeThread): void {
-    this.#withStore((store) =>
-      store
-        .prepare('INSERT INTO threads (thread_id, project_id, title, status, delegated, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
-        .run(
-          thread.id,
-          thread.projectId,
-          thread.title,
-          thread.status ?? 'idle',
-          thread.delegated ? 1 : 0,
-          thread.updatedAt ?? new Date().toISOString(),
-        ),
-    )
-    if (thread.unknown) return
-    const time = thread.updatedAt ?? new Date().toISOString()
-    this.#withT3((t3) =>
-      t3
-        .prepare("INSERT INTO orchestration_v2_projection_threads VALUES (?, ?, ?, ?, NULL, NULL, ?, ?, NULL)")
-        .run(thread.id, thread.projectId, time, time, JSON.stringify({ lineage: { rootThreadId: thread.id } }), thread.title),
-    )
+    this.#listThread(thread)
+    if (!thread.unknown) this.#withT3((t3) => writeThread(t3, thread))
+  }
+
+  /** An agent that can also get messages. */
+  addAgentThread({ projectId, ...agent }: NewFakeAgent & { projectId: string }): void {
+    this.addThread({ id: agent.id, projectId, title: agent.title ?? agent.id, delegated: true, unknown: true })
+    this.agents.add(agent)
   }
 
   /** Without it the start command fails, and the harness fails the test. */
@@ -219,8 +208,15 @@ export class FakeT3 {
   /** What `t3 thread start` does. */
   startThread(projectId: string, title: string, text: string): string {
     const id = `started-${crypto.randomUUID()}`
-    this.addThread({ id, projectId, title })
-    this.addMessage(id, text)
+    this.#listThread({ id, projectId, title })
+    // One transaction, because a test that sees the thread in the T3 database can hide the database at once.
+    this.#withT3((t3) => {
+      t3.exec('BEGIN IMMEDIATE')
+      writeThread(t3, { id, projectId, title })
+      writeMessage(t3, id, text, this.#turn())
+      t3.exec('COMMIT')
+    })
+    this.#listMessage(id, text)
     return id
   }
 
@@ -284,25 +280,9 @@ export class FakeT3 {
   }
 
   addMessage(threadId: string, text: string): void {
-    const turn = (this.behavior('turn') as Partial<FakeTurn>).status
-      ? (this.behavior('turn') as FakeTurn)
-      : { status: 'running' }
-    this.#withT3((t3) => {
-      const id = crypto.randomUUID()
-      const run = addRun(t3, threadId, { userMessageId: id })
-      writeTurn(t3, threadId, run, turn)
-      t3.prepare("INSERT INTO orchestration_v2_projection_messages VALUES (?, ?, ?, 'user', ?, ?)").run(
-        id,
-        threadId,
-        run,
-        new Date().toISOString(),
-        JSON.stringify({ createdBy: 'agent', text }),
-      )
-    })
+    this.#withT3((t3) => writeMessage(t3, threadId, text, this.#turn()))
     // Last, because a test that sees the message here can hide the T3 database at once.
-    this.#withStore((store) =>
-      store.prepare('INSERT INTO messages (thread_id, text) VALUES (?, ?)').run(threadId, text),
-    )
+    this.#listMessage(threadId, text)
   }
 
   /** Opens or closes a request of T3 Code that waits for the user. */
@@ -330,6 +310,32 @@ export class FakeT3 {
     )
   }
 
+  #turn(): FakeTurn {
+    const turn = this.behavior('turn') as Partial<FakeTurn>
+    return turn.status ? (turn as FakeTurn) : { status: 'running' }
+  }
+
+  #listThread(thread: NewFakeThread): void {
+    this.#withStore((store) =>
+      store
+        .prepare('INSERT INTO threads (thread_id, project_id, title, status, delegated, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(
+          thread.id,
+          thread.projectId,
+          thread.title,
+          thread.status ?? 'idle',
+          thread.delegated ? 1 : 0,
+          thread.updatedAt ?? new Date().toISOString(),
+        ),
+    )
+  }
+
+  #listMessage(threadId: string, text: string): void {
+    this.#withStore((store) =>
+      store.prepare('INSERT INTO messages (thread_id, text) VALUES (?, ?)').run(threadId, text),
+    )
+  }
+
   #rows<T>(query: string, ...values: SQLInputValue[]): T[] {
     let rows: T[] = []
     this.#withStore((store) => (rows = store.prepare(query).all(...values) as T[]))
@@ -344,6 +350,31 @@ export class FakeT3 {
   #withT3(use: (t3: DatabaseSync) => void): void {
     if (existsSync(this.t3Database)) withDatabase(this.t3Database, use)
   }
+}
+
+function writeThread(t3: DatabaseSync, thread: NewFakeThread): void {
+  const time = thread.updatedAt ?? new Date().toISOString()
+  t3.prepare('INSERT INTO orchestration_v2_projection_threads VALUES (?, ?, ?, ?, NULL, NULL, ?, ?, NULL)').run(
+    thread.id,
+    thread.projectId,
+    time,
+    time,
+    JSON.stringify({ lineage: { rootThreadId: thread.id } }),
+    thread.title,
+  )
+}
+
+function writeMessage(t3: DatabaseSync, threadId: string, text: string, turn: FakeTurn): void {
+  const id = crypto.randomUUID()
+  const run = addRun(t3, threadId, { userMessageId: id })
+  writeTurn(t3, threadId, run, turn)
+  t3.prepare("INSERT INTO orchestration_v2_projection_messages VALUES (?, ?, ?, 'user', ?, ?)").run(
+    id,
+    threadId,
+    run,
+    new Date().toISOString(),
+    JSON.stringify({ createdBy: 'agent', text }),
+  )
 }
 
 function addRun(t3: DatabaseSync, threadId: string, payload: object): string {
