@@ -69,7 +69,7 @@ export const api = {
   standing: (key: string) => request<StandingDetail>('standing/' + key),
   editStanding: (key: string, body: EditStandingBody) => request<StandingDetail>('standing/' + key, 'PATCH', body),
   startStanding: (key: string, version: number) =>
-    request<StandingDetail>('standing/' + key + '/start', 'POST', { version }),
+    request<StandingDetail>('standing/' + key + '/start', 'POST', { version, showsEnd: true }),
   standingAction: (key: string, action: 'run' | 'pause' | 'end', until?: string) =>
     request<StandingDetail>('standing/' + key + '/' + action, 'POST', { until }),
   drafts: () => request<Draft[]>('drafts', 'GET', undefined, { hasLimit: true }),
