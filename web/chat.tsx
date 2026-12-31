@@ -3,7 +3,7 @@ import type { Project, ProjectThread } from '../src/shared/types.ts'
 import { api } from './api.ts'
 import { board, chatProject, projects, refresh } from './state.ts'
 import { Sheet, Time } from './common.tsx'
-import { outsideLink } from './links.ts'
+import { isWebLink, outsideLink } from './links.ts'
 import { Icon } from './icons.tsx'
 
 export function ChatControls({ item, close }: { item: Project; close: () => void }) {
@@ -15,7 +15,7 @@ export function ChatControls({ item, close }: { item: Project; close: () => void
   const link = 'Open chat for ' + item.label
   return (
     <>
-      {chat?.link && /^https?:\/\//i.test(chat.link) && (
+      {chat && isWebLink(chat.link) && (
         <a class="chat-control" aria-label={link} title={chat.title || link} {...outsideLink(chat.link)}>
           <Icon name="comment" size={17} />
         </a>

@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { appLink, outsideLink } from '../web/links.ts'
+import { appLink, isWebLink, outsideLink } from '../web/links.ts'
 
 const THREAD = 'https://app.t3.codes/threads/env-1/mcp%3Alaunch%3A1'
+
+test('chat controls accept only HTTP and HTTPS links', () => {
+  for (const link of [THREAD, 'HTTP://example.org']) assert.ok(isWebLink(link))
+  for (const link of [null, undefined, '', '/thread', 'javascript:alert(1)']) assert.ok(!isWebLink(link))
+})
 
 test('a thread link becomes a link of the app with the same path', () => {
   assert.equal(appLink(THREAD), 't3code://threads/env-1/mcp%3Alaunch%3A1')

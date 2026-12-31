@@ -12,7 +12,7 @@ import { chatProject, act, board, ticket, back, moving, move, projects, ticketsB
 import { deliveryIssue, firstWithoutChat } from './logic.ts'
 import { Icon, hasIcon } from './icons.tsx'
 import { api } from './api.ts'
-import { outsideLink } from './links.ts'
+import { isWebLink, outsideLink } from './links.ts'
 
 // Match reading and keyboard order to layouts that move interactive sections.
 export function useMediaQuery(query: string) {
@@ -242,7 +242,7 @@ export function Thread({
   title?: string | null
   compact?: boolean
 }) {
-  if (!url || !/^https?:\/\//i.test(url)) return null
+  if (!isWebLink(url)) return null
   return (
     <a
       class={compact ? 'action thread chat-link' : 'action thread'}
