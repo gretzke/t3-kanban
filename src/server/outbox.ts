@@ -8,8 +8,9 @@ import { mediaOf, mediaPath } from './media.ts'
 import {
   canStall,
   clearLoss,
-  hasRecovered,
+  goneLoss,
   isDispatcher,
+  nextLoss,
   saveLoss,
   treeOf,
   type DispatcherRow,
@@ -117,11 +118,13 @@ interface MessageRow {
 /**
  * An answer goes to the thread that asked. But if that is the chat of a project, or a thread that is or was its
  * dispatcher, it goes to the thread that now gets the messages of this project. The question can be about another one.
+ * The chat of a hidden project does not count.
  */
 const SELECT_MESSAGE = `SELECT m.*, d.thread_id IS NOT NULL AS to_dispatcher, d.lost_reason AS target_loss
   FROM (SELECT messages.*,
       CASE WHEN question_number IS NOT NULL
-          THEN COALESCE(asking.dispatcher_thread_id, asking.orchestrator_thread_id, questions.thread_id)
+          THEN COALESCE(asking.dispatcher_thread_id,
+            CASE WHEN asking.hidden = 0 THEN asking.orchestrator_thread_id END, questions.thread_id)
         WHEN news = 'notes' THEN p.dispatcher_thread_id
         WHEN news = 'loss' THEN p.orchestrator_thread_id
         ELSE COALESCE(p.dispatcher_thread_id, p.orchestrator_thread_id) END AS target,
@@ -131,7 +134,7 @@ const SELECT_MESSAGE = `SELECT m.*, d.thread_id IS NOT NULL AS to_dispatcher, d.
       LEFT JOIN questions ON questions.number = question_number
       LEFT JOIN projects asking ON asking.id = COALESCE(
         (SELECT id FROM projects WHERE hidden = 0 AND orchestrator_thread_id = questions.thread_id),
-        (SELECT id FROM projects JOIN dispatchers ON project_id = id WHERE hidden = 0 AND thread_id = questions.thread_id))
+        (SELECT id FROM projects JOIN dispatchers ON project_id = id WHERE thread_id = questions.thread_id))
       ) m
     LEFT JOIN dispatchers d ON d.thread_id = m.target
       AND EXISTS (SELECT 1 FROM projects WHERE dispatcher_thread_id = d.thread_id)`
@@ -745,12 +748,11 @@ function isHeldByLoss({ news, target_loss: loss }: MessageRow): boolean {
   return loss === 'gone' || (loss !== null && news !== 'notes')
 }
 
-/** Looks whether the target is a dispatcher that is gone, and saves that. Returns whether the message has to wait. */
-function isLost(app: App, message: MessageRow): boolean {
+/** Saves the loss of a dispatcher that is gone. Returns whether the message has to wait for a dispatcher. */
+function holdIfGone(app: App, message: MessageRow): boolean {
   const { target, to_dispatcher: toDispatcher, target_loss: loss } = message
   if (toDispatcher && loss !== 'gone' && app.t3db.chatState(target!) === 'gone') {
-    const turn = app.t3db.lastTurn(target!)
-    const gone = { reason: 'gone', since: turn?.goneAt ?? now(), runId: turn?.run?.id ?? null } as const
+    const gone = goneLoss(app.t3db.lastTurn(target!))
     app.db.tx(() => saveLoss(app, target!, gone))
   }
   return isHeldByLoss(messageById(app, message.id)!)
@@ -793,7 +795,7 @@ async function checkAndSend(
     if (!isStillNeeded(app, id)) return null
   }
 
-  if (isLost(app, message) || !app.db.tx(() => isReportReady(app, message))) return null
+  if (holdIfGone(app, message) || !app.db.tx(() => isReportReady(app, message))) return null
   const problem = message.news === 'starts' ? startProblem(app, message) : null
   if (problem) return save(app, message, (current) => holdBack(app, current, problem))
   const shown = await showThread(app, threadId, t3)
@@ -838,7 +840,7 @@ function beginSend(
 ): { message: MessageRow; text: string; urgent: number[] } | null {
   return app.db.tx(() => {
     const checked = messageById(app, id)
-    if (!checked || isLost(app, checked) || isHeldBack(checked, openMessages(app))) return null
+    if (!checked || holdIfGone(app, checked) || isHeldBack(checked, openMessages(app))) return null
     dropStaleItems(app, id, true)
     const message = messageById(app, id)
     if (message?.state !== 'pending' || message.target !== threadId) return null
@@ -903,8 +905,11 @@ function isLossReady(app: App, message: MessageRow): boolean {
     holdBack(app, message, UNREADABLE)
     return false
   }
-  if (!hasRecovered(dispatcher, turn)) return true
-  endLoss(app, dispatcher)
+  const loss = nextLoss(dispatcher, turn, null, Date.now(), app.agentWatch.awakeSince, app.config.timing)
+  if (loss === 'back') endLoss(app, dispatcher)
+  else if (loss) saveLoss(app, dispatcher.thread_id, loss)
+  // It can still be the message about this loss, with another reason.
+  if (lossOfMessage(app, message)) return true
   cancelLossMessage(app, message.id)
   return false
 }
@@ -1044,7 +1049,7 @@ async function settleSend(app: App, message: MessageRow, error: string, urgent: 
 function wasSentToGoneDispatcher(app: App, message: MessageRow): boolean {
   const threadId = message.thread_id!
   if (!isDispatcher(app, threadId) || app.t3db.chatState(threadId) !== 'gone') return false
-  return message.target !== threadId || isLost(app, message)
+  return message.target !== threadId || holdIfGone(app, message)
 }
 
 /** The send does not count, so that the loss of a dispatcher never uses up the last one. */
@@ -1082,7 +1087,7 @@ function save(app: App, message: MessageRow, write: (current: MessageRow) => voi
 /** Saves why a message waits, except if its dispatcher was lost in the meantime. Then this is the reason. */
 function saveWait(app: App, message: MessageRow, write: (current: MessageRow) => void): null {
   return save(app, message, (current) => {
-    if (!isLost(app, current)) write(current)
+    if (!holdIfGone(app, current)) write(current)
   })
 }
 

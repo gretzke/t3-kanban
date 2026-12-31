@@ -5,20 +5,16 @@ import { cutToLine } from './input.ts'
 import {
   canStall,
   currentDispatcher,
-  failedSince,
-  hasRecovered,
-  lossOf,
+  nextLoss,
   saveLoss,
   treeOf,
-  type DispatcherRow,
   type DispatcherTree,
-  type Loss,
 } from './losses.ts'
 import { addLoss, addStall, agentsNow, endLoss } from './outbox.ts'
 import { threadRef, type ProjectRow } from './projects.ts'
 import { isAwake, stallOf } from './stalls.ts'
 import { ACTIVE_STATUSES, SchemaError, type T3Agent } from './t3-agents.ts'
-import { agentsSince, type LastTurn } from './t3-db.ts'
+import { agentsSince } from './t3-db.ts'
 
 /** The agents of the orchestrator chats, and the watch that finds the ones that stalled and the dispatchers that are lost. */
 
@@ -145,24 +141,16 @@ function checkDispatcher(app: App, project: WatchedProject, agents: T3Agent[] | 
   const turn = dispatcher && app.t3db.lastTurn(dispatcher.thread_id)
   if (!turn) return
   const agent = agents?.find(({ threadId }) => threadId === dispatcher.thread_id)
-  const stall = agent ? stallOf(agent, time, app.agentWatch.awakeSince, app.config.timing) : null
+  const { awakeSince } = app.agentWatch
+  const { timing } = app.config
+  // Both reads have their own moment, and a new run can start between them.
+  const stall = agent && agent.run.id === turn.run?.id ? stallOf(agent, time, awakeSince, timing) : null
   app.db.tx(() => {
-    if (dispatcher.lost_reason !== null && hasRecovered(dispatcher, turn)) return endLoss(app, dispatcher)
-    const loss =
-      dispatcher.lost_reason === null
-        ? lossOf(turn, stall, time, app.agentWatch.awakeSince, app.config.timing)
-        : nextLoss(dispatcher, turn)
+    const loss = nextLoss(dispatcher, turn, stall, time, awakeSince, timing)
+    if (loss === 'back') return endLoss(app, dispatcher)
     if (loss) saveLoss(app, dispatcher.thread_id, loss)
     tellLoss(app, project, time)
   })
-}
-
-/** Null if it is still the same loss. Somebody can have started the dispatcher again, and it failed again. */
-function nextLoss(dispatcher: DispatcherRow, turn: LastTurn): Loss | null {
-  const runId = turn.run?.id ?? null
-  if (turn.goneAt !== null) return dispatcher.lost_reason === 'gone' ? null : { reason: 'gone', since: turn.goneAt, runId }
-  const since = failedSince(turn)
-  return since === null || runId === dispatcher.lost_run_id ? null : { reason: 'failed', since, runId }
 }
 
 /** The chat hears of a loss only after some time, because a new dispatcher can take over before that. */

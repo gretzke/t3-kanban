@@ -4,7 +4,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { DISPATCHER, DispatcherApp, dispatcherBoard, note, readDispatcher, replaceDispatcher } from './dispatcher-app.ts'
 import { minutesAgo } from './fake-agents.ts'
 import { type Board, CHAT, waitFor } from './harness.ts'
-import { until } from './schedule-app.ts'
+import { MINUTE, until } from './schedule-app.ts'
 
 /** A dispatcher that does not work any more. The board keeps its messages, and the chat gets one message. */
 
@@ -187,6 +187,100 @@ test('a note starts a failed dispatcher, also next to an urgent ticket, and a fa
   assert.match(app.messages()[2]!, new RegExp(`^Urgent: ${key}\\.`))
   assert.equal(app.messages(CHAT).length, 2)
 })
+
+test('a loss message that waits tells that the dispatcher is now archived too', async (t) => {
+  const app = await DispatcherApp.open(t)
+  app.world.isOnline = false
+  app.addTurn('failed')
+  await app.pass(10)
+  assert.equal(app.loss, 'failed')
+  app.archive()
+  app.world.isOnline = true
+  // Only the outbox runs, before the next check of the watch.
+  app.world.advance(MINUTE)
+  await app.world.deliver()
+  assert.equal(app.loss, 'gone')
+  assert.match(app.messages(CHAT)[0]!, /^The dispatcher of Demo is archived or deleted\.\n/)
+  await app.pass(20)
+  assert.equal(app.messages(CHAT).length, 1)
+})
+
+test('a loss message that waits is dropped if the dispatcher ran again and failed again', async (t) => {
+  const app = await DispatcherApp.open(t)
+  app.world.isOnline = false
+  app.addTurn('failed')
+  await app.pass(10)
+  app.t3.behave({ turn: { status: 'failed', endedAt: app.world.now() } })
+  app.note('Continue your work.')
+  await app.world.deliver()
+  assert.equal(app.messages().length, 1)
+  app.world.isOnline = true
+  app.world.advance(MINUTE)
+  await app.world.deliver()
+  assert.deepEqual(app.messages(CHAT), [])
+  assert.equal(app.loss, 'failed')
+  // Its end is one minute ago.
+  await app.pass(8)
+  assert.deepEqual(app.messages(CHAT), [])
+  await app.pass(20)
+  assert.equal(app.messages(CHAT).length, 1)
+  assert.match(app.messages(CHAT)[0]!, /^The dispatcher of Demo failed, and nothing started for 10 min\.\n/)
+})
+
+test('a dispatcher that starts a new run while the watch reads is not lost', async (t) => {
+  const app = await DispatcherApp.open(t)
+  CASES.stalled.begin(app)
+  await app.pass(19)
+  const { t3db } = app.world.app
+  const readAgents = t3db.readAgents.bind(t3db)
+  t3db.readAgents = (...args) => {
+    const agents = readAgents(...args)
+    app.t3.agents.run("UPDATE orchestration_v2_projection_runs SET status = 'completed', completed_at = ?", app.world.now())
+    app.t3.agents.addRun(DISPATCHER, { status: 'running', requestedAt: app.world.now(), startedAt: app.world.now() })
+    return agents
+  }
+  await app.pass(1)
+  assert.equal(app.loss, null)
+  t3db.readAgents = readAgents
+  await app.pass(2)
+  assert.equal(app.loss, null)
+})
+
+test('an answer to an earlier dispatcher of a hidden project goes to the present one, and one to its chat to the chat', async (t) => {
+  const app = await DispatcherApp.open(t)
+  app.register('second')
+  app.world.app.db.run('UPDATE projects SET hidden = 1')
+  app.answeredQuestion(DISPATCHER, 'Which color?')
+  app.answeredQuestion(CHAT, 'Which size?')
+  await app.world.deliver()
+  assert.equal(app.messages('second').length, 1)
+  assert.match(app.messages('second')[0]!, /Which color\?/)
+  assert.equal(app.messages(CHAT).length, 1)
+  assert.deepEqual(app.messages(), [])
+})
+
+for (const attempts of [0, 4]) {
+  test(`archived and replaced during send ${attempts + 1} that T3 Code rejects: the next one gets it, and the send does not count`, async (t) => {
+    const app = await DispatcherApp.open(t)
+    const { db } = app.world.app
+    app.t3.behave({ send: { beforeMs: 1000, fail: 'before' } })
+    const key = app.world.create('Moves on')
+    db.run('UPDATE messages SET attempts = ?', attempts)
+    const delivered = app.world.deliver()
+    await until('a send', () => app.world.sends === 1)
+    app.t3.behave({ turn: { status: 'completed' } })
+    app.archive()
+    app.register('second')
+    await delivered
+    await app.world.deliver()
+    assert.deepEqual({ ...db.get<object>('SELECT state, attempts, failures, error FROM messages') }, {
+      state: 'sent', attempts: attempts + 1, failures: 0, error: null,
+    })
+    assert.equal(app.messages('second').length, 1)
+    assert.match(app.messages('second')[0]!, new RegExp(`- ${key} Moves on`))
+    assert.deepEqual([app.messages(), app.messages(CHAT), app.world.notifications()], [[], [], []])
+  })
+}
 
 test('a failed dispatcher that is then archived is still the same loss', async (t) => {
   const app = await DispatcherApp.open(t)

@@ -69,6 +69,10 @@ test('hasRecovered: each rule', () => {
     assert.equal(hasRecovered(row(reason), turnWith('interrupted', { isStopped: true }, at(1))), true, reason)
     assert.equal(hasRecovered(row(reason), turnWith('running', { lastActivityAt: at(20) })), false, reason)
     assert.equal(hasRecovered(row(reason), turnWith('running', { lastActivityAt: null })), false, reason)
+    for (const status of ['queued', 'preparing', 'starting']) {
+      assert.equal(hasRecovered(row(reason), turnWith(status, { lastActivityAt: at(1) })), false, `${reason} ${status}`)
+    }
+    assert.equal(hasRecovered(row(reason), turnWith('failed')), false, reason)
     const later = new Date(NOW - 20 * MINUTE + 1).toISOString()
     assert.equal(hasRecovered(row(reason), turnWith('running', { lastActivityAt: later })), true, reason)
   }
@@ -77,7 +81,8 @@ test('hasRecovered: each rule', () => {
 function openThreads(t: TestContext) {
   const { t3 } = createFakeT3(join(temporaryFolder(t), 'fake-t3'), [{ id: DEMO, title: 'Demo', root: '/tmp/demo' }])
   for (const id of [CHAT, 'other']) t3.addThread({ id, projectId: DEMO, title: id })
-  return { t3, agents: t3.agents, db: new T3Db(t3.t3Database, () => {}) }
+  const logs: string[] = []
+  return { t3, agents: t3.agents, logs, db: new T3Db(t3.t3Database, (_level, event) => void logs.push(event)) }
 }
 
 test('lastTurn: the active run wins over a later one that failed', (t) => {
@@ -120,6 +125,28 @@ test('threadsAbove: only a way of subagents to the chat counts', (t) => {
   assert.equal(away.threadsAbove('three', CHAT), null)
   assert.equal(away.lastTurn('three'), null)
 })
+
+const P = 'orchestration_v2_projection_'
+
+for (const [name, sql] of Object.entries({
+  'an unknown run status': `UPDATE ${P}runs SET status = 'sleeping'`,
+  'an end that is no time': `UPDATE ${P}runs SET completed_at = 'soon'`,
+  'an archive that is no time': `UPDATE ${P}threads SET archived_at = 'soon' WHERE thread_id = 'agent'`,
+  'an activity that is no time': `UPDATE ${P}turn_items SET updated_at = 'zzz'`,
+  'a limit that is no time': `UPDATE ${P}turn_items SET payload_json = json_set(payload_json, '$.failure.resetAt', 'soon')`,
+  'a missing index': `DROP INDEX ${P}runs_thread_ordinal_idx; DROP INDEX ${P}runs_thread_status_idx`,
+})) {
+  test(`${name}: lastTurn tells nothing, and the log has one line`, (t) => {
+    const { t3, agents, db, logs } = openThreads(t)
+    agents.add({ id: 'agent', parent: CHAT })
+    t3.addTurn('agent', { status: 'failed', endedAt: at(1), resetAt: at(-60) })
+    assert.notEqual(db.lastTurn('agent'), null)
+    for (const statement of sql.split('; ')) agents.run(statement)
+    for (let check = 0; check < 3; check++) assert.equal(db.lastTurn('agent'), null)
+    assert.deepEqual(logs, ['t3-db.changed'])
+    if (name === 'a missing index') assert.equal(db.threadsAbove('agent', CHAT), null)
+  })
+}
 
 test('no query about one thread reads a whole table', (t) => {
   const { t3 } = openThreads(t)

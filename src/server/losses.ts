@@ -2,7 +2,7 @@ import type { App } from './app.ts'
 import type { Timing } from './config.ts'
 import { now } from './db.ts'
 import type { Stall } from './stalls.ts'
-import { ACTIVE_STATUSES } from './t3-agents.ts'
+import { ACTIVE_STATUSES, WAITS_FOR_START } from './t3-agents.ts'
 import type { LastTurn } from './t3-db.ts'
 
 /**
@@ -79,6 +79,31 @@ export function canStall(tree: DispatcherTree, threadId: string, kind: Stall['ki
   return !tree.buffers.has(threadId) && (threadId !== tree.dispatcher || kind === 'lost')
 }
 
+/**
+ * What changes for a dispatcher now: a loss to save, or 'back' if its loss ended. Null if all stays the same. The only
+ * place that decides it. Somebody can have started a lost dispatcher again, and it failed again. That is a new loss.
+ */
+export function nextLoss(
+  row: DispatcherRow,
+  turn: LastTurn,
+  stall: Stall | null,
+  time: number,
+  awakeSince: number,
+  timing: Timing,
+): Loss | 'back' | null {
+  if (row.lost_reason === null) return lossOf(turn, stall, time, awakeSince, timing)
+  if (hasRecovered(row, turn)) return 'back'
+  if (turn.goneAt !== null) return row.lost_reason === 'gone' ? null : goneLoss(turn)
+  const since = failedSince(turn)
+  const runId = turn.run?.id ?? null
+  return since === null || runId === row.lost_run_id ? null : { reason: 'failed', since, runId }
+}
+
+/** The turn is null if it cannot be read, but the thread is gone for certain. */
+export function goneLoss(turn: LastTurn | null): Loss {
+  return { reason: 'gone', since: turn?.goneAt ?? now(), runId: turn?.run?.id ?? null }
+}
+
 /** The first condition that is true counts. */
 export function lossOf(
   turn: LastTurn,
@@ -88,7 +113,7 @@ export function lossOf(
   timing: Timing,
 ): Loss | null {
   const runId = turn.run?.id ?? null
-  if (turn.goneAt !== null) return { reason: 'gone', since: turn.goneAt, runId }
+  if (turn.goneAt !== null) return goneLoss(turn)
   if (stall && stall.kind !== 'lost') return { reason: 'stalled', since: stall.since, runId }
   const since = failedSince(turn)
   if (since === null || time - Math.max(Date.parse(since), awakeSince) < timing.dispatcherLostMs) return null
@@ -96,18 +121,23 @@ export function lossOf(
 }
 
 /** Null if the last turn did not fail. After a usage limit the time counts from the end of the limit. */
-export function failedSince({ run, isStopped, resetAt }: LastTurn): string | null {
-  const isFailed = run?.status === 'failed' || (run?.status === 'interrupted' && !isStopped)
-  if (!isFailed || run.endedAt === null) return null
+function failedSince(turn: LastTurn): string | null {
+  const { run, resetAt } = turn
+  if (!isFailed(turn) || !run?.endedAt) return null
   return resetAt !== null && Date.parse(resetAt) > Date.parse(run.endedAt) ? resetAt : run.endedAt
+}
+
+function isFailed({ run, isStopped }: LastTurn): boolean {
+  return run?.status === 'failed' || (run?.status === 'interrupted' && !isStopped)
 }
 
 export function hasRecovered(row: DispatcherRow, turn: LastTurn): boolean {
   if (turn.goneAt !== null) return false
   if (row.lost_reason === 'gone') return true
-  if (failedSince(turn) !== null) return false
+  if (isFailed(turn)) return false
   const { run, lastActivityAt } = turn
   if (!run || !ACTIVE_STATUSES.includes(run.status) || run.id !== row.lost_run_id) return true
+  if (WAITS_FOR_START.includes(run.status)) return false
   return lastActivityAt !== null && Date.parse(lastActivityAt) > Date.parse(row.lost_since!)
 }
 

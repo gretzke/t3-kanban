@@ -1,7 +1,17 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { messageOf } from './errors.ts'
 import type { Log } from './log.ts'
-import { ACTIVE_STATUSES, AGENT_QUERIES, agentsBelow, SchemaError, type T3Agent } from './t3-agents.ts'
+import {
+  ACTIVE_STATUSES,
+  AGENT_QUERIES,
+  agentsBelow,
+  optionalTime,
+  requireIndexes,
+  SchemaError,
+  toRun,
+  type Row,
+  type T3Agent,
+} from './t3-agents.ts'
 import { isThreadId } from './t3-cli.ts'
 
 const LOG_INTERVAL_MS = 3_600_000
@@ -103,6 +113,7 @@ export class T3Db {
   readonly #file: string
   readonly #log: Log
   #lastLogAt = 0
+  readonly #knownProblems = new Set<string>()
 
   constructor(file: string, log: Log) {
     this.#file = file
@@ -169,24 +180,24 @@ export class T3Db {
     }
   }
 
-  /** Null if it cannot be read, or if the thread is not in the database. */
+  /** Null if it cannot be read or has a value that the board does not know, or if the thread is not in the database. */
   lastTurn(threadId: string): LastTurn | null {
-    return this.#use((database) => {
+    return this.#useThreads((database) => {
       // One view of the data for all queries, because T3 Code writes at the same time.
       database.exec('BEGIN')
-      const get = <T>(query: string, ...values: SQLInputValue[] | [Record<string, SQLInputValue>]) =>
-        database.prepare(query).get(...(values as SQLInputValue[])) as T | undefined
-      const gone = get<{ at: string | null }>(THREAD_QUERIES.gone, threadId)
+      const get = (query: string, ...values: SQLInputValue[] | [Record<string, SQLInputValue>]) =>
+        database.prepare(query).get(...(values as SQLInputValue[])) as Row | undefined
+      const gone = get(THREAD_QUERIES.gone, threadId)
       if (!gone) return null
-      const run =
-        get<RunRow>(THREAD_QUERIES.activeRun, threadId) ?? get<RunRow>(THREAD_QUERIES.lastRun, threadId)
-      const end = run && get<EndRow>(THREAD_QUERIES.end, { thread: threadId, run: run.id })
+      const lastRun = toRun(get(THREAD_QUERIES.lastRun, threadId))
+      const run = toRun(get(THREAD_QUERIES.activeRun, threadId)) ?? lastRun
+      const end = run && get(THREAD_QUERIES.end, { thread: threadId, run: run.id })!
       return {
-        goneAt: gone.at,
-        run: run ? { id: run.id, status: run.status, endedAt: run.completed_at } : null,
+        goneAt: optionalTime(gone, 'at'),
+        run: run && { id: run.id, status: run.status, endedAt: run.completedAt },
         isStopped: end?.stopped === 1,
-        resetAt: end?.reset_at ?? null,
-        lastActivityAt: get<{ at: string | null }>(THREAD_QUERIES.activity, threadId)!.at,
+        resetAt: end && optionalTime(end, 'reset_at'),
+        lastActivityAt: optionalTime(get(THREAD_QUERIES.activity, threadId)!, 'at'),
       }
     })
   }
@@ -196,7 +207,9 @@ export class T3Db {
    * the chat. Null if it cannot be read.
    */
   threadsAbove(threadId: string, chatId: string): string[] | 'outside' | null {
-    const rows = this.#read<{ id: string }>(THREAD_QUERIES.above, { thread: threadId, chat: chatId })
+    const rows = this.#useThreads(
+      (database) => database.prepare(THREAD_QUERIES.above).all({ thread: threadId, chat: chatId }) as { id: string }[],
+    )
     if (!rows) return null
     const ids = rows.map(({ id }) => id)
     return ids.pop() === chatId ? ids : 'outside'
@@ -234,6 +247,21 @@ export class T3Db {
 
   #read<T>(query: string, ...values: SQLInputValue[] | [Record<string, SQLInputValue>]): T[] | null {
     return this.#use((database) => database.prepare(query).all(...(values as SQLInputValue[])) as T[])
+  }
+
+  /** For the queries about one thread. Null also if T3 Code changed its database, for example without an index. */
+  #useThreads<T>(read: (database: DatabaseSync) => T): T | null {
+    try {
+      return this.#use((database) => {
+        requireIndexes(database, THREAD_QUERIES)
+        return read(database)
+      })
+    } catch (error) {
+      if (!(error instanceof SchemaError)) throw error
+      if (!this.#knownProblems.has(error.message)) this.#log('warn', 't3-db.changed', { error: error.message })
+      this.#knownProblems.add(error.message)
+      return null
+    }
   }
 
   #use<T>(read: (database: DatabaseSync) => T): T | null {

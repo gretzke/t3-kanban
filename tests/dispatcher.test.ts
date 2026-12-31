@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import type { AgentList, OrchestratorInfo } from '../src/shared/types.ts'
+import type { AgentList, OrchestratorInfo, StandingDetail } from '../src/shared/types.ts'
 import { localTime } from '../src/shared/time.ts'
 import { runCli } from './cli-runner.ts'
 import {
@@ -36,7 +36,7 @@ test('only an agent below a buffer below the chat can register', async (t) => {
   board.t3.agents.add({ id: 'fork', parent: `buffer-of-${DISPATCHER}`, relationship: 'fork' })
   assert.deepEqual(refusal(await registerRaw(board, DISPATCHER)), [
     409,
-    'Demo has no orchestrator chat. Register that chat first.',
+    'Demo has no orchestrator chat. Only the user makes a chat the orchestrator.',
   ])
   await board.web('PUT', `/api/projects/${DEMO}/orchestrator`, { threadId: CHAT })
   assert.equal((await registerRaw(board, null)).status, 400)
@@ -114,17 +114,60 @@ test('only the chat or the dispatcher can remove it, and only the chat can send 
   await board.messages(0, DISPATCHER)
 })
 
-test('the dispatcher works on the board as the chat does, but it has no control of the user', async (t) => {
+test('the dispatcher can do on the socket what the chat can do, and it has no control of the user', async (t) => {
   const board = await dispatcherBoard(t)
-  const { key } = await board.createTicket('Work', { status: 'backlog' })
-  const post = async (path: string, body: object = {}) => (await board.agentRaw(DISPATCHER, 'POST', path, body)).status
-  assert.equal(await post(`/agent/tickets/${key}/claim`), 200)
-  assert.equal(await post(`/agent/tickets/${key}/comments`, { body: 'Done' }), 201)
-  assert.equal(await post(`/agent/tickets/${key}/move`, { status: 'done' }), 200)
-  assert.equal(await post('/agent/questions', { question: 'Which?', options: ['A', 'B'] }), 201)
-  assert.equal(await post('/agent/questions/Q-1/answer', { option: 0 }), 404)
-  assert.equal(await post('/agent/standing/S-1/approve', { version: 1 }), 404)
-  assert.equal(await post('/agent/orchestrator', { replace: true }), 403)
+  const script = '#!/bin/sh\nexit 0\n'
+  const draft = { name: 'Watch the shop', instructions: 'Do it.', check: { kind: 'script', script } }
+  /** Each request with its status, on tickets and tasks of the thread itself. */
+  const results = async (thread: string, number: number) => {
+    const { key } = await board.createTicket(`Work ${number}`, { status: 'backlog' })
+    const requests: [string, string, object?][] = [
+      ['GET', '/agent/tickets'],
+      ['GET', `/agent/tickets/${key}`],
+      ['GET', '/agent/agents'],
+      ['GET', '/agent/orchestrator'],
+      ['GET', '/agent/dispatcher'],
+      ['POST', '/agent/tickets', { title: 'New', status: 'todo' }],
+      ['POST', `/agent/tickets/${key}/claim`],
+      ['PATCH', `/agent/tickets/${key}`, { title: 'Renamed', priority: 'urgent' }],
+      ['POST', `/agent/tickets/${key}/comments`, { body: 'Done' }],
+      ['POST', `/agent/tickets/${key}/move`, { status: 'done' }],
+      ['POST', `/agent/tickets/${key}/archive`],
+      ['POST', `/agent/tickets/${key}/restore`],
+      ['POST', '/agent/questions', { question: 'Which?', options: ['A', 'B'] }],
+      ['POST', `/agent/questions/Q-${number}/answer`, { option: 0 }],
+      ['POST', `/agent/questions/Q-${number}/withdraw`],
+      ['POST', '/agent/standing', draft],
+      ['GET', `/agent/standing/S-${number}`],
+      ['POST', `/agent/standing/S-${number}/start`, { version: 1 }],
+      ['POST', `/agent/standing/S-${number}/approve`, { version: 1 }],
+      ['POST', `/agent/standing/S-${number}/run`],
+      ['POST', '/agent/deliveries/1/retry'],
+      ['POST', '/agent/notifications/read'],
+      ['PUT', `/agent/projects/${DEMO}/orchestrator`, { threadId: thread }],
+    ]
+    const statuses: string[] = []
+    for (const [method, path, body] of requests) {
+      const { status } = await board.agentRaw(thread, method, path, body)
+      statuses.push(`${method} ${path.replaceAll(key, 'KEY').replace(/([QS])-\d/, '$1-N')} ${status}`)
+    }
+    return statuses
+  }
+  const ofChat = await results(CHAT, 1)
+  assert.deepEqual(await results(DISPATCHER, 2), ofChat)
+  const refused = ofChat.filter((line) => !/ 20\d$/.test(line))
+  assert.deepEqual(refused, [
+    'POST /agent/questions/Q-N/answer 404',
+    'POST /agent/standing/S-N/start 404',
+    'POST /agent/standing/S-N/approve 404',
+    'POST /agent/standing/S-N/run 409',
+    'POST /agent/deliveries/1/retry 404',
+    'POST /agent/notifications/read 404',
+    `PUT /agent/projects/${DEMO}/orchestrator 404`,
+  ])
+  const task = await board.web<StandingDetail>('GET', '/api/standing/S-2')
+  assert.equal(task.state, 'draft')
+  assert.equal((await board.agentRaw(DISPATCHER, 'POST', '/agent/orchestrator', { replace: true })).status, 403)
 })
 
 test('another chat ends the dispatcher, and the same chat keeps it', async (t) => {

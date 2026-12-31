@@ -6,6 +6,8 @@ import { FakeT3 } from './fake-t3-store.ts'
 
 const args = process.argv.slice(2)
 const fake = new FakeT3(process.env.FAKE_T3_FOLDER)
+// A test that sees the call can change the behavior of the next one.
+const behavior = fake.behavior(args[1])
 // Before the arguments are read, so that no call can stay hidden.
 fake.recordCall(args)
 const { positionals, values } = parseArgs({
@@ -19,7 +21,6 @@ const { positionals, values } = parseArgs({
   },
 })
 const [, command, target] = positionals
-const behavior = fake.behavior(command)
 
 async function readInput() {
   const chunks = []

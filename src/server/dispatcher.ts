@@ -26,7 +26,7 @@ export function registerDispatcher(app: App, actor: Actor, project: ProjectRow, 
   app.db.tx(() => {
     const label = projectLabel(app, project.id)
     const { orchestrator_thread_id: chatId, dispatcher_thread_id: registered } = projectById(app, project.id)
-    if (chatId === null) throw conflict(`${label} has no orchestrator chat. Register that chat first.`)
+    if (chatId === null) throw conflict(`${label} has no orchestrator chat. Only the user makes a chat the orchestrator.`)
     const buffers = buffersAbove(app, label, threadId, chatId)
     if (registered !== null && registered !== threadId && !replace) {
       throw conflict(
