@@ -737,6 +737,8 @@ export interface AgentContext {
 export interface RegisterOrchestratorBody {
   /** Take over from the chat that is registered now. Not necessary if that one is settled, archived or deleted. */
   replace?: boolean
+  /** The user said in this chat that it is the orchestrator now. Only the registered chat itself needs no such word. */
+  userAsked?: boolean
 }
 
 export interface OrchestratorInfo {

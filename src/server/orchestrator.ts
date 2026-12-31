@@ -22,13 +22,20 @@ export async function registerOrchestrator(
   app: App,
   actor: Actor,
   project: ProjectRow,
-  replace: boolean,
+  { replace, userAsked }: { replace: boolean; userAsked: boolean },
 ): Promise<OrchestratorInfo> {
   const threadId = requireThread(actor)
   if (projectById(app, project.id).orchestrator_thread_id === threadId) {
     // It writes no registration, so it cannot take the project back from a chat that the user chooses in the meantime.
     await showThread(app, threadId)
     return orchestratorInfo(app, project, threadId)
+  }
+  if (!userAsked) {
+    throw new AppError(
+      'forbidden',
+      'Only the user decides which chat is the orchestrator. Nothing changed. ' +
+        'Use --user-asked only if the user said in this chat that it is the orchestrator now.',
+    )
   }
   await checkOrchestrator(app, project, threadId)
   app.db.tx(() => {

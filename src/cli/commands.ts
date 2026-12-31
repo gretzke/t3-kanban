@@ -453,11 +453,11 @@ export const COMMANDS: Record<string, Command> = {
     },
   },
   'orchestrator register': {
-    usage: 'orchestrator register [--replace]',
-    options: { replace: flag },
+    usage: 'orchestrator register --user-asked [--replace]',
+    options: { 'user-asked': flag, replace: flag },
     args: [0, 0],
     async run({ client, values }) {
-      const body = { replace: values.flag('replace') }
+      const body = { userAsked: values.flag('user-asked'), replace: values.flag('replace') }
       const info = await client.send<OrchestratorInfo>('POST', '/agent/orchestrator', body)
       return { json: info, text: orchestratorText(info) }
     },
