@@ -190,6 +190,18 @@ test('a dispatcher whose agents work or wait cannot hand over', async (t) => {
   assert.equal((await handOverRaw(board, 'second')).status, 200)
 })
 
+test('an agent that starts while the board reads the agents refuses the handover', async (t) => {
+  const app = await DispatcherApp.open(t)
+  const { t3db } = app.world.app
+  const readAgents = t3db.readAgents.bind(t3db)
+  t3db.readAgents = (...args) => {
+    const agents = readAgents(...args)
+    if (!app.t3.agents.has('owner')) app.t3.agents.addRunning({ id: 'owner', parent: DISPATCHER, title: 'Owner: search' }, app.world.now())
+    return agents
+  }
+  assert.throws(() => app.handOver(), /These agents still work or wait: "Owner: search"\./)
+})
+
 test('a dispatcher cannot hand over while a message is on its way, except if only the user can end that', async (t) => {
   const board = await dispatcherBoard(t)
   board.t3.behave({ send: { isHeld: true, fail: 'before' }, turn: { status: 'completed' } })
@@ -364,7 +376,7 @@ test('the chat hears of a handover also if the board cannot read the last turn o
   assert.equal(app.messages(CHAT).length, 1)
   assert.match(app.messages(CHAT)[0]!, HANDED_OVER)
   const events = app.world.logs.filter(({ event }) => event.startsWith('dispatcher.') && event !== 'dispatcher.changed')
-  assert.deepEqual(events, [{ event: 'dispatcher.handed-over', fields: { thread: DISPATCHER } }])
+  assert.deepEqual(events, [{ level: 'info', event: 'dispatcher.handed-over', fields: { thread: DISPATCHER } }])
 })
 
 test('an old error and its retry are not shown while a message waits only for the next dispatcher', async (t) => {

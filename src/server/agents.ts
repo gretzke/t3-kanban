@@ -65,10 +65,12 @@ export function busyAgentsBelow(app: App, threadId: string, time: Date): string[
   const agents = readableAgents(app, threadId, new Date(time.getTime() - LIMIT_MS).toISOString(), null)
   const recent = readableAgents(app, threadId, agentsSince(time), null)
   if (!agents || !recent) return null
-  const busy = new Set(recent.filter((agent) => isBusy(agent, time.getTime())).map((agent) => agent.threadId))
-  return agents
-    .filter((agent) => busy.has(agent.threadId) || waitsForLimit(agent, time.getTime()))
-    .map(({ title }) => cutToLine(title, MAX_TITLE))
+  // An agent can start between the two reads, so only one of them has it.
+  const busy = [
+    ...agents.filter((agent) => waitsForLimit(agent, time.getTime())),
+    ...recent.filter((agent) => isBusy(agent, time.getTime())),
+  ]
+  return [...new Map(busy.map(({ threadId: id, title }) => [id, cutToLine(title, MAX_TITLE)])).values()]
 }
 
 /** It works now, or it waits for something that starts it again. */

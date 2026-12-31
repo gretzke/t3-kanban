@@ -26,7 +26,7 @@ export const HOUR = 60 * MINUTE
 export class ScheduleApp {
   readonly app: App
   readonly t3: FakeT3
-  readonly logs: { event: string; fields: LogFields }[] = []
+  readonly logs: { level: string; event: string; fields: LogFields }[] = []
   isOnline = true
   onlineChecks = 0
   schedule!: Schedule
@@ -64,7 +64,7 @@ export class ScheduleApp {
     opened = new ScheduleApp(t, app, t3)
     const world = opened
     app.t3 = new T3Cli(app.config, join(home, 'run'))
-    app.log = (_level, event, fields = {}) => void world.logs.push({ event, fields })
+    app.log = (level, event, fields = {}) => void world.logs.push({ level, event, fields })
     app.connection = {
       isOnline: async () => {
         world.onlineChecks++
