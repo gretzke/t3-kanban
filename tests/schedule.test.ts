@@ -479,7 +479,7 @@ test('wrong usage of the command ends with 2 before an upload', async (t) => {
       [create('--start-at', `${YEAR}-01-04T01:00`, '--status', 'todo'), 'Error: A ticket with a start time must be in Backlog until then\n'],
       [['edit', 'DEMO-1', '--start-at', '2030-13-04T01:00'], `Error: "2030-13-04T01:00${NOT_A_TIME}`],
       [['edit', 'DEMO-1', '--start-at', '2020-01-04T01:00'], 'Error: The start time is in the past\n'],
-      [['edit', 'DEMO-1'], 'Error: Add --title, --description, --priority, --parent or --start-at\n'],
+      [['edit', 'DEMO-1'], 'Error: Add --title, --description, --priority, --parent, --sub-project or --start-at\n'],
       [['list', '--scheduled', '--parent', 'DEMO-1'], COMBINED],
       [['list', '--scheduled', '--archived'], COMBINED],
       [['list', '--scheduled', '--status', 'backlog'], COMBINED],
