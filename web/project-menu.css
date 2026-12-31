@@ -17,6 +17,7 @@
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(290px, 100%), 1fr));
   overflow-y: auto;
+  overflow-anchor: none;
   overscroll-behavior: contain;
   gap: 2px 20px;
   padding: 4px;
@@ -125,7 +126,7 @@ dialog .project-list {
     position: absolute;
     top: 100%;
     width: var(--width);
-    left: min(16%, 100% - var(--width) - 24px);
+    left: min(16%, 232px, 100% - var(--width) - 24px);
     border-radius: 0 0 18px 18px;
     background: var(--paper);
     box-shadow: var(--edge), 0 14px 32px var(--shade);

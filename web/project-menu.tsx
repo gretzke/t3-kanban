@@ -6,6 +6,18 @@ import { Icon } from './icons.tsx'
 import { boardProjects, go, path, project, selectProject } from './state.ts'
 import './project-menu.css'
 
+// Only the grid should move when a key brings another choice into view.
+function focusEntry(entry: HTMLElement | null | undefined) {
+  if (!entry) return
+  entry.focus({ preventScroll: true })
+  const grid = entry.closest<HTMLElement>('.project-grid')
+  if (!grid) return
+  const box = entry.getBoundingClientRect()
+  const bounds = grid.getBoundingClientRect()
+  if (box.top < bounds.top + 4) grid.scrollTop += box.top - bounds.top - 4
+  else if (box.bottom > bounds.bottom - 4) grid.scrollTop += box.bottom - bounds.bottom + 4
+}
+
 // Navigate the rendered rows. The divider can interrupt a partial row, and
 // the number of columns depends on both the window and the project count.
 function navigate(event: TargetedKeyboardEvent<HTMLDivElement>) {
@@ -33,17 +45,20 @@ function navigate(event: TargetedKeyboardEvent<HTMLDivElement>) {
     const line = adjacent.filter((entry) => top(entry) === top(adjacent[0]))
     next = line.find((entry) => entry.offsetLeft === current.offsetLeft) ?? line[0]
   }
-  next?.focus()
+  focusEntry(next)
 }
 
 function ProjectList({ close }: { close: () => void }) {
   // Keyed entries can move across the divider during a live refresh.
   // Browsers drop focus when they move the focused node in the DOM.
   const focused = useRef<HTMLElement | null>(null)
+  const grid = useRef<HTMLDivElement>(null)
+  const scroll = useRef(0)
   useLayoutEffect(() => {
     if (document.activeElement === document.body && focused.current?.isConnected) {
       focused.current.focus({ preventScroll: true })
     }
+    if (grid.current) grid.current.scrollTop = scroll.current
   })
   function choose(id: string) {
     close()
@@ -62,7 +77,11 @@ function ProjectList({ close }: { close: () => void }) {
         Show overview
         {!project.value && <Icon name="check" size={17} />}
       </button>
-      <div class="project-grid">
+      <div
+        class="project-grid"
+        ref={grid}
+        onScroll={(event) => (scroll.current = event.currentTarget.scrollTop)}
+      >
         {projectItems(boardProjects.value, (p) => (
           <div class="project-entry" key={p.id}>
             <button
@@ -105,7 +124,7 @@ export function ProjectMenu({ current, selector = false }: { current?: boolean; 
   }
   const close = () => change('closed')
   function focusChoice() {
-    root.current?.querySelector<HTMLElement>('.project-choice[aria-pressed=true]')?.focus()
+    focusEntry(root.current?.querySelector<HTMLElement>('.project-choice[aria-pressed=true]'))
   }
   function pin(focus: boolean) {
     keyboard.current = focus
@@ -123,17 +142,18 @@ export function ProjectMenu({ current, selector = false }: { current?: boolean; 
     function outside(event: Event) {
       if (!root.current?.contains(event.target as Node)) close()
     }
-    function escape(event: KeyboardEvent) {
-      if (event.key !== 'Escape') return
+    function dismiss(event: KeyboardEvent) {
+      const back = event.key === 'Tab' && event.shiftKey && event.target === root.current?.querySelector('.overview')
+      if (event.key !== 'Escape' && !back) return
       event.preventDefault()
       close()
       trigger.current?.focus({ preventScroll: true })
     }
-    document.addEventListener('keydown', escape)
+    document.addEventListener('keydown', dismiss)
     document.addEventListener('pointerdown', outside, true)
     document.addEventListener('focusin', outside)
     return () => {
-      document.removeEventListener('keydown', escape)
+      document.removeEventListener('keydown', dismiss)
       document.removeEventListener('pointerdown', outside, true)
       document.removeEventListener('focusin', outside)
     }
