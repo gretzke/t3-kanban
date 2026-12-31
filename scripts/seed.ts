@@ -8,6 +8,7 @@ import { archiveTicket } from '../src/server/archive.ts'
 import { addCommits } from '../src/server/commits.ts'
 import { addDoc, updateDoc } from '../src/server/docs.ts'
 import { defaultHome, loadConfig } from '../src/server/config.ts'
+import { saveDraft } from '../src/server/drafts.ts'
 import { createConnection } from '../src/server/connection.ts'
 import { openDatabase } from '../src/server/db.ts'
 import { takeLock } from '../src/server/lock.ts'
@@ -43,7 +44,7 @@ import {
   ticketByKey,
   type NewTicket,
 } from '../src/server/tickets.ts'
-import type { Comment, Delivery, StandingCheck } from '../src/shared/types.ts'
+import type { Comment, Delivery, SaveDraftBody, StandingCheck } from '../src/shared/types.ts'
 import { FakeShop } from '../tests/fake-shop.ts'
 import type { FakeT3 } from '../tests/fake-t3-store.ts'
 import { createFakeT3 } from '../tests/harness.ts'
@@ -78,10 +79,11 @@ const fake = prepareFolder()
 const app = await openApp()
 await seedSideband()
 await seedTides()
-await seedKiln()
+const curve = await seedKiln()
 await seedRoutes()
 seedLibrary()
 seedStanding()
+await seedDrafts(curve)
 seedMany(Number(process.env.KANBAN_SEED_TICKETS ?? 0))
 finish()
 console.log(`Demo data is in ${home}`)
@@ -430,6 +432,7 @@ async function seedKiln() {
     context: 'The two kilns spend different amounts of time cooling down.',
     recommended: 0,
   })
+  return curve
 }
 
 async function seedRoutes() {
@@ -520,6 +523,41 @@ function seedLibrary() {
 }
 
 // Optional scroll fixture for the active board.
+async function seedDrafts(parentKey: string) {
+  function draft(fields: Partial<SaveDraftBody>, minutes: number) {
+    const id = crypto.randomUUID()
+    saveDraft(app, HUMAN, id, {
+      title: '',
+      description: '',
+      projectId: '',
+      parentKey: null,
+      status: 'todo',
+      priority: 'medium',
+      startInput: '',
+      tags: [],
+      tagInput: '',
+      baseVersion: 0,
+      writer: crypto.randomUUID(),
+      mediaIds: [],
+      ...fields,
+    })
+    app.db.run('UPDATE drafts SET updated_at = ? WHERE id = ?', new Date(Date.now() - minutes * 60_000).toISOString(), id)
+  }
+  draft({ projectId: 'tidal', description: 'The legend covers the last hour of the chart on a small phone.\nMove it below?' }, 55)
+  draft({ projectId: 'kiln', parentKey, title: 'Show the time difference at the peak', priority: 'high' }, 190)
+  draft(
+    {
+      projectId: 'sideband',
+      title: 'Show the loop length in beats',
+      description: 'Seconds are not useful when I match the loop to a song.',
+      tags: ['editor'],
+      status: 'backlog',
+      mediaIds: [await upload(PHOTO, 'loop-length.jpg')],
+    },
+    1500,
+  )
+}
+
 function seedMany(count: number) {
   const formats = ['WAV', 'FLAC', 'AIFF', 'MP3', 'AAC', 'Opus', 'Vorbis', 'ALAC']
   const actions = [
