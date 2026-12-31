@@ -330,7 +330,11 @@ body:has(.composer) .alert {
   max-width: 94vw;
   z-index: 9;
 }
-:is(.alert, .connection) button:focus-visible {
+.connection button:focus-visible {
+  outline-color: currentColor;
+  outline-offset: -3px;
+}
+.alert button:focus-visible {
   outline-color: var(--paper);
 }
 body:has(dialog[open]) {

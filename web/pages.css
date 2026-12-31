@@ -756,6 +756,9 @@ dialog .answer-body .gallery {
     background: color-mix(in srgb, var(--amber) 10%, var(--paper));
     color: var(--text);
   }
+  .question-row.urgent > a:focus-visible {
+    outline-color: var(--text);
+  }
 }
 .urgent .answer {
   background: var(--ink);

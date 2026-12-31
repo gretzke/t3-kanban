@@ -34,7 +34,7 @@ test('slow settings writes keep the latest choice pending and apply each respons
 
 test('only saving the failed field clears its error, even after dismissing the global alert', async () => {
   const store = settingsStore(async (change) => {
-    if (change.theme === 'iris') throw new Error('Offline')
+    if (change.theme === 'iris' || change.archiveDoneDays === 7) throw new Error('Offline')
     return { ...initial, ...change }
   }, () => {})
   await Promise.all([store.save('theme', 'iris'), store.save('appearance', 'dark')])
@@ -43,6 +43,13 @@ test('only saving the failed field clears its error, even after dismissing the g
   store.dismiss()
   assert.equal(store.alert.value, '')
   assert.match(store.errors.value.theme!, /Offline/)
+  await store.save('archiveDoneDays', 7)
+  assert.match(store.alert.value, /Archive.*Offline/)
+  assert.doesNotMatch(store.alert.value, /Theme/)
+  assert.match(store.errors.value.theme!, /Offline/)
   await store.save('theme', 'grove')
   assert.equal(store.errors.value.theme, undefined)
+  assert.match(store.alert.value, /Archive.*Offline/)
+  await store.save('theme', 'iris')
+  assert.match(store.alert.value, /Theme.*Offline/)
 })

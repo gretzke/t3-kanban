@@ -9,21 +9,25 @@ export function settingsStore(put: (change: Partial<Settings>) => Promise<Settin
   const settings = signal<Settings | null>(null)
   const pending = signal<Partial<Settings>>({})
   const errors = signal<Partial<Record<Field, string>>>({})
-  const dismissed = signal(false)
-  const alert = computed(() => (dismissed.value ? '' : Object.values(errors.value).filter(Boolean).join(' ')))
+  const alerts = signal<Partial<Record<Field, string>>>({})
+  const alert = computed(() => Object.values(alerts.value).filter(Boolean).join(' '))
   let queue = Promise.resolve()
   const latest = new Map<Field, Promise<void>>()
+
+  function setError(field: Field, message?: string) {
+    errors.value = { ...errors.value, [field]: message }
+    alerts.value = { ...alerts.value, [field]: message }
+  }
 
   function save<K extends Field>(field: K, value: Settings[K]) {
     pending.value = { ...pending.value, [field]: value }
     const write = queue.then(async () => {
       try {
         settings.value = await put({ [field]: value })
-        errors.value = { ...errors.value, [field]: undefined }
+        setError(field)
         refresh()
       } catch (error) {
-        errors.value = { ...errors.value, [field]: 'Could not save ' + names[field] + '. ' + (error as Error).message }
-        dismissed.value = false
+        setError(field, 'Could not save ' + names[field] + '. ' + (error as Error).message)
       } finally {
         if (latest.get(field) === write) {
           latest.delete(field)
@@ -39,7 +43,7 @@ export function settingsStore(put: (change: Partial<Settings>) => Promise<Settin
   }
 
   function dismiss() {
-    dismissed.value = true
+    alerts.value = {}
   }
 
   return { settings, pending, errors, alert, save, dismiss }
