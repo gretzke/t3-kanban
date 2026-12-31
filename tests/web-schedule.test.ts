@@ -49,6 +49,16 @@ test('dates and times use day first and the local 24-hour clock', (t) => {
   assert.equal(formatDate(date, 'time'), '07:00')
   assert.equal(formatDate(date, 'short'), '12 Mar, 07:00')
   assert.equal(formatDate(date, 'exact'), '12 Mar 2030, 07:00:15 GMT+1')
+
+  const midnight = new Date('2030-09-01T00:00:00Z')
+  process.env.TZ = 'UTC'
+  assert.equal(formatDate(midnight, 'full'), '1 Sep 2030, 00:00')
+  assert.equal(formatDate(midnight, 'exact'), '1 Sep 2030, 00:00 GMT')
+  process.env.TZ = 'Asia/Kolkata'
+  assert.equal(formatDate(midnight, 'exact'), '1 Sep 2030, 05:30 GMT+5:30')
+  process.env.TZ = 'America/New_York'
+  assert.equal(formatDate(midnight, 'exact'), '31 Aug 2030, 20:00 GMT-4')
+  assert.equal(formatDate(new Date('2030-01-01T06:02:03Z'), 'exact'), '1 Jan 2030, 01:02:03 GMT-5')
 })
 
 test('short times use local calendar days over the clock change and New Year', (t) => {
