@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { MIGRATIONS, openDatabase } from '../src/server/db.ts'
 import { minutesAgo } from './fake-agents.ts'
-import { Board, CHAT, DEMO } from './harness.ts'
+import { Board, CHAT, DEMO, temporaryFolder } from './harness.ts'
 
 const STATES = ['pending', 'sending', 'sent', 'failed', 'uncertain', 'cancelled']
 const OLD = '2020-01-01T00:00:00.000Z'
@@ -82,4 +82,42 @@ test('the update of a database of version 7 keeps what each message is about, an
   assert.ok(messages.some((message) => message.includes('- DEMO-1 Due (start time ')))
   assert.ok(messages.some((message) => message.includes('- "Fix the login" shows no activity for ')))
   assert.equal((await board.state()).projects[0]!.dispatcher, null)
+})
+
+test('the update of a database of version 8 keeps the dispatchers with their loss, and the notes that wait', async (t) => {
+  const home = temporaryFolder(t)
+  const old = await openDatabase(home, MIGRATIONS.slice(0, 8))
+  old.run("INSERT INTO projects (id, title, root, prefix, updated_at, dispatcher_thread_id) VALUES (?, 'Demo', '/tmp/demo', 'DEMO', '', 'second')", DEMO)
+  const insert = (news: string, body: string | null) =>
+    old.insert(
+      `INSERT INTO messages (project_id, kind, news, body, ref, state, next_try_at, created_at, updated_at)
+       VALUES (?, 'board', ?, ?, ?, 'pending', ?, ?, '')`,
+      DEMO, news, body, `kb-${news}`, OLD, OLD,
+    )
+  const alert = insert('loss', null)
+  insert('notes', 'Hello')
+  const rows = [
+    { thread_id: 'first', project_id: DEMO, buffers_json: '["a"]', registered_at: OLD, lost_reason: null, lost_since: null, lost_run_id: null, alert_id: null },
+    { thread_id: 'second', project_id: DEMO, buffers_json: '["b","c"]', registered_at: OLD, lost_reason: 'failed', lost_since: OLD, lost_run_id: 'run', alert_id: alert },
+  ]
+  for (const row of rows) old.run(`INSERT INTO dispatchers VALUES (${Object.keys(row).map((name) => `:${name}`).join(', ')})`, row)
+  old.close()
+
+  const updated = await openDatabase(home)
+  const saved = () => updated.all<object>('SELECT * FROM dispatchers ORDER BY thread_id').map((row) => ({ ...row }))
+  assert.deepEqual(saved(), rows)
+  assert.deepEqual(
+    updated.all<object>('SELECT news, body, state, from_dispatcher FROM messages ORDER BY id').map((row) => ({ ...row })),
+    [
+      { news: 'loss', body: null, state: 'pending', from_dispatcher: 0 },
+      { news: 'notes', body: 'Hello', state: 'pending', from_dispatcher: 0 },
+    ],
+  )
+  updated.run("UPDATE dispatchers SET lost_reason = 'handed_over' WHERE thread_id = 'first'")
+  assert.throws(() => updated.run("UPDATE dispatchers SET lost_reason = 'other'"), /CHECK constraint failed/)
+  updated.run('DELETE FROM messages WHERE id = ?', alert)
+  assert.equal(updated.get<{ alert_id: number | null }>("SELECT alert_id FROM dispatchers WHERE thread_id = 'second'")!.alert_id, null)
+  assert.deepEqual({ ...updated.get<object>('PRAGMA integrity_check') }, { integrity_check: 'ok' })
+  assert.deepEqual(updated.all('PRAGMA foreign_key_check'), [])
+  updated.close()
 })
