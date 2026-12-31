@@ -9,7 +9,7 @@ import {
 } from '../src/shared/types.ts'
 import { api } from './api.ts'
 import { Sheet } from './common.tsx'
-import { needsExactRetry } from './forms.ts'
+import { needsExactRetry, partRequest } from './forms.ts'
 import { Icon } from './icons.tsx'
 import { areaName, withCreatedPart } from './logic.ts'
 import { board, boardSearch, projectSheet, go, path, refresh, selectProject } from './state.ts'
@@ -170,7 +170,6 @@ export function PartForm({ item, part }: { item: Project; part?: SubProject }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [retry, setRetry] = useState<CreateSubProjectBody>()
-  const [clientId] = useState(() => crypto.randomUUID())
   const name = changes.name ?? part?.name ?? ''
   const responsibility = changes.responsibility ?? part?.responsibility ?? ''
   const folders = changes.folders ?? part?.folders ?? []
@@ -206,13 +205,10 @@ export function PartForm({ item, part }: { item: Project; part?: SubProject }) {
         if (remove) await api.deletePart(part.id)
         else await api.editPart(part.id, changes)
       } else {
-        const request: CreateSubProjectBody = retry ?? {
-          clientId,
-          name,
-          responsibility,
-          folders,
-          chat: thread ? { threadId: thread.id } : 'new',
-        }
+        const request = partRequest(
+          { name, responsibility, folders, chat: thread ? { threadId: thread.id } : 'new' },
+          retry,
+        )
         try {
           created = await api.createPart(item.id, request)
         } catch (error) {

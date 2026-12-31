@@ -34,7 +34,7 @@ import {
   problem,
   loadError,
 } from './state.ts'
-import { areaName, chatStatus, chatWait, deliveryIssue, groups, tagsOf, place, openQuestions, openQuestionsByTicket } from './logic.ts'
+import { areaName, chatStatus, deliveryIssue, groups, tagsOf, place, openQuestions, openQuestionsByTicket } from './logic.ts'
 import { ProgressMark, Project, Sheet, Dial, Switch, useMediaQuery } from './common.tsx'
 import { api } from './api.ts'
 import { ignoreRepeat } from './answers.ts'
@@ -285,13 +285,7 @@ function TicketCard({ item, sparse, moved, badge }: CardProps) {
     if (moved && card.current) enter(card.current, { transform: 'translateY(-10px)', opacity: 0.4 })
   }, [moved])
   const cover = item.cover
-  const wait =
-    item.delivery?.reason === 'no_orchestrator' &&
-    chatWait(
-      item.delivery,
-      boardProjects.value.find((p) => p.id === item.projectId),
-      item.subProject?.id,
-    )
+  const wait = item.delivery?.reason === 'no_orchestrator' && boardContent.value.cardWait(item)
   const issue = wait ? null : deliveryIssue(item.delivery)
   const running = item.status === 'in_progress'
   const overview = running && !project.value

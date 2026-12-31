@@ -1,5 +1,6 @@
 import type {
   CreateTicketBody,
+  CreateSubProjectBody,
   CreateCommentBody,
   DraftContent,
   Media,
@@ -92,6 +93,12 @@ export function needsExactRetry(error: unknown, locked = false) {
   return error.status < 400 || error.status >= 500
 }
 
+// A refused retry can refer to a sub-project that was created and then deleted.
+// Only an exact retry can reuse the previous request's clientId.
+export function partRequest(fields: Omit<CreateSubProjectBody, 'clientId'>, retry?: CreateSubProjectBody) {
+  return retry ?? { ...fields, clientId: crypto.randomUUID() }
+}
+
 // Store the exact request before sending. A reload can interrupt the response just like a lost connection.
 export async function postIntent<T extends CreateCommentBody, R>(
   key: string,
@@ -180,6 +187,12 @@ export function editBaseline(item: Fields & Partial<Pick<TicketDetail, 'subProje
     tags: item.tags,
     ...(item.subProject && { subProjectId: item.subProject.id }),
   }
+}
+
+// The ticket can still show the old assignment if saving tags or files failed after a move.
+export function editChoice(base: EditBaseline, shown: number | undefined, id: number | undefined) {
+  if (base.uncertainText?.subProjectId === undefined && id === shown && id === base.subProjectId) return undefined
+  return id ?? null
 }
 
 // Undefined follows the live ticket. Null is an explicit choice of the main project.

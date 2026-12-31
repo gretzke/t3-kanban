@@ -9,7 +9,17 @@ import type {
   TicketDetail,
   TicketSummary,
 } from '../src/shared/types.ts'
-import { blankContent, createRequest, editAssignment, editBaseline, saveEdit } from '../web/forms.ts'
+import { Failure } from '../web/api.ts'
+import {
+  blankContent,
+  createRequest,
+  editAssignment,
+  editBaseline,
+  editChoice,
+  needsExactRetry,
+  partRequest,
+  saveEdit,
+} from '../web/forms.ts'
 import {
   boardRows,
   chatStatus,
@@ -141,7 +151,12 @@ test('pending starts and settled chats are neutral, a handover is not a lost dis
 test('a failed or gone sub-project chat takes precedence over a settled main chat for tickets and answers', () => {
   const settled = { ...thread, reason: 'settled' as const }
   const gone = { ...thread, reason: 'gone' as const }
-  const answer = { projectId: project.id, ticketKey: child.key, delivery: pending } as Question
+  const answer = {
+    projectId: project.id,
+    ticketKey: child.key,
+    thread: editor.dispatcher,
+    delivery: pending,
+  } as Question
   const parent = { ...first, delivery: null }
   const sub = { ...child, delivery: null }
   for (const [part, wait] of [
@@ -154,7 +169,7 @@ test('a failed or gone sub-project chat takes precedence over a settled main cha
     const owner = {
       ...project,
       inactiveOrchestrator: settled,
-      subProjects: [{ ...part, orchestrator: null, dispatcher: null }],
+      subProjects: [{ ...part, orchestrator: null }],
     }
     assert.equal(chatWait(pending, owner, editor.id), wait)
     const rows = boardRows([parent, sub], [answer], '', '', owner.id, { projects: [owner] })
@@ -163,6 +178,36 @@ test('a failed or gone sub-project chat takes precedence over a settled main cha
   }
   const owner = { ...project, inactiveOrchestrator: gone, subProjects: [{ ...player, inactiveOrchestrator: settled }] }
   assert.equal(chatWait(pending, owner, player.id), 'Chat settled')
+})
+
+test('answer issues follow the asker even when copied onto a ticket in another area', () => {
+  const settled = { ...thread, reason: 'settled' as const }
+  const area = { ...editor, orchestrator: null, inactiveOrchestrator: settled }
+  const owner = { ...project, subProjects: [area, player] }
+  const answer = {
+    projectId: project.id,
+    ticketKey: child.key,
+    thread: { ...thread, id: 'worker' },
+    delivery: { ...pending, id: 9 },
+  } as Question
+  const rows = boardRows([first, child], [answer], '', '', owner.id, { projects: [owner] })
+  assert.deepEqual(rows.issues, [answer])
+  assert.equal(rows.visible[0].delivery, answer.delivery)
+  assert.equal(rows.cardWait(rows.visible[0]), null)
+
+  const quiet = { ...answer, ticketKey: other.key, thread }
+  const moved = boardRows([{ ...other, delivery: null }], [quiet], '', '', owner.id, { projects: [owner] })
+  assert.deepEqual(moved.issues, [])
+  assert.equal(moved.visible[0].delivery, null)
+})
+
+test('a refused exact retry frees the next sub-project creation to use a new clientId', () => {
+  const data = { name: 'Editor', responsibility: 'Edit recordings' }
+  const first = partRequest(data)
+  const retry = partRequest(data, needsExactRetry(new TypeError('Lost response')) ? first : undefined)
+  assert.equal(retry, first)
+  const next = partRequest(data, needsExactRetry(new Failure(404), true) ? retry : undefined)
+  assert.notEqual(next.clientId, first.clientId)
 })
 
 test('a renamed part resolves by id, a deleted one falls back to the whole project', () => {
@@ -242,6 +287,36 @@ test('creation can precede the board refresh and never replaces a newer chat', (
   const late = { ...editor, orchestrator: null, chatStart: 'starting' as const }
   assert.equal(withCreatedPart(created, project.id, late), created)
   assert.deepEqual(initial.projects[0].subProjects, [player])
+})
+
+test('a confirmed move can be undone after a tag failure before the ticket refreshes', async () => {
+  const base = editBaseline(detail)
+  let live = detail
+  const client = {
+    ticket: async () => live,
+    edit: async (_key: string, patch: EditTicketBody) => {
+      live = { ...live, subProject: partOf(project, patch.subProjectId ?? undefined) ?? null }
+      return live
+    },
+    tags: async () => {
+      throw new Failure(400)
+    },
+    attach: async () => assert.fail(),
+  }
+  const save = (id: number, tagInput: string) =>
+    saveEdit(
+      detail.key,
+      base,
+      { ...detail, tagInput, subProjectId: editChoice(base, editor.id, id) },
+      [],
+      () => assert.fail('own move'),
+      client,
+    )
+  assert.equal(editChoice(base, editor.id, editor.id), undefined)
+  await assert.rejects(save(player.id, 'new'), Failure)
+  assert.equal(live.subProject?.id, player.id)
+  await save(editor.id, '')
+  assert.equal(live.subProject?.id, editor.id)
 })
 
 test('an untouched edit follows a ticket move during the read and sends only the title', async () => {

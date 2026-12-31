@@ -218,8 +218,8 @@ export function boardRows(
   }
   const family = tickets.filter((t) => matching.has(t.parent?.key ?? t.key))
   // Tickets have already been scoped to the part. A question with no ticket follows its author.
-  const byKey = new Map(tickets.map((t) => [t.key, t]))
-  function askedBy(q: Question, area: SubProject) {
+  const keys = new Set(tickets.map((t) => t.key))
+  function askedBy(q: Question, area: OrchestratorState) {
     const id = q.thread?.id
     return (
       !!id &&
@@ -227,25 +227,21 @@ export function boardRows(
       (id === area.dispatcher?.id || id === area.orchestrator?.id || id === area.inactiveOrchestrator?.id)
     )
   }
-  const inPart = (q: Question) => !part || (q.ticketKey ? byKey.has(q.ticketKey) : askedBy(q, part))
+  const inPart = (q: Question) => !part || (q.ticketKey ? keys.has(q.ticketKey) : askedBy(q, part))
   const matchesQuestion = (q: Question) =>
     inPart(q) &&
     (!project || q.projectId === project) &&
     ((!tag && !query) || (!!q.ticketKey && matching.has(parents.get(q.ticketKey) ?? q.ticketKey)))
   const related = questions.filter(matchesQuestion)
-  function issueOf(item: TicketSummary | Question) {
-    if (item.delivery?.reason === 'no_orchestrator') {
-      const owner = projects.find((p) => p.id === item.projectId)
-      const id =
-        'ticketKey' in item
-          ? item.ticketKey
-            ? byKey.get(item.ticketKey)?.subProject?.id
-            : owner?.subProjects.find((area) => askedBy(item, area))?.id
-          : item.subProject?.id
-      if (chatWait(item.delivery, owner, id)) return null
-    }
-    return deliveryIssue(item.delivery)
+  function waitOf(item: TicketSummary | Question) {
+    if (item.delivery?.reason !== 'no_orchestrator') return null
+    const owner = projects.find((p) => p.id === item.projectId)
+    if (!('ticketKey' in item)) return chatWait(item.delivery, owner, item.subProject?.id)
+    // The ticket scopes the question on the board, but the answer goes to the asker's area.
+    const asker = projects.find((p) => askedBy(item, p) || p.subProjects.some((area) => askedBy(item, area))) ?? owner
+    return chatWait(item.delivery, asker, asker?.subProjects.find((area) => askedBy(item, area))?.id)
   }
+  const issueOf = (item: TicketSummary | Question) => !waitOf(item) && deliveryIssue(item.delivery)
   const issues = [...family, ...related].filter(issueOf)
   const problems = new Map<string, Delivery>()
   for (const item of issues) {
@@ -258,7 +254,9 @@ export function boardRows(
       const issue = problems.get(t.key)
       return issue && !issueOf(t) ? { ...t, delivery: issue } : t
     })
-  return { tickets, visible, related, issues, family, matchesQuestion }
+  // A copied issue was already classified in its own area.
+  const cardWait = (item: TicketSummary) => (problems.has(item.key) ? null : waitOf(item))
+  return { tickets, visible, related, issues, family, matchesQuestion, cardWait }
 }
 
 export function tagsOf(tickets: TicketSummary[]) {

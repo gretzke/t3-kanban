@@ -38,6 +38,7 @@ import {
   commentDraft,
   editAssignment,
   editBaseline,
+  editChoice,
   postIntent,
   saveEdit,
   createRequest,
@@ -437,7 +438,7 @@ function TicketForm({
           const base = baseline.current!
           const uncertain = base.uncertainText?.subProjectId !== undefined
           if (!uncertain && assignment?.subProjectId === undefined) base.subProjectId = item.subProject?.id
-          setChoice(!uncertain && id === item.subProject?.id ? undefined : (id ?? null))
+          setChoice(editChoice(base, item.subProject?.id, id))
         }}
       >
         <option value="">No sub-project</option>
