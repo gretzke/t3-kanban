@@ -14,7 +14,7 @@ import {
   startsOfProject,
   type StartRow,
 } from './starts.ts'
-import { RANK, reportTicket, SELECT_TICKET, startTicket, type TicketRow } from './tickets.ts'
+import { RANK, reportTicket, SELECT_TICKET, startTicket, ticketById, type TicketRow } from './tickets.ts'
 
 /*
  * Tickets with a start time. At that time a ticket moves to Todo, and the outbox tells the orchestrator chat.
@@ -143,7 +143,7 @@ function followStart(app: App, start: StartRow, time: Date): void {
   const step = stepOf(facts, time)
   applyStep(app, start.ticket_id, step)
   if (step === 'send') {
-    addTicketItem(app, { id: start.ticket_id, project_id: start.project_id })
+    addTicketItem(app, ticketById(app, start.ticket_id)!)
     // The change event also wakes the outbox.
     reportTicket(app, { id: start.ticket_id, key: start.key })
   }

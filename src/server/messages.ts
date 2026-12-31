@@ -78,10 +78,12 @@ export function boardMessage(
   { urgent, tickets, comments }: BoardNews,
   ref: string,
   end: End = TO_CHAT,
+  /** The sub-project of the news if the main orchestrator gets them in its place. */
+  subProject: string | null = null,
 ): string {
   const urgentKeys = [...urgent, ...tickets.filter(({ priority }) => priority === 'urgent')].map(({ key }) => key)
   const parts = urgentKeys.length > 0 ? [urgentLine(urgentKeys)] : []
-  parts.push(`New on the kanban board of ${projectLabel}.`)
+  parts.push(`New on the kanban board of ${projectLabel}.${inPlaceOf(subProject)}`)
   if (urgent.length > 0) {
     const lines = urgent.map((ticket) => `${nameOf(ticket)} (${STATUS_LABELS[ticket.status].toLowerCase()})`)
     parts.push(['The user made these tickets urgent:', ...lines].join('\n'))
@@ -107,6 +109,12 @@ export function boardMessage(
     `Read a ticket with \`${cmd} show <KEY>\`. The kanban board sent this message for the user.\n${endLines(cmd, end)}\nReference: ${ref}`,
   )
   return parts.join('\n\n')
+}
+
+/** The second line of a message that the main orchestrator gets for a sub-project. */
+function inPlaceOf(subProject: string | null): string {
+  if (subProject === null) return ''
+  return `\nThe sub-project ${subProject} has no orchestrator chat now, so you get its messages.`
 }
 
 function urgentLine(keys: string[]): string {
@@ -255,6 +263,8 @@ export function answerMessage(
   asker: 'chat' | 'former-chat' | 'dispatcher' | null,
   end: End | null,
   ref: string,
+  /** The sub-project of the thread that asked if the main orchestrator gets the answer in its place. */
+  subProject: string | null = null,
 ): string {
   const askers = {
     chat: 'The orchestrator chat',
@@ -262,7 +272,7 @@ export function answerMessage(
     dispatcher: 'An earlier dispatcher',
   }
   const label = answer.ownWords ? "Answer (the user's own words)" : 'Answer'
-  return `The user answered question ${key} on the kanban board.${asker === null ? '' : `\n\n${askers[asker]} asked this question.`}
+  return `The user answered question ${key} on the kanban board.${inPlaceOf(subProject)}${asker === null ? '' : `\n\n${askers[asker]} asked this question.`}
 
 Question: ${question}
 ${label}: ${answer.text}

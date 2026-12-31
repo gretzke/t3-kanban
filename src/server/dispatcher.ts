@@ -1,6 +1,7 @@
 import type { DispatcherInfo, HandOverInfo } from '../shared/types.ts'
 import { busyAgentsBelow } from './agents.ts'
 import { requireThread, type Actor, type App } from './app.ts'
+import { mainPart } from './areas.ts'
 import { now } from './db.ts'
 import { AppError, conflict } from './errors.ts'
 import { currentDispatcher, hasHandedOver, insertDispatcher, reportReceivers, saveLoss } from './losses.ts'
@@ -24,9 +25,10 @@ export function dispatcherInfo(app: App, project: ProjectRow, threadId: string |
   const dispatcher = view.dispatcher && currentDispatcher(app, view.dispatcher.id)
   return {
     project: view,
+    subProject: null,
     isThisThread: view.dispatcher !== null && view.dispatcher.id === threadId,
     handedOverAt: dispatcher?.lost_reason === 'handed_over' ? dispatcher.lost_since : null,
-    messages: lastNotes(app, project.id, MAX_NOTES),
+    messages: lastNotes(app, mainPart(project.id), MAX_NOTES),
   }
 }
 
@@ -45,7 +47,7 @@ export function registerDispatcher(app: App, actor: Actor, project: ProjectRow, 
           'Use --replace only if this agent takes over.',
       )
     }
-    insertDispatcher(app, project.id, threadId, buffers)
+    insertDispatcher(app, mainPart(project.id), threadId, buffers)
     saveDispatcher(app, project.id, threadId)
   })
   return dispatcherInfo(app, project, threadId)
@@ -100,7 +102,7 @@ export function handOver(app: App, actor: Actor, project: ProjectRow): HandOverI
     if (projectById(app, project.id).dispatcher_thread_id !== threadId) {
       throw forbidden(`Only the dispatcher of ${projectLabel(app, project.id)} can hand over.`)
     }
-    if (hasHandedOver(app, project.id, threadId)) return
+    if (hasHandedOver(app, mainPart(project.id), threadId)) return
     checkNothingOpen(app, threadId)
     saveLoss(app, threadId, { reason: 'handed_over', since: now(), runId: null })
   })
@@ -137,12 +139,12 @@ export function sendNote(app: App, actor: Actor, project: ProjectRow, body: stri
     const label = projectLabel(app, project.id)
     const { orchestrator_thread_id: chatId, dispatcher_thread_id: registered } = projectById(app, project.id)
     const isFromDispatcher = threadId !== chatId
-    if (isFromDispatcher && !hasHandedOver(app, project.id, threadId)) {
+    if (isFromDispatcher && !hasHandedOver(app, mainPart(project.id), threadId)) {
       throw forbidden(`Only the orchestrator chat of ${label} can send a message to the dispatcher.`)
     }
     // The note of a dispatcher that handed over then goes to the chat.
     if (registered === null && !isFromDispatcher) throw conflict(`${label} has no dispatcher.`)
-    addNote(app, project.id, body, isFromDispatcher)
+    addNote(app, mainPart(project.id), body, isFromDispatcher)
     // The change event wakes the outbox.
     app.db.changed('projects')
   })

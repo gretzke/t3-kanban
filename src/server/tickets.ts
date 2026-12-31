@@ -62,6 +62,9 @@ export interface TicketRow {
   archived_at: string | null
   start_at: string | null
   late_since: string | null
+  /** The sub-project. A sub-ticket has the one of its parent. Null for the main part. */
+  area_id: number | null
+  area_name: string | null
   parent_id: number | null
   parent_key: string | null
   parent_title: string | null
@@ -76,10 +79,11 @@ export const STANDING_NAME = `(SELECT json_extract(content_json, '$.name') FROM 
 
 /** A parent is always in the same project. */
 export const SELECT_TICKET = `SELECT t.*, p.prefix || '-' || t.number AS key,
-    p.prefix || '-' || parent.number AS parent_key, parent.title AS parent_title,
+    p.prefix || '-' || parent.number AS parent_key, parent.title AS parent_title, area.id AS area_id, area.name AS area_name,
     (SELECT due_at FROM starts WHERE ticket_id = t.id AND late_at IS NOT NULL) AS late_since,
     ${STANDING_NAME}
-  FROM tickets t JOIN projects p ON p.id = t.project_id LEFT JOIN tickets parent ON parent.id = t.parent_id`
+  FROM tickets t JOIN projects p ON p.id = t.project_id LEFT JOIN tickets parent ON parent.id = t.parent_id
+    LEFT JOIN sub_projects area ON area.id = COALESCE(t.sub_project_id, parent.sub_project_id)`
 
 /** All tags of the JSON list :tags. */
 export const HAS_TAGS = `(SELECT COUNT(*) FROM ticket_tags JOIN tags ON tags.id = tag_id
@@ -147,6 +151,7 @@ export function ticketSummary(app: App, actor: Actor, row: TicketRow): TicketSum
   return {
     key: row.key,
     projectId: row.project_id,
+    subProject: row.area_id === null ? null : { id: row.area_id, name: row.area_name! },
     parent: parentOf(row),
     progress: progressOf(app, row.id),
     title: row.title,
@@ -338,7 +343,7 @@ export function createTicket(app: App, actor: Actor, input: NewTicket): TicketDe
     assignMedia(app, actor, input.mediaIds, 'ticket_id', id)
     if (actor.type === 'human') {
       app.db.run('UPDATE projects SET last_used_at = ? WHERE id = ?', time, project.id)
-      if (input.status === 'todo') addTicketItem(app, { id, project_id: project.id })
+      if (input.status === 'todo') addTicketItem(app, { id, status_changed_at: time })
     }
     const ticket = ticketById(app, id)!
     if (input.claim) claimInTransaction(app, actor, ticket, false)
@@ -731,7 +736,7 @@ function insertComment(app: App, actor: Actor, ticket: TicketRow, input: NewComm
     now(),
   )
   assignMedia(app, actor, input.mediaIds, 'comment_id', id)
-  if (actor.type === 'human') addCommentItem(app, ticket, id)
+  if (actor.type === 'human') addCommentItem(app, ticket.id, id)
   touchTicket(app, ticket)
   return id
 }

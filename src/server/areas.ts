@@ -12,6 +12,8 @@ export interface AreaId {
   subProjectId: number | null
 }
 
+export const mainPart = (projectId: string): AreaId => ({ projectId, subProjectId: null })
+
 export interface Area extends AreaId {
   /** Null for the main part. */
   name: string | null
@@ -40,6 +42,11 @@ export const AREAS = `(
   UNION ALL
   SELECT s.project_id, s.id, s.name, p.hidden, s.deleted_at IS NOT NULL, s.orchestrator_thread_id, s.dispatcher_thread_id
   FROM sub_projects s JOIN projects p ON p.id = s.project_id)`
+
+/** SQL: the thread is the dispatcher of an area now. */
+export const isDispatcherNow = (thread: string) =>
+  `EXISTS (SELECT 1 FROM projects WHERE dispatcher_thread_id = ${thread}
+    UNION ALL SELECT 1 FROM sub_projects WHERE dispatcher_thread_id = ${thread})`
 
 const toArea = (row: AreaRow): Area => ({
   projectId: row.project_id,
@@ -125,4 +132,13 @@ export function saveAreaThreads(app: App, area: AreaId, chat: string | null, dis
     { chat, dispatcher, id: id! },
   )
   return changed > 0
+}
+
+/** A sub-ticket has the area of its parent. */
+export function areaOfTicket(app: App, ticketId: number): AreaId {
+  return app.db.get<AreaId>(
+    `SELECT t.project_id AS projectId, COALESCE(t.sub_project_id, parent.sub_project_id) AS subProjectId
+     FROM tickets t LEFT JOIN tickets parent ON parent.id = t.parent_id WHERE t.id = ?`,
+    ticketId,
+  )!
 }

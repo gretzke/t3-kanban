@@ -1,5 +1,6 @@
 import type { OrchestratorInfo, Project, ProjectThread } from '../shared/types.ts'
 import { requireHuman, requireThread, type Actor, type App } from './app.ts'
+import { mainPart } from './areas.ts'
 import { insertChat, savedState } from './chats.ts'
 import { AppError, badRequest, conflict } from './errors.ts'
 import { reportReceivers } from './losses.ts'
@@ -15,7 +16,7 @@ export function orchestratorInfo(app: App, project: ProjectRow, threadId: string
   refreshChats(app)
   const view = projectView(app, project.id)
   const registered = view.orchestrator ?? view.inactiveOrchestrator
-  return { project: view, orchestrator: view.orchestrator, isThisThread: registered?.id === threadId }
+  return { project: view, subProject: null, orchestrator: view.orchestrator, isThisThread: registered?.id === threadId }
 }
 
 export async function registerOrchestrator(
@@ -115,7 +116,7 @@ export function saveOrchestrator(app: App, projectId: string, threadId: string |
   )
   if (changed === 0) return
   if (threadId !== null) {
-    insertChat(app, { projectId, subProjectId: null }, threadId)
+    insertChat(app, mainPart(projectId), threadId)
     makeBoardMessagesDue(app, projectId)
   }
   reportReceivers(app)

@@ -1,5 +1,6 @@
 import type { Agent, AgentList, AgentState } from '../shared/types.ts'
 import type { App } from './app.ts'
+import { mainPart } from './areas.ts'
 import { AppError, messageOf } from './errors.ts'
 import { cutToLine } from './input.ts'
 import {
@@ -28,7 +29,7 @@ const KEPT_STALLS_MS = 30 * 24 * 3_600_000
 export function listAgents(app: App, project: ProjectRow, time: Date, all: boolean): AgentList {
   const chatId = project.orchestrator_thread_id
   if (chatId === null) return { orchestrator: null, agents: [], more: 0 }
-  const tree = treeOf(app, project.id)
+  const tree = treeOf(app, mainPart(project.id))
   const agents = agentsOrError(app, chatId, agentsSince(time), tree.dispatcher)
     .filter((agent) => !tree.buffers.has(agent.threadId))
     .map((agent) => toAgent(agent, tree, time.getTime()))
@@ -191,19 +192,19 @@ function tellLoss(app: App, project: WatchedProject, time: number): void {
   if (dispatcher.lost_since === null || dispatcher.alert_id !== null) return
   const lostMs = time - Math.max(Date.parse(dispatcher.lost_since), app.agentWatch.awakeSince)
   if (lostMs < app.config.timing.dispatcherLostMs || app.t3db.chatState(project.chat) !== 'live') return
-  addLoss(app, project.id, dispatcher.thread_id)
+  addLoss(app, mainPart(project.id), dispatcher.thread_id)
 }
 
 function saveStalls(app: App, project: WatchedProject, agents: T3Agent[], time: Date): void {
   // A stall of an archived chat would be saved and dropped in each check. The one of a settled chat could only wait.
   const state = app.t3db.chatState(project.chat)
   if (state === 'gone' || state === 'settled') return
-  const tree = treeOf(app, project.id)
+  const tree = treeOf(app, mainPart(project.id))
   app.db.tx(() => {
     for (const agent of agents) {
       const stall = stallOf(agent, time.getTime(), app.agentWatch.awakeSince, app.config.timing)
       if (!stall || !canStall(tree, agent.threadId, stall.kind) || isKnown(app, agent.run.id, stall.since)) continue
-      addStall(app, project.id, {
+      addStall(app, mainPart(project.id), {
         ...stall,
         thread_id: agent.threadId,
         run_id: agent.run.id,
