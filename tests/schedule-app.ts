@@ -128,7 +128,7 @@ export class ScheduleApp {
            LEFT JOIN dispatchers d ON d.thread_id = p.dispatcher_thread_id AND m.news IS NOT 'loss'
          WHERE state = 'sending' OR (state = 'pending' AND next_try_at <= ? AND orchestrator_thread_id IS NOT NULL
            AND (news IS NOT 'notes' OR dispatcher_thread_id IS NOT NULL)
-           AND (lost_reason IS NULL OR (news = 'notes' AND lost_reason <> 'gone')))`,
+           AND (lost_reason IS NULL OR (news = 'notes' AND lost_reason NOT IN ('gone', 'handed_over'))))`,
         this.now(),
       )
       return !working

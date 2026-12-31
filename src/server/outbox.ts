@@ -10,7 +10,10 @@ import {
   clearLoss,
   goneLoss,
   isDispatcher,
+  isShown,
+  keepsAll,
   nextLoss,
+  reportLoss,
   saveLoss,
   treeOf,
   type DispatcherRow,
@@ -22,7 +25,7 @@ import {
   newReference,
   noteMessage,
   stallMessage,
-  type Receiver,
+  type End,
   type TicketStart,
 } from './messages.ts'
 import {
@@ -90,6 +93,8 @@ interface MessageRow {
   to_dispatcher: number
   /** The reason why this dispatcher is lost. */
   target_loss: DispatcherRow['lost_reason']
+  /** The message to the chat about this loss. */
+  target_alert: number | null
   ref: string
   state: DeliveryState
   /** Sends since the user last ordered a retry. */
@@ -105,6 +110,8 @@ interface MessageRow {
   news: News | null
   /** The text of a note. */
   body: string | null
+  /** The note is of a dispatcher that handed over, and not of the chat. */
+  from_dispatcher: number
   /** It has a ticket item of an urgent ticket. Such a message has no quiet time and goes first. */
   is_urgent: number
   /** The earliest attempt, also if the clock jumped back. Never cleared. The message can have arrived since then. */
@@ -120,7 +127,8 @@ interface MessageRow {
  * dispatcher, it goes to the thread that now gets the messages of this project. The question can be about another one.
  * The chat of a hidden project does not count.
  */
-const SELECT_MESSAGE = `SELECT m.*, d.thread_id IS NOT NULL AS to_dispatcher, d.lost_reason AS target_loss
+const SELECT_MESSAGE = `SELECT m.*, d.thread_id IS NOT NULL AS to_dispatcher, d.lost_reason AS target_loss,
+    d.alert_id AS target_alert
   FROM (SELECT messages.*,
       CASE WHEN question_number IS NOT NULL
           THEN COALESCE(asking.dispatcher_thread_id,
@@ -251,17 +259,22 @@ function lastAnnouncement(app: App, ticketId: number): number {
   )!.id
 }
 
-/** The chat tells its dispatcher something. It is due at once. */
-export function addNote(app: App, projectId: string, body: string): void {
+/** The chat, or a dispatcher that handed over, tells the present dispatcher something. It is due at once. */
+export function addNote(app: App, projectId: string, body: string, isFromDispatcher: boolean): void {
   const id = insertMessage(app, 'board', projectId, null, 'notes')
-  app.db.run('UPDATE messages SET body = ? WHERE id = ?', body, id)
+  app.db.run('UPDATE messages SET body = ?, from_dispatcher = ? WHERE id = ?', body, Number(isFromDispatcher), id)
 }
 
-/** The newest notes of a project, oldest first. */
+/** A send to this thread runs, or it is not clear yet whether it arrived. */
+export function isSendingTo(app: App, threadId: string): boolean {
+  return app.db.get("SELECT 1 FROM messages WHERE state = 'sending' AND thread_id = ?", threadId) !== undefined
+}
+
+/** The newest notes of the chat of a project, oldest first. */
 export function lastNotes(app: App, projectId: string, count: number): DispatcherNote[] {
   return app.db
     .all<{ body: string; created_at: string; state: DeliveryState; attempt_at: string | null }>(
-      `SELECT body, created_at, state, attempt_at FROM messages WHERE project_id = ? AND news = 'notes'
+      `SELECT body, created_at, state, attempt_at FROM messages WHERE project_id = ? AND news = 'notes' AND from_dispatcher = 0
        ORDER BY id DESC LIMIT ?`,
       projectId,
       count,
@@ -280,6 +293,8 @@ export function addLoss(app: App, projectId: string, dispatcherId: string): void
   app.db.tx(() => {
     const id = insertMessage(app, 'board', projectId, null, 'loss')
     app.db.run('UPDATE dispatchers SET alert_id = ? WHERE thread_id = ?', id, dispatcherId)
+    // From now on the board shows a handover without a next dispatcher.
+    reportLoss(app)
   })
 }
 
@@ -609,7 +624,7 @@ function toDelivery(message: MessageRow): Delivery {
 function reasonOf(message: MessageRow): DeliveryReason | null {
   if (message.state !== 'pending') return null
   if (message.target === null) return 'no_orchestrator'
-  if (isHeldByLoss(message)) return 'no_dispatcher'
+  if (isHeldByLoss(message)) return isShown(message.target_loss, message.target_alert) ? 'no_dispatcher' : null
   return message.waits_for_input ? 'thread_input' : null
 }
 
@@ -745,13 +760,13 @@ function nextMessages(open: MessageRow[]): MessageRow[] {
 
 /** The board keeps the messages of a lost dispatcher. Only a note can start one again that still exists. */
 function isHeldByLoss({ news, target_loss: loss }: MessageRow): boolean {
-  return loss === 'gone' || (loss !== null && news !== 'notes')
+  return keepsAll(loss) || (loss !== null && news !== 'notes')
 }
 
 /** Saves the loss of a dispatcher that is gone. Returns whether the message has to wait for a dispatcher. */
 function holdIfGone(app: App, message: MessageRow): boolean {
   const { target, to_dispatcher: toDispatcher, target_loss: loss } = message
-  if (toDispatcher && loss !== 'gone' && app.t3db.chatState(target!) === 'gone') {
+  if (toDispatcher && !keepsAll(loss) && app.t3db.chatState(target!) === 'gone') {
     const gone = goneLoss(app.t3db.lastTurn(target!))
     app.db.tx(() => saveLoss(app, target!, gone))
   }
@@ -928,7 +943,7 @@ function lossOfMessage(app: App, message: MessageRow): (DispatcherRow & { lost_s
 
 /** Later the watch can tell the same loss again, for example after the project is back. */
 function cancelLossMessage(app: App, id: number): void {
-  app.db.run('UPDATE dispatchers SET alert_id = NULL WHERE alert_id = ?', id)
+  if (app.db.run('UPDATE dispatchers SET alert_id = NULL WHERE alert_id = ?', id) > 0) reportLoss(app)
   cancelMessage(app, id)
 }
 
@@ -1236,10 +1251,28 @@ function itemsOf(app: App, messageId: number): ItemRow[] {
   )
 }
 
-/** Null if it is neither a chat nor a dispatcher. */
-function receiverOf(app: App, message: MessageRow): Receiver | null {
-  if (message.to_dispatcher) return 'dispatcher'
-  return message.kind === 'board' || isOrchestratorChat(app, message.target!) ? 'chat' : null
+/** Null if the target is neither a chat nor a dispatcher. */
+function endOf(app: App, message: MessageRow): End | null {
+  const target = message.target!
+  if (message.to_dispatcher) {
+    const context = app.t3db.contextOfThread(target)
+    const isFull = context !== null && context.usedTokens >= app.config.dispatcherMaxTokens
+    return { receiver: 'dispatcher', fullAt: isFull ? context.usedTokens : null }
+  }
+  if (message.kind !== 'board' && !isOrchestratorChat(app, target)) return null
+  return { receiver: 'chat', offer: app.config.dispatcher === 'offer' && hadNoDispatcher(app, message) }
+}
+
+/** An answer counts for the project of the chat that gets it. */
+function hadNoDispatcher(app: App, message: MessageRow): boolean {
+  const project = app.db.get(
+    `SELECT 1 FROM projects WHERE orchestrator_thread_id = ? AND (? OR id = ?)
+       AND NOT EXISTS (SELECT 1 FROM dispatchers WHERE project_id = projects.id)`,
+    message.target,
+    Number(message.kind === 'answer'),
+    message.project_id,
+  )
+  return project !== undefined
 }
 
 /** A question can be about another project than the one of the chat. */
@@ -1248,8 +1281,9 @@ function isOrchestratorChat(app: App, threadId: string): boolean {
 }
 
 function textOf(app: App, message: MessageRow): string {
-  const receiver = receiverOf(app, message)
   const label = projectLabel(app, message.project_id)
+  if (message.news === 'loss') return textOfLoss(app, message, label)
+  const end = endOf(app, message)
   if (message.question_number !== null) {
     const question = questionByNumber(app, message.question_number)
     const answer = answerOf(question)!
@@ -1260,16 +1294,18 @@ function textOf(app: App, message: MessageRow): string {
       question.question,
       { text: answer.text, ownWords: answer.option === null },
       question.thread_id === message.target ? null : asker,
-      receiver,
+      end,
       message.ref,
     )
   }
   if (message.news === 'stalls') {
     const dispatcherId = message.to_dispatcher ? message.target : null
-    return stallMessage(app.command, stallsOf(app, message.id), Date.now(), message.ref, dispatcherId)
+    return stallMessage(app.command, stallsOf(app, message.id), Date.now(), message.ref, end!, dispatcherId)
   }
-  if (message.news === 'notes') return noteMessage(label, message.body!, message.ref)
-  if (message.news === 'loss') return textOfLoss(app, message, label)
+  if (message.news === 'notes') {
+    const note = { body: message.body!, fromDispatcher: message.from_dispatcher === 1 }
+    return noteMessage(app.command, label, note, message.ref, end!)
+  }
   const items = itemsOf(app, message.id)
   const starts = new Map(startsOfMessage(app, message.id).map((start) => [start.ticket_id, start]))
   const startOf = (ticketId: number): TicketStart | null => {
@@ -1306,7 +1342,7 @@ function textOf(app: App, message: MessageRow): string {
         paths: mediaOf(app, 'comment_id', item.comment_id!).map((file) => mediaPath(app, file)),
       })),
   }
-  return boardMessage(app.command, label, news, message.ref, receiver ?? 'chat')
+  return boardMessage(app.command, label, news, message.ref, end!)
 }
 
 function textOfLoss(app: App, message: MessageRow, label: string): string {

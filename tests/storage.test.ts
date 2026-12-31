@@ -140,6 +140,10 @@ test('wrong values in config.json', (t) => {
     ['{"allowedLogins":"you@example.com"}', /"allowedLogins" must be a list/],
     ['{"allowedLogins":[" "]}', /"allowedLogins" must not contain an empty login/],
     ['{"allowChildOrchestrator":"yes"}', /"allowChildOrchestrator" must be true or false/],
+    ['{"dispatcher":true}', /"dispatcher" must be "off" or "offer"/],
+    ['{"dispatcher":"on"}', /"dispatcher" must be "off" or "offer"/],
+    ['{"dispatcherMaxTokens":49999}', /"dispatcherMaxTokens" must be a whole number from 50000 to 10000000/],
+    ['{"dispatcherMaxTokens":10000001}', /"dispatcherMaxTokens" must be a whole number/],
     ['{"timing":{"nope":1}}', /"timing" has an unknown interval "nope"/],
   ]
   for (const [content, message] of wrong) {

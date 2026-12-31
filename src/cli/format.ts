@@ -233,20 +233,26 @@ function threadName({ title, link, id }: ThreadRef): string {
   return line(title ?? '', link ?? id)
 }
 
-const LOSSES = { gone: 'archived or deleted', failed: 'its last turn failed', stalled: 'no activity' } as const
+const LOSSES = {
+  gone: 'archived or deleted',
+  failed: 'its last turn failed',
+  stalled: 'no activity',
+  handed_over: 'it handed over, and the next one is not registered yet',
+} as const
 
-function dispatcherLine({ label, dispatcher }: Project, isThisThread: boolean): string {
+function dispatcherLine({ label, dispatcher }: Project, isThisThread: boolean, handedOverAt: string | null = null): string {
   if (!dispatcher) return `${label} has no dispatcher. The messages of the board go to the orchestrator chat.`
   const { lost } = dispatcher
+  const loss = lost ? `lost since ${localTime(new Date(lost.since))}: ${LOSSES[lost.reason]}` : ''
   return line(
     `Dispatcher of ${label}: ${threadName(dispatcher)}`,
     isThisThread ? '(this thread)' : '',
-    lost ? `lost since ${localTime(new Date(lost.since))}: ${LOSSES[lost.reason]}` : '',
+    handedOverAt === null ? loss : `handed over at ${localTime(new Date(handedOverAt))}, the next one is not registered yet`,
   )
 }
 
-export function dispatcherText({ project, isThisThread, messages }: DispatcherInfo): string {
-  const head = dispatcherLine(project, isThisThread)
+export function dispatcherText({ project, isThisThread, handedOverAt, messages }: DispatcherInfo): string {
+  const head = dispatcherLine(project, isThisThread, handedOverAt)
   if (messages.length === 0) return head
   const notes = messages.map(({ body, createdAt, state }) => {
     const time = localTime(new Date(createdAt))

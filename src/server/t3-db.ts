@@ -5,6 +5,8 @@ import {
   ACTIVE_STATUSES,
   AGENT_QUERIES,
   agentsBelow,
+  contextOf,
+  hasTasks,
   optionalTime,
   requireIndexes,
   SchemaError,
@@ -70,6 +72,8 @@ export const THREAD_QUERIES = {
   activeRun: AGENT_QUERIES.activeRun,
   lastRun: AGENT_QUERIES.lastRun,
   activity: AGENT_QUERIES.activity,
+  /** Only the runs that wait in the queue. */
+  queuedRun: `SELECT 1 FROM orchestration_v2_projection_runs WHERE thread_id = ? AND status = 'queued' LIMIT 1`,
   /** How a run ended. */
   end: `SELECT EXISTS (SELECT 1 FROM orchestration_v2_projection_turn_items
          WHERE thread_id = :thread AND run_id = :run AND type = 'run_interrupt_request') AS stopped,
@@ -81,6 +85,12 @@ export const THREAD_QUERIES = {
          FROM orchestration_v2_projection_turn_items
          WHERE thread_id = :thread AND run_id = :run AND type = 'error' AND status = 'failed'
          ORDER BY updated_at DESC, ordinal DESC LIMIT 1) AS reset_at`,
+}
+
+export const PROVIDER_QUERIES = {
+  current: `SELECT active_provider_thread_id AS id FROM orchestration_v2_projection_threads WHERE thread_id = ?`,
+  thread: AGENT_QUERIES.providerThread,
+  lastTurn: AGENT_QUERIES.lastTurn,
 }
 
 interface EndRow {
@@ -245,15 +255,39 @@ export class T3Db {
     return this.#use((database) => agentsBelow(database, chatId, endedSince, keptId))
   }
 
+  /** The context after the last turn of the provider. Null if it is not known. */
+  contextOfThread(threadId: string): T3Agent['context'] {
+    return this.#useThreads((database) => {
+      const id = providerThreadOf(database, threadId)
+      const turn = id === null ? undefined : database.prepare(PROVIDER_QUERIES.lastTurn).get(id)
+      return turn ? contextOf(turn as Row) : null
+    }, PROVIDER_QUERIES)
+  }
+
+  /** What still keeps a thread itself from its end, without the agents below it. Null if it cannot be read. */
+  openWorkOf(threadId: string): { hasBackgroundTask: boolean; hasQueuedRun: boolean } | null {
+    return this.#useThreads(
+      (database) => {
+        const id = providerThreadOf(database, threadId)
+        const provider = id === null ? undefined : database.prepare(PROVIDER_QUERIES.thread).get(id)
+        return {
+          hasBackgroundTask: provider !== undefined && hasTasks(provider as Row),
+          hasQueuedRun: database.prepare(THREAD_QUERIES.queuedRun).get(threadId) !== undefined,
+        }
+      },
+      { ...PROVIDER_QUERIES, queuedRun: THREAD_QUERIES.queuedRun },
+    )
+  }
+
   #read<T>(query: string, ...values: SQLInputValue[] | [Record<string, SQLInputValue>]): T[] | null {
     return this.#use((database) => database.prepare(query).all(...(values as SQLInputValue[])) as T[])
   }
 
   /** For the queries about one thread. Null also if T3 Code changed its database, for example without an index. */
-  #useThreads<T>(read: (database: DatabaseSync) => T): T | null {
+  #useThreads<T>(read: (database: DatabaseSync) => T, queries: Record<string, string> = THREAD_QUERIES): T | null {
     try {
       return this.#use((database) => {
-        requireIndexes(database, THREAD_QUERIES)
+        requireIndexes(database, queries)
         return read(database)
       })
     } catch (error) {
@@ -284,6 +318,11 @@ export class T3Db {
     this.#lastLogAt = Date.now()
     this.#log('warn', 't3-db.unavailable', { error })
   }
+}
+
+function providerThreadOf(database: DatabaseSync, threadId: string): string | null {
+  const row = database.prepare(PROVIDER_QUERIES.current).get(threadId) as { id: string | null } | undefined
+  return row?.id ?? null
 }
 
 /** T3 Code continues a turn itself after a restart and after a usage limit. */

@@ -44,14 +44,29 @@ function withoutOldOnes(agents: Agent[]): Agent[] {
 }
 
 function agentsOrError(app: App, chatId: string, endedSince: string, dispatcherId: string | null): T3Agent[] {
-  let agents: T3Agent[] | null = null
-  try {
-    agents = app.t3db.readAgents(chatId, endedSince, dispatcherId)
-  } catch (error) {
-    if (!(error instanceof SchemaError)) throw error
-  }
+  const agents = readableAgents(app, chatId, endedSince, dispatcherId)
   if (!agents) throw new AppError('unavailable', 'The board cannot read the agents of T3 Code')
   return agents
+}
+
+function readableAgents(app: App, rootId: string, endedSince: string, keptId: string | null): T3Agent[] | null {
+  try {
+    return app.t3db.readAgents(rootId, endedSince, keptId)
+  } catch (error) {
+    if (!(error instanceof SchemaError)) throw error
+    return null
+  }
+}
+
+/** The titles of all agents below a thread that still work or will work again. Null if T3 Code cannot be read. */
+export function busyAgentsBelow(app: App, threadId: string, time: Date): string[] | null {
+  const agents = readableAgents(app, threadId, agentsSince(time), null)
+  return agents && agents.filter((agent) => isBusy(agent, time.getTime())).map(({ title }) => cutToLine(title, MAX_TITLE))
+}
+
+/** It works now, or it waits for something that starts it again. */
+function isBusy(agent: T3Agent, time: number): boolean {
+  return ACTIVE_STATUSES.includes(agent.run.status) || reasonToWait(agent, time) !== null
 }
 
 function isAtWork({ state }: Agent): boolean {
@@ -69,7 +84,7 @@ function toAgent(agent: T3Agent, tree: DispatcherTree, time: number): Agent | nu
   const parentTitle = parentTitleOf(agent, tree)
   const waitsFor = reasonToWait(agent, time)
   const isDispatcher = agent.threadId === tree.dispatcher
-  if (!agent.isRecent && waitsFor === null && !isDispatcher) return null
+  if (!agent.isRecent && !isBusy(agent, time) && !isDispatcher) return null
   const state = waitsFor === null ? stateOf(run.status) : 'waiting'
   return {
     threadId: agent.threadId,

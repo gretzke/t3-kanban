@@ -2,7 +2,7 @@ import type { TestContext } from 'node:test'
 import { createAgentWatch, type AgentWatch } from '../src/server/agents.ts'
 import type { Actor } from '../src/server/app.ts'
 import type { Timing } from '../src/server/config.ts'
-import { dispatcherInfo, registerDispatcher, removeDispatcher, sendNote } from '../src/server/dispatcher.ts'
+import { dispatcherInfo, handOver, registerDispatcher, removeDispatcher, sendNote } from '../src/server/dispatcher.ts'
 import { projectById } from '../src/server/projects.ts'
 import { answerQuestion, askQuestion } from '../src/server/questions.ts'
 import type { Delivery, DispatcherInfo, Project } from '../src/shared/types.ts'
@@ -28,6 +28,9 @@ export const readDispatcher = (board: Board, thread: string | null = null): Prom
 
 export const note = (board: Board, body: string, chat = CHAT): Promise<DispatcherInfo> =>
   board.agent(chat, 'POST', '/agent/dispatcher/messages', { body })
+
+export const handOverRaw = (board: Board, thread: string | null = DISPATCHER): Promise<Response> =>
+  board.agentRaw(thread, 'POST', '/agent/dispatcher/hand-over')
 
 export async function replaceDispatcher(board: Board, id: string, chat = CHAT): Promise<DispatcherInfo> {
   addDispatcherThread(board.t3, id, chat)
@@ -77,18 +80,23 @@ export class DispatcherApp {
     return this.project.dispatcher!.lost?.reason ?? null
   }
 
-  register(id = DISPATCHER): void {
+  register(id = DISPATCHER, replace = true): void {
     const { app } = this.world
     if (!this.t3.thread(id)) addDispatcherThread(this.t3, id, this.world.chat()!)
-    registerDispatcher(app, agent(id), projectById(app, DEMO), true)
+    registerDispatcher(app, agent(id), projectById(app, DEMO), replace)
   }
 
   remove(): void {
     removeDispatcher(this.world.app, agent(CHAT), projectById(this.world.app, DEMO))
   }
 
-  note(body: string): DispatcherInfo {
-    return sendNote(this.world.app, agent(CHAT), projectById(this.world.app, DEMO), body)
+  note(body: string, from = CHAT): DispatcherInfo {
+    return sendNote(this.world.app, agent(from), projectById(this.world.app, DEMO), body)
+  }
+
+  /** The text that the command prints. */
+  handOver(id = DISPATCHER): string {
+    return handOver(this.world.app, agent(id), projectById(this.world.app, DEMO)).instructions
   }
 
   /** One check of everything each minute, as if the Mac is awake. */
