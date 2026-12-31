@@ -30,6 +30,7 @@ import {
   type StandingEnd,
   type StandingSummary,
   type Status,
+  type SubProject,
   type Tag,
   type TicketDetail,
   type TicketSummary,
@@ -45,6 +46,7 @@ import {
   hitList,
   lookupText,
   orchestratorText,
+  partOf,
   projectList,
   questionLine,
   questionList,
@@ -52,6 +54,9 @@ import {
   standingLine,
   standingList,
   standingText,
+  subProjectLine,
+  subProjectList,
+  subProjectText,
   subticketList,
   tagList,
   ticketLine,
@@ -125,12 +130,26 @@ const ticketPath = (key: string) => `/agent/tickets/${encodeURIComponent(key)}`
 const docPath = (key: string) => `/agent/docs/${encodeURIComponent(key)}`
 const questionPath = (key: string) => `/agent/questions/${encodeURIComponent(key)}`
 const standingPath = (key: string) => `/agent/standing/${encodeURIComponent(key)}`
+const subProjectPath = (name: string) => `/agent/sub-projects/${encodeURIComponent(name)}`
 const ticketOutput = (ticket: TicketDetail): Output => ({ json: ticket, text: ticketLine(ticket) })
 
 export const COMMANDS: Record<string, Command> = {
   list: {
-    usage: 'list [--all] [--archived] [--scheduled] [--parent KEY] [--status S]... [--priority P]... [--tag T]... [--limit N]',
-    options: { all: flag, archived: flag, scheduled: flag, parent: text, status: list, priority: list, tag: list, limit: text },
+    usage:
+      'list [--all] [--archived] [--scheduled] [--parent KEY] [--sub-project NAME|none] [--whole-project] [--status S]... ' +
+      '[--priority P]... [--tag T]... [--limit N]',
+    options: {
+      all: flag,
+      archived: flag,
+      scheduled: flag,
+      parent: text,
+      'sub-project': text,
+      'whole-project': flag,
+      status: list,
+      priority: list,
+      tag: list,
+      limit: text,
+    },
     args: [0, 0],
     async run({ client, values }) {
       const query = new URLSearchParams()
@@ -145,6 +164,13 @@ export const COMMANDS: Record<string, Command> = {
         if (values.flag('all') || values.flag('archived')) throw usageError('Use --parent without --all and --archived')
         query.set('parent', parent)
       }
+      const subProject = values.text('sub-project')
+      const scopes = [values.flag('all'), parent !== undefined, subProject !== undefined, values.flag('whole-project')]
+      if (scopes.filter(Boolean).length > 1) {
+        throw usageError('Use only one of --all, --parent, --sub-project and --whole-project')
+      }
+      if (subProject !== undefined) query.set('subProject', subProject)
+      if (values.flag('whole-project')) query.set('wholeProject', '1')
       if (values.flag('all')) query.set('all', '1')
       if (values.flag('archived')) query.set('archived', '1')
       for (const status of values.list('status')) query.append('status', statusOf(status))
@@ -166,9 +192,10 @@ export const COMMANDS: Record<string, Command> = {
   },
   create: {
     usage:
-      'create TITLE [--parent KEY] [--description TEXT|-] [--status S] [--priority P] [--start-at WHEN] [--tag T]... [--attach FILE]... [--claim]',
+      'create TITLE [--parent KEY] [--sub-project NAME|none] [--description TEXT|-] [--status S] [--priority P] [--start-at WHEN] [--tag T]... [--attach FILE]... [--claim]',
     options: {
       parent: text,
+      'sub-project': text,
       description: text,
       status: text,
       priority: text,
@@ -189,6 +216,7 @@ export const COMMANDS: Record<string, Command> = {
       const body = {
         title: args[0],
         parentKey: values.text('parent'),
+        subProject: values.text('sub-project'),
         description: await textOrInput(values.text('description')),
         status: newStatus,
         priority: newPriority,
@@ -201,22 +229,25 @@ export const COMMANDS: Record<string, Command> = {
     },
   },
   edit: {
-    usage: 'edit KEY [--title T] [--description TEXT|-] [--priority P] [--parent KEY|none] [--start-at WHEN|none]',
-    options: { title: text, description: text, priority: text, parent: text, 'start-at': text },
+    usage:
+      'edit KEY [--title T] [--description TEXT|-] [--priority P] [--parent KEY|none] [--sub-project NAME|none] ' +
+      '[--start-at WHEN|none]',
+    options: { title: text, description: text, priority: text, parent: text, 'sub-project': text, 'start-at': text },
     args: [1, 1],
     async run({ client, args, values }) {
       const title = values.text('title')
       const level = values.text('priority')
       const parent = values.text('parent')
       const when = values.text('start-at')
-      if ([title, values.text('description'), level, parent, when].every((value) => value === undefined)) {
-        throw usageError('Add --title, --description, --priority, --parent or --start-at')
+      const subProject = values.text('sub-project')
+      if ([title, values.text('description'), level, parent, subProject, when].every((value) => value === undefined)) {
+        throw usageError('Add --title, --description, --priority, --parent, --sub-project or --start-at')
       }
       const priority = level === undefined ? undefined : priorityOf(level)
       const parentKey = isNone(parent) ? null : parent
       const startAt = when === undefined ? undefined : isNone(when) ? null : startTimeOf(when)
       const description = await textOrInput(values.text('description'))
-      const body = { title, description, priority, parentKey, startAt }
+      const body = { title, description, priority, parentKey, subProject, startAt }
       return ticketOutput(await client.send('PATCH', ticketPath(args[0]!), body))
     },
   },
@@ -438,38 +469,88 @@ export const COMMANDS: Record<string, Command> = {
     },
   },
   agents: {
-    usage: 'agents [--all]',
-    options: { all: flag },
+    usage: 'agents [--all] [--sub-project NAME|none]',
+    options: { all: flag, 'sub-project': text },
     args: [0, 0],
     async run({ client, values }) {
-      const list = await client.get<AgentList>(`/agent/agents${values.flag('all') ? '?all=1' : ''}`)
+      const query = partQuery(values)
+      if (values.flag('all')) query.set('all', '1')
+      const list = await client.get<AgentList>(`/agent/agents?${query}`)
       if (list.orchestrator) return { json: list, text: agentList(list, Date.now()) }
-      return { json: list, text: orchestratorText(await client.get<OrchestratorInfo>('/agent/orchestrator')) }
+      return { json: list, text: orchestratorText(await client.get<OrchestratorInfo>(`/agent/orchestrator?${query}`)) }
     },
   },
   orchestrator: {
-    usage: 'orchestrator',
+    usage: 'orchestrator [--sub-project NAME|none]',
+    options: { 'sub-project': text },
     args: [0, 0],
-    async run({ client }) {
-      const info = await client.get<OrchestratorInfo>('/agent/orchestrator')
+    async run({ client, values }) {
+      const info = await client.get<OrchestratorInfo>(`/agent/orchestrator?${partQuery(values)}`)
       return { json: info, text: orchestratorText(info) }
     },
   },
   'orchestrator register': {
-    usage: 'orchestrator register --user-asked [--replace]',
-    options: { 'user-asked': flag, replace: flag },
+    usage:
+      'orchestrator register --user-asked [--replace] [--sub-project NAME [--responsible-for TEXT|-] [--folder PATH]...]',
+    options: { 'user-asked': flag, replace: flag, 'sub-project': text, 'responsible-for': text, folder: list },
     args: [0, 0],
     async run({ client, values }) {
-      const body = { userAsked: values.flag('user-asked'), replace: values.flag('replace') }
+      const subProject = values.text('sub-project')
+      const role = await roleOf(values)
+      if (subProject === undefined && (role.responsibility !== undefined || role.folders !== undefined)) {
+        throw usageError('--responsible-for and --folder need --sub-project')
+      }
+      const body = { userAsked: values.flag('user-asked'), replace: values.flag('replace'), subProject, ...role }
       const info = await client.send<OrchestratorInfo>('POST', '/agent/orchestrator', body)
       return { json: info, text: orchestratorText(info) }
     },
   },
-  dispatcher: {
-    usage: 'dispatcher',
+  'sub-project list': {
+    usage: 'sub-project list',
     args: [0, 0],
     async run({ client }) {
-      return dispatcherOutput(await client.get('/agent/dispatcher'))
+      const subProjects = await client.get<SubProject[]>('/agent/sub-projects')
+      return { json: subProjects, text: subProjectList(subProjects) }
+    },
+  },
+  'sub-project show': {
+    usage: 'sub-project show NAME',
+    args: [1, 1],
+    async run({ client, args }) {
+      const subProject = await client.get<SubProject>(subProjectPath(args[0]!))
+      return { json: subProject, text: subProjectText(subProject) }
+    },
+  },
+  'sub-project create': {
+    usage: 'sub-project create NAME --user-asked [--responsible-for TEXT|-] [--folder PATH]... [--no-chat]',
+    options: { 'user-asked': flag, 'responsible-for': text, folder: list, 'no-chat': flag },
+    args: [1, 1],
+    async run({ client, args, values }) {
+      const chat = values.flag('no-chat') ? null : 'new'
+      const body = { name: args[0], userAsked: values.flag('user-asked'), ...(await roleOf(values)), chat }
+      const subProject = await client.send<SubProject>('POST', '/agent/sub-projects', body)
+      return { json: subProject, text: subProjectLine(subProject) }
+    },
+  },
+  'sub-project edit': {
+    usage: 'sub-project edit NAME [--name NAME] [--responsible-for TEXT|-] [--folder PATH|none]...',
+    options: { name: text, 'responsible-for': text, folder: list },
+    args: [1, 1],
+    async run({ client, args, values }) {
+      const body = { name: values.text('name'), ...(await roleOf(values)) }
+      if (Object.values(body).every((value) => value === undefined)) {
+        throw usageError('Add --name, --responsible-for or --folder')
+      }
+      const subProject = await client.send<SubProject>('PATCH', subProjectPath(args[0]!), body)
+      return { json: subProject, text: subProjectText(subProject) }
+    },
+  },
+  dispatcher: {
+    usage: 'dispatcher [--sub-project NAME|none]',
+    options: { 'sub-project': text },
+    args: [0, 0],
+    async run({ client, values }) {
+      return dispatcherOutput(await client.get(`/agent/dispatcher?${partQuery(values)}`))
     },
   },
   'dispatcher register': {
@@ -643,17 +724,31 @@ function dispatcherOutput(info: DispatcherInfo): Output {
   return { json: info, text: dispatcherText(info) }
 }
 
-function noteText({ project, handedOverAt }: DispatcherInfo): string {
-  if (project.inactiveOrchestrator?.reason === 'settled') {
+/** Without the option the server takes the part of the project whose chat or dispatcher the caller is. */
+function partQuery(values: Values): URLSearchParams {
+  const name = values.text('sub-project')
+  return new URLSearchParams(name === undefined ? {} : { subProject: name })
+}
+
+/** What a sub-project is responsible for, only the options that are there. */
+async function roleOf(values: Values): Promise<{ responsibility: string | undefined; folders: string[] | undefined }> {
+  const responsibility = await textOrInput(values.text('responsible-for'))
+  return { responsibility, folders: listOrNone(values, 'folder') ?? undefined }
+}
+
+function noteText(info: DispatcherInfo): string {
+  const { handedOverAt } = info
+  const part = partOf(info)
+  if (part.inactiveOrchestrator?.reason === 'settled') {
     return 'The orchestrator chat is settled in T3 Code. The board keeps the message until the user reopens it.'
   }
   if (handedOverAt !== null) return 'The dispatcher handed over. The board keeps the message for the next one.'
-  if (!project.dispatcher) {
-    return project.orchestrator
+  if (!part.dispatcher) {
+    return part.orchestrator
       ? 'The board sends it to the orchestrator chat.'
-      : `${project.label} has no orchestrator chat. The board keeps the message for the next one.`
+      : `${part.label} has no orchestrator chat. The board keeps the message for the next one.`
   }
-  return project.dispatcher.lost?.reason === 'gone'
+  return part.dispatcher.lost?.reason === 'gone'
     ? 'The dispatcher is archived or deleted. The board keeps the message for the next one.'
     : 'The board sends it to the dispatcher.'
 }

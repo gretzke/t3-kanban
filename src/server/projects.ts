@@ -1,11 +1,22 @@
 import { realpathSync } from 'node:fs'
 import { basename, dirname, isAbsolute } from 'node:path'
-import { STATUSES, type AgentContext, type Project, type ProjectIcon, type Status, type ThreadRef } from '../shared/types.ts'
+import {
+  STATUSES,
+  type AgentContext,
+  type OrchestratorState,
+  type Project,
+  type ProjectIcon,
+  type Status,
+  type SubProject,
+  type ThreadRef,
+} from '../shared/types.ts'
 import { requireHuman, type Actor, type App } from './app.ts'
+import type { Area } from './areas.ts'
 import { stateOfChat } from './chats.ts'
 import { now } from './db.ts'
 import { badRequest, notFound } from './errors.ts'
 import { currentDispatcher, isShown } from './losses.ts'
+import type { Role } from './messages.ts'
 import type { ChatState, T3Project } from './t3-db.ts'
 import type { T3Calls, T3Result, T3Thread } from './t3-cli.ts'
 
@@ -24,10 +35,38 @@ export interface ProjectRow {
   last_used_at: string | null
 }
 
-type ListedProject = ProjectRow & {
+/** The columns of a project or of a sub-project for its OrchestratorState. */
+interface ChatColumns {
+  orchestrator_thread_id: string | null
+  dispatcher_thread_id: string | null
   /** Null without a registered chat. */
   chat_state: ChatState | null
+  chat_start: OrchestratorState['chatStart']
 }
+
+type ListedProject = ProjectRow & ChatColumns
+
+export interface SubProjectRow {
+  id: number
+  project_id: string
+  name: string
+  responsibility: string
+  folders_json: string
+  orchestrator_thread_id: string | null
+  dispatcher_thread_id: string | null
+  deleted_at: string | null
+}
+
+type ListedSubProject = SubProjectRow & ChatColumns
+
+/** How long the board shows that a chat did not start. */
+const SHOWN_FAILURE_MS = 24 * 3_600_000
+
+/** SQL for chat_start, for the last chat that somebody ordered. The time :shown is the limit for an old failure. */
+const chatStart = (project: string, subProject: string) =>
+  `(SELECT CASE WHEN state IN ('requested', 'starting') THEN 'starting' WHEN state = 'failed' AND attempt_at > :shown THEN 'failed' END
+    FROM chat_starts WHERE project_id = ${project} AND COALESCE(sub_project_id, 0) = ${subProject} AND origin <> 'due'
+    ORDER BY id DESC LIMIT 1)`
 
 /** Takes over new and changed projects of T3 Code. Without the T3 database the last list stays. */
 export function refreshProjects(app: App): void {
@@ -125,16 +164,28 @@ export function openProject(app: App, actor: Actor, id: string): void {
 
 /**
  * Not archived or deleted in T3 Code, or with tickets, also archived ones. The projects with an orchestrator chat that
- * works come first. In both groups the project that the user opened last is the first one.
+ * works, also only for a sub-project, come first. In both groups the project that the user opened last is the first one.
  */
 export function listProjects(app: App): Project[] {
+  const times = { shown: new Date(Date.now() - SHOWN_FAILURE_MS).toISOString() }
+  const parts = app.db.all<ListedSubProject>(
+    `SELECT s.*, ${stateOfChat('s.orchestrator_thread_id')} AS chat_state, ${chatStart('s.project_id', 's.id')} AS chat_start
+     FROM sub_projects s WHERE deleted_at IS NULL ORDER BY name COLLATE NOCASE`,
+    times,
+  )
+  const hasLivePart = new Set(parts.filter((part) => part.chat_state === 'live').map((part) => part.project_id))
   const rows = app.db.all<ListedProject>(
-    `SELECT *, ${stateOfChat('orchestrator_thread_id')} AS chat_state FROM projects WHERE hidden = 0
-       OR EXISTS (SELECT 1 FROM tickets WHERE project_id = projects.id)
-     ORDER BY chat_state IS 'live' DESC, last_opened_at DESC, title COLLATE NOCASE, prefix`,
+    `SELECT *, ${stateOfChat('orchestrator_thread_id')} AS chat_state, ${chatStart('projects.id', '0')} AS chat_start
+     FROM projects WHERE hidden = 0 OR EXISTS (SELECT 1 FROM tickets WHERE project_id = projects.id)
+     ORDER BY chat_state IS 'live' OR id IN (SELECT value FROM json_each(:live)) DESC, last_opened_at DESC,
+       title COLLATE NOCASE, prefix`,
+    { ...times, live: JSON.stringify([...hasLivePart]) },
   )
   const counts = ticketCounts(app)
-  return rows.map((row) => toProject(app, row, rows, counts))
+  return rows.map((row) => {
+    const own = parts.filter((part) => part.project_id === row.id).map((part) => toSubProject(app, part, counts))
+    return toProject(app, row, rows, own, counts)
+  })
 }
 
 /** What the command lists. A project that is gone in T3 Code is there only while it has open work. */
@@ -146,16 +197,22 @@ export function listProjectsForAgent(app: App): Project[] {
   return listProjects(app).filter((project) => !project.hidden || withOpenWork.has(project.id))
 }
 
-function ticketCounts(app: App): Map<string, Record<Status, number>> {
-  const counts = new Map<string, Record<Status, number>>()
-  const rows = app.db.all<{ project_id: string; status: Status; count: number }>(
-    `SELECT project_id, status, COUNT(*) AS count FROM tickets
-     WHERE archived_at IS NULL AND parent_id IS NULL GROUP BY project_id, status`,
+/** The key is the id of a project, with all its tickets, or of a sub-project. */
+type TicketCounts = Map<string | number, Record<Status, number>>
+
+function ticketCounts(app: App): TicketCounts {
+  const counts: TicketCounts = new Map()
+  const rows = app.db.all<{ project_id: string; sub_project_id: number | null; status: Status; count: number }>(
+    `SELECT project_id, sub_project_id, status, COUNT(*) AS count FROM tickets
+     WHERE archived_at IS NULL AND parent_id IS NULL GROUP BY project_id, sub_project_id, status`,
   )
   for (const row of rows) {
-    const project = counts.get(row.project_id) ?? noTickets()
-    project[row.status] = row.count
-    counts.set(row.project_id, project)
+    for (const id of [row.project_id, row.sub_project_id]) {
+      if (id === null) continue
+      const known = counts.get(id) ?? noTickets()
+      known[row.status] += row.count
+      counts.set(id, known)
+    }
   }
   return counts
 }
@@ -168,10 +225,9 @@ function toProject(
   app: App,
   row: ListedProject,
   visible: ProjectRow[],
-  counts: Map<string, Record<Status, number>>,
+  subProjects: SubProject[],
+  counts: TicketCounts,
 ): Project {
-  const chat = row.orchestrator_thread_id === null ? null : threadRef(app, row.orchestrator_thread_id)
-  const state = row.chat_state
   return {
     id: row.id,
     prefix: row.prefix,
@@ -180,11 +236,32 @@ function toProject(
     root: row.root,
     icon: parseIcon(row.icon_json),
     hidden: row.hidden === 1,
+    ...orchestratorState(app, row),
+    lastUsedAt: row.last_used_at,
+    counts: counts.get(row.id) ?? noTickets(),
+    subProjects,
+  }
+}
+
+function toSubProject(app: App, row: ListedSubProject, counts: TicketCounts): SubProject {
+  return {
+    id: row.id,
+    name: row.name,
+    responsibility: row.responsibility,
+    folders: JSON.parse(row.folders_json) as string[],
+    ...orchestratorState(app, row),
+    counts: counts.get(row.id) ?? noTickets(),
+  }
+}
+
+function orchestratorState(app: App, row: ChatColumns): OrchestratorState {
+  const chat = row.orchestrator_thread_id === null ? null : threadRef(app, row.orchestrator_thread_id)
+  const state = row.chat_state
+  return {
     orchestrator: state === 'live' ? chat : null,
     inactiveOrchestrator: chat && state !== null && state !== 'live' ? { ...chat, reason: state } : null,
     dispatcher: row.dispatcher_thread_id === null ? null : dispatcherRef(app, row.dispatcher_thread_id, state === 'settled'),
-    lastUsedAt: row.last_used_at,
-    counts: counts.get(row.id) ?? noTickets(),
+    chatStart: row.chat_start,
   }
 }
 
@@ -192,7 +269,11 @@ function toProject(
 function dispatcherRef(app: App, threadId: string, isChatSettled: boolean): Project['dispatcher'] {
   const { lost_reason: reason, lost_since: since, alert_id: alertId } = currentDispatcher(app, threadId)!
   const isLost = !isChatSettled && isShown(reason, alertId)
-  return { ...threadRef(app, threadId), lost: isLost ? { reason: reason!, since: since! } : null }
+  return {
+    ...threadRef(app, threadId),
+    lost: isLost ? { reason: reason!, since: since! } : null,
+    ...(reason === 'handed_over' ? { hasHandedOver: true } : {}),
+  }
 }
 
 function labelOf(row: ProjectRow, visible: ProjectRow[]): string {
@@ -213,6 +294,19 @@ function parseIcon(json: string | null): ProjectIcon | null {
 
 export function projectLabel(app: App, id: string): string {
   return listProjects(app).find((project) => project.id === id)?.label ?? projectById(app, id).title
+}
+
+/** Its name, responsibility and folders, also of a deleted one. */
+export function subProjectById(app: App, id: number): Role {
+  const row = app.db.get<SubProjectRow>('SELECT * FROM sub_projects WHERE id = ?', id)
+  if (!row) throw notFound('This sub-project does not exist')
+  return { name: row.name, responsibility: row.responsibility, folders: JSON.parse(row.folders_json) as string[] }
+}
+
+/** For example Demo, or Demo / Web for a sub-project. */
+export function areaLabel(app: App, { projectId, name }: Pick<Area, 'projectId' | 'name'>): string {
+  const label = projectLabel(app, projectId)
+  return name === null ? label : `${label} / ${name}`
 }
 
 export interface ProjectHints {
@@ -330,6 +424,11 @@ export function projectView(app: App, id: string): Project {
   const project = listProjects(app).find((candidate) => candidate.id === id)
   if (!project) throw notFound('This T3 project does not exist')
   return project
+}
+
+/** The part of the project that an answer is about. Null for the main part. */
+export function subProjectIn(project: Project, id: number | null): SubProject | null {
+  return project.subProjects.find((candidate) => candidate.id === id) ?? null
 }
 
 export async function agentContext(app: App, hints: ProjectHints): Promise<AgentContext> {

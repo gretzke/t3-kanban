@@ -15,6 +15,7 @@ import {
   type TicketSummary,
 } from '../shared/types.ts'
 import { requireThread, type Actor, type App } from './app.ts'
+import { areaOfOrchestrator, areaOfTicket, hasSubProjects, isSameArea, requestedArea } from './areas.ts'
 import { commitsOfTicket } from './commits.ts'
 import { now } from './db.ts'
 import { docsOfTicket } from './docs.ts'
@@ -31,7 +32,11 @@ import {
   dropTicketItem,
   hasUndeliveredNews,
   isArrivalUnknown,
+  isReceiver,
+  receiverOfTicket,
+  refreshChats,
   removeTicketItems,
+  tellNewArea,
   tellUrgent,
 } from './outbox.ts'
 import { listProjects, projectById, threadRef } from './projects.ts'
@@ -62,6 +67,9 @@ export interface TicketRow {
   archived_at: string | null
   start_at: string | null
   late_since: string | null
+  /** The sub-project. A sub-ticket has the one of its parent. Null for the main part. */
+  area_id: number | null
+  area_name: string | null
   parent_id: number | null
   parent_key: string | null
   parent_title: string | null
@@ -76,10 +84,11 @@ export const STANDING_NAME = `(SELECT json_extract(content_json, '$.name') FROM 
 
 /** A parent is always in the same project. */
 export const SELECT_TICKET = `SELECT t.*, p.prefix || '-' || t.number AS key,
-    p.prefix || '-' || parent.number AS parent_key, parent.title AS parent_title,
+    p.prefix || '-' || parent.number AS parent_key, parent.title AS parent_title, area.id AS area_id, area.name AS area_name,
     (SELECT due_at FROM starts WHERE ticket_id = t.id AND late_at IS NOT NULL) AS late_since,
     ${STANDING_NAME}
-  FROM tickets t JOIN projects p ON p.id = t.project_id LEFT JOIN tickets parent ON parent.id = t.parent_id`
+  FROM tickets t JOIN projects p ON p.id = t.project_id LEFT JOIN tickets parent ON parent.id = t.parent_id
+    LEFT JOIN sub_projects area ON area.id = COALESCE(t.sub_project_id, parent.sub_project_id)`
 
 /** All tags of the JSON list :tags. */
 export const HAS_TAGS = `(SELECT COUNT(*) FROM ticket_tags JOIN tags ON tags.id = tag_id
@@ -147,6 +156,7 @@ export function ticketSummary(app: App, actor: Actor, row: TicketRow): TicketSum
   return {
     key: row.key,
     projectId: row.project_id,
+    subProject: row.area_id === null ? null : { id: row.area_id, name: row.area_name! },
     parent: parentOf(row),
     progress: progressOf(app, row.id),
     title: row.title,
@@ -208,6 +218,8 @@ export function boardState(app: App, actor: Actor): BoardState {
 
 export interface TicketFilter {
   projectId: string | null
+  /** Null is the main part of the project. Missing means the whole project. */
+  subProjectId?: number | null | undefined
   /** Only the sub-tickets of this ticket, whatever their project and archive state. Else only top-level tickets. */
   parentKey: string | null
   /** Null means all, but for tickets on the board only those with open work. */
@@ -218,6 +230,14 @@ export interface TicketFilter {
   archived: boolean
   limit: number
 }
+
+/** SQL for a SELECT_TICKET: the ticket is in the area of the filter. */
+const IN_AREA = '(:whole OR area.id IS :area)'
+
+const areaValues = ({ subProjectId }: Pick<TicketFilter, 'subProjectId'>) => ({
+  whole: subProjectId === undefined ? 1 : 0,
+  area: subProjectId ?? null,
+})
 
 export function listTickets(app: App, actor: Actor, filter: TicketFilter): TicketSummary[] {
   const parent = filter.parentKey === null ? null : ticketByKey(app, filter.parentKey)
@@ -231,7 +251,7 @@ export function listTickets(app: App, actor: Actor, filter: TicketFilter): Ticke
        AND CASE WHEN :open
          THEN t.status <> 'done' OR EXISTS (SELECT 1 FROM tickets s WHERE s.parent_id = t.id AND s.status <> 'done')
          ELSE t.status IN (SELECT value FROM json_each(:statuses)) END
-       AND ${HAS_TAGS} AND ${HAS_PRIORITY}
+       AND ${IN_AREA} AND ${HAS_TAGS} AND ${HAS_PRIORITY}
      ORDER BY CASE WHEN :parent IS NOT NULL THEN NULL WHEN t.status = 'backlog' THEN 0 WHEN t.status = 'todo' THEN 1
        WHEN t.status = 'in_progress' THEN 2 WHEN t.status = 'review' THEN 3 ELSE 4 END,
        ${RANK}, CASE WHEN :parent IS NULL THEN t.position END, t.id
@@ -239,6 +259,7 @@ export function listTickets(app: App, actor: Actor, filter: TicketFilter): Ticke
     {
       parent: parent?.id ?? null,
       project: filter.projectId,
+      ...areaValues(filter),
       open: onlyOpen ? 1 : 0,
       statuses: JSON.stringify(filter.statuses ?? STATUSES),
       priorities: JSON.stringify(filter.priorities ?? PRIORITIES),
@@ -254,14 +275,16 @@ export function listTickets(app: App, actor: Actor, filter: TicketFilter): Ticke
 export function listScheduled(
   app: App,
   actor: Actor,
-  filter: Pick<TicketFilter, 'projectId' | 'priorities' | 'tags' | 'limit'>,
+  filter: Pick<TicketFilter, 'projectId' | 'subProjectId' | 'priorities' | 'tags' | 'limit'>,
 ): TicketSummary[] {
   const rows = app.db.all<TicketRow>(
     `${SELECT_TICKET}
-     WHERE t.start_at IS NOT NULL AND (:project IS NULL OR t.project_id = :project) AND ${HAS_TAGS} AND ${HAS_PRIORITY}
+     WHERE t.start_at IS NOT NULL AND (:project IS NULL OR t.project_id = :project)
+       AND ${IN_AREA} AND ${HAS_TAGS} AND ${HAS_PRIORITY}
      ORDER BY t.start_at, t.id LIMIT :limit`,
     {
       project: filter.projectId,
+      ...areaValues(filter),
       priorities: JSON.stringify(filter.priorities ?? PRIORITIES),
       tags: JSON.stringify([...new Set(filter.tags.map(normalizeTag))]),
       limit: filter.limit,
@@ -273,6 +296,11 @@ export function listScheduled(
 export interface NewTicket {
   clientId: string | null
   projectId: string
+  /**
+   * Null is the main part. Missing means the one of the parent, else the sub-project whose chat or dispatcher the agent
+   * is, else the main part.
+   */
+  subProjectId?: number | null | undefined
   parentKey?: string | null
   title: string
   description: string
@@ -290,7 +318,13 @@ export interface NewTicket {
   standing?: { id: number; version: number }
 }
 
+/** Before a transaction that reads the receiver of a ticket. The user can have settled or reopened a chat a moment ago. */
+export function readChats(app: App): void {
+  if (hasSubProjects(app)) refreshChats(app)
+}
+
 export function createTicket(app: App, actor: Actor, input: NewTicket): TicketDetail {
+  readChats(app)
   return app.db.tx(() => {
     const earlier = input.clientId && idOfClient(app, 'tickets', input.clientId)
     if (earlier) return ticketDetail(app, actor, earlier)
@@ -304,6 +338,10 @@ export function createTicket(app: App, actor: Actor, input: NewTicket): TicketDe
     const project = projectById(app, input.projectId)
     if (project.hidden) throw badRequest('The project is archived or deleted in T3 Code')
     const parent = input.parentKey == null ? null : checkParent(app, project.id, input.parentKey, null)
+    const subProjectId = parent ? null : areaOfNewTicket(app, actor, project.id, input.subProjectId)
+    if (parent && input.subProjectId !== undefined && input.subProjectId !== parent.area_id) {
+      throw badRequest(`A sub-ticket of ${parent.key} always has the same sub-project as ${parent.key}.`)
+    }
     const { next_number: number } = app.db.get<{ next_number: number }>(
       'UPDATE projects SET next_number = next_number + 1 WHERE id = ? RETURNING next_number - 1 AS next_number',
       project.id,
@@ -312,8 +350,8 @@ export function createTicket(app: App, actor: Actor, input: NewTicket): TicketDe
     const id = app.db.insert(
       `INSERT INTO tickets (project_id, number, title, description, status, position, created_by, created_by_thread,
          client_id, created_at, updated_at, status_changed_at, done_at, parent_id, start_at, priority,
-         standing_id, standing_version, draft_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         standing_id, standing_version, draft_id, sub_project_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       project.id,
       number,
       input.title,
@@ -333,18 +371,42 @@ export function createTicket(app: App, actor: Actor, input: NewTicket): TicketDe
       input.standing?.id ?? null,
       input.standing?.version ?? null,
       input.draft?.id ?? null,
+      subProjectId,
     )
     insertTags(app, { id, project_id: project.id }, input.tags.map(normalizeTag))
     assignMedia(app, actor, input.mediaIds, 'ticket_id', id)
-    if (actor.type === 'human') {
-      app.db.run('UPDATE projects SET last_used_at = ? WHERE id = ?', time, project.id)
-      if (input.status === 'todo') addTicketItem(app, { id, project_id: project.id })
-    }
+    if (actor.type === 'human') app.db.run('UPDATE projects SET last_used_at = ? WHERE id = ?', time, project.id)
     const ticket = ticketById(app, id)!
+    const isFree = input.status === 'todo' && !input.claim
+    if (isFree && isForReceiver(app, actor, ticket, typeof input.subProjectId === 'number')) addTicketItem(app, ticket)
     if (input.claim) claimInTransaction(app, actor, ticket, false)
     reportMove(app, ticket)
     return ticketDetail(app, actor, id)
   })
+}
+
+function areaOfNewTicket(
+  app: App,
+  actor: Actor,
+  projectId: string,
+  wanted: number | null | undefined,
+): number | null {
+  if (wanted !== undefined) return requestedArea(app, projectId, wanted).subProjectId
+  if (actor.type !== 'agent' || actor.threadId === null) return null
+  const own = areaOfOrchestrator(app, actor.threadId)
+  return own?.projectId === projectId ? own.subProjectId : null
+}
+
+/**
+ * The receiver hears of a ticket that the user puts into Todo. It does not hear of one of an agent, because in general
+ * the agent is the receiver or works for it. The exceptions are only possible in a project with sub-projects: the agent
+ * named the sub-project, or it is the chat or the dispatcher of another part of the project.
+ */
+export function isForReceiver(app: App, actor: Actor, ticket: TicketRow, hasNamedArea = false): boolean {
+  if (actor.type === 'human') return true
+  if (isReceiver(app, actor, ticket.id)) return false
+  if (hasNamedArea) return true
+  return actor.threadId !== null && areaOfOrchestrator(app, actor.threadId)?.projectId === ticket.project_id
 }
 
 function checkStartTime(time: string): void {
@@ -376,14 +438,17 @@ function checkParent(app: App, projectId: string, parentKey: string, ticket: Tic
 }
 
 export function editTicket(app: App, actor: Actor, key: string, changes: EditTicketBody): TicketDetail {
+  if (changes.parentKey !== undefined || changes.subProjectId !== undefined) readChats(app)
   return app.db.tx(() => {
     const ticket = ticketByKey(app, key)
     const { title = ticket.title, description = ticket.description, parentKey } = changes
-    const hasNewParent = parentKey !== undefined && setParent(app, ticket, parentKey)
+    const hasNewParent = parentKey !== undefined && setParent(app, actor, ticket, parentKey)
+    const hasNewArea = changes.subProjectId !== undefined && setArea(app, actor, ticket.id, changes.subProjectId)
     const hasNewStart = changes.startAt !== undefined && setStartTime(app, ticket, changes.startAt)
     const { priority = ticket.priority } = changes
     const hasNewPriority = setPriority(app, ticket, priority)
-    if (!hasNewParent && !hasNewStart && !hasNewPriority && title === ticket.title && description === ticket.description) {
+    const hasNewText = title !== ticket.title || description !== ticket.description
+    if (!hasNewParent && !hasNewArea && !hasNewStart && !hasNewPriority && !hasNewText) {
       return ticketDetail(app, actor, ticket.id)
     }
     app.db.run('UPDATE tickets SET title = ?, description = ? WHERE id = ?', title, description, ticket.id)
@@ -398,17 +463,58 @@ export function editTicket(app: App, actor: Actor, key: string, changes: EditTic
   })
 }
 
-/** Returns false if the ticket already has this parent. */
-function setParent(app: App, ticket: TicketRow, parentKey: string | null): boolean {
+/** Returns false if the ticket already has this parent. Without a parent it keeps the sub-project of the old one. */
+function setParent(app: App, actor: Actor, ticket: TicketRow, parentKey: string | null): boolean {
   const wanted = parentKey === null ? null : findTicket(app, parentKey)?.id
   if (wanted === ticket.parent_id) return false
   checkNotArchived(ticket)
   const parent = parentKey === null ? null : checkParent(app, ticket.project_id, parentKey, ticket)
   // The old parent loses the ticket.
   reportTicket(app, ticket)
-  app.db.run('UPDATE tickets SET parent_id = ? WHERE id = ?', parent?.id ?? null, ticket.id)
+  changeArea(app, actor, ticket, () =>
+    app.db.run(
+      'UPDATE tickets SET parent_id = ?, sub_project_id = ? WHERE id = ?',
+      parent?.id ?? null,
+      parent ? null : ticket.area_id,
+      ticket.id,
+    ),
+  )
   reportMove(app, ticket)
   return true
+}
+
+/** Returns false if the ticket already has this sub-project. Null is the main part. */
+function setArea(app: App, actor: Actor, id: number, subProjectId: number | null): boolean {
+  // Not the row before a change of the parent.
+  const ticket = ticketById(app, id)!
+  if (subProjectId === ticket.area_id) return false
+  checkNotArchived(ticket)
+  if (ticket.parent_key !== null) {
+    throw badRequest(`${ticket.key} is a sub-ticket of ${ticket.parent_key}, so it always has the same sub-project.`)
+  }
+  const area = requestedArea(app, ticket.project_id, subProjectId)
+  changeArea(app, actor, ticket, () =>
+    app.db.run('UPDATE tickets SET sub_project_id = ? WHERE id = ?', area.subProjectId, id),
+  )
+  return true
+}
+
+/**
+ * The only way for a ticket and its sub-tickets to get another area. The write is the change. The new receiver hears of
+ * them, and the old one does not any more. In the transaction of the caller.
+ */
+export function changeArea(app: App, actor: Actor, ticket: Pick<TicketRow, 'id'>, write: () => void): void {
+  const before = [ticket.id, ...subticketsOf(app, ticket.id).map(({ id }) => id)].map((id) => ({
+    id,
+    area: areaOfTicket(app, id),
+    receiver: receiverOfTicket(app, id),
+  }))
+  write()
+  for (const { id, area, receiver } of before) {
+    if (isSameArea(area, areaOfTicket(app, id))) continue
+    tellNewArea(app, actor, id, receiver)
+    reportMove(app, ticketById(app, id)!)
+  }
 }
 
 /** Returns false if the ticket already has this start time. */
@@ -537,6 +643,7 @@ export interface Move {
 }
 
 export function moveTicket(app: App, actor: Actor, key: string, move: Move): TicketDetail {
+  if (move.status === 'todo') readChats(app)
   return app.db.tx(() => {
     const ticket = ticketByKey(app, key)
     checkNotArchived(ticket)
@@ -549,7 +656,7 @@ export function moveTicket(app: App, actor: Actor, key: string, move: Move): Tic
       setStatus(app, ticket, move.status, defaultPosition(app, move.status))
     }
     if (move.comment) insertComment(app, actor, ticket, { clientId: null, ...move.comment })
-    if (isNewStatus && actor.type === 'human' && move.status === 'todo') addTicketItem(app, ticket)
+    if (isNewStatus && move.status === 'todo' && isForReceiver(app, actor, ticket)) addTicketItem(app, ticket)
     if (isNewStatus && actor.type === 'agent' && move.status === 'review' && ticket.parent_id === null) {
       notifyReview(app, ticketById(app, ticket.id)!)
     }
@@ -731,7 +838,7 @@ function insertComment(app: App, actor: Actor, ticket: TicketRow, input: NewComm
     now(),
   )
   assignMedia(app, actor, input.mediaIds, 'comment_id', id)
-  if (actor.type === 'human') addCommentItem(app, ticket, id)
+  if (actor.type === 'human') addCommentItem(app, ticket.id, id)
   touchTicket(app, ticket)
   return id
 }

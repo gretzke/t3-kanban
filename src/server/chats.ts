@@ -1,4 +1,5 @@
 import type { App } from './app.ts'
+import type { AreaId } from './areas.ts'
 import { now } from './db.ts'
 import type { ChatState } from './t3-db.ts'
 
@@ -29,8 +30,8 @@ export function saveChatStates(app: App, threadIds: string[]): string[] {
  * At a registration. Without a readable state the chat counts as live, because an old saved state says nothing about
  * the new registration.
  */
-export function insertChat(app: App, projectId: string, threadId: string): void {
-  saveChat(app, threadId, app.t3db.chatState(threadId) ?? 'live', projectId)
+export function insertChat(app: App, area: AreaId, threadId: string): void {
+  saveChat(app, threadId, app.t3db.chatState(threadId) ?? 'live', area)
 }
 
 export function savedState(app: App, threadId: string): ChatState {
@@ -44,15 +45,19 @@ export function isInactiveChat(app: App, threadId: string): boolean {
 }
 
 /** A thread can register before the board read its link and title, so it can have no row yet. */
-function saveChat(app: App, threadId: string, state: ChatState, projectId: string | null): void {
+function saveChat(app: App, threadId: string, state: ChatState, area: AreaId | null): void {
   const before = savedState(app, threadId)
   app.db.run(
-    `INSERT INTO threads (thread_id, seen_at, chat_state, chat_of) VALUES (?, ?, ?, ?)
-     ON CONFLICT (thread_id) DO UPDATE SET chat_state = excluded.chat_state, chat_of = COALESCE(excluded.chat_of, chat_of)`,
+    `INSERT INTO threads (thread_id, seen_at, chat_state, chat_of, chat_sub_project_id) VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT (thread_id) DO UPDATE SET chat_state = excluded.chat_state,
+       chat_of = COALESCE(excluded.chat_of, chat_of),
+       chat_sub_project_id = CASE WHEN excluded.chat_of IS NULL THEN chat_sub_project_id
+         ELSE excluded.chat_sub_project_id END`,
     threadId,
     now(),
     state,
-    projectId,
+    area?.projectId ?? null,
+    area?.subProjectId ?? null,
   )
   if (state !== before) app.log('info', 'orchestrator.state', { thread: threadId, state })
 }

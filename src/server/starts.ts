@@ -41,6 +41,37 @@ export function insertStart(app: App, ticketId: number, dueAt: string): void {
   )
 }
 
+/** The ticket has another receiver now, so its messages begin again. */
+export function resetStart(app: App, ticketId: number): void {
+  app.db.run(
+    `UPDATE starts SET sends = 0, decided = 0, last_message_id =
+       (SELECT COALESCE(MAX(message_id), 0) FROM message_items WHERE ticket_id = :ticket AND ${IS_ANNOUNCEMENT})
+     WHERE ticket_id = :ticket`,
+    { ticket: ticketId },
+  )
+}
+
+/**
+ * The ticket is back at a receiver that had it before, so all sends since its start count again. A message has the number
+ * of its own sends only since the last retry of the user.
+ */
+export function followMessages(app: App, ticketId: number, since: string): void {
+  const { sends, first } = app.db.get<{ sends: number; first: number | null }>(
+    `SELECT SUM(MAX(attempts, 1)) AS sends, MIN(id) AS first FROM messages
+     WHERE id IN (SELECT message_id FROM message_items WHERE ticket_id = ? AND ${IS_ANNOUNCEMENT})
+       AND first_attempt_at IS NOT NULL AND attempt_at >= ?`,
+    ticketId,
+    since,
+  )!
+  if (first === null) return
+  app.db.run('UPDATE starts SET sends = ?, last_message_id = ? WHERE ticket_id = ?', sends, first - 1, ticketId)
+}
+
+/** The orchestrator that decided about the area of the ticket has it, so nobody needs a message. */
+export function decideStart(app: App, ticketId: number): void {
+  app.db.run('UPDATE starts SET decided = 1 WHERE ticket_id = ?', ticketId)
+}
+
 /** Undefined for an ordinary ticket. */
 export function sendsOfStart(app: App, ticketId: number): number | undefined {
   return app.db.get<{ sends: number }>('SELECT sends FROM starts WHERE ticket_id = ?', ticketId)?.sends
@@ -54,10 +85,12 @@ export function startsOfProject(app: App, projectId: string): StartRow[] {
   return app.db.all<StartRow>(`${SELECT_START} WHERE t.project_id = ? ORDER BY s.due_at, s.ticket_id`, projectId)
 }
 
+/** Only the starts that the message is about. An older message says nothing about a start that began again. */
 export function startsOfMessage(app: App, messageId: number): StartRow[] {
   return app.db.all<StartRow>(
-    `${SELECT_START} WHERE s.ticket_id IN (SELECT ticket_id FROM message_items WHERE message_id = ?) ORDER BY s.ticket_id`,
-    messageId,
+    `${SELECT_START} WHERE s.last_message_id < :message
+       AND s.ticket_id IN (SELECT ticket_id FROM message_items WHERE message_id = :message) ORDER BY s.ticket_id`,
+    { message: messageId },
   )
 }
 
@@ -71,8 +104,9 @@ export function projectsWithStarts(app: App): string[] {
 export function countSend(app: App, messageId: number, change: 1 | -1 = 1): void {
   app.db.run(
     `UPDATE starts SET sends = MAX(sends + ?, 0)
-     WHERE ticket_id IN (SELECT ticket_id FROM message_items WHERE message_id = ?)`,
+     WHERE last_message_id < ? AND ticket_id IN (SELECT ticket_id FROM message_items WHERE message_id = ?)`,
     change,
+    messageId,
     messageId,
   )
 }

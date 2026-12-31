@@ -3,8 +3,9 @@ import { LIMITS, type Priority, type Status } from '../shared/types.ts'
 import { listAgents } from './agents.ts'
 import type { Actor, App } from './app.ts'
 import { archiveTicket, restoreTicket } from './archive.ts'
+import { areaOfOrchestrator, type Area } from './areas.ts'
 import { addCommits, commitsField } from './commits.ts'
-import { dispatcherInfo, handOver, registerDispatcher, removeDispatcher, sendNote } from './dispatcher.ts'
+import { currentArea, dispatcherInfo, handOver, registerDispatcher, removeDispatcher, sendNote } from './dispatcher.ts'
 import { addDoc, deleteDoc, docsOfProject, docsOfTicket, getDoc, updateDoc } from './docs.ts'
 import { badRequest, messageOf } from './errors.ts'
 import { created, noContent, ok, route, type Route } from './http.ts'
@@ -18,6 +19,7 @@ import {
   listField,
   mediaIdsField,
   newPriorityField,
+  newSubProjectFields,
   newStatusField,
   numberParameter,
   optionalIndex,
@@ -29,13 +31,16 @@ import {
   standingChanges,
   standingFields,
   statusValue,
+  subProjectChanges,
+  subProjectField,
   ticketChanges,
   timeField,
+  type Fields,
 } from './input.ts'
 import { lookUp, lookupTarget } from './lookup.ts'
 import { uploadMedia } from './media.ts'
 import { orchestratorInfo, registerOrchestrator } from './orchestrator.ts'
-import { agentContext, findProject, listProjectsForAgent, showThread, threadRef, type ProjectHints } from './projects.ts'
+import { agentContext, findProject, listProjectsForAgent, showThread, threadRef, type ProjectHints, type ProjectRow } from './projects.ts'
 import { askQuestion, getQuestion, listQuestions, withdrawQuestion } from './questions.ts'
 import { search } from './search.ts'
 import {
@@ -48,6 +53,7 @@ import {
   resumeStanding,
   runStanding,
 } from './standing.ts'
+import { createSubProject, editSubProject, listSubProjects, namedArea, namedSubProject, subProjectView } from './sub-projects.ts'
 import { isThreadId } from './t3-cli.ts'
 import { addTags, removeTag, tagsOfProject } from './tags.ts'
 import {
@@ -72,12 +78,16 @@ const MAX_HITS = 100
 /**
  * The routes of the Unix socket. An agent can never answer a question, send a message to a
  * thread, retry one, change a notification or see the settings. Such a route must not be added here.
- * There are three exceptions. A start time: the server sends the ticket to the orchestrator chat when it is due.
+ * There are five exceptions. A start time: the server sends the ticket to the orchestrator chat when it is due.
  * A standing task: its worker can make a ticket that goes to that chat, but only for a version that the user
  * approved on the board. A route that starts a standing task or approves a version must never be added here.
  * A dispatcher: the orchestrator chat, and a dispatcher that handed over, can send a message to the present one. The
  * thread id comes from the caller, so each process of the user on this Mac can set it, as for the registration of the
  * chat.
+ * A sub-project: a ticket in Todo goes to its receiver if the agent gives it another sub-project or creates it with the
+ * name of one, or if the agent is the chat or the dispatcher of another part of the project. The main orchestrator gets
+ * one message about a new sub-project that it did not create, with the name and the responsibility that an agent wrote.
+ * The order of a chat: an orchestrator that the user asked can create a sub-project, and the board starts a chat for it.
  */
 export function agentRoutes(app: App): Route[] {
   return [
@@ -88,19 +98,54 @@ export function agentRoutes(app: App): Route[] {
       return ok(tagsOfProject(app, project.id))
     }),
 
-    route('GET', '/agent/orchestrator', async ({ req }) =>
-      ok(orchestratorInfo(app, await findProject(app, projectHints(req)), threadOf(req))),
-    ),
+    route('GET', '/agent/orchestrator', async ({ req, query }) => {
+      const project = await findProject(app, projectHints(req))
+      return ok(orchestratorInfo(app, project, threadOf(req), areaParameter(app, project, query)))
+    }),
     route('POST', '/agent/orchestrator', async ({ req, body }) => {
       const fields = await body()
-      const options = { replace: booleanField(fields, 'replace'), userAsked: booleanField(fields, 'userAsked') }
+      const options = {
+        replace: booleanField(fields, 'replace'),
+        userAsked: booleanField(fields, 'userAsked'),
+        subProject: subProjectField(fields),
+        ...subProjectChanges({ responsibility: fields.responsibility, folders: fields.folders }),
+      }
       const project = await findProject(app, projectHints(req))
       return ok(await registerOrchestrator(app, actorOf(req), project, options))
     }),
 
-    route('GET', '/agent/dispatcher', async ({ req }) =>
-      ok(dispatcherInfo(app, await findProject(app, projectHints(req)), threadOf(req))),
-    ),
+    route('GET', '/agent/sub-projects', async ({ req }) => {
+      const { id } = await findProject(app, projectHints(req))
+      return ok(listSubProjects(app, id))
+    }),
+    route('GET', '/agent/sub-projects/:name', async ({ req, params }) => {
+      const { id } = await findProject(app, projectHints(req))
+      return ok(subProjectView(app, namedSubProject(app, id, params[0]!)))
+    }),
+    route('POST', '/agent/sub-projects', async ({ req, body }) => {
+      const fields = await body()
+      if (fields.chat !== null && fields.chat !== undefined && fields.chat !== 'new') {
+        throw badRequest('"chat" must be "new" or null')
+      }
+      const input = {
+        ...newSubProjectFields(fields),
+        clientId: null,
+        chat: fields.chat === null ? null : ('new' as const),
+        userAsked: booleanField(fields, 'userAsked'),
+      }
+      const { id } = await findProject(app, projectHints(req))
+      return created(await createSubProject(app, actorOf(req), id, input))
+    }),
+    route('PATCH', '/agent/sub-projects/:name', async ({ req, params, body }) => {
+      const changes = subProjectChanges(await body())
+      const { id } = await findProject(app, projectHints(req))
+      return ok(editSubProject(app, actorOf(req), namedSubProject(app, id, params[0]!), changes))
+    }),
+
+    route('GET', '/agent/dispatcher', async ({ req, query }) => {
+      const project = await findProject(app, projectHints(req))
+      return ok(dispatcherInfo(app, project, threadOf(req), areaParameter(app, project, query)))
+    }),
     route('POST', '/agent/dispatcher', async ({ req, body }) => {
       const replace = booleanField(await body(), 'replace')
       const info = registerDispatcher(app, actorOf(req), await findProject(app, projectHints(req)), replace)
@@ -118,9 +163,11 @@ export function agentRoutes(app: App): Route[] {
       return ok(sendNote(app, actorOf(req), await findProject(app, projectHints(req)), note))
     }),
 
-    route('GET', '/agent/agents', async ({ req, query }) =>
-      ok(listAgents(app, await findProject(app, projectHints(req)), new Date(), query.get('all') === '1')),
-    ),
+    route('GET', '/agent/agents', async ({ req, query }) => {
+      const project = await findProject(app, projectHints(req))
+      const { subProjectId } = areaParameter(app, project, query) ?? currentArea(app, project.id, threadOf(req))
+      return ok(listAgents(app, project, new Date(), query.get('all') === '1', subProjectId))
+    }),
 
     route('GET', '/agent/tickets', async ({ req, query }) => {
       const parentKey = parentKeyField({ parentKey: query.get('parent') ?? undefined }) ?? null
@@ -129,16 +176,21 @@ export function agentRoutes(app: App): Route[] {
         throw badRequest('Use scheduled without parent, archived and status')
       }
       const needsProject = parentKey === null && query.get('all') !== '1'
+      if (query.has('subProject') && (!needsProject || query.get('wholeProject') === '1')) {
+        throw badRequest('Use subProject without parent, all and wholeProject')
+      }
       const project = needsProject ? await findProject(app, projectHints(req)) : null
+      const subProjectId = project ? listedArea(app, project, threadOf(req), query) : undefined
       const tags = query.getAll('tag')
       const priorities = priorityFilter(query)
       const limit = numberParameter(query, 'limit', MAX_LIMIT) ?? DEFAULT_LIMIT
       if (isScheduled) {
-        return ok(listScheduled(app, actorOf(req), { projectId: project?.id ?? null, priorities, tags, limit }))
+        return ok(listScheduled(app, actorOf(req), { projectId: project?.id ?? null, subProjectId, priorities, tags, limit }))
       }
       return ok(
         listTickets(app, actorOf(req), {
           projectId: project?.id ?? null,
+          subProjectId,
           parentKey,
           statuses: statusFilter(query),
           priorities,
@@ -153,9 +205,11 @@ export function agentRoutes(app: App): Route[] {
       const actor = actorOf(req)
       const fields = await body()
       const parentKey = parentKeyField(fields) ?? null
+      const projectId = await projectOfNewTicket(app, projectHints(req), parentKey)
       const ticket = createTicket(app, actor, {
         clientId: null,
-        projectId: await projectOfNewTicket(app, projectHints(req), parentKey),
+        projectId,
+        subProjectId: namedAreaField(app, projectId, fields),
         parentKey,
         title: lineField(fields, 'title', LIMITS.title),
         description: optionalText(fields, 'description', LIMITS.description) ?? '',
@@ -168,9 +222,12 @@ export function agentRoutes(app: App): Route[] {
       })
       return created(ticket)
     }),
-    route('PATCH', '/agent/tickets/:key', async ({ req, params, body }) =>
-      ok(editTicket(app, actorOf(req), params[0]!, ticketChanges(await body()))),
-    ),
+    route('PATCH', '/agent/tickets/:key', async ({ req, params, body }) => {
+      const fields = await body()
+      const subProjectId = namedAreaField(app, ticketByKey(app, params[0]!).project_id, fields)
+      const changes = { ...ticketChanges(fields), ...(subProjectId === undefined ? {} : { subProjectId }) }
+      return ok(editTicket(app, actorOf(req), params[0]!, changes))
+    }),
     route('DELETE', '/agent/tickets/:key', ({ req, params, query }) => {
       deleteTicket(app, actorOf(req), params[0]!, deleteOptions(query))
       return noContent()
@@ -359,6 +416,30 @@ function projectHints(req: IncomingMessage): ProjectHints {
 function pathList(value: unknown): string[] {
   if (!Array.isArray(value) || !value.every((path) => typeof path === 'string')) throw new Error('not a list')
   return value
+}
+
+/** The explicit part of the project. Undefined if the agent named none. */
+function areaParameter(app: App, project: ProjectRow, query: URLSearchParams): Area | undefined {
+  return query.has('subProject') ? namedArea(app, project.id, query.get('subProject')) : undefined
+}
+
+/** Undefined if the request does not name a sub-project. Null is the main part. */
+function namedAreaField(app: App, projectId: string, fields: Fields): number | null | undefined {
+  const name = subProjectField(fields)
+  return name === undefined ? undefined : namedArea(app, projectId, name).subProjectId
+}
+
+/** The chat and the dispatcher of a sub-project see its tickets, all others the ones of the whole project. */
+function listedArea(
+  app: App,
+  project: ProjectRow,
+  threadId: string | null,
+  query: URLSearchParams,
+): number | null | undefined {
+  const named = areaParameter(app, project, query)
+  if (named) return named.subProjectId
+  const own = threadId === null || query.get('wholeProject') === '1' ? undefined : areaOfOrchestrator(app, threadId)
+  return own?.projectId === project.id ? (own.subProjectId ?? undefined) : undefined
 }
 
 function statusFilter(query: URLSearchParams): Status[] | null {

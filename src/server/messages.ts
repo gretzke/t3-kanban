@@ -78,10 +78,12 @@ export function boardMessage(
   { urgent, tickets, comments }: BoardNews,
   ref: string,
   end: End = TO_CHAT,
+  /** The sub-project of the news if the main orchestrator gets them in its place. */
+  subProject: string | null = null,
 ): string {
   const urgentKeys = [...urgent, ...tickets.filter(({ priority }) => priority === 'urgent')].map(({ key }) => key)
   const parts = urgentKeys.length > 0 ? [urgentLine(urgentKeys)] : []
-  parts.push(`New on the kanban board of ${projectLabel}.`)
+  parts.push(`New on the kanban board of ${projectLabel}.${inPlaceOf(subProject)}`)
   if (urgent.length > 0) {
     const lines = urgent.map((ticket) => `${nameOf(ticket)} (${STATUS_LABELS[ticket.status].toLowerCase()})`)
     parts.push(['The user made these tickets urgent:', ...lines].join('\n'))
@@ -107,6 +109,12 @@ export function boardMessage(
     `Read a ticket with \`${cmd} show <KEY>\`. The kanban board sent this message for the user.\n${endLines(cmd, end)}\nReference: ${ref}`,
   )
   return parts.join('\n\n')
+}
+
+/** The second line of a message that the main orchestrator gets for a sub-project. */
+function inPlaceOf(subProject: string | null): string {
+  if (subProject === null) return ''
+  return `\nThe sub-project ${subProject} has no orchestrator chat now, so you get its messages.`
 }
 
 function urgentLine(keys: string[]): string {
@@ -246,6 +254,73 @@ ${SHORT_END}
 Reference: ${ref}`
 }
 
+/** What a sub-project is responsible for. At least one of both is not empty. */
+export interface Role {
+  name: string
+  responsibility: string
+  /** Relative to the project folder. */
+  folders: string[]
+}
+
+export function roleText({ responsibility, folders }: Pick<Role, 'responsibility' | 'folders'>): string {
+  return [
+    ...(responsibility === '' ? [] : [`Responsible for: ${responsibility}`]),
+    ...(folders.length === 0 ? [] : [`Folders: ${folders.join(', ')}`]),
+  ].join('\n')
+}
+
+/** The first message of an orchestrator chat that somebody ordered. The role is null for the main part of a project. */
+export function orderedChatMessage(cmd: string, label: string, projectLabel: string, role: Role | null, ref: string): string {
+  const start = `The user started this chat on the kanban board. The board registers it as the orchestrator chat of ${label}`
+  const load = 'Do nothing yet. If you have the skills `kanban` and `orchestrator`, load them now.'
+  const parts =
+    role === null
+      ? [`${start}.`, `${load} The board sends you the tickets that wait. \`${cmd} list\` shows all open ones.`]
+      : [
+          `${start}, a sub-project of ${projectLabel}.`,
+          roleText(role),
+          `${load} The board sends you the free tickets in Todo of the sub-project. \`${cmd} list\` shows all open ones, ` +
+            `and \`${cmd} orchestrator\` shows this text again if somebody changes it.`,
+        ]
+  return [...parts, `The kanban board sent this message for the user.\n${SHORT_END}\nReference: ${ref}`].join('\n\n')
+}
+
+/** To an existing chat that the user made the orchestrator of a sub-project on the board. */
+export function roleMessage(cmd: string, label: string, projectLabel: string, role: Role, ref: string, end: End): string {
+  return [
+    `The user made this chat the orchestrator chat of ${label}, a sub-project of ${projectLabel}.`,
+    roleText(role),
+    `\`${cmd} list\` shows its open tickets.`,
+    `${endLines(cmd, end)}\nReference: ${ref}`,
+  ].join('\n\n')
+}
+
+/** To the main orchestrator. The chat is the link or the id of the registered one. */
+export function subProjectMessage(
+  cmd: string,
+  projectLabel: string,
+  role: Role,
+  chat: { thread: string } | 'starting' | null,
+  ref: string,
+  end: End,
+): string {
+  const name = shellWord(role.name)
+  const chatLine =
+    chat === null
+      ? 'It has no orchestrator chat, so you get its tickets.'
+      : chat === 'starting'
+        ? 'The board starts an orchestrator chat for it.'
+        : `Orchestrator chat: ${chat.thread}`
+  return [
+    `${projectLabel} has a new sub-project: ${role.name}`,
+    `${roleText(role)}\n${chatLine}`,
+    `If the responsibility is not exact, change it with \`${cmd} sub-project edit ${name} --responsible-for TEXT\`, and add ` +
+      `folders with \`--folder PATH\`. Read the open tickets with \`${cmd} list\`, and give each one that belongs to ` +
+      `${role.name} to it with \`${cmd} edit KEY --sub-project ${name}\`.`,
+    `The kanban board sent this message once for this sub-project.\n${endLines(cmd, end)}\nReference: ${ref}`,
+  ].join('\n\n')
+}
+
 /** The asker is not null if the answer goes to another thread. The end is null for all other agents. */
 export function answerMessage(
   cmd: string,
@@ -255,6 +330,8 @@ export function answerMessage(
   asker: 'chat' | 'former-chat' | 'dispatcher' | null,
   end: End | null,
   ref: string,
+  /** The sub-project of the thread that asked if the main orchestrator gets the answer in its place. */
+  subProject: string | null = null,
 ): string {
   const askers = {
     chat: 'The orchestrator chat',
@@ -262,7 +339,7 @@ export function answerMessage(
     dispatcher: 'An earlier dispatcher',
   }
   const label = answer.ownWords ? "Answer (the user's own words)" : 'Answer'
-  return `The user answered question ${key} on the kanban board.${asker === null ? '' : `\n\n${askers[asker]} asked this question.`}
+  return `The user answered question ${key} on the kanban board.${inPlaceOf(subProject)}${asker === null ? '' : `\n\n${askers[asker]} asked this question.`}
 
 Question: ${question}
 ${label}: ${answer.text}

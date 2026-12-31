@@ -1,3 +1,4 @@
+import { roleText } from '../server/messages.ts'
 import { lengthText, localTime } from '../shared/time.ts'
 import type {
   AddTagsResult,
@@ -13,6 +14,7 @@ import type {
   LookupTicket,
   Media,
   OrchestratorInfo,
+  OrchestratorState,
   Project,
   Question,
   SearchHit,
@@ -22,6 +24,7 @@ import type {
   StandingEnd,
   StandingRun,
   StandingSummary,
+  SubProject,
   Tag,
   ThreadRef,
   TicketDetail,
@@ -43,7 +46,12 @@ function lineOf(ticket: TicketSummary, parent: string): string {
   const priority = ticket.priority === 'medium' ? '' : ticket.priority
   const tags = ticket.tags.map((tag) => `#${tag}`).join(' ')
   const done = progress ? `${progress.done}/${progress.total} sub-tickets done` : ''
-  return line(key, status, priority, title, tags, startMark(ticket), done, parent, archivedMark(archivedAt !== null))
+  const marks = [startMark(ticket), done, parent, archivedMark(archivedAt !== null)]
+  return line(key, status, priority, title, tags, subProjectMark(ticket), ...marks)
+}
+
+function subProjectMark({ subProject }: TicketSummary): string {
+  return subProject ? `(sub-project ${subProject.name})` : ''
 }
 
 function startMark({ startAt, lateSince }: TicketSummary): string {
@@ -84,6 +92,7 @@ export function ticketText(ticket: TicketDetail): string {
     [
       lineWithoutParent(ticket),
       ticket.standing && workerNote(ticket.standing, 'this ticket'),
+      ticket.subProject && `Sub-project: ${ticket.subProject.name}`,
       parent && `Parent: ${line(parent.key, parent.title)}`,
       `Created by ${authorName(ticket.createdBy)} at ${ticket.createdAt}, updated at ${ticket.updatedAt}`,
       ticket.archivedAt && `Archived: ${ticket.archivedAt}`,
@@ -222,13 +231,57 @@ export function projectList(projects: Project[]): string {
     .join('\n')
 }
 
-export function orchestratorText({ project, orchestrator, isThisThread }: OrchestratorInfo): string {
+/** A project or one of its sub-projects, with the state of its own orchestrator. */
+export type Part = OrchestratorState & { label: string }
+
+/** What the answer is about. */
+export function partOf({ project, subProject }: Pick<OrchestratorInfo, 'project' | 'subProject'>): Part {
+  return subProject ? { ...subProject, label: `${project.label} / ${subProject.name}` } : project
+}
+
+export function orchestratorText(info: OrchestratorInfo): string {
+  const { project, subProject, orchestrator, isThisThread } = info
+  const part = partOf(info)
   const lines = orchestrator
-    ? [`Orchestrator chat of ${project.label}: ${threadName(orchestrator)}${isThisThread ? '  (this chat)' : ''}`]
-    : [`${project.label} has no orchestrator chat. Only the user makes a chat the orchestrator.`]
-  if (project.inactiveOrchestrator) lines.push(inactiveChatLine(project.inactiveOrchestrator, isThisThread))
-  if (project.dispatcher) lines.push(dispatcherLine(project, false))
+    ? [`Orchestrator chat of ${part.label}: ${threadName(orchestrator)}${isThisThread ? '  (this chat)' : ''}`]
+    : [`${part.label} has no orchestrator chat. Only the user makes a chat the orchestrator.`]
+  if (part.inactiveOrchestrator) lines.push(inactiveChatLine(part.inactiveOrchestrator, isThisThread))
+  if (part.dispatcher) lines.push(dispatcherLine(part, false))
+  if (subProject) lines.push(roleText(subProject))
+  else lines.push(...project.subProjects.map((other) => `Sub-project ${other.name}: ${chatNote(other)}`))
   return lines.join('\n')
+}
+
+/** The chat of a sub-project, or who gets its tickets. */
+function chatNote({ orchestrator, inactiveOrchestrator, dispatcher, chatStart }: SubProject): string {
+  if (chatStart === 'starting') return 'the board starts an orchestrator chat for it'
+  if (orchestrator) return threadName(orchestrator)
+  const toMain = 'so the main one gets its tickets'
+  if (!inactiveOrchestrator) return `no orchestrator chat, ${toMain}`
+  if (inactiveOrchestrator.reason === 'settled') return `the orchestrator chat is settled in T3 Code, ${toMain}`
+  const chat = 'the orchestrator chat is archived or deleted in T3 Code'
+  if (dispatcher?.hasHandedOver) return `${chat}, and the board keeps its messages for the next dispatcher`
+  return dispatcher && !dispatcher.lost ? `${chat}, and its dispatcher works on` : `${chat}, ${toMain}`
+}
+
+export function subProjectList(subProjects: SubProject[]): string {
+  return subProjects.length === 0 ? 'No sub-projects.' : subProjects.map(subProjectLine).join('\n')
+}
+
+export function subProjectLine(subProject: SubProject): string {
+  const { backlog, todo, in_progress: inProgress, review } = subProject.counts
+  const open = backlog + todo + inProgress + review
+  return line(subProject.name, chatNote(subProject), `${open} open ${open === 1 ? 'ticket' : 'tickets'}`)
+}
+
+export function subProjectText(subProject: SubProject): string {
+  const { name, dispatcher } = subProject
+  return [
+    `Sub-project: ${name}`,
+    roleText(subProject),
+    `Orchestrator chat: ${chatNote(subProject)}`,
+    dispatcher ? dispatcherLine({ ...subProject, label: name }, false) : 'Dispatcher: none',
+  ].join('\n')
 }
 
 function inactiveChatLine(chat: NonNullable<Project['inactiveOrchestrator']>, isThisThread: boolean): string {
@@ -249,8 +302,8 @@ const LOSSES = {
   handed_over: 'it handed over, and the next one is not registered yet',
 } as const
 
-function dispatcherLine(project: Project, isThisThread: boolean, handedOverAt: string | null = null): string {
-  const { label, dispatcher, inactiveOrchestrator } = project
+function dispatcherLine(part: Part, isThisThread: boolean, handedOverAt: string | null = null): string {
+  const { label, dispatcher, inactiveOrchestrator } = part
   if (!dispatcher) {
     return `${label} has no dispatcher.${inactiveOrchestrator ? '' : ' The messages of the board go to the orchestrator chat.'}`
   }
@@ -263,11 +316,24 @@ function dispatcherLine(project: Project, isThisThread: boolean, handedOverAt: s
   )
 }
 
-export function dispatcherText({ project, isThisThread, handedOverAt, messages }: DispatcherInfo): string {
-  const isChatSettled = project.inactiveOrchestrator?.reason === 'settled'
+const SETTLED_MAIN = 'The board keeps all messages until the user reopens it.'
+const SETTLED_PART =
+  'Its tickets go to the main orchestrator, and its messages to the dispatcher wait until the user reopens it.'
+
+/** Why the dispatcher gets nothing now. */
+function waitNote(info: DispatcherInfo): string | false {
+  const { chatStart, inactiveOrchestrator } = partOf(info)
+  if (chatStart === 'starting') return 'The board starts an orchestrator chat. All messages wait for the new chat.'
+  if (inactiveOrchestrator?.reason !== 'settled') return false
+  return `The orchestrator chat is settled in T3 Code. ${info.subProject ? SETTLED_PART : SETTLED_MAIN}`
+}
+
+export function dispatcherText(info: DispatcherInfo): string {
+  const { isThisThread, handedOverAt, messages } = info
+  const part = partOf(info)
   const head = [
-    dispatcherLine(project, isThisThread, handedOverAt),
-    isChatSettled && 'The orchestrator chat is settled in T3 Code. The board keeps all messages until the user reopens it.',
+    dispatcherLine(part, isThisThread, handedOverAt),
+    waitNote(info),
   ]
     .filter(Boolean)
     .join('\n')

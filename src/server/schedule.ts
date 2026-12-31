@@ -1,5 +1,5 @@
 import type { App } from './app.ts'
-import { ensureChat } from './chat.ts'
+import { ensureChat, followStarts } from './chat.ts'
 import { messageOf } from './errors.ts'
 import { addTicketItem, factsOf, lastMessageState, refreshWaitingStarts } from './outbox.ts'
 import { projectById } from './projects.ts'
@@ -14,7 +14,7 @@ import {
   startsOfProject,
   type StartRow,
 } from './starts.ts'
-import { RANK, reportTicket, SELECT_TICKET, startTicket, type TicketRow } from './tickets.ts'
+import { RANK, reportTicket, SELECT_TICKET, startTicket, ticketById, type TicketRow } from './tickets.ts'
 
 /*
  * Tickets with a start time. At that time a ticket moves to Todo, and the outbox tells the orchestrator chat.
@@ -61,6 +61,9 @@ export function createSchedule(app: App): Schedule {
     if (isFollowing) return
     isFollowing = true
     try {
+      const seen = new Set<number>()
+      const hasStopped = () => isStopped
+      await followStarts(app, seen, hasStopped)
       const projects = projectsWithStarts(app)
       for (const id of projects) await guarded(app, id, () => followProject(app, id, time))
       for (const id of projects) {
@@ -69,6 +72,8 @@ export function createSchedule(app: App): Schedule {
           if (refreshWaitingStarts(app, id)) await ensureChat(app, id)
         })
       }
+      // Somebody can have ordered a chat in the meantime, and such a check does not run twice at a time.
+      await followStarts(app, seen, hasStopped)
     } finally {
       isFollowing = false
     }
@@ -143,7 +148,7 @@ function followStart(app: App, start: StartRow, time: Date): void {
   const step = stepOf(facts, time)
   applyStep(app, start.ticket_id, step)
   if (step === 'send') {
-    addTicketItem(app, { id: start.ticket_id, project_id: start.project_id })
+    addTicketItem(app, ticketById(app, start.ticket_id)!)
     // The change event also wakes the outbox.
     reportTicket(app, { id: start.ticket_id, key: start.key })
   }

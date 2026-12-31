@@ -469,6 +469,68 @@ export const MIGRATIONS = [
     WHERE orchestrator_thread_id IS NOT NULL
     ON CONFLICT (thread_id) DO UPDATE SET chat_of = excluded.chat_of;
   `,
+  `
+  -- A part of a project with its own orchestrator chat. A deleted one keeps its row, so that nothing that belonged to it
+  -- becomes a part of the project without a sub-project.
+  CREATE TABLE sub_projects (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id TEXT NOT NULL REFERENCES projects(id),
+    name TEXT NOT NULL,
+    responsibility TEXT NOT NULL DEFAULT '',
+    -- Relative to the project folder.
+    folders_json TEXT NOT NULL DEFAULT '[]',
+    orchestrator_thread_id TEXT,
+    dispatcher_thread_id TEXT,
+    client_id TEXT UNIQUE,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    deleted_at TEXT,
+    CHECK (deleted_at IS NULL OR (orchestrator_thread_id IS NULL AND dispatcher_thread_id IS NULL))
+  );
+  CREATE UNIQUE INDEX sub_projects_name ON sub_projects(project_id, name COLLATE NOCASE) WHERE deleted_at IS NULL;
+  -- A sub-ticket has the sub-project of its parent.
+  ALTER TABLE tickets ADD COLUMN sub_project_id INTEGER REFERENCES sub_projects(id)
+    CHECK (sub_project_id IS NULL OR parent_id IS NULL);
+  CREATE INDEX tickets_sub_project ON tickets(sub_project_id) WHERE sub_project_id IS NOT NULL;
+  -- The part of the project that the message is about. Null is the main part.
+  ALTER TABLE messages ADD COLUMN sub_project_id INTEGER REFERENCES sub_projects(id);
+  -- The part of the project whose chat or dispatcher got the last attempt.
+  ALTER TABLE messages ADD COLUMN receiver_sub_project_id INTEGER REFERENCES sub_projects(id);
+  -- SQLite cannot change the check of a column.
+  ALTER TABLE messages ADD COLUMN new_news TEXT
+    CHECK (new_news IN ('tickets', 'starts', 'stalls', 'notes', 'loss', 'sub_project', 'role'));
+  UPDATE messages SET new_news = news;
+  ALTER TABLE messages DROP COLUMN news;
+  ALTER TABLE messages RENAME COLUMN new_news TO news;
+  -- The worker looks for old ones after a ticket got another receiver.
+  CREATE INDEX messages_failed ON messages(id) WHERE state = 'failed';
+  -- 1 for an announcement that exists because the receiver changed.
+  ALTER TABLE message_items ADD COLUMN is_moved INTEGER NOT NULL DEFAULT 0;
+  -- 1 if nobody wants this news from this message any more.
+  ALTER TABLE message_items ADD COLUMN is_obsolete INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE dispatchers ADD COLUMN sub_project_id INTEGER REFERENCES sub_projects(id);
+  -- With chat_of the part of the project whose orchestrator chat this thread is or was.
+  ALTER TABLE threads ADD COLUMN chat_sub_project_id INTEGER REFERENCES sub_projects(id);
+  -- Each try or order to start an orchestrator chat. One at a time for each part of a project.
+  CREATE TABLE new_chat_starts (
+    id INTEGER PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id),
+    sub_project_id INTEGER REFERENCES sub_projects(id),
+    ref TEXT NOT NULL UNIQUE,
+    title TEXT NOT NULL DEFAULT 'Orchestrator',
+    state TEXT NOT NULL CHECK (state IN ('requested', 'starting', 'started', 'failed', 'dropped')),
+    -- A due ticket, or who ordered the chat.
+    origin TEXT NOT NULL DEFAULT 'due' CHECK (origin IN ('due', 'user', 'agent')),
+    -- For a requested one the time of the order.
+    attempt_at TEXT NOT NULL
+  );
+  INSERT INTO new_chat_starts (id, project_id, ref, state, attempt_at)
+    SELECT id, project_id, ref, state, attempt_at FROM chat_starts;
+  DROP TABLE chat_starts;
+  ALTER TABLE new_chat_starts RENAME TO chat_starts;
+  CREATE UNIQUE INDEX chat_starts_open ON chat_starts(project_id, COALESCE(sub_project_id, 0))
+    WHERE state IN ('requested', 'starting');
+  `,
 ]
 
 export async function openDatabase(home: string, migrations: string[] = MIGRATIONS): Promise<Db> {

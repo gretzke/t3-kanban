@@ -69,6 +69,14 @@ export const LIMITS = {
   /** More than a ticket can have, because the form lets the user add more. */
   draftTags: 1000,
   draftFiles: 1000,
+  subProjectName: 60,
+  responsibility: 5000,
+  folders: 50,
+  folder: 1000,
+  /** Subfolders in one answer of GET /api/projects/:id/folders. */
+  listedFolders: 500,
+  /** For each project. */
+  subProjects: 20,
 } as const
 
 /** For the fields that a new standing task does not name. The config has the others. */
@@ -94,7 +102,37 @@ export interface ThreadRef {
   title: string | null
 }
 
-export interface Project {
+/** Who gets the messages of the main part of a project or of a sub-project. */
+export interface OrchestratorState {
+  /** The chat that gets new Todo tickets and comments of the user. Null also if it does not count now. */
+  orchestrator: ThreadRef | null
+  /** The registered chat while it does not count: settled in T3 Code, or archived or deleted (gone). */
+  inactiveOrchestrator: (ThreadRef & { reason: 'settled' | 'gone' }) | null
+  /** The agent below that chat that gets the messages in its place. While it is lost, or after it handed over, the board keeps them. */
+  dispatcher: (ThreadRef & { lost: DispatcherLoss | null; hasHandedOver?: true }) | null
+  /** A chat that the user or an agent ordered. failed until the next order, a chosen chat, or 24 hours. */
+  chatStart: 'starting' | 'failed' | null
+}
+
+/** A part of a project with its own orchestrator chat. Without one the main orchestrator gets its messages. */
+export interface SubProject extends OrchestratorState {
+  id: number
+  name: string
+  /** Empty if only the folders say it. */
+  responsibility: string
+  /** Relative to the project folder, for example apps/web. */
+  folders: string[]
+  /** As Project.counts, only of its tickets. */
+  counts: Record<Status, number>
+}
+
+export interface SubProjectRef {
+  id: number
+  name: string
+}
+
+/** The fields of OrchestratorState are those of the main part, which has the tickets without a sub-project. */
+export interface Project extends OrchestratorState {
   id: string
   /** First part of the ticket keys, for example DEMO. */
   prefix: string
@@ -108,15 +146,11 @@ export interface Project {
    * not Done and not archived. The archive always shows it.
    */
   hidden: boolean
-  /** The chat that gets new Todo tickets and comments of the user. Null also if it does not count now. */
-  orchestrator: ThreadRef | null
-  /** The registered chat while it does not count: settled in T3 Code, or archived or deleted (gone). */
-  inactiveOrchestrator: (ThreadRef & { reason: 'settled' | 'gone' }) | null
-  /** The agent below that chat that gets the messages in its place. While it is lost, the board keeps them. */
-  dispatcher: (ThreadRef & { lost: DispatcherLoss | null }) | null
   lastUsedAt: string | null
-  /** The numbers of the columns, so without archived tickets and without sub-tickets. */
+  /** The numbers of the columns, so without archived tickets and without sub-tickets. With those of the sub-projects. */
   counts: Record<Status, number>
+  /** By name. */
+  subProjects: SubProject[]
 }
 
 export interface DispatcherLoss {
@@ -176,6 +210,8 @@ export interface Progress {
 export interface TicketSummary {
   key: string
   projectId: string
+  /** Null for the main part. A sub-ticket always has the one of its parent. */
+  subProject: SubProjectRef | null
   /** Null for a top-level ticket. */
   parent: TicketRef | null
   /** Sub-tickets in Done, and all of them. Null without sub-tickets. */
@@ -443,6 +479,8 @@ export interface DraftContent {
   description: string
   /** Empty if none is chosen. */
   projectId: string
+  /** Missing for the main part. It can name a sub-project that was deleted. */
+  subProjectId?: number
   parentKey: string | null
   status: Status
   priority: Priority
@@ -576,6 +614,8 @@ export interface CreateTicketBody {
   /** UUID, one for each intent. A repeated request returns the first result. */
   clientId: string
   projectId: string
+  /** Missing for the main part. A sub-ticket has the one of its parent. */
+  subProjectId?: number
   /** The parent must be in the same project. */
   parentKey?: string
   title: string
@@ -590,6 +630,34 @@ export interface CreateTicketBody {
   mediaIds?: string[]
   /** The draft that becomes the ticket. It disappears together with the creation. */
   draft?: { id: string; version: number }
+}
+
+/** POST /api/projects/:id/sub-projects */
+export interface CreateSubProjectBody {
+  /** UUID, one for each intent. A repeated request returns the first result. */
+  clientId: string
+  name: string
+  /** The text or a folder is necessary. */
+  responsibility?: string
+  /** Relative to the project folder. */
+  folders?: string[]
+  /** Default: new. The board starts the chat and registers it. Null: no chat, so the main orchestrator gets the tickets. */
+  chat?: 'new' | { threadId: string } | null
+}
+
+/** PATCH /api/sub-projects/:id */
+export interface EditSubProjectBody {
+  name?: string
+  responsibility?: string
+  /** The whole list. */
+  folders?: string[]
+}
+
+/** GET /api/projects/:id/folders?path=. The direct subfolders by name, without hidden ones. An empty path is the project folder. */
+export interface FolderList {
+  path: string
+  /** Relative to the project folder, for example apps/web. */
+  folders: string[]
 }
 
 /** PUT /api/drafts/:id. The answer has version 0 and no files if the files are gone and nothing else is in the draft. */
@@ -609,6 +677,8 @@ export interface EditTicketBody {
   description?: string
   /** Null makes it a top-level ticket. */
   parentKey?: string | null
+  /** Null is the main part of the project. Not for a sub-ticket, because it always has the one of its parent. */
+  subProjectId?: number | null
   /** Null removes the start time. */
   startAt?: string | null
   priority?: Priority
@@ -751,10 +821,16 @@ export interface RegisterOrchestratorBody {
   replace?: boolean
   /** The user said in this chat that it is the orchestrator now. Only the registered chat itself needs no such word. */
   userAsked?: boolean
+  /** Name of the sub-project. Missing or null for the main part. A new name creates it, and then it needs the text or a folder. */
+  subProject?: string | null
+  responsibility?: string
+  folders?: string[]
 }
 
 export interface OrchestratorInfo {
   project: Project
+  /** The part of the project that the other fields are about. Null for the main part. */
+  subProject: SubProject | null
   orchestrator: ThreadRef | null
   /** The calling thread is the registered chat, also while it does not count. */
   isThisThread: boolean
@@ -781,6 +857,8 @@ export interface DispatcherNote {
 
 export interface DispatcherInfo {
   project: Project
+  /** The part of the project that the other fields are about. Null for the main part. */
+  subProject: SubProject | null
   /** The calling thread is the dispatcher. */
   isThisThread: boolean
   /** When the dispatcher handed over. The board keeps the messages until the next one registers. */

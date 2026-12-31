@@ -97,18 +97,18 @@ export class T3Cli {
   }
 
   waitForOldSend(threadId: string, startedAt: string): Promise<void> {
-    return this.#waitForOld(`thread send ${threadId} - --json`, startedAt)
+    return this.#waitForOld(endingWith(`thread send ${threadId} - --json`), startedAt)
   }
 
   waitForOldStart(projectId: string, title: string, startedAt: string): Promise<void> {
-    return this.#waitForOld(`thread start --title ${title} --json ${projectId} -`, startedAt)
+    return this.#waitForOld(endingWith(`thread start --title ${title} --json ${projectId} -`), startedAt)
   }
 
   /** Waits for a call that a killed server left behind. After the time of a call it stops the process. */
-  async #waitForOld(commandEnd: string, startedAt: string): Promise<void> {
+  async #waitForOld(command: RegExp, startedAt: string): Promise<void> {
     const deadline = Date.parse(startedAt) + this.#config.timing.t3CallMs
     for (;;) {
-      const left = (await listProcesses()).filter(({ command }) => command.endsWith(commandEnd))
+      const left = (await listProcesses()).filter((process) => command.test(process.command))
       if (left.length === 0) return
       if (Date.now() >= deadline) left.forEach(({ pid }) => sendSignal(pid, 'SIGKILL'))
       await sleep(OLD_PROCESS_CHECK_MS)
@@ -273,6 +273,12 @@ export class T3Cli {
       child.on('close', end)
     })
   }
+}
+
+/** ps can show characters outside of ASCII in another way, so each run of them in the command matches any characters. */
+function endingWith(command: string): RegExp {
+  const parts = command.split(/[^\x20-\x7e]+/).map((part) => part.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&'))
+  return new RegExp(`${parts.join('.*')}$`)
 }
 
 function startedThread(output: unknown): { threadId: string } {

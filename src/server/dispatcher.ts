@@ -1,12 +1,24 @@
 import type { DispatcherInfo, HandOverInfo } from '../shared/types.ts'
 import { busyAgentsBelow } from './agents.ts'
 import { requireThread, type Actor, type App } from './app.ts'
+import {
+  areaOfCaller,
+  areaOfOrchestrator,
+  areasOfProject,
+  isDeleted,
+  isSameArea,
+  logFieldsOf,
+  mainPart,
+  saveAreaThreads,
+  type Area,
+  type AreaId,
+} from './areas.ts'
 import { now } from './db.ts'
 import { AppError, conflict } from './errors.ts'
 import { currentDispatcher, hasHandedOver, insertDispatcher, reportReceivers, saveLoss } from './losses.ts'
 import { handOverText } from './messages.ts'
 import { addNote, isSendingTo, lastNotes, makeBoardMessagesDue, refreshChats } from './outbox.ts'
-import { projectById, projectLabel, projectView, threadRef, type ProjectRow } from './projects.ts'
+import { areaLabel, projectLabel, projectView, subProjectIn, threadRef, type ProjectRow } from './projects.ts'
 
 /**
  * The background agent below the orchestrator chat that gets the messages of the board in its place, so that only the
@@ -17,76 +29,106 @@ const MAX_NOTES = 10
 const MAX_AGENTS = 5
 const UNREADABLE = 'The board cannot read the threads of T3 Code'
 
-export function dispatcherInfo(app: App, project: ProjectRow, threadId: string | null): DispatcherInfo {
+/** Without an area the one of the thread. */
+export function dispatcherInfo(app: App, project: ProjectRow, threadId: string | null, named?: AreaId): DispatcherInfo {
   // The user can have reopened or settled the chat a moment ago.
   refreshChats(app)
   const view = projectView(app, project.id)
-  const dispatcher = view.dispatcher && currentDispatcher(app, view.dispatcher.id)
+  const area = named ?? currentArea(app, project.id, threadId)
+  const subProject = subProjectIn(view, area.subProjectId)
+  const { dispatcher: ref } = subProject ?? view
+  const dispatcher = ref && currentDispatcher(app, ref.id)
   return {
     project: view,
-    isThisThread: view.dispatcher !== null && view.dispatcher.id === threadId,
+    subProject,
+    isThisThread: ref !== null && ref.id === threadId,
     handedOverAt: dispatcher?.lost_reason === 'handed_over' ? dispatcher.lost_since : null,
-    messages: lastNotes(app, project.id, MAX_NOTES),
+    messages: lastNotes(app, area, MAX_NOTES),
   }
+}
+
+/** The area of the caller. The main part in place of a deleted sub-project. */
+export function currentArea(app: App, projectId: string, threadId: string | null): AreaId {
+  const area = areaOfCaller(app, projectId, threadId)
+  return isDeleted(app, area) ? mainPart(projectId) : area
+}
+
+/** The area of the chat, of the dispatcher or of one that handed over, in the transaction of the caller. */
+function ownArea(app: App, project: ProjectRow, threadId: string): Area {
+  const area = areaOfCaller(app, project.id, threadId)
+  if (isDeleted(app, area)) throw conflict(`The sub-project ${area.name} was deleted.`)
+  return area
 }
 
 export function registerDispatcher(app: App, actor: Actor, project: ProjectRow, replace: boolean): DispatcherInfo {
   const threadId = requireThread(actor)
   app.db.tx(() => {
-    const label = projectLabel(app, project.id)
-    const { orchestrator_thread_id: chatId, dispatcher_thread_id: registered } = projectById(app, project.id)
-    if (chatId === null) throw conflict(`${label} has no orchestrator chat. Only the user makes a chat the orchestrator.`)
-    const buffers = buffersAbove(app, label, threadId, chatId)
+    const { area, buffers } = areaAbove(app, project, threadId)
+    const { dispatcher: registered } = area
     // The setup of a dispatcher does not use --replace, so two that start at the same time do not take turns.
     const isNeeded = registered !== null && currentDispatcher(app, registered)!.lost_reason === null
     if (isNeeded && registered !== threadId && !replace) {
       throw conflict(
-        `${label} already has a dispatcher: ${threadRef(app, registered).link ?? registered}. ` +
+        `${areaLabel(app, area)} already has a dispatcher: ${threadRef(app, registered).link ?? registered}. ` +
           'Use --replace only if this agent takes over.',
       )
     }
-    insertDispatcher(app, project.id, threadId, buffers)
-    saveDispatcher(app, project.id, threadId)
+    const before = areaOfOrchestrator(app, threadId)
+    if (before?.dispatcher === threadId && !isSameArea(before, area)) saveDispatcher(app, before, null)
+    insertDispatcher(app, area, threadId, buffers)
+    saveDispatcher(app, area, threadId)
   })
   return dispatcherInfo(app, project, threadId)
 }
 
-function buffersAbove(app: App, label: string, threadId: string, chatId: string): string[] {
-  const buffers = app.t3db.threadsAbove(threadId, chatId)
-  if (buffers === null) throw new AppError('unavailable', UNREADABLE)
-  if (buffers === 'outside') {
-    throw forbidden(`Only an agent below the orchestrator chat of ${label} can be its dispatcher.`)
+/** The area of the nearest registered chat above the thread, and the agents between them. */
+function areaAbove(app: App, project: ProjectRow, threadId: string): { area: Area; buffers: string[] } {
+  const areas = areasOfProject(app, project.id).filter(({ chat }) => chat !== null)
+  const label = projectLabel(app, project.id)
+  if (areas.length === 0) throw conflict(`${label} has no orchestrator chat. Only the user makes a chat the orchestrator.`)
+  const found = areas.flatMap((area) => {
+    const buffers = app.t3db.threadsAbove(threadId, area.chat!)
+    if (buffers === null) throw new AppError('unavailable', UNREADABLE)
+    return buffers === 'outside' ? [] : [{ area, buffers }]
+  })
+  const nearest = found.sort((a, b) => a.buffers.length - b.buffers.length)[0]
+  if (!nearest) {
+    throw forbidden(
+      areas.length === 1
+        ? `Only an agent below the orchestrator chat of ${areaLabel(app, areas[0]!)} can be its dispatcher.`
+        : `Only an agent below an orchestrator chat of ${label} can be a dispatcher.`,
+    )
   }
-  if (buffers.length === 0) {
+  if (nearest.buffers.length === 0) {
     throw forbidden(
       'This agent is directly below the orchestrator chat, so each of its turns would wake that chat. ' +
         'Start the dispatcher through a buffer agent.',
     )
   }
-  return buffers
+  return nearest
 }
 
 /** The orchestrator chat gets the messages again. */
 export function removeDispatcher(app: App, actor: Actor, project: ProjectRow): DispatcherInfo {
   const threadId = requireThread(actor)
   app.db.tx(() => {
-    const label = projectLabel(app, project.id)
-    const { orchestrator_thread_id: chatId, dispatcher_thread_id: registered } = projectById(app, project.id)
-    if (threadId !== chatId && threadId !== registered) {
+    const area = ownArea(app, project, threadId)
+    const label = areaLabel(app, area)
+    if (threadId !== area.chat && threadId !== area.dispatcher) {
       throw forbidden(`Only the orchestrator chat or the dispatcher of ${label} can remove the dispatcher.`)
     }
-    if (registered === null) throw conflict(`${label} has no dispatcher.`)
-    saveDispatcher(app, project.id, null)
+    if (area.dispatcher === null) throw conflict(`${label} has no dispatcher.`)
+    saveDispatcher(app, area, null)
   })
   return dispatcherInfo(app, project, threadId)
 }
 
 /** In the transaction of the caller. */
-function saveDispatcher(app: App, projectId: string, threadId: string | null): void {
-  app.db.run('UPDATE projects SET dispatcher_thread_id = ? WHERE id = ?', threadId, projectId)
-  makeBoardMessagesDue(app, projectId)
+function saveDispatcher(app: App, area: Area, threadId: string | null): void {
+  saveAreaThreads(app, area, area.chat, threadId)
+  makeBoardMessagesDue(app, area.projectId)
   reportReceivers(app)
-  app.log('info', 'dispatcher.changed', { project: projectId, thread: threadId })
+  app.log('info', 'dispatcher.changed', { ...logFieldsOf(area), thread: threadId })
 }
 
 /**
@@ -97,10 +139,9 @@ function saveDispatcher(app: App, projectId: string, threadId: string | null): v
 export function handOver(app: App, actor: Actor, project: ProjectRow): HandOverInfo {
   const threadId = requireThread(actor)
   app.db.tx(() => {
-    if (projectById(app, project.id).dispatcher_thread_id !== threadId) {
-      throw forbidden(`Only the dispatcher of ${projectLabel(app, project.id)} can hand over.`)
-    }
-    if (hasHandedOver(app, project.id, threadId)) return
+    const area = ownArea(app, project, threadId)
+    if (area.dispatcher !== threadId) throw forbidden(`Only the dispatcher of ${areaLabel(app, area)} can hand over.`)
+    if (hasHandedOver(app, area, threadId)) return
     checkNothingOpen(app, threadId)
     saveLoss(app, threadId, { reason: 'handed_over', since: now(), runId: null })
   })
@@ -134,15 +175,15 @@ function checkNothingOpen(app: App, threadId: string): void {
 export function sendNote(app: App, actor: Actor, project: ProjectRow, body: string): DispatcherInfo {
   const threadId = requireThread(actor)
   app.db.tx(() => {
-    const label = projectLabel(app, project.id)
-    const { orchestrator_thread_id: chatId, dispatcher_thread_id: registered } = projectById(app, project.id)
-    const isFromDispatcher = threadId !== chatId
-    if (isFromDispatcher && !hasHandedOver(app, project.id, threadId)) {
+    const area = ownArea(app, project, threadId)
+    const label = areaLabel(app, area)
+    const isFromDispatcher = threadId !== area.chat
+    if (isFromDispatcher && !hasHandedOver(app, area, threadId)) {
       throw forbidden(`Only the orchestrator chat of ${label} can send a message to the dispatcher.`)
     }
     // The note of a dispatcher that handed over then goes to the chat.
-    if (registered === null && !isFromDispatcher) throw conflict(`${label} has no dispatcher.`)
-    addNote(app, project.id, body, isFromDispatcher)
+    if (area.dispatcher === null && !isFromDispatcher) throw conflict(`${label} has no dispatcher.`)
+    addNote(app, area, body, isFromDispatcher)
     // The change event wakes the outbox.
     app.db.changed('projects')
   })

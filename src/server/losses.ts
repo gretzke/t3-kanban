@@ -1,4 +1,5 @@
 import type { App } from './app.ts'
+import { areaOf, isDispatcherNow, type AreaId } from './areas.ts'
 import type { Timing } from './config.ts'
 import { now } from './db.ts'
 import type { Stall } from './stalls.ts'
@@ -22,7 +23,7 @@ export interface Loss {
   runId: string | null
 }
 
-/** A thread that is or was the dispatcher of a project. */
+/** A thread that is or was the dispatcher of an area. */
 export interface DispatcherRow {
   thread_id: string
   project_id: string
@@ -43,10 +44,10 @@ export interface DispatcherTree {
   members: Set<string>
 }
 
-/** Undefined if the thread is not the dispatcher of a project now. */
+/** Undefined if the thread is not the dispatcher of an area now. */
 export function currentDispatcher(app: App, threadId: string): DispatcherRow | undefined {
   return app.db.get<DispatcherRow>(
-    `SELECT d.* FROM dispatchers d JOIN projects p ON p.dispatcher_thread_id = d.thread_id WHERE d.thread_id = ?`,
+    `SELECT * FROM dispatchers WHERE thread_id = ? AND ${isDispatcherNow('dispatchers.thread_id')}`,
     threadId,
   )
 }
@@ -62,11 +63,13 @@ export function isShown(reason: LossReason | null, alertId: number | null): bool
 }
 
 /** Also for one that was replaced since then. */
-export function hasHandedOver(app: App, projectId: string, threadId: string): boolean {
+export function hasHandedOver(app: App, area: AreaId, threadId: string): boolean {
   const row = app.db.get(
-    `SELECT 1 FROM dispatchers WHERE thread_id = ? AND project_id = ? AND lost_reason = 'handed_over'`,
+    `SELECT 1 FROM dispatchers
+     WHERE thread_id = ? AND project_id = ? AND sub_project_id IS ? AND lost_reason = 'handed_over'`,
     threadId,
-    projectId,
+    area.projectId,
+    area.subProjectId,
   )
   return row !== undefined
 }
@@ -77,20 +80,25 @@ export function isDispatcher(app: App, threadId: string): boolean {
 }
 
 /** In the transaction of the caller. A thread that registers again has no loss any more. */
-export function insertDispatcher(app: App, projectId: string, threadId: string, buffers: string[]): void {
+export function insertDispatcher(app: App, area: AreaId, threadId: string, buffers: string[]): void {
   app.db.run(
-    `INSERT OR REPLACE INTO dispatchers (thread_id, project_id, buffers_json, registered_at) VALUES (?, ?, ?, ?)`,
+    `INSERT OR REPLACE INTO dispatchers (thread_id, project_id, sub_project_id, buffers_json, registered_at)
+     VALUES (?, ?, ?, ?, ?)`,
     threadId,
-    projectId,
+    area.projectId,
+    area.subProjectId,
     JSON.stringify(buffers),
     now(),
   )
 }
 
-export function treeOf(app: App, projectId: string): DispatcherTree {
-  const project = app.db.get<{ id: string | null }>('SELECT dispatcher_thread_id AS id FROM projects WHERE id = ?', projectId)
-  const rows = app.db.all<DispatcherRow>('SELECT * FROM dispatchers WHERE project_id = ?', projectId)
-  const dispatcher = project?.id ?? null
+export function treeOf(app: App, { projectId, subProjectId }: AreaId): DispatcherTree {
+  const { dispatcher } = areaOf(app, projectId, subProjectId)
+  const rows = app.db.all<DispatcherRow>(
+    'SELECT * FROM dispatchers WHERE project_id = ? AND sub_project_id IS ?',
+    projectId,
+    subProjectId,
+  )
   const buffers = new Set(rows.flatMap((row) => JSON.parse(row.buffers_json) as string[]))
   // An earlier dispatcher can start the next one and then take over again.
   if (dispatcher !== null) buffers.delete(dispatcher)
