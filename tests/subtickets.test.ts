@@ -103,7 +103,7 @@ test('the migration keeps all rows, makes a backup and leaves a clean database',
 
   const db = await openDatabase(home)
   const after = rowsOf(db)
-  const added = { parent_id: null, start_at: null, priority: 'medium', standing_id: null, standing_version: null }
+  const added = { parent_id: null, start_at: null, priority: 'medium', standing_id: null, standing_version: null, draft_id: null }
   before.tickets = before.tickets!.map((row) => ({ ...(row as object), ...added }))
   for (const table of ['questions', 'notifications']) {
     before[table] = before[table]!.map((row) => ({ ...(row as object), standing_id: null }))
@@ -111,7 +111,7 @@ test('the migration keeps all rows, makes a backup and leaves a clean database',
   before.message_items = before.message_items!.map((row) => ({ ...(row as object), is_change: 0 }))
   before.messages = before.messages!.map((row, index) => ({ ...(row as object), news: index === 0 ? 'tickets' : null, body: null, from_dispatcher: 0 }))
   before.projects = before.projects!.map((row) => ({ ...(row as object), dispatcher_thread_id: null }))
-  Object.assign(before, { starts: [], chat_starts: [], agent_stalls: [], dispatchers: [] })
+  Object.assign(before, { starts: [], chat_starts: [], agent_stalls: [], dispatchers: [], drafts: [], draft_media: [] })
   Object.assign(before, { standing_tasks: [], standing_versions: [], standing_runs: [], standing_news: [] })
   assert.deepEqual(after, before)
   assert.deepEqual(db.all('PRAGMA foreign_key_check'), [])

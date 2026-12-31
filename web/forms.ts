@@ -1,87 +1,52 @@
 import type {
   CreateTicketBody,
   CreateCommentBody,
+  DraftContent,
   Media,
   Project,
   EditTicketBody,
+  Status,
   TicketDetail,
 } from '../src/shared/types.ts'
-import { incompleteStart, startChange, startInput } from './schedule.ts'
+import { incompleteStart, startChange } from './schedule.ts'
 import { api, Failure } from './api.ts'
-import { PRIORITIES, STATUSES } from '../src/shared/types.ts'
 import { normalizedTag } from '../src/shared/tags.ts'
 
-export interface Draft extends Omit<Required<CreateTicketBody>, 'mediaIds' | 'parentKey' | 'startAt'> {
-  startInput: string
-  files: Media[]
-  tagInput: string
-  retry?: CreateTicketBody
-}
-
-export function draft(projectId: string, saved: string | null): Draft {
-  if (saved) {
-    try {
-      const value = JSON.parse(saved)
-      if (
-        typeof value.title === 'string' &&
-        typeof value.description === 'string' &&
-        typeof value.projectId === 'string' &&
-        typeof value.clientId === 'string' &&
-        STATUSES.includes(value.status) &&
-        Array.isArray(value.tags) &&
-        Array.isArray(value.files)
-      )
-        return {
-          ...value,
-          startInput: value.retry
-            ? startInput(value.retry.startAt)
-            : value.status === 'backlog' && typeof value.startInput === 'string'
-              ? value.startInput
-              : '',
-          clientId: value.retry?.clientId ?? crypto.randomUUID(),
-          files: recentFiles(value.files),
-          tagInput: value.tagInput ?? '',
-          priority: PRIORITIES.includes(value.priority) ? value.priority : 'medium',
-        }
-    } catch {
-      /* Ignore incomplete storage. */
-    }
-  }
+export function blankContent(projectId = '', parentKey: string | null = null): DraftContent {
   return {
-    projectId,
     title: '',
     description: '',
-    tags: [],
-    tagInput: '',
+    projectId,
+    parentKey,
     status: 'todo',
     priority: 'medium',
     startInput: '',
-    clientId: crypto.randomUUID(),
-    files: [],
+    tags: [],
+    tagInput: '',
   }
 }
 
-export function chooseColumn(data: Draft, status: Draft['status']): Draft {
+export function chooseColumn(data: DraftContent, status: Status): DraftContent {
   return { ...data, status, startInput: status === 'backlog' ? data.startInput : '' }
 }
 
-export function chooseStart(data: Draft, startInput: string): Draft {
+export function chooseStart(data: DraftContent, startInput: string): DraftContent {
   return { ...data, startInput, status: startInput ? 'backlog' : data.status }
 }
 
 export function createRequest(
-  data: Draft,
+  data: DraftContent,
   projectId: string,
   parentKey: string | undefined,
   files: Media[],
   badInput: boolean,
+  clientId: string,
   now = Date.now(),
 ): { request: CreateTicketBody } | { error: string } {
-  if (data.retry) return { request: data.retry }
   if (badInput) return { error: incompleteStart }
   const change = startChange(data.startInput, '', now)
   if (change.error) return { error: change.error }
-  const { title, description, status, priority, clientId } = data
+  const { title, description, status, priority } = data
   return {
     request: {
       clientId,
@@ -126,7 +91,7 @@ export function needsExactRetry(error: unknown, locked = false) {
 }
 
 // Store the exact request before sending. A reload can interrupt the response just like a lost connection.
-export async function postIntent<T extends CreateTicketBody | CreateCommentBody, R>(
+export async function postIntent<T extends CreateCommentBody, R>(
   key: string,
   draft: { clientId: string; files: Media[]; retry?: T },
   request: T,
@@ -169,7 +134,7 @@ export function commentDraft(saved: string | null) {
   return { clientId: crypto.randomUUID() as string, body: '', files: [] as Media[], retry: undefined }
 }
 
-export function tagsFor(data: Pick<Draft, 'tags' | 'tagInput'>) {
+export function tagsFor(data: Pick<DraftContent, 'tags' | 'tagInput'>) {
   return [...new Set([...data.tags, data.tagInput.trim()].filter(Boolean))]
 }
 
@@ -214,7 +179,7 @@ export function editBaseline(item: Fields): EditBaseline {
 export async function saveEdit(
   key: string,
   base: EditBaseline,
-  data: Draft,
+  data: Fields & Pick<DraftContent, 'tagInput'>,
   files: Media[],
   confirmChange: (message: string) => boolean,
   client: Pick<typeof api, 'ticket' | 'edit' | 'tags' | 'attach'> = api,

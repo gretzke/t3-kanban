@@ -378,6 +378,32 @@ export const MIGRATIONS = [
   ALTER TABLE messages ADD COLUMN body TEXT;
   `,
   `
+  CREATE TABLE drafts (
+    id TEXT PRIMARY KEY,
+    version INTEGER NOT NULL,
+    -- DraftContent. The project, the parent and the tags are only names, because a draft must stay when they go.
+    content_json TEXT NOT NULL,
+    -- The form that wrote last, and the version before its first change in a row. A lost answer is no conflict with itself.
+    writer TEXT NOT NULL,
+    writer_since INTEGER NOT NULL,
+    -- The last request of this form. An older one can arrive later.
+    writer_seq INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  -- Two drafts can hold the same file after a conflict.
+  CREATE TABLE draft_media (
+    draft_id TEXT NOT NULL REFERENCES drafts(id) ON DELETE CASCADE,
+    media_id TEXT NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL,
+    PRIMARY KEY (draft_id, media_id)
+  );
+  CREATE INDEX draft_media_file ON draft_media(media_id);
+  -- The draft that became this ticket.
+  ALTER TABLE tickets ADD COLUMN draft_id TEXT;
+  CREATE INDEX tickets_draft ON tickets(draft_id) WHERE draft_id IS NOT NULL;
+  `,
+  `
   -- A dispatcher can also hand over. SQLite cannot change the check of a column.
   CREATE TABLE new_dispatchers (
     thread_id TEXT PRIMARY KEY,

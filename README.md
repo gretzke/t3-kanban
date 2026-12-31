@@ -171,6 +171,8 @@ When you create a ticket in Todo or move it there, the server sends its key and 
 
 The server waits 10 seconds after each new ticket or comment, but not longer than 30 seconds in total. Close tickets and comments thus arrive as one message with at most 20 entries. A ticket that leaves Todo before the send is not in the message. A message with an [urgent](#priority) ticket does not wait the 10 seconds.
 
+The form for a new ticket saves its text as a draft while you type, also if you leave the form. The list of drafts is next to the form, and on a phone behind the button at the top. You can continue a draft on another device. If two devices change the same draft, the board keeps both texts as separate drafts. A draft disappears when you create its ticket, delete it or remove its text. Agents cannot see drafts.
+
 An agent claims a ticket with `kanban claim` before it starts. A second claim fails, also from the same chat. A ticket that goes back to Todo or Backlog is free again.
 
 ## Start later
@@ -502,7 +504,7 @@ ln -s ~/.kanban/app/skills/orchestrator ~/.codex/skills/orchestrator
 
 The server stores the config, the database `kanban.db`, the push key, the original files in `media` and the logs in `~/.kanban`. An update that changes the database first saves a copy in `backups`. The newest 5 copies stay. There is no other backup, so include the folder in the backup of your Mac.
 
-Your browser stores drafts of new tickets and comments on the device where you write them.
+The server also stores the drafts of new tickets. Without a connection, the browser keeps the last changes and saves them later. The browser stores drafts of comments on the device where you write them.
 
 ## Update and uninstall
 

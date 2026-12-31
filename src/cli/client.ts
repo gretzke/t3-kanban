@@ -9,6 +9,7 @@ const EXIT_CODES: Record<ErrorCode, number> = {
   bad_request: 2,
   too_large: 2,
   conflict: 3,
+  draft_conflict: 3,
   not_found: 4,
   forbidden: 1,
   internal: 1,

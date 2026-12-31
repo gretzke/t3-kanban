@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { draft } from '../web/forms.ts'
 import {
   archivePages,
   openQuestions,
@@ -41,18 +40,6 @@ test('paste uploads files with no text or only the names copied by Finder', () =
   assert.equal(shouldUploadPaste('demo.png', files), false)
   assert.equal(shouldUploadPaste('Office text', files), false)
   assert.equal(shouldUploadPaste('See demo.png', files.slice(1)), false)
-})
-
-test('editable drafts restore edits and uploaded files with an independent id per tab', () => {
-  const first = draft('A', null)
-  assert.equal(first.status, 'todo')
-  const saved = { ...first, tags: ['red'], title: 'Fix', files: [{ id: 'one', createdAt: new Date().toISOString() }] }
-  const restored = draft('B', JSON.stringify(saved))
-  assert.notEqual(restored.clientId, first.clientId)
-  assert.notEqual(restored.clientId, draft('B', JSON.stringify(saved)).clientId)
-  assert.deepEqual(restored, { ...saved, clientId: restored.clientId })
-  assert.notEqual(draft('A', null).clientId, first.clientId)
-  assert.equal(draft('A', '{').title, '')
 })
 
 test('filters intersect and groups include tickets in each tag and untagged', () => {

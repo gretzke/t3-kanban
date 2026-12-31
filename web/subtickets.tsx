@@ -14,7 +14,7 @@ import {
   type QueueAction,
 } from './part-queue.ts'
 import { StartLabel } from './start.tsx'
-import { draft } from './forms.ts'
+import { newWithTitle } from './draft-session.ts'
 import { isComposing } from './answers.ts'
 import { PriorityMark } from './priority.tsx'
 import { Icon } from './icons.tsx'
@@ -234,16 +234,9 @@ export function Subtickets({ item }: { item: TicketDetail }) {
   const progress = item.progress
   const hasRows = !!progress || rows.length > 0
   function more() {
-    if (text.trim()) {
-      const storage = 'draft:' + item.key
-      const full = draft(item.projectId, localStorage.getItem(storage))
-      if (!full.retry) {
-        if (full.title && full.title !== text && !confirm('Replace the title in the saved draft?')) return
-        localStorage.setItem(storage, JSON.stringify({ ...full, title: text }))
-        dispatch({ type: 'write', text: '' })
-      }
-    }
-    go('/new?parent=' + encodeURIComponent(item.key))
+    if (!text.trim()) return go('/new?parent=' + encodeURIComponent(item.key))
+    newWithTitle(item, text)
+    dispatch({ type: 'write', text: '' })
   }
   useLayoutEffect(() => {
     const { part, top, ...rest } = history.state ?? {}

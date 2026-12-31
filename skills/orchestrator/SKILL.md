@@ -39,6 +39,10 @@ The chat is only for high-level discussions with the user: goals, priorities, tr
 - A missing answer is not an approval. Never give an approval in the place of the user.
 - Answer the questions of your agents yourself with the goal, earlier decisions, the code and the docs. Pass on only those that the user must decide.
 
+## Other projects
+
+Never write to the top chat of another project. The section "Other projects" of the `kanban` skill says which thread gets your message. If a message of another project needs a decision of the user, ask on the board, not in the chat.
+
 ## Yourself, one agent or several
 
 | Task | Who |

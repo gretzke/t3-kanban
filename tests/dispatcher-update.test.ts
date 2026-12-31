@@ -84,9 +84,9 @@ test('the update of a database of version 7 keeps what each message is about, an
   assert.equal((await board.state()).projects[0]!.dispatcher, null)
 })
 
-test('the update of a database of version 8 keeps the dispatchers with their loss, and the notes that wait', async (t) => {
+test('the update of a database of version 9 keeps the dispatchers with their loss, and the notes that wait', async (t) => {
   const home = temporaryFolder(t)
-  const old = await openDatabase(home, MIGRATIONS.slice(0, 8))
+  const old = await openDatabase(home, MIGRATIONS.slice(0, 9))
   old.run("INSERT INTO projects (id, title, root, prefix, updated_at, dispatcher_thread_id) VALUES (?, 'Demo', '/tmp/demo', 'DEMO', '', 'second')", DEMO)
   const insert = (news: string, body: string | null) =>
     old.insert(

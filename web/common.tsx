@@ -10,7 +10,7 @@ import {
 } from '../src/shared/types.ts'
 import { chatProject, act, board, ticket, back, moving, move, projects, ticketsByKey } from './state.ts'
 import { deliveryIssue, firstWithoutChat } from './logic.ts'
-import { Icon, hasIcon } from './icons.tsx'
+import { Icon, Mark, hasIcon } from './icons.tsx'
 import { api } from './api.ts'
 import { outsideLink } from './links.ts'
 
@@ -162,6 +162,14 @@ function monogramColor(id: string) {
   let hash = 0
   for (const char of id) hash = (Math.imul(31, hash) + char.codePointAt(0)!) >>> 0
   return monogramColors[hash % monogramColors.length]
+}
+
+export function Loading() {
+  return (
+    <div class="loading-page" role="status" aria-label="Loading">
+      <Mark size={36} />
+    </div>
+  )
 }
 
 export function StandingLink({ task }: { task: { key: string; name: string } }) {
