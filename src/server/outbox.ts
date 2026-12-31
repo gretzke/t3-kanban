@@ -1165,10 +1165,9 @@ function makeDue(app: App, id: number): void {
   app.db.run('UPDATE messages SET waits_for_input = 0, next_try_at = ?, error = NULL, updated_at = ? WHERE id = ?', time, time, id)
 }
 
-/** The part of a project whose chat or dispatcher gets the message. Null for the answer to any other thread. */
-export function areaOfDelivery(app: App, id: number): AreaId | null {
-  const { area_project_id: projectId, target_area_id: subProjectId } = requestedMessage(app, id)
-  return projectId === null ? null : { projectId, subProjectId }
+/** The thread that gets the message now. */
+export function targetOfDelivery(app: App, id: number): string | null {
+  return requestedMessage(app, id).target
 }
 
 export function deliveryOf(app: App, id: number): Delivery {

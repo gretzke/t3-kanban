@@ -4,6 +4,7 @@ import { requireHuman, requireThread, type Actor, type App } from './app.ts'
 import {
   areaOf,
   areaOfCaller,
+  areaOfDispatcher,
   areaOfOrchestrator,
   areasOfProject,
   isDeleted,
@@ -14,8 +15,6 @@ import {
   type Area,
   type AreaId,
 } from './areas.ts'
-import { openStartOf } from './chat-orders.ts'
-import { savedState } from './chats.ts'
 import { now } from './db.ts'
 import { AppError, conflict } from './errors.ts'
 import {
@@ -35,7 +34,6 @@ import {
   addLoss,
   addNote,
   addWake,
-  areaOfDelivery,
   deliveryOf,
   hasOpenWake,
   isSendingTo,
@@ -45,8 +43,10 @@ import {
   pauseOf,
   refreshChats,
   settledText,
+  targetOfDelivery,
 } from './outbox.ts'
 import { areaLabel, projectLabel, projectView, subProjectIn, threadRef, type ProjectRow } from './projects.ts'
+import { ownChatOf } from './receivers.ts'
 import { renewalCommand } from './t3-db.ts'
 
 /**
@@ -238,41 +238,49 @@ export function repairDispatcher(app: App, actor: Actor, { projectId, subProject
   requireHuman(actor)
   // The user can have reopened or settled the chat a moment ago. Not in the transaction, because a conflict undoes that.
   refreshChats(app)
-  app.db.tx(() => {
-    const area = areaOf(app, projectId, subProjectId)
-    if (area.dispatcher === null) throw conflict(`${areaLabel(app, area)} has no dispatcher.`)
-    const dispatcher = currentDispatcher(app, area.dispatcher)!
-    const problem = dispatcher.lost_reason === null ? null : chatProblem(app, area)
-    if (problem !== null) throw conflict(problem)
-    const time = Date.now()
-    if (!isShown(app, dispatcher, time)) throw conflict('The dispatcher works.')
-    if (isRepairing(app, dispatcher, time)) throw conflict('The board already starts the dispatcher.')
-    if (dispatcher.lost_reason === 'failed' && dispatcher.wakes === MAX_WAKES) {
-      countWake(app, area.dispatcher)
-      addWake(app, area, area.dispatcher, 'failed', null)
-    } else {
-      if (area.chat === null || savedState(app, area.chat) !== 'live') throw conflict('Choose an orchestrator chat first.')
-      addLoss(app, area, area.dispatcher)
-    }
-    reportReceivers(app)
-  })
+  app.db.tx(() => repair(app, areaOf(app, projectId, subProjectId)))
   return projectView(app, projectId)
 }
 
-/** Why all messages wait, whatever the dispatcher does. */
-function chatProblem(app: App, area: Area): string | null {
-  const start = openStartOf(app, area)
-  if (start && start.origin !== 'due') return orderedText(area.name ?? projectLabel(app, area.projectId))
-  return area.chat !== null && savedState(app, area.chat) === 'settled' ? settledText(area.name) : null
-}
-
-/** For the dispatcher that this message waits for. It can be the one of another part of the project than the ticket. */
+/**
+ * For the dispatcher that this message waits for now. It can be the one of another part of the project than the ticket
+ * or the question.
+ */
 export function repairOfDelivery(app: App, actor: Actor, messageId: number): Delivery {
   requireHuman(actor)
-  const area = areaOfDelivery(app, messageId)
-  if (area === null) throw conflict('This message does not wait for a dispatcher.')
-  repairDispatcher(app, actor, area)
+  refreshChats(app)
+  app.db.tx(() => {
+    const target = targetOfDelivery(app, messageId)
+    const area = target === null ? undefined : areaOfDispatcher(app, target)
+    if (!area || area.dispatcher !== target) throw conflict('This message does not wait for a dispatcher.')
+    repair(app, area)
+  })
   return deliveryOf(app, messageId)
+}
+
+/** In the transaction of the caller, which has read the state of the chats. */
+function repair(app: App, area: Area): void {
+  if (area.dispatcher === null) throw conflict(`${areaLabel(app, area)} has no dispatcher.`)
+  const dispatcher = currentDispatcher(app, area.dispatcher)!
+  const chat = ownChatOf(app, area)
+  if (dispatcher.lost_reason !== null) checkChatOf(app, area, chat)
+  const time = Date.now()
+  if (!isShown(app, dispatcher, time)) throw conflict('The dispatcher works.')
+  if (isRepairing(app, dispatcher, time)) throw conflict('The board already starts the dispatcher.')
+  if (dispatcher.lost_reason === 'failed' && dispatcher.wakes === MAX_WAKES) {
+    countWake(app, area.dispatcher)
+    addWake(app, area, area.dispatcher, 'failed', null)
+  } else {
+    if (chat.state !== 'live') throw conflict('Choose an orchestrator chat first.')
+    addLoss(app, area, area.dispatcher)
+  }
+  reportReceivers(app)
+}
+
+/** The board shows no loss while all messages wait for the chat, whatever the dispatcher does. */
+function checkChatOf(app: App, area: Area, { state, isOrdered }: ReturnType<typeof ownChatOf>): void {
+  if (isOrdered) throw conflict(orderedText(area.name ?? projectLabel(app, area.projectId)))
+  if (state === 'settled') throw conflict(settledText(area.name))
 }
 
 /** The chat tells its dispatcher what it discussed with the user, or one that handed over passes on what woke it. */

@@ -1,6 +1,7 @@
 import type { App } from './app.ts'
 import type { AreaId } from './areas.ts'
 import { stateOfChat } from './chats.ts'
+import type { ChatState } from './t3-db.ts'
 
 /*
  * Who gets the messages of each area now. This is the only definition of an area that works.
@@ -66,10 +67,20 @@ export const withReceivers = (source: string) => `
           LEFT JOIN projects main ON main.id = area_project_id
           LEFT JOIN sub_projects part ON part.id = area_sub_project_id)))`
 
-const RECEIVING = `SELECT receiving_id AS id FROM (${withReceivers('SELECT :project AS area_project_id, :area AS area_sub_project_id')})`
+const ONE_AREA = 'SELECT :project AS area_project_id, :area AS area_sub_project_id'
+const RECEIVING = `SELECT receiving_id AS id FROM (${withReceivers(ONE_AREA)})`
 
 /** The area whose chat or dispatcher gets the tickets of this one now. Null is the main part. */
 export function receivingArea(app: App, { projectId, subProjectId }: AreaId): number | null {
   if (subProjectId === null) return null
   return app.db.get<{ id: number | null }>(RECEIVING, { project: projectId, area: subProjectId })!.id
+}
+
+/** Why all messages of an area wait, also the ones to its dispatcher: somebody ordered a chat for it, or its chat is settled. */
+export function ownChatOf(app: App, { projectId, subProjectId }: AreaId): { state: ChatState | null; isOrdered: boolean } {
+  const { state, ordered } = app.db.get<{ state: ChatState | null; ordered: number }>(
+    `SELECT own_state AS state, own_ordered AS ordered FROM (${withReceivers(ONE_AREA)})`,
+    { project: projectId, area: subProjectId },
+  )!
+  return { state, isOrdered: ordered === 1 }
 }
