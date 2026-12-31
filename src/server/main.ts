@@ -7,6 +7,7 @@ import { createAgentWatch } from './agents.ts'
 import type { App } from './app.ts'
 import { archiveDue } from './archive.ts'
 import { defaultHome, kanbanHome, loadConfig } from './config.ts'
+import { hasOrderedChat } from './chat-orders.ts'
 import { createConnection } from './connection.ts'
 import { openDatabase } from './db.ts'
 import { messageOf, StartupError } from './errors.ts'
@@ -88,9 +89,12 @@ async function main(): Promise<void> {
 
   const outbox = createOutboxWorker(app)
   const runner = createStandingRunner(app)
+  const schedule = createSchedule(app)
   let isPlanned = false
   db.onChange = (event) => {
     events.send(event)
+    // The user waits for a chat that somebody ordered.
+    if (event.topics.includes('projects') && hasOrderedChat(app)) setImmediate(() => void schedule.check(new Date()))
     if (isPlanned) return
     isPlanned = true
     setImmediate(() => {
@@ -105,7 +109,6 @@ async function main(): Promise<void> {
   endStandingLimits(app, dayOf(new Date()))
   outbox.recover()
   void runner.recover()
-  const schedule = createSchedule(app)
   void schedule.check(new Date())
   const agentWatch = createAgentWatch(app)
   const checkAgents = () => {

@@ -1,5 +1,5 @@
 import type { App } from './app.ts'
-import { ensureChat } from './chat.ts'
+import { ensureChat, followStarts } from './chat.ts'
 import { messageOf } from './errors.ts'
 import { addTicketItem, factsOf, lastMessageState, refreshWaitingStarts } from './outbox.ts'
 import { projectById } from './projects.ts'
@@ -61,6 +61,9 @@ export function createSchedule(app: App): Schedule {
     if (isFollowing) return
     isFollowing = true
     try {
+      const seen = new Set<number>()
+      const hasStopped = () => isStopped
+      await followStarts(app, seen, hasStopped)
       const projects = projectsWithStarts(app)
       for (const id of projects) await guarded(app, id, () => followProject(app, id, time))
       for (const id of projects) {
@@ -69,6 +72,8 @@ export function createSchedule(app: App): Schedule {
           if (refreshWaitingStarts(app, id)) await ensureChat(app, id)
         })
       }
+      // Somebody can have ordered a chat in the meantime, and such a check does not run twice at a time.
+      await followStarts(app, seen, hasStopped)
     } finally {
       isFollowing = false
     }

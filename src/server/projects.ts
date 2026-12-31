@@ -16,6 +16,7 @@ import { stateOfChat } from './chats.ts'
 import { now } from './db.ts'
 import { badRequest, notFound } from './errors.ts'
 import { currentDispatcher, isShown } from './losses.ts'
+import type { Role } from './messages.ts'
 import type { ChatState, T3Project } from './t3-db.ts'
 import type { T3Calls, T3Result, T3Thread } from './t3-cli.ts'
 
@@ -289,6 +290,13 @@ function parseIcon(json: string | null): ProjectIcon | null {
 
 export function projectLabel(app: App, id: string): string {
   return listProjects(app).find((project) => project.id === id)?.label ?? projectById(app, id).title
+}
+
+/** Its name, responsibility and folders, also of a deleted one. */
+export function subProjectById(app: App, id: number): Role {
+  const row = app.db.get<SubProjectRow>('SELECT * FROM sub_projects WHERE id = ?', id)
+  if (!row) throw notFound('This sub-project does not exist')
+  return { name: row.name, responsibility: row.responsibility, folders: JSON.parse(row.folders_json) as string[] }
 }
 
 /** For example Demo, or Demo / Web for a sub-project. */

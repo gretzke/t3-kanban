@@ -12,10 +12,11 @@ import {
   type Area,
   type AreaId,
 } from './areas.ts'
+import { dropOrders } from './chat-orders.ts'
 import { insertChat, savedState } from './chats.ts'
 import { AppError, badRequest, conflict } from './errors.ts'
 import { reportReceivers } from './losses.ts'
-import { makeBoardMessagesDue, refreshChats, tellArea } from './outbox.ts'
+import { addRole, cancelRole, makeBoardMessagesDue, refreshChats, tellArea } from './outbox.ts'
 import { areaLabel, projectById, projectLabel, projectView, showThread, subProjectIn, threadRef, type ProjectRow } from './projects.ts'
 
 /** The chat of each part of a project that gets its new Todo tickets and the comments of the user. */
@@ -101,22 +102,28 @@ export async function setOrchestrator(
   app.db.tx(() => {
     const area = requestedArea(app, project.id, subProjectId)
     if (threadId === null) return saveOrchestrator(app, project.id, null, subProjectId)
-    checkOtherAreas(app, area, threadId)
-    chooseChat(app, area, threadId)
+    chooseChatOf(app, area, threadId)
   })
   return projectView(app, project.id)
 }
 
+/** The user chose the chat on the board, so nobody told it yet what its sub-project is responsible for. */
+export function chooseChatOf(app: App, area: Area, threadId: string): void {
+  checkOtherAreas(app, area, threadId)
+  chooseChat(app, area, threadId)
+  if (area.subProjectId !== null && area.chat !== threadId) addRole(app, area)
+}
+
 /** In the transaction of the caller. A state that cannot be read does not refuse a new chat. */
 function chooseChat(app: App, area: Area, threadId: string): void {
-  if (area.chat === threadId) return
+  if (area.chat === threadId) return dropOrders(app, area)
   const state = app.t3db.chatState(threadId)
   if (state === 'settled') throw conflict('This chat is settled in T3 Code. Reopen it there first.')
   if (state === 'gone') throw conflict('This chat is archived or deleted in T3 Code.')
   saveOrchestrator(app, area.projectId, threadId, area.subProjectId)
 }
 
-async function checkOrchestrator(app: App, project: ProjectRow, threadId: string): Promise<void> {
+export async function checkOrchestrator(app: App, project: ProjectRow, threadId: string): Promise<void> {
   const shown = await showThread(app, threadId)
   if (!shown.ok) throw new AppError('unavailable', `T3 Code cannot show this chat: ${shown.error}`)
   if (!app.config.allowChildOrchestrator) checkNotDelegated(shown.data.isDelegated)
@@ -151,8 +158,10 @@ export function saveOrchestrator(
   subProjectId: number | null = null,
 ): void {
   const area = areaOf(app, projectId, subProjectId)
+  dropOrders(app, area)
   if (area.chat === threadId) return
   saveAreaThreads(app, area, threadId, null)
+  if (subProjectId !== null) cancelRole(app, area)
   if (threadId !== null) {
     insertChat(app, area, threadId)
     if (subProjectId !== null) tellArea(app, area)

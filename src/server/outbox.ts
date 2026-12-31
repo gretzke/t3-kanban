@@ -26,7 +26,9 @@ import {
   lossMessage,
   newReference,
   noteMessage,
+  roleMessage,
   stallMessage,
+  subProjectMessage,
   type End,
   type TicketStart,
 } from './messages.ts'
@@ -36,7 +38,16 @@ import {
   notifyNotDelivered,
   releaseDeliveryNotifications,
 } from './notifications.ts'
-import { areaLabel, projectById, projectLabel, showThread, threadRef } from './projects.ts'
+import {
+  areaLabel,
+  projectById,
+  projectLabel,
+  projectView,
+  showThread,
+  subProjectById,
+  subProjectIn,
+  threadRef,
+} from './projects.ts'
 import { answerOf, questionByNumber } from './questions.ts'
 import { receivingArea, withReceivers } from './receivers.ts'
 import { isAwake, isStillStalled, type StallRow } from './stalls.ts'
@@ -76,12 +87,13 @@ const INTERNAL_ERROR = 'Internal error. See logs/server.log.'
 
 /**
  * What a board message is about: tickets, tickets that were started by their time, agents that stalled, a message of
- * the chat to its dispatcher, or the loss of the dispatcher. The kinds never share a message.
+ * the chat to its dispatcher, the loss of the dispatcher, a new sub-project for the main orchestrator, or what the chat
+ * of a sub-project is responsible for. The kinds never share a message.
  */
-type News = 'tickets' | 'starts' | 'stalls' | 'notes' | 'loss'
+type News = 'tickets' | 'starts' | 'stalls' | 'notes' | 'loss' | 'sub_project' | 'role'
 
 /** No screen shows these, so they never fail and never need the user. They wait until their arrival is certain. */
-const UNTIL_ARRIVAL: (News | null)[] = ['stalls', 'notes', 'loss']
+const UNTIL_ARRIVAL: (News | null)[] = ['stalls', 'notes', 'loss', 'sub_project', 'role']
 /** The Mac must be online before their send. */
 const NEEDS_CONNECTION: (News | null)[] = ['starts', 'loss']
 
@@ -189,9 +201,11 @@ const SELECT_MESSAGE = `SELECT m.*, d.thread_id IS NOT NULL AS to_dispatcher, d.
               AND asker_loss IS NOT 'handed_over' THEN asker_id END) END
         WHEN news = 'notes' AND from_dispatcher = 0 THEN own_works_dispatcher
         WHEN news IN ('stalls', 'notes') THEN COALESCE(own_works_dispatcher, own_works_chat)
-        WHEN news = 'loss' THEN own_works_chat
+        WHEN news IN ('loss', 'role') THEN own_works_chat
+        WHEN news = 'sub_project' THEN COALESCE(main_works_dispatcher, main_works_chat)
         ELSE COALESCE(to_works_dispatcher, to_works_chat) END AS target,
-      CASE WHEN news IN ('stalls', 'notes', 'loss') THEN area_sub_project_id ELSE receiving_id END AS target_area_id,
+      CASE WHEN news IN ('stalls', 'notes', 'loss', 'role') THEN area_sub_project_id WHEN news = 'sub_project' THEN NULL
+        ELSE receiving_id END AS target_area_id,
       EXISTS (SELECT 1 FROM message_items i JOIN tickets t ON t.id = i.ticket_id WHERE i.message_id = messages.id
         AND i.comment_id IS NULL AND i.is_obsolete = 0 AND t.priority = 'urgent' AND t.archived_at IS NULL) AS is_urgent
     FROM (SELECT *, COALESCE(NULLIF(own_state, 'live'), to_state) AS chat_state,
@@ -384,6 +398,40 @@ export function addLoss(app: App, area: AreaId, dispatcherId: string): void {
     // From now on the board shows a handover without a next dispatcher.
     reportReceivers(app)
   })
+}
+
+/** Tells the main orchestrator of a new sub-project. No screen shows it, so it can wait long. */
+export function addSubProjectNews(app: App, area: AreaId): void {
+  insertMessage(app, 'board', area, null, 'sub_project')
+}
+
+/** Tells the chat what its sub-project is responsible for. The text is made at the send, so one that waits is enough. */
+export function addRole(app: App, { projectId, subProjectId }: AreaId): void {
+  const isWaiting = app.db.get(
+    "SELECT 1 FROM messages WHERE sub_project_id = ? AND news = 'role' AND state = 'pending' AND first_attempt_at IS NULL",
+    subProjectId,
+  )
+  if (!isWaiting) insertMessage(app, 'board', { projectId, subProjectId }, null, 'role')
+}
+
+/** The area gets another chat, or none. */
+export function cancelRole(app: App, { subProjectId }: AreaId): void {
+  const waiting = app.db.all<{ id: number }>(
+    "SELECT id FROM messages WHERE sub_project_id = ? AND news = 'role' AND state = 'pending'",
+    subProjectId,
+  )
+  for (const { id } of waiting) cancelMessage(app, id)
+}
+
+/** The sub-project gets deleted, so nobody needs its messages about its agents and about itself. */
+export function cancelReports(app: App, { projectId, subProjectId }: AreaId): void {
+  const waiting = app.db.all<MessageRow>(
+    `${SELECT_MESSAGE} WHERE m.project_id = ? AND m.sub_project_id IS ? AND m.state = 'pending'
+       AND m.news IN ('stalls', 'notes', 'loss', 'sub_project', 'role')`,
+    projectId,
+    subProjectId,
+  )
+  for (const message of waiting) cancelReport(app, message)
 }
 
 /** Tells the orchestrator chat that an agent stalled. */
@@ -1283,7 +1331,21 @@ function isStartReady(app: App, message: MessageRow): boolean {
 /** Whether a message about agents is still true. All others are ready. In the transaction of the caller. */
 function isReportReady(app: App, message: MessageRow): boolean {
   if (message.news === 'stalls') return isStallReady(app, message)
-  return message.news !== 'loss' || isLossReady(app, message)
+  if (message.news === 'loss') return isLossReady(app, message)
+  return (message.news !== 'sub_project' && message.news !== 'role') || isRoleReady(app, message)
+}
+
+/** The sub-project can be deleted, or its chat cleared or replaced by one that has its own message. */
+function isRoleReady(app: App, message: MessageRow): boolean {
+  const { chat, hidden } = areaOf(app, message.project_id, message.sub_project_id)
+  const isOld = message.news === 'role' && app.db.get(
+    "SELECT 1 FROM messages WHERE sub_project_id = ? AND news = 'role' AND id > ? AND state <> 'cancelled'",
+    message.sub_project_id,
+    message.id,
+  )
+  if (!message.area_deleted && !hidden && !isOld && (message.news !== 'role' || chat !== null)) return true
+  cancelMessage(app, message.id)
+  return false
 }
 
 /** A loss that ended or that has a newer message is not worth this one. If it is not ready, it waits or is cancelled. */
@@ -1723,6 +1785,11 @@ function textOf(app: App, message: MessageRow): string {
     const note = { body: message.body!, fromDispatcher: message.from_dispatcher === 1 }
     return noteMessage(app.command, label, note, message.ref, end!)
   }
+  if (message.news === 'role') {
+    const role = subProjectById(app, message.sub_project_id!)
+    return roleMessage(app.command, label, projectLabel(app, message.project_id), role, message.ref, end!)
+  }
+  if (message.news === 'sub_project') return textOfSubProject(app, message, end!)
   const items = itemsOf(app, message.id)
   const starts = new Map(startsOfMessage(app, message.id).map((start) => [start.ticket_id, start]))
   const startOf = (ticketId: number): TicketStart | null => {
@@ -1760,6 +1827,14 @@ function textOf(app: App, message: MessageRow): string {
       })),
   }
   return boardMessage(app.command, label, news, message.ref, end!, missing)
+}
+
+function textOfSubProject(app: App, message: MessageRow, end: End): string {
+  const id = message.sub_project_id!
+  const { orchestrator, chatStart } = subProjectIn(projectView(app, message.project_id), id)!
+  const chat = orchestrator ? { thread: orchestrator.link ?? orchestrator.id } : chatStart === 'starting' ? chatStart : null
+  const role = subProjectById(app, id)
+  return subProjectMessage(app.command, projectLabel(app, message.project_id), role, chat, message.ref, end)
 }
 
 function textOfLoss(app: App, message: MessageRow, label: string): string {
