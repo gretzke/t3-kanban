@@ -125,6 +125,7 @@ function Chooser({ item, part }: Props) {
         <>
           {loadingError && <div class="error" role="alert">{loadingError}<button onClick={retry}>Retry</button></div>}
           {!threads && !loadingError && <p>Loading chats…</p>}
+          {threads?.length === 0 && !loadingError && <p>No existing chats</p>}
           {threads?.map((t) => (
             <button
               key={t.id}

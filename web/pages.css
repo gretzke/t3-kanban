@@ -2046,3 +2046,14 @@ dialog .draft-list {
     grid-column: 1 / -1;
   }
 }
+.details + .chat-wait {
+  margin-top: 1em;
+}
+.chat-wait {
+  display: flex;
+  gap: 1em;
+  align-items: center;
+}
+.ticket-project .project > span:last-child {
+  white-space: normal;
+}

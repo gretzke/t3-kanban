@@ -9,7 +9,7 @@ import {
   type Project as ProjectSummary,
 } from '../src/shared/types.ts'
 import { chatProject, act, board, ticket, back, moving, move, projects, ticketsByKey } from './state.ts'
-import { deliveryIssue, firstWithoutChat, keepOrder } from './logic.ts'
+import { chatWait, deliveryIssue, firstWithoutChat, keepOrder } from './logic.ts'
 import { Icon, Mark, hasIcon } from './icons.tsx'
 import { formatDate } from './dates.ts'
 import { api } from './api.ts'
@@ -370,13 +370,14 @@ export function DeliveryState({ item, projectId, subProjectId }: { item?: Delive
     if (projectId) return null
     return <div class="delivery">{item.state[0].toUpperCase() + item.state.slice(1)}</div>
   }
+  const wait = chatWait(item, projects.value.find((p) => p.id === projectId), subProjectId)
   const unclear = item.state === 'uncertain'
   const missing = item.reason === 'no_orchestrator'
   if (item.reason === 'no_dispatcher') return <div class="delivery error">{issue}</div>
   return (
-    <div class="delivery error">
-      {issue}
-      {item.error && <p>{item.error}</p>}
+    <div class={wait ? 'delivery chat-wait' : 'delivery error'}>
+      {wait || issue}
+      {!wait && item.error && <p>{item.error}</p>}
       {/* Without a receiver a retry is not possible. */}
       {(!missing || projectId) && (
         <div class="actions">

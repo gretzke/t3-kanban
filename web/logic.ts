@@ -118,6 +118,16 @@ export function chatStatus(area: OrchestratorState) {
   return ''
 }
 
+/** A pending message can be waiting for either this chat or the main one. */
+export function chatWait(delivery: Delivery | null | undefined, project?: Project, id?: number) {
+  if (delivery?.state !== 'pending' || delivery.reason !== 'no_orchestrator' || !project) return null
+  const part = partOf(project, id)
+  if (part?.chatStart === 'starting' || project.chatStart === 'starting') return 'Starting chat…'
+  if (part?.inactiveOrchestrator?.reason === 'settled' || project.inactiveOrchestrator?.reason === 'settled')
+    return 'Chat settled'
+  return null
+}
+
 export function waitingForChat(tickets: TicketSummary[], projectId: string, part?: SubProject) {
   return tickets.filter((t) => t.projectId === projectId && t.subProject?.id === part?.id &&
     t.delivery?.reason === 'no_orchestrator').length
@@ -172,7 +182,7 @@ export function parentChoices(tickets: TicketSummary[], item: TicketSummary, sea
 }
 
 // Search the whole family, but keep the parent's position, status and tags on its card.
-export function boardRows(tickets: TicketSummary[], questions: Question[], tag: string, search: string, project = '', part?: SubProject) {
+export function boardRows(tickets: TicketSummary[], questions: Question[], tag: string, search: string, project = '', part?: SubProject, projects: Project[] = []) {
   const query = search.trim().toLowerCase()
   const matching = new Set<string>()
   const parents = new Map<string, string>()
@@ -195,7 +205,12 @@ export function boardRows(tickets: TicketSummary[], questions: Question[], tag: 
     (!project || q.projectId === project) &&
     ((!tag && !query) || (!!q.ticketKey && matching.has(parents.get(q.ticketKey) ?? q.ticketKey)))
   const related = questions.filter(matchesQuestion)
-  const issues = [...family, ...related].filter((item) => deliveryIssue(item.delivery))
+  function issueOf(item: TicketSummary | Question) {
+    if (item.delivery?.reason === 'no_orchestrator' && 'subProject' in item &&
+      chatWait(item.delivery, projects.find((p) => p.id === item.projectId), item.subProject?.id)) return null
+    return deliveryIssue(item.delivery)
+  }
+  const issues = [...family, ...related].filter(issueOf)
   const problems = new Map<string, Delivery>()
   for (const item of issues) {
     const key = 'ticketKey' in item ? item.ticketKey : item.key
@@ -205,7 +220,7 @@ export function boardRows(tickets: TicketSummary[], questions: Question[], tag: 
     .filter((t) => !t.parent)
     .map((t) => {
       const issue = problems.get(t.key)
-      return issue && !deliveryIssue(t.delivery) ? { ...t, delivery: issue } : t
+      return issue && !issueOf(t) ? { ...t, delivery: issue } : t
     })
   return { visible, related, issues, family, matchesQuestion }
 }

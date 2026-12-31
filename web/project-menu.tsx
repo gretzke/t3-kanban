@@ -5,7 +5,7 @@ import { areaName, chatStatus } from './logic.ts'
 import { ChatControls, ChatStatus } from './chat.tsx'
 import { Dial, Project, projectItems, Sheet, useKeptOrder, useMediaQuery } from './common.tsx'
 import { Icon } from './icons.tsx'
-import { boardProjects, chatProject, go, path, project, selectProject, subProject } from './state.ts'
+import { boardProjects, chatProject, go, path, project, selectProject, selectedProject, subProject } from './state.ts'
 import './project-menu.css'
 
 // Only the grid should move when a key brings another choice into view.
@@ -255,7 +255,7 @@ export function ProjectMenu({ current, selector = false }: { current?: boolean; 
       <button
         ref={trigger}
         class={selector ? 'project-menu' : 'board-button'}
-        aria-label={selector ? 'Choose project' : undefined}
+        aria-label={selector ? part && selectedProject.value ? 'Choose project, ' + areaName(selectedProject.value, part) : 'Choose project' : undefined}
         aria-current={current ? 'page' : undefined}
         aria-expanded={open}
         aria-haspopup="dialog"

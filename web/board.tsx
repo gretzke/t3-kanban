@@ -18,6 +18,7 @@ import {
   questions,
   project,
   subProject,
+  selectedProject,
   chatProject,
   boardProjects,
   boardContent,
@@ -33,7 +34,7 @@ import {
   problem,
   loadError,
 } from './state.ts'
-import { deliveryIssue, groups, tagsOf, place, openQuestions, openQuestionsByTicket } from './logic.ts'
+import { areaName, chatWait, deliveryIssue, groups, tagsOf, place, openQuestions, openQuestionsByTicket } from './logic.ts'
 import { ProgressMark, Project, Sheet, Dial, Switch, useMediaQuery } from './common.tsx'
 import { api } from './api.ts'
 import { ignoreRepeat } from './answers.ts'
@@ -70,14 +71,14 @@ function Filters({ tickets, issues, search, setSearch, children }: FilterProps) 
           <Mark size={26} />
         </a>
         <ProjectMenu selector />
-        {subProject.value && (
+        {selectedProject.value && subProject.value && (
           <button
             class="manage-part"
-            aria-label={'Manage ' + boardProjects.value.find((p) => p.id === project.value)?.label + ' / ' + subProject.value.name}
+            aria-label={'Manage ' + areaName(selectedProject.value, subProject.value)}
             title="Manage sub-project"
             onClick={() => (chatProject.value = { projectId: project.value, subProjectId: subProject.value!.id })}
           >
-            <Icon name="more" />
+            <Icon name={subProject.value.chatStart === 'starting' ? 'clock' : subProject.value.chatStart === 'failed' ? 'failed' : 'more'} />
           </button>
         )}
         <div class="grow" />
@@ -282,7 +283,9 @@ function TicketCard({ item, sparse, moved, badge }: CardProps) {
     if (moved && card.current) enter(card.current, { transform: 'translateY(-10px)', opacity: 0.4 })
   }, [moved])
   const cover = item.cover
-  const issue = deliveryIssue(item.delivery)
+  const wait = item.delivery?.reason === 'no_orchestrator' &&
+    chatWait(item.delivery, boardProjects.value.find((p) => p.id === item.projectId), item.subProject?.id)
+  const issue = wait ? null : deliveryIssue(item.delivery)
   const running = item.status === 'in_progress'
   const overview = running && !project.value
   return (
@@ -365,6 +368,7 @@ function TicketCard({ item, sparse, moved, badge }: CardProps) {
         </h3>
         <div class="meta">
           <StartLabel item={item} />
+          {wait && <span class="card-issue"><Icon name="clock" size={15} />{wait}</span>}
           {issue && (
             <span role="img" class={'card-issue ' + (item.delivery?.reason ? 'waiting' : 'failed')} aria-label={issue}>
               <Icon name="failed" size={15} />

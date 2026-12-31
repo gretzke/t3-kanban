@@ -38,9 +38,8 @@ export const question = signal<Question | { key: string; missing: true } | null>
 export const notices = signal<Notification[] | null>(null)
 const selection = signal<Area>({ projectId: '' })
 export const project = computed(() => selection.value.projectId)
-export const subProject = computed(() =>
-  partOf(projects.value.find((p) => p.id === project.value), selection.value.subProjectId),
-)
+export const selectedProject = computed(() => projects.value.find((p) => p.id === project.value))
+export const subProject = computed(() => partOf(selectedProject.value, selection.value.subProjectId))
 export const tag = signal('')
 export const boardSearch = signal('')
 /** What the board shows with its project, tag and search. */
@@ -48,7 +47,7 @@ export const boardContent = computed(() => {
   const shown = new Set(boardProjects.value.map((p) => p.id))
   const inProjects = board.value?.tickets.filter((t) => shown.has(t.projectId)) ?? []
   const tickets = filter(inProjects, project.value, '', subProject.value)
-  return { tickets, ...boardRows(tickets, questions.value ?? [], tag.value, boardSearch.value, project.value, subProject.value) }
+  return { tickets, ...boardRows(tickets, questions.value ?? [], tag.value, boardSearch.value, project.value, subProject.value, projects.value) }
 })
 export const lastMove = signal<string | null>(null)
 export const grouped = signal(false)
@@ -126,7 +125,7 @@ const archiveRequests = resourceRequests((message) => (archiveError.value = mess
 const beginAction = currentRequest()
 
 function navigate() {
-  chatProject.value = null
+  if (!chatProject.value?.form) chatProject.value = null
   doc.value = null
   standing.value = null
   path.value = routePath(location.pathname, location.search)
