@@ -426,7 +426,7 @@ dialog header {
   width: auto;
   height: 0;
   border: 0;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid color-mix(in srgb, var(--muted) 85%, transparent);
   margin: 8px 10px;
 }
 dialog:focus {

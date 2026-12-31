@@ -343,7 +343,6 @@ time,
   border-radius: 10px;
 }
 .composer {
-  z-index: 3;
   position: sticky;
   bottom: var(--nav);
   background: var(--paper);
@@ -1335,6 +1334,7 @@ dialog .answer-body .gallery {
     white-space: nowrap;
   }
   .ticket .composer {
+    z-index: 3;
     margin-top: auto;
     bottom: var(--keyboard);
     padding-right: 16px;
