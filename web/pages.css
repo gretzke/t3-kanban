@@ -1415,7 +1415,7 @@ dialog .answer-body .gallery {
   }
   .editor .form-actions {
     position: fixed;
-    inset: auto 0 var(--keyboard, 0px);
+    inset: auto var(--right) var(--keyboard, 0px) var(--left);
     z-index: 3;
     align-items: center;
     margin: 0;
@@ -1435,7 +1435,7 @@ dialog .answer-body .gallery {
 
   .question-page .answer-actions {
     position: fixed;
-    inset: auto 0 var(--keyboard, 0px);
+    inset: auto var(--right) var(--keyboard, 0px) var(--left);
     border-top: 1px solid var(--line);
     padding: 12px 16px calc(12px + var(--bottom));
     z-index: 3;

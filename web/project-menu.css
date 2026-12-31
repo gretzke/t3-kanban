@@ -96,7 +96,7 @@ dialog:has(.project-list) > div {
   display: flex;
   flex-direction: column;
   max-height: 92dvh;
-  padding-inline: max(16px, env(safe-area-inset-left)) max(16px, env(safe-area-inset-right));
+  padding-inline: max(16px, var(--left)) max(16px, var(--right));
 }
 dialog:has(.project-list) header {
   flex: none;

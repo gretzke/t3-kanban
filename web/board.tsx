@@ -42,7 +42,7 @@ import { ProjectMenu } from './project-menu.tsx'
 import { motion, reducedMotion, enter } from './motion.ts'
 import { StartLabel } from './start.tsx'
 import { PriorityMark } from './priority.tsx'
-import { Icon } from './icons.tsx'
+import { Icon, Mark } from './icons.tsx'
 
 function showProject(id: string) {
   selectProject(id)
@@ -65,6 +65,9 @@ function Filters({ tickets, review, issues, search, setSearch, children }: Filte
   return (
     <header class="filters">
       <div class="filter-controls">
+        <a class="board-mark" aria-label="T3 Kanban" href="/">
+          <Mark size={26} />
+        </a>
         <ProjectMenu selector />
         <div class="grow" />
         <div class="tools">
@@ -72,6 +75,7 @@ function Filters({ tickets, review, issues, search, setSearch, children }: Filte
             aria-label="Search"
             aria-pressed={searching}
             onClick={() => {
+              if (!searching) window.scrollTo(0, 0)
               setSearching(!searching)
               setSearch('')
             }}
@@ -91,81 +95,81 @@ function Filters({ tickets, review, issues, search, setSearch, children }: Filte
             <Icon name="settings" />
           </button>
         </div>
-        {(tag.value || grouped.value) && (
-          <button
-            class="reset"
-            onClick={() => {
-              tag.value = ''
-              grouped.value = false
-            }}
-          >
-            <span>{tag.value || 'By tag'}</span>
-            <Icon name="close" size={16} />
-          </button>
-        )}
-        {searching && (
-          <input
-            autoFocus
-            type="search"
-            aria-label="Search tickets"
-            placeholder="Search tickets"
-            value={search}
-            onInput={(e) => setSearch(e.currentTarget.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Escape') {
-                setSearch('')
-                setSearching(false)
-              }
-            }}
-          />
-        )}
-        {dialog === 'Review' && (
-          <Sheet title="Review" close={close}>
-            {review.map((t) => (
-              <a key={t.key} class="issue-link" href={'/t/' + t.key}>
-                <Project id={t.projectId} />
-                <h3>{t.title}</h3>
-              </a>
-            ))}
-          </Sheet>
-        )}
-        {dialog === 'Delivery issues' && (
-          <Sheet title={dialog} close={close}>
-            {issues.map((item) => (
-              <a key={item.key} class="issue-link" href={('question' in item ? '/q/' : '/t/') + item.key}>
-                <div class="line">
-                  <Project id={item.projectId} />
-                  <span class="grow" />
-                  <span class="failed">{deliveryIssue(item.delivery)}</span>
-                </div>
-                <h3>{'question' in item ? item.question : item.title}</h3>
-              </a>
-            ))}
-          </Sheet>
-        )}
-        {dialog === 'Settings' && <ThemeSettings close={close} />}
-        {dialog === 'Filter' && (
-          <Sheet title={dialog} close={close}>
-            <Switch label="Group by tag" checked={grouped.value} onChange={() => (grouped.value = !grouped.value)} />
-            <div class="tag-list">
-              {['', ...tagsOf(tickets)].map((name) => (
-                <button
-                  aria-pressed={name === tag.value}
-                  class="row"
-                  onClick={() => {
-                    tag.value = name
-                    window.scrollTo(0, 0)
-                    close()
-                  }}
-                >
-                  <span>{name ? '#' + name : 'All tags'}</span>
-                  {name === tag.value && <Icon name="check" />}
-                </button>
-              ))}
-            </div>
-          </Sheet>
-        )}
       </div>
+      {(tag.value || grouped.value) && (
+        <button
+          class="reset"
+          onClick={() => {
+            tag.value = ''
+            grouped.value = false
+          }}
+        >
+          <span>{tag.value || 'By tag'}</span>
+          <Icon name="close" size={16} />
+        </button>
+      )}
+      {searching && (
+        <input
+          autoFocus
+          type="search"
+          aria-label="Search tickets"
+          placeholder="Search tickets"
+          value={search}
+          onInput={(e) => setSearch(e.currentTarget.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              setSearch('')
+              setSearching(false)
+            }
+          }}
+        />
+      )}
+      {dialog === 'Review' && (
+        <Sheet title="Review" close={close}>
+          {review.map((t) => (
+            <a key={t.key} class="issue-link" href={'/t/' + t.key}>
+              <Project id={t.projectId} />
+              <h3>{t.title}</h3>
+            </a>
+          ))}
+        </Sheet>
+      )}
+      {dialog === 'Delivery issues' && (
+        <Sheet title={dialog} close={close}>
+          {issues.map((item) => (
+            <a key={item.key} class="issue-link" href={('question' in item ? '/q/' : '/t/') + item.key}>
+              <div class="line">
+                <Project id={item.projectId} />
+                <span class="grow" />
+                <span class="failed">{deliveryIssue(item.delivery)}</span>
+              </div>
+              <h3>{'question' in item ? item.question : item.title}</h3>
+            </a>
+          ))}
+        </Sheet>
+      )}
+      {dialog === 'Settings' && <ThemeSettings close={close} />}
+      {dialog === 'Filter' && (
+        <Sheet title={dialog} close={close}>
+          <Switch label="Group by tag" checked={grouped.value} onChange={() => (grouped.value = !grouped.value)} />
+          <div class="tag-list">
+            {['', ...tagsOf(tickets)].map((name) => (
+              <button
+                aria-pressed={name === tag.value}
+                class="row"
+                onClick={() => {
+                  tag.value = name
+                  window.scrollTo(0, 0)
+                  close()
+                }}
+              >
+                <span>{name ? '#' + name : 'All tags'}</span>
+                {name === tag.value && <Icon name="check" />}
+              </button>
+            ))}
+          </div>
+        </Sheet>
+      )}
       {offline.value && !problem.value && !loadError.value && (
         <div class="connection" role="alert">
           Reconnecting… <button onClick={reconnect}>Retry</button>

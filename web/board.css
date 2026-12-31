@@ -1,7 +1,8 @@
 .board {
+  --gutter: 16px;
   max-width: 1880px;
   margin: auto;
-  padding: 0 16px 48px;
+  padding: 0 var(--gutter) 48px;
 }
 .filters {
   display: flex;
@@ -27,9 +28,6 @@
 }
 .tools {
   display: flex;
-  position: absolute;
-  top: calc(var(--top) + 8px);
-  right: max(10px, env(safe-area-inset-right));
   gap: 4px;
 }
 .tools button[aria-pressed='true'],
@@ -509,7 +507,7 @@
 }
 @media (max-width: 370px) {
   .board {
-    padding-inline: 12px;
+    --gutter: 12px;
   }
 }
 @media (min-width: 760px) {
@@ -876,6 +874,9 @@ dialog:has(.tag-list) [role='switch'] {
 .filter-controls {
   display: contents;
 }
+.board-mark {
+  display: none;
+}
 .slip .question-key {
   font-weight: 630;
   display: inline-flex;
@@ -951,7 +952,6 @@ dialog:has(.tag-list) [role='switch'] {
     order: 0;
   }
   .filters .tools {
-    position: static;
     order: 1;
   }
   .filters input {
@@ -1037,65 +1037,67 @@ dialog:has(.tag-list) [role='switch'] {
     padding: 12px 20px 20px;
   }
 }
-@media (min-width: 760px) and (max-width: 849px) {
+@media (max-width: 849px) {
   .filters {
-    margin: 0 0 18px;
-    padding-top: 6px;
+    display: contents;
   }
-  .columns > .in_progress,
-  .columns > .review {
-    top: 12px;
+  .filter-controls {
+    display: flex;
+    align-items: center;
+    position: sticky;
+    top: var(--top);
+    z-index: 4;
+    height: 60px;
+    flex: none;
+    margin: 0 calc(-1 * var(--gutter)) 10px;
+    padding-inline: calc(var(--gutter) - 8px);
+    background: var(--bg);
+    box-shadow: 0 1px 0 var(--line);
   }
-  .filters .project-selector {
-    margin-left: 118px;
-    max-width: 46%;
+  .board-mark {
+    min-width: 44px;
+    min-height: 44px;
+    display: grid;
+    place-items: center;
+    margin-right: 4px;
+    border-radius: 10px;
+  }
+  .project-selector {
+    min-width: 0;
   }
   .project-menu,
   .project-menu .project {
-    font-size: 23px;
+    font-size: clamp(16px, 3vw, 21px);
+    font-weight: 650;
+    letter-spacing: -0.035em;
+  }
+  .project-menu {
+    padding: 0 10px;
+    gap: 6px;
+    background: var(--paper);
+    box-shadow: var(--edge);
+  }
+  .tools {
+    flex: none;
+    gap: 0;
+  }
+  .filters .reset {
+    margin: 0 auto 10px 0;
+    order: 0;
+  }
+  .filters input,
+  .work-buttons .issues {
+    margin-bottom: 10px;
+  }
+  .columns > .in_progress,
+  .columns > .review {
+    top: calc(72px + var(--top));
   }
 }
 @media (max-width: 759px) {
   .board {
     display: flex;
     flex-direction: column;
-  }
-  .filters {
-    display: contents;
-  }
-  .filter-controls {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 2px;
-    padding: 6px 0 8px;
-    min-height: 60px;
-  }
-  .tools {
-    gap: 0;
-  }
-  .filter-controls > .grow {
-    flex-basis: 124px;
-  }
-  .filter-controls .reset {
-    margin-right: auto;
-    order: 0;
-  }
-  .project-selector {
-    max-width: calc(100% - 232px);
-    margin-left: 106px;
-  }
-  .project-menu {
-    font-size: 16px;
-    font-weight: 620;
-    gap: 6px;
-    border-radius: 12px;
-    background: var(--paper);
-    box-shadow: var(--edge);
-    padding: 0 10px;
-  }
-  .project-menu .project {
-    font-size: 16px;
   }
   .project-menu .glyph {
     display: none;
@@ -1347,10 +1349,6 @@ dialog:has(.tag-list) [role='switch'] {
   }
 }
 @media (max-width: 370px) {
-  .project-selector {
-    margin-left: 94px;
-    max-width: calc(100% - 220px);
-  }
   .project-menu {
     padding: 0 6px;
     font-size: 14px;
