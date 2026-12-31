@@ -108,8 +108,8 @@ export interface OrchestratorState {
   orchestrator: ThreadRef | null
   /** The registered chat while it does not count: settled in T3 Code, or archived or deleted (gone). */
   inactiveOrchestrator: (ThreadRef & { reason: 'settled' | 'gone' }) | null
-  /** The agent below that chat that gets the messages in its place. While it is lost, the board keeps them. */
-  dispatcher: (ThreadRef & { lost: DispatcherLoss | null }) | null
+  /** The agent below that chat that gets the messages in its place. While it is lost, or after it handed over, the board keeps them. */
+  dispatcher: (ThreadRef & { lost: DispatcherLoss | null; hasHandedOver?: true }) | null
   /** A chat that the user or an agent ordered. failed until the next order, a chosen chat, or 24 hours. */
   chatStart: 'starting' | 'failed' | null
 }

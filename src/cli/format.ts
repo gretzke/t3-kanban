@@ -260,6 +260,7 @@ function chatNote({ orchestrator, inactiveOrchestrator, dispatcher, chatStart }:
   if (!inactiveOrchestrator) return `no orchestrator chat, ${toMain}`
   if (inactiveOrchestrator.reason === 'settled') return `the orchestrator chat is settled in T3 Code, ${toMain}`
   const chat = 'the orchestrator chat is archived or deleted in T3 Code'
+  if (dispatcher?.hasHandedOver) return `${chat}, and the board keeps its messages for the next dispatcher`
   return dispatcher && !dispatcher.lost ? `${chat}, and its dispatcher works on` : `${chat}, ${toMain}`
 }
 
@@ -315,13 +316,17 @@ function dispatcherLine(part: Part, isThisThread: boolean, handedOverAt: string 
   )
 }
 
+const SETTLED_MAIN = 'The board keeps all messages until the user reopens it.'
+const SETTLED_PART =
+  'Its tickets go to the main orchestrator, and its messages to the dispatcher wait until the user reopens it.'
+
 export function dispatcherText(info: DispatcherInfo): string {
   const { isThisThread, handedOverAt, messages } = info
   const part = partOf(info)
   const isChatSettled = part.inactiveOrchestrator?.reason === 'settled'
   const head = [
     dispatcherLine(part, isThisThread, handedOverAt),
-    isChatSettled && 'The orchestrator chat is settled in T3 Code. The board keeps all messages until the user reopens it.',
+    isChatSettled && `The orchestrator chat is settled in T3 Code. ${info.subProject ? SETTLED_PART : SETTLED_MAIN}`,
   ]
     .filter(Boolean)
     .join('\n')

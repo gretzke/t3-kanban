@@ -85,7 +85,8 @@ const MAX_HITS = 100
  * thread id comes from the caller, so each process of the user on this Mac can set it, as for the registration of the
  * chat.
  * A sub-project: a ticket in Todo goes to its receiver if the agent gives it another sub-project or creates it with the
- * name of one, or if the agent is the chat or the dispatcher of another part of the project.
+ * name of one, or if the agent is the chat or the dispatcher of another part of the project. The main orchestrator gets
+ * one message about a new sub-project that it did not create, with the name and the responsibility that an agent wrote.
  * The order of a chat: an orchestrator that the user asked can create a sub-project, and the board starts a chat for it.
  */
 export function agentRoutes(app: App): Route[] {

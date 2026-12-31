@@ -269,7 +269,11 @@ function orchestratorState(app: App, row: ChatColumns): OrchestratorState {
 function dispatcherRef(app: App, threadId: string, isChatSettled: boolean): Project['dispatcher'] {
   const { lost_reason: reason, lost_since: since, alert_id: alertId } = currentDispatcher(app, threadId)!
   const isLost = !isChatSettled && isShown(reason, alertId)
-  return { ...threadRef(app, threadId), lost: isLost ? { reason: reason!, since: since! } : null }
+  return {
+    ...threadRef(app, threadId),
+    lost: isLost ? { reason: reason!, since: since! } : null,
+    ...(reason === 'handed_over' ? { hasHandedOver: true } : {}),
+  }
 }
 
 function labelOf(row: ProjectRow, visible: ProjectRow[]): string {

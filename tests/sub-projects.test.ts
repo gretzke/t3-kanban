@@ -418,4 +418,16 @@ test('the command', async (t) => {
     (await run(CHAT, ['orchestrator'])).split('\n')[1],
     'Sub-project Web: the orchestrator chat is settled in T3 Code, so the main one gets its tickets',
   )
+  assert.equal(
+    (await run(CHAT, ['dispatcher', '--sub-project', 'Web'])).split('\n')[1],
+    'The orchestrator chat is settled in T3 Code. Its tickets go to the main orchestrator, and its messages to the dispatcher wait until the user reopens it.',
+  )
+  board.t3.settle('second', false)
+  board.t3.endThread('second', 'archived_at')
+  const archived = 'Sub-project Web: the orchestrator chat is archived or deleted in T3 Code, and'
+  assert.equal((await run(CHAT, ['orchestrator'])).split('\n')[1], `${archived} its dispatcher works on`)
+  board.t3.endThread('second', 'archived_at', false)
+  await run('web-d', ['dispatcher', 'hand-over'])
+  board.t3.endThread('second', 'archived_at')
+  assert.equal((await run(CHAT, ['orchestrator'])).split('\n')[1], `${archived} the board keeps its messages for the next dispatcher`)
 })
