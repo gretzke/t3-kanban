@@ -5,7 +5,12 @@ export function resourceRequests(showError: (message: string) => void) {
   const latest = new Map<object, Promise<unknown>>()
   const errors = new Map<object, string>()
 
-  async function load<T>(get: Promise<T>, dest: { value: T | null }, accepted?: (data: T) => void) {
+  async function load<T>(
+    get: Promise<T>,
+    dest: { value: T | null },
+    accepted?: (data: T) => void,
+    { clearOn404 = true } = {},
+  ) {
     latest.set(dest, get)
     try {
       const data = await get
@@ -15,7 +20,7 @@ export function resourceRequests(showError: (message: string) => void) {
       errors.delete(dest)
     } catch (error) {
       if (latest.get(dest) !== get) return
-      if (error instanceof Failure && error.status === 404) dest.value = null
+      if (clearOn404 && error instanceof Failure && error.status === 404) dest.value = null
       errors.set(dest, (error as Error).message)
     }
     latest.delete(dest)

@@ -1,32 +1,14 @@
-import { useRef, useState } from 'preact/hooks'
 import { APPEARANCE_CHOICES, THEME_CHOICES, THEMES } from '../src/shared/theme.ts'
-import type { Settings } from '../src/shared/types.ts'
-import { api } from './api.ts'
 import { Sheet } from './common.tsx'
 import { Icon } from './icons.tsx'
-import { act, loadError, reconnect, settings } from './state.ts'
+import { loadError, preferences, reconnect } from './state.ts'
 
 const labels = { ...THEMES, t3: 'Same as T3 Code', system: 'System', light: 'Light', dark: 'Dark' }
 
 export function ThemeSettings({ close }: { close: () => void }) {
-  const values = settings.value
-  const [error, setError] = useState('')
-  const [pending, setPending] = useState<Partial<Settings>>({})
-  const writes = useRef(Promise.resolve())
-  function save(change: Partial<Settings>) {
-    // Arrow keys can select the next option before the last request finishes.
-    setPending((current) => ({ ...current, ...change }))
-    const write = writes.current.then(async () => {
-      setError('')
-      await act(
-        () => api.saveSettings(change),
-        undefined,
-        (e) => setError(e.message),
-      )
-      if (writes.current === write) setPending({})
-    })
-    writes.current = write
-  }
+  const values = preferences.settings.value
+  const pending = preferences.pending.value
+  const errors = preferences.errors.value
   return (
     <Sheet title="Settings" close={close}>
       {values ? (
@@ -38,7 +20,7 @@ export function ThemeSettings({ close }: { close: () => void }) {
                 {field === 'theme' ? 'Theme' : 'Appearance'}
                 <select
                   value={pending[field] ?? values[field]}
-                  onChange={(e) => save({ [field]: e.currentTarget.value })}
+                  onChange={(e) => void preferences.save(field, choices[e.currentTarget.selectedIndex]!)}
                 >
                   {choices.map((value) => <option value={value}>{labels[value]}</option>)}
                 </select>
@@ -46,7 +28,8 @@ export function ThemeSettings({ close }: { close: () => void }) {
               </label>
             )
           })}
-          {error && <p class="error" role="alert">{error}</p>}
+          {errors.theme && <p class="error" role="alert">{errors.theme}</p>}
+          {errors.appearance && <p class="error" role="alert">{errors.appearance}</p>}
         </div>
       ) : loadError.value ? (
         <div role="alert">{loadError.value} <button onClick={reconnect}>Retry</button></div>
