@@ -13,20 +13,20 @@ If the command does not exist and the user wants the board, follow `INSTALL.md` 
 
 Find your role first.
 
-- **Orchestrator**: the one top-level chat that the user uses for the project. It owns the board of the project.
+- **Orchestrator**: the one chat that the user made the orchestrator of the project. The user did this in the web app of the board, or said it in this chat, or the board started this chat for the project. `kanban orchestrator` marks it with `(this chat)`. It owns the board of the project.
+- **Other chat**: each other top-level chat, also if the project has no orchestrator chat. Do the task of the user. Do not register, do not rename the chat and do not run the board. Create or change a ticket only if the user asks for it.
 - **Child agent**: an agent that got its task from another agent. Read "Child agents" and ignore the rest, unless your brief says otherwise.
 
 ## Start
 
-Run these commands once in each orchestrator chat:
+Run `kanban orchestrator` to find out if this chat is the orchestrator chat. If it is, run these commands once:
 
 ```sh
-kanban orchestrator
 kanban list
 kanban question list
 ```
 
-If the project has no orchestrator chat, run `kanban orchestrator register`. The board then sends new Todo tickets and comments of the user to this chat.
+Run `kanban orchestrator register` only if the user says in this chat that it is the orchestrator now. A project without an orchestrator chat is not a reason, and a request for project work is not a reason. After the registration, the board sends new Todo tickets and comments of the user to this chat.
 
 If another chat is registered, do not replace it on your own. Use `--replace` only if the user says that this chat takes over the project.
 

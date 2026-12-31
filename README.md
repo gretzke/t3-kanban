@@ -39,9 +39,9 @@ Then open http://127.0.0.1:4170 on your Mac.
 
 ## Orchestrator chat
 
-The board sends new work to one chat of the project, the orchestrator chat. Register it once for each project. There are two ways:
+The board sends new work to one chat of the project, the orchestrator chat. You decide which chat this is. There are two ways:
 
-- Tell the main chat of the project to run `kanban orchestrator register`.
+- Tell a chat of the project that it is the orchestrator now. It then runs `kanban orchestrator register`.
 - Choose one of the chats of the project in the web app.
 
 A second chat can take over only with `kanban orchestrator register --replace`, or if you choose it in the web app. A delegated thread cannot be the orchestrator chat.
