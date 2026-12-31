@@ -4,7 +4,6 @@ import { StandingList } from './standing-list.tsx'
 import { computed } from '@preact/signals'
 import { useState, useRef, useEffect, useLayoutEffect, useMemo } from 'preact/hooks'
 import {
-  STATUSES,
   STATUS_LABELS,
   type Question,
   type DocSummary,
@@ -33,80 +32,48 @@ import {
   loadError,
 } from './state.ts'
 import { deliveryIssue, groups, tagsOf, place, openQuestions, openQuestionsByTicket } from './logic.ts'
-import { ProgressMark, Project, projectItems, Sheet, Dial, Switch, useMediaQuery } from './common.tsx'
+import { ProgressMark, Project, Sheet, Dial, Switch, useMediaQuery } from './common.tsx'
 import { api } from './api.ts'
 import { ignoreRepeat } from './answers.ts'
 import { moveFocus } from './device.ts'
 import { AnswerSheet, Recommended, choices, useAnswer, Receipt, useQuestionView, pendingAnswer } from './inbox.tsx'
-import { ChatRow } from './chat.tsx'
+import { ProjectMenu } from './project-menu.tsx'
 import { motion, reducedMotion, enter } from './motion.ts'
 import { StartLabel } from './start.tsx'
 import { PriorityMark } from './priority.tsx'
-import { Icon } from './icons.tsx'
+import { Icon, Mark } from './icons.tsx'
 
 function showProject(id: string) {
   selectProject(id)
   window.scrollTo(0, 0)
 }
 
-function ProjectPicker({ close }: { close: () => void }) {
-  const choose = (id: string) => {
-    showProject(id)
-    close()
-  }
-  return (
-    <Sheet title="Projects" close={close}>
-      <button class="row" aria-pressed={!project.value} onClick={() => choose('')}>
-        All projects
-        <span class="grow" />
-        {!project.value && <Icon name="check" />}
-      </button>
-      {projectItems(boardProjects.value, (p) => (
-        <div key={p.id}>
-          <button class="row" aria-pressed={p.id === project.value} onClick={() => choose(p.id)}>
-            <Project id={p.id} />
-            <span class="grow" />
-            {!!p.counts.in_progress && (
-              <span class="line">
-                <Dial status="in_progress" />
-                {p.counts.in_progress}
-              </span>
-            )}
-            {p.id === project.value && <Icon name="check" />}
-          </button>
-          <ChatRow item={p} close={close} />
-        </div>
-      ))}
-    </Sheet>
-  )
-}
-
 interface FilterProps {
   children?: ComponentChildren
   tickets: TicketSummary[]
-  review: TicketSummary[]
   issues: (TicketSummary | Question)[]
   search: string
   setSearch: (q: string) => void
 }
 
-function Filters({ tickets, review, issues, search, setSearch, children }: FilterProps) {
+function Filters({ tickets, issues, search, setSearch, children }: FilterProps) {
   const [dialog, setDialog] = useState('')
   const [searching, setSearching] = useState(!!search)
   const close = () => setDialog('')
   return (
     <header class="filters">
       <div class="filter-controls">
-        <button aria-label="Choose project" class="project-menu" onClick={() => setDialog('Projects')}>
-          {project.value ? <Project id={project.value} /> : 'All projects'}
-          <Icon name="down" />
-        </button>
+        <a class="board-mark" aria-label="T3 Kanban" href="/">
+          <Mark size={26} />
+        </a>
+        <ProjectMenu selector />
         <div class="grow" />
         <div class="tools">
           <button
             aria-label="Search"
             aria-pressed={searching}
             onClick={() => {
+              if (!searching) window.scrollTo(0, 0)
               setSearching(!searching)
               setSearch('')
             }}
@@ -126,112 +93,88 @@ function Filters({ tickets, review, issues, search, setSearch, children }: Filte
             <Icon name="settings" />
           </button>
         </div>
-        {(tag.value || grouped.value) && (
-          <button
-            class="reset"
-            onClick={() => {
-              tag.value = ''
-              grouped.value = false
-            }}
-          >
-            <span>{tag.value || 'By tag'}</span>
-            <Icon name="close" size={16} />
-          </button>
-        )}
-        {searching && (
-          <input
-            autoFocus
-            type="search"
-            aria-label="Search tickets"
-            placeholder="Search tickets"
-            value={search}
-            onInput={(e) => setSearch(e.currentTarget.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Escape') {
-                setSearch('')
-                setSearching(false)
-              }
-            }}
-          />
-        )}
-        {dialog === 'Review' && (
-          <Sheet title="Review" close={close}>
-            {review.map((t) => (
-              <a key={t.key} class="issue-link" href={'/t/' + t.key}>
-                <Project id={t.projectId} />
-                <h3>{t.title}</h3>
-              </a>
-            ))}
-          </Sheet>
-        )}
-        {dialog === 'Delivery issues' && (
-          <Sheet title={dialog} close={close}>
-            {issues.map((item) => (
-              <a key={item.key} class="issue-link" href={('question' in item ? '/q/' : '/t/') + item.key}>
-                <div class="line">
-                  <Project id={item.projectId} />
-                  <span class="grow" />
-                  <span class="failed">{deliveryIssue(item.delivery)}</span>
-                </div>
-                <h3>{'question' in item ? item.question : item.title}</h3>
-              </a>
-            ))}
-          </Sheet>
-        )}
-        {dialog === 'Settings' && <ThemeSettings close={close} />}
-        {dialog === 'Projects' && <ProjectPicker close={close} />}
-        {dialog === 'Filter' && (
-          <Sheet title={dialog} close={close}>
-            <Switch label="Group by tag" checked={grouped.value} onChange={() => (grouped.value = !grouped.value)} />
-            <div class="tag-list">
-              {['', ...tagsOf(tickets)].map((name) => (
-                <button
-                  aria-pressed={name === tag.value}
-                  class="row"
-                  onClick={() => {
-                    tag.value = name
-                    window.scrollTo(0, 0)
-                    close()
-                  }}
-                >
-                  <span>{name ? '#' + name : 'All tags'}</span>
-                  {name === tag.value && <Icon name="check" />}
-                </button>
-              ))}
-            </div>
-          </Sheet>
-        )}
       </div>
+      {(tag.value || grouped.value) && (
+        <button
+          class="reset"
+          onClick={() => {
+            tag.value = ''
+            grouped.value = false
+          }}
+        >
+          <span>{tag.value || 'By tag'}</span>
+          <Icon name="close" size={16} />
+        </button>
+      )}
+      {searching && (
+        <input
+          autoFocus
+          type="search"
+          aria-label="Search tickets"
+          placeholder="Search tickets"
+          value={search}
+          onInput={(e) => setSearch(e.currentTarget.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              setSearch('')
+              setSearching(false)
+            }
+          }}
+        />
+      )}
+      {dialog === 'Delivery issues' && (
+        <Sheet title={dialog} close={close}>
+          {issues.map((item) => (
+            <a key={item.key} class="issue-link" href={('question' in item ? '/q/' : '/t/') + item.key}>
+              <div class="line">
+                <Project id={item.projectId} />
+                <span class="grow" />
+                <span class="failed">{deliveryIssue(item.delivery)}</span>
+              </div>
+              <h3>{'question' in item ? item.question : item.title}</h3>
+            </a>
+          ))}
+        </Sheet>
+      )}
+      {dialog === 'Settings' && <ThemeSettings close={close} />}
+      {dialog === 'Filter' && (
+        <Sheet title={dialog} close={close}>
+          <Switch label="Group by tag" checked={grouped.value} onChange={() => (grouped.value = !grouped.value)} />
+          <div class="tag-list">
+            {['', ...tagsOf(tickets)].map((name) => (
+              <button
+                aria-pressed={name === tag.value}
+                class="row"
+                onClick={() => {
+                  tag.value = name
+                  window.scrollTo(0, 0)
+                  close()
+                }}
+              >
+                <span>{name ? '#' + name : 'All tags'}</span>
+                {name === tag.value && <Icon name="check" />}
+              </button>
+            ))}
+          </div>
+        </Sheet>
+      )}
       {offline.value && !problem.value && !loadError.value && (
         <div class="connection" role="alert">
           Reconnecting… <button onClick={reconnect}>Retry</button>
         </div>
       )}
       {children}
-      {(!!review.length || !!issues.length) && (
-        <div class="work-buttons">
-          {!!review.length && (
-            <button class="review-shortcut" onClick={() => setDialog('Review')}>
-              <Icon name="review" size={18} />
-              Review <b>{review.length}</b>
-              <Icon name="next" size={14} />
-            </button>
-          )}
-          {!!issues.length && (
-            <button
-              class="issues"
-              aria-label={'Delivery issues, ' + issues.length}
-              onClick={() => setDialog('Delivery issues')}
-            >
-              <Icon name="failed" size={18} />
-              <span>
-                Delivery<span class="wide"> issues</span>
-              </span>
-              <b>{issues.length}</b>
-              <Icon name="next" size={14} />
-            </button>
-          )}
-        </div>
+      {!!issues.length && (
+        <button
+          class="issues"
+          aria-label={'Delivery issues, ' + issues.length}
+          onClick={() => setDialog('Delivery issues')}
+        >
+          <Icon name="failed" size={18} />
+          Delivery issues
+          <b>{issues.length}</b>
+          <Icon name="next" size={14} />
+        </button>
       )}
     </header>
   )
@@ -457,58 +400,64 @@ function TicketCard({ item, sparse, moved, badge }: CardProps) {
   )
 }
 
-function Jump({ tickets, running }: { tickets: TicketSummary[]; running: boolean }) {
-  const [show, setShow] = useState(false)
-  if (running)
-    return (
-      <div class="parked">
-        {(['todo', 'backlog'] as const).map((status) => {
-          const count = tickets.filter((t) => t.status === status).length
-          if (!count) return null
-          return (
-            <button key={status} onClick={() => document.querySelector('.column.' + status)?.scrollIntoView()}>
-              {STATUS_LABELS[status]}
-              {!!count && <span>{count}</span>}
-            </button>
-          )
-        })}
-      </div>
-    )
+const columnOrder: Status[] = ['todo', 'in_progress', 'review', 'backlog', 'done']
+
+// The two side lanes share a grid row to keep the DOM in reading order.
+// Give each lower section the height of its own predecessor, so a long
+// Todo list does not push Done away from Review.
+function laneHeight(element: HTMLElement | null) {
+  if (!element) return
+  const grid = element.parentElement!
+  const property = element.classList.contains('todo') ? '--todo-height' : '--decisions-height'
+  // Back restores the page scroll before the first ResizeObserver callback.
+  grid.style.setProperty(property, element.getBoundingClientRect().height + 'px')
+  const observer = new ResizeObserver(([entry]) => {
+    grid.style.setProperty(property, entry.borderBoxSize[0].blockSize + 'px')
+  })
+  observer.observe(element)
+  return () => {
+    observer.disconnect()
+    grid.style.removeProperty(property)
+  }
+}
+
+function ColumnLinks({ tickets }: { tickets: TicketSummary[] }) {
   return (
-    <>
-      <button class="jump" aria-label="Jump to column" onClick={() => setShow(true)}>
-        <Icon name="list" size={18} />
-      </button>
-      {show && (
-        <Sheet title="Jump to column" close={() => setShow(false)}>
-          {STATUSES.filter((status) => tickets.some((t) => t.status === status)).map((status) => (
-            <button
-              class="row"
-              onClick={() => {
-                setShow(false)
-                requestAnimationFrame(() => document.querySelector('.column.' + status)?.scrollIntoView())
-              }}
-            >
+    <div class="column-links" role="group" aria-label="Jump to column">
+      {columnOrder.map((status) => {
+        const count = tickets.filter((t) => t.status === status).length
+        if (!count) return null
+        return (
+          <button
+            key={status}
+            onClick={() => {
+              const column = document.querySelector<HTMLElement>('.workspace .column.' + status)
+              column?.scrollIntoView()
+              column?.querySelector('h2')?.focus({ preventScroll: true })
+            }}
+          >
+            <span>
               <Dial status={status} />
-              {STATUS_LABELS[status]}
-            </button>
-          ))}
-        </Sheet>
-      )}
-    </>
+              {count}
+            </span>
+            {STATUS_LABELS[status]}
+          </button>
+        )
+      })}
+    </div>
   )
 }
 
 function Column({
   status,
   tickets,
-  boardTickets,
   sparse = false,
+  measure = false,
 }: {
   status: Status
   tickets: TicketSummary[]
-  boardTickets?: TicketSummary[]
   sparse?: boolean
+  measure?: boolean
 }) {
   const [hover, setHover] = useState<{ target: string; after: boolean } | null>(null)
   const running = status === 'in_progress' && !project.value && !sparse
@@ -520,6 +469,7 @@ function Column({
   }
   return (
     <section
+      ref={measure ? laneHeight : undefined}
       class={'column ' + status + (hover ? ' drop' : '')}
       onDragOver={(e) => {
         if (!e.dataTransfer?.types.includes('application/x-ticket')) return
@@ -542,14 +492,11 @@ function Column({
       }}
     >
       <div class="column-heading">
-        <h2>
+        <h2 tabIndex={-1}>
           <Dial status={status} />
           {STATUS_LABELS[status]}
           {!!tickets.length && <span>{tickets.length}</span>}
         </h2>
-        {boardTickets && !sparse && !grouped.value && (
-          <Jump tickets={boardTickets} running={status === 'in_progress'} />
-        )}
       </div>
       {[...byProject]
         .sort((a, b) => rankOf(a[1][0]!) - rankOf(b[1][0]!) || b[1].length - a[1].length)
@@ -893,8 +840,8 @@ function Decisions({
 }
 
 export function Board() {
-  // Put the question ahead of Review in the phone's reading and tab order.
   const phone = useMediaQuery('(max-width: 759px)')
+  const wide = useMediaQuery('(min-width: 1080px)')
   const search = boardSearch.value
   const setSearch = (value: string) => {
     boardSearch.value = value
@@ -905,7 +852,7 @@ export function Board() {
   useEffect(() => {
     if (moved && lastMove.peek() === moved) lastMove.value = null
   }, [moved])
-  const single = !!project.value && !grouped.value
+  const sideQuestion = wide && !grouped.value
   const query = search.trim()
   const { tickets: all, visible, related, issues, family, matchesQuestion } = boardContent.value
   const open = openQuestions(related)
@@ -919,19 +866,15 @@ export function Board() {
     sheet,
     questions.value?.find((q) => q.key === sheet),
   )
-  const review = visible.filter((t) => t.status === 'review')
   const statuses = new Set(visible.map((t) => t.status))
-  const hasQueue = statuses.has('todo') || statuses.has('backlog') || statuses.has('done')
-  const docs = single ? family.filter((t) => t.docCount > 0) : []
-  const answers = single ? related.filter((q) => q.answer) : []
-  const hasHistory = !!(docs.length || answers.length)
-  const hasDecisions = !!(current || review.length || hasHistory)
-  const lanes = Number(hasDecisions) + Number(statuses.has('in_progress')) + Number(hasQueue)
+  const docs = project.value ? family.filter((t) => t.docCount > 0) : []
+  const answers = project.value ? related.filter((q) => q.answer) : []
+  const history = (docs.length || answers.length) ? <ProjectHistory docs={docs} answers={answers} /> : null
   // Keep the board in the same layout until the answer receipt clears.
   const pinnedClosed = current && current.status !== 'open'
   const sparse = !grouped.value && !query && !tag.value && visible.length + open.length + (pinnedClosed ? 1 : 0) <= 4
-  const sideReview = single || (!grouped.value && lanes < 3)
-  const empty = STATUSES.filter((status) => !statuses.has(status))
+  const empty = columnOrder.filter((status) => !statuses.has(status))
+  const sections = groups(visible, grouped.value)
   const question = current && (
     <Decisions
       items={open}
@@ -945,9 +888,10 @@ export function Board() {
   )
   return (
     <div class={project.value ? 'board single' : 'board'}>
-      <Filters tickets={all} review={review} issues={issues} search={search} setSearch={setSearch}>
+      <Filters tickets={all} issues={issues} search={search} setSearch={setSearch}>
         {phone && question}
       </Filters>
+      {phone && !grouped.value && statuses.size > 1 && <ColumnLinks tickets={visible} />}
       <StandingList
         phone={phone}
         key={project.value}
@@ -988,41 +932,55 @@ export function Board() {
       ) : (
         <div
           class={grouped.value ? 'workspace grouped' : 'workspace'}
-          data-lanes={grouped.value ? undefined : lanes}
           data-sparse={sparse || undefined}
         >
-          <div class="decisions">
-            {!phone && question}
-            {sideReview && !!review.length && (
-              <Column status="review" tickets={review} boardTickets={visible} sparse={sparse} />
-            )}
-            {hasHistory && <ProjectHistory docs={docs} answers={answers} />}
-          </div>
-          {groups(visible, grouped.value).map((group) => {
-            const column = (status: Status) => {
+          {!phone && !sideQuestion && question}
+          {sections.map((group) => {
+            const column = (status: Status, measure = false) => {
               const tickets = group.tickets.filter((t) => t.status === status)
               return tickets.length ? (
-                <Column key={status} boardTickets={group.tickets} status={status} tickets={tickets} sparse={sparse} />
+                <Column key={status} status={status} tickets={tickets} sparse={sparse} measure={measure} />
               ) : null
             }
+            const backlog = column('backlog')
+            const todo = column('todo', wide && !!backlog)
+            const running = column('in_progress')
+            const review = column('review')
+            const done = column('done')
+            const decisions = sideQuestion && question
+            const historyHere = !grouped.value && history
+            const finished = (done || historyHere) && (
+              <div class="finished">
+                {done}
+                {historyHere}
+              </div>
+            )
+            const upperRight = (decisions || review) && (
+              <div ref={wide && finished ? laneHeight : undefined} class="decisions">
+                {decisions}
+                {review}
+              </div>
+            )
+            const lanes = [todo || backlog, running, upperRight || finished].filter(Boolean).length
             return (
-              <div key={group.label} class={group.label ? 'tag-group' : 'columns'}>
+              <div key={group.label} class={group.label ? 'tag-group' : undefined}>
                 {group.label && (
                   <h2 class="group">
                     <Icon name="tag" size={17} />
                     {group.label}
                   </h2>
                 )}
-                {column('in_progress')}
-                {!sideReview && column('review')}
-                <div class="queue">
-                  {column('todo')}
-                  {column('backlog')}
-                  {column('done')}
+                <div class="columns" data-lanes={lanes}>
+                  {todo || (wide && backlog)}
+                  {running}
+                  {upperRight || (wide && finished)}
+                  {(!wide || todo) && backlog}
+                  {(!wide || upperRight) && finished}
                 </div>
               </div>
             )
           })}
+          {grouped.value && history}
         </div>
       )}
       {active && (

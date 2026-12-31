@@ -55,14 +55,10 @@
 }
 @media (max-width: 759px) {
   .task-list {
-    order: 2;
     margin-bottom: 12px;
   }
   .task-list header {
     min-height: 44px;
-  }
-  .filters:has(.work-buttons) + .task-list {
-    margin-top: -8px;
   }
   .task-list h2 .task-others {
     color: var(--text);
@@ -548,10 +544,10 @@ dialog .task-form {
 }
 .task-form .task-buttons {
   position: sticky;
-  bottom: var(--keyboard, 0);
+  bottom: var(--keyboard);
   background: var(--paper);
   border-top: 1px solid var(--line);
-  padding: 12px 0 calc(12px + var(--bottom));
+  padding: 12px 0 max(12px, var(--bottom));
 }
 @media (hover: hover) {
   .task-list > a:hover {
@@ -688,11 +684,11 @@ dialog .task-form {
 }
 .task-notice {
   position: sticky;
-  top: calc(var(--top) + 57px);
+  top: calc(var(--bar-top) + 57px);
   z-index: 1;
 }
 @media (min-width: 850px) {
   .task-notice {
-    top: 132px;
+    top: calc(132px + var(--pan));
   }
 }

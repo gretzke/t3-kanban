@@ -2,6 +2,10 @@ import { isMac, type Device } from './device.ts'
 
 const THREAD = /^https:\/\/app\.t3\.codes(\/threads\/[^/?#]+\/[^/?#]+)$/
 
+export function isWebLink(link: string | null | undefined): link is string {
+  return !!link && /^https?:\/\//i.test(link)
+}
+
 /** The link that the desktop app of T3 Code opens. Null if the link is not one of a thread. */
 export function appLink(link: string) {
   try {

@@ -6,7 +6,7 @@
 }
 .page-head {
   position: sticky;
-  top: var(--top);
+  top: var(--bar-top);
   z-index: 2;
   background: var(--paper);
   padding: 6px 8px;
@@ -398,7 +398,7 @@ time,
 }
 .composer textarea {
   flex: 1;
-  max-height: 20dvh;
+  max-height: min(20dvh, var(--visible-height) - var(--top) - 108px);
 }
 .uploads {
   max-height: 26dvh;
@@ -677,9 +677,9 @@ dialog .answer-scroll {
   margin-bottom: -24px;
 }
 dialog:has(.answer-actions) {
-  max-height: min(92dvh, calc(100dvh - var(--top) - var(--keyboard, 0px)));
+  max-height: min(92dvh, calc(var(--visible-height) - var(--top)));
   overflow: hidden;
-  inset-block-end: var(--keyboard, 0px);
+  inset-block-end: var(--keyboard);
 }
 dialog:has(.answer-actions) > div,
 dialog .answer-body {
@@ -891,7 +891,7 @@ dialog .answer-body .gallery {
     width: 94%;
   }
   .page-head {
-    top: 68px;
+    top: calc(68px + var(--pan));
     padding: 10px 16px;
     border-radius: 24px 24px 0 0;
   }
@@ -940,10 +940,10 @@ dialog .answer-body .gallery {
   .question-page .answer-body:has(.answer-actions) .prompt,
   .question-page .answer-body:has(.answer-actions) .reply-form {
     overflow: auto;
-    max-height: max(100px, calc(100dvh - 246px - var(--keyboard, 0px)));
+    max-height: max(100px, calc(var(--visible-height) - 246px));
   }
   .question-page .answer-body:has(.answer-actions) .reply-form {
-    max-height: max(100px, calc(100dvh - 306px - var(--keyboard, 0px)));
+    max-height: max(100px, calc(var(--visible-height) - 306px));
   }
   .question-page .options {
     margin-top: 6px;
@@ -1141,12 +1141,12 @@ dialog .answer-body .gallery {
   .decision-pane {
     display: block;
     position: sticky;
-    top: 90px;
+    top: calc(90px + var(--pan));
     background: var(--paper);
     box-shadow: var(--edge);
     border-radius: 24px;
     padding: 14px 24px 24px;
-    max-height: max(192px, calc(100dvh - 188px - var(--keyboard, 0px)));
+    max-height: max(192px, calc(var(--visible-height) - 188px));
     scroll-padding-bottom: 84px;
     overflow: hidden auto;
     min-width: 0;
@@ -1332,9 +1332,12 @@ dialog .answer-body .gallery {
 .push .hint {
   color: var(--muted);
 }
+.push .blocked,
+.push .error {
+  color: var(--bad);
+}
 .push .error {
   font-size: 13px;
-  color: var(--bad);
   margin: 2px 0;
 }
 .push > .error {
@@ -1409,25 +1412,25 @@ dialog .answer-body .gallery {
   }
   .ticket .composer {
     margin-top: auto;
-    bottom: var(--keyboard, 0px);
+    bottom: var(--keyboard);
     padding-right: 16px;
     padding-bottom: max(10px, var(--bottom));
   }
   .editor .form-actions {
     position: fixed;
-    inset: auto 0 var(--keyboard, 0px);
+    inset: auto var(--right) var(--keyboard) var(--left);
     z-index: 3;
     align-items: center;
     margin: 0;
     background: var(--paper);
-    padding: 12px 16px calc(12px + var(--bottom));
+    padding: 12px 16px max(12px, var(--bottom));
   }
   .editor .form-actions .primary {
     margin-left: auto;
     min-width: 45%;
   }
   .page.editor .fields {
-    padding-bottom: calc(100px + var(--bottom) + var(--keyboard, 0px));
+    padding-bottom: calc(100px + var(--bottom) + var(--keyboard));
   }
   .page.editor {
     min-height: calc(100dvh - var(--top));
@@ -1435,13 +1438,13 @@ dialog .answer-body .gallery {
 
   .question-page .answer-actions {
     position: fixed;
-    inset: auto 0 var(--keyboard, 0px);
+    inset: auto var(--right) var(--keyboard) var(--left);
     border-top: 1px solid var(--line);
-    padding: 12px 16px calc(12px + var(--bottom));
+    padding: 12px 16px max(12px, var(--bottom));
     z-index: 3;
   }
   .question-page .answer-body:has(.answer-actions) {
-    padding-bottom: calc(var(--answer-height, 70px) + 26px + var(--keyboard, 0px));
+    padding-bottom: calc(var(--answer-height, 70px) + 26px + var(--keyboard));
   }
 }
 
