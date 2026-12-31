@@ -4,6 +4,7 @@ import { api } from './api.ts'
 import { Sheet } from './common.tsx'
 import { Icon } from './icons.tsx'
 import { needsExactRetry } from './forms.ts'
+import { formatDate } from './dates.ts'
 import { editStart, incompleteStart, isStartError, shortStart, startInput } from './schedule.ts'
 import { act, now, problem } from './state.ts'
 
@@ -24,7 +25,7 @@ export function StartLabel({ item, part }: { item: TicketSummary; part?: boolean
       <span>
         {late && 'Not started '}
         <span class="start-prefix">Start time </span>
-        <time dateTime={instant} title={new Date(instant).toLocaleString()}>
+        <time dateTime={instant} title={formatDate(new Date(instant), 'exact')}>
           {text}
         </time>
       </span>
@@ -114,16 +115,7 @@ function startUpdate(item: TicketSummary, original: string | null) {
   if (item.status !== 'backlog') return 'This ticket is now in ' + STATUS_LABELS[item.status] + '.'
   if (item.startAt === original) return null
   if (!item.startAt) return 'The start time was removed.'
-  const date = new Date(item.startAt)
-  const text = date.toLocaleString('en-GB', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: date.getSeconds() ? '2-digit' : undefined,
-    timeZoneName: 'shortOffset',
-  })
+  const text = formatDate(new Date(item.startAt), 'exact')
   return (
     <>
       Current start time

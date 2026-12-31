@@ -3,6 +3,7 @@ import { test, type TestContext } from 'node:test'
 import { STATUSES } from '../src/shared/types.ts'
 import { Failure } from '../web/api.ts'
 import { blankContent, chooseColumn, chooseStart, createRequest, needsExactRetry } from '../web/forms.ts'
+import { formatDate } from '../web/dates.ts'
 import { editStart, incompleteStart, isStartError, shortStart, startChange, startInput } from '../web/schedule.ts'
 
 const summer = '2030-07-08T14:15'
@@ -41,15 +42,34 @@ test('an unchanged second occurrence of the double hour never sends a new instan
   assert.deepEqual(startChange(value, '', winter), { startAt: '2030-10-27T00:30:00.000Z' })
 })
 
+test('dates and times use day first and the local 24-hour clock', (t) => {
+  inBerlin(t)
+  const date = new Date('2030-03-12T06:00:15Z')
+  assert.equal(formatDate(date, 'date'), '12 Mar 2030')
+  assert.equal(formatDate(date, 'time'), '07:00')
+  assert.equal(formatDate(date, 'short'), '12 Mar, 07:00')
+  assert.equal(formatDate(date, 'exact'), '12 Mar 2030, 07:00:15 GMT+1')
+
+  const midnight = new Date('2030-09-01T00:00:00Z')
+  process.env.TZ = 'UTC'
+  assert.equal(formatDate(midnight, 'full'), '1 Sep 2030, 00:00')
+  assert.equal(formatDate(midnight, 'exact'), '1 Sep 2030, 00:00 GMT')
+  process.env.TZ = 'Asia/Kolkata'
+  assert.equal(formatDate(midnight, 'exact'), '1 Sep 2030, 05:30 GMT+5:30')
+  process.env.TZ = 'America/New_York'
+  assert.equal(formatDate(midnight, 'exact'), '31 Aug 2030, 20:00 GMT-4')
+  assert.equal(formatDate(new Date('2030-01-01T06:02:03Z'), 'exact'), '1 Jan 2030, 01:02:03 GMT-5')
+})
+
 test('short times use local calendar days over the clock change and New Year', (t) => {
   inBerlin(t)
   const now = new Date('2030-10-27T00:30+02:00')
-  assert.equal(shortStart('2030-10-26T21:59Z', now), '26 Oct 23:59')
+  assert.equal(shortStart('2030-10-26T21:59Z', now), '26 Oct, 23:59')
   assert.equal(shortStart('2030-10-27T23:59+01:00', now), 'Today 23:59')
   assert.equal(shortStart('2030-10-27T23:01Z', now), 'Tomorrow 00:01')
-  assert.equal(shortStart('2030-10-29T08:00Z', now), '29 Oct 09:00')
-  assert.equal(shortStart('2031-01-03T08:10Z', now), '3 Jan 2031 09:10')
-  assert.equal(shortStart('2030-12-31T23:10Z', new Date('2030-12-31T06:00Z')), 'Tomorrow, 1 Jan 2031 00:10')
+  assert.equal(shortStart('2030-10-29T08:00Z', now), '29 Oct, 09:00')
+  assert.equal(shortStart('2031-01-03T08:10Z', now), '3 Jan 2031, 09:10')
+  assert.equal(shortStart('2030-12-31T23:10Z', new Date('2030-12-31T06:00Z')), 'Tomorrow, 1 Jan 2031, 00:10')
 })
 
 function inBerlin(t: TestContext) {

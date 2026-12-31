@@ -1,6 +1,4 @@
 .page {
-  max-width: 740px;
-  margin: auto;
   background: var(--paper);
   min-height: calc(100dvh - var(--nav) - var(--top));
 }
@@ -9,9 +7,10 @@
   top: var(--bar-top);
   z-index: 2;
   background: var(--paper);
-  padding: 6px 8px;
+  min-height: var(--header-height);
+  padding: 8px;
   gap: 3px;
-  border-bottom: 1px solid var(--line);
+  box-shadow: 0 1px 0 var(--line);
   color: var(--muted);
 }
 .page-head h2 {
@@ -94,6 +93,7 @@
 }
 @media (max-width: 560px) {
   .ticket-project {
+    min-height: 44px;
     flex-basis: 100%;
   }
 }
@@ -137,20 +137,8 @@
   }
 }
 @media (min-width: 850px) {
-  .page.ticket {
-    max-width: 1280px;
-    width: 94%;
-    background: none;
-    box-shadow: none;
-  }
   .ticket .page-head .thread {
     max-width: 44%;
-  }
-  .ticket .page-head {
-    background: var(--bg);
-    border: none;
-    margin-bottom: 12px;
-    padding: 8px 0;
   }
   .page.ticket .content {
     display: grid;
@@ -159,7 +147,14 @@
     padding: 0;
     align-items: start;
   }
-  .ticket .content > section {
+  .ticket .content > section,
+  .page.editor .fields,
+  .document .content,
+  .question-page .answer-body,
+  .standing-page .content > section,
+  .standing-page .task-side > section,
+  .standing-page > .task-form {
+    margin: 0;
     background: var(--paper);
     box-shadow: var(--edge);
     border-radius: 22px;
@@ -268,22 +263,14 @@
   min-width: 0;
 }
 .gallery .frame {
-  --limit: 320px;
-  display: grid;
-  place-items: center;
+  position: relative;
   aspect-ratio: var(--ratio, 2);
   width: 100%;
   min-width: 44px;
-  max-height: var(--limit);
-  max-width: calc(var(--limit) * var(--ratio, 2));
-  margin: auto;
-  position: relative;
   min-height: 44px;
-}
-@media (min-width: 850px) {
-  .gallery .frame {
-    --limit: 360px;
-  }
+  max-height: 75svh;
+  background: var(--field);
+  border-radius: 12px;
 }
 .gallery .photo,
 .gallery video,
@@ -356,7 +343,6 @@ time,
   border-radius: 10px;
 }
 .composer {
-  z-index: 3;
   position: sticky;
   bottom: var(--nav);
   background: var(--paper);
@@ -527,7 +513,7 @@ time,
 .editor .attach {
   color: var(--accent);
   margin-bottom: 10px;
-  background: var(--active);
+  background: var(--selected);
   border-radius: 24px;
   padding: 0 14px;
 }
@@ -535,10 +521,6 @@ time,
   padding-top: 14px;
   border-top: 1px solid var(--line);
   justify-content: space-between;
-}
-.editor .primary,
-.confirm {
-  border-radius: 24px;
 }
 .options {
   display: grid;
@@ -566,8 +548,21 @@ time,
   height: 18px;
   flex: none;
 }
+.draft-list li:has([aria-current]),
+.row[aria-pressed='true'],
+.project-choice[aria-pressed='true'],
+.action.restore,
+.question-row:not(.urgent) .answer {
+  --muted: var(--selected-muted);
+  background: var(--selected);
+  color: var(--accent);
+}
+:is(.row, .project-choice)[aria-pressed='true'] .project {
+  color: inherit;
+}
 .options button[aria-pressed='true'] {
-  background: var(--active);
+  --muted: var(--selected-muted);
+  background: var(--selected);
   box-shadow: inset 0 0 0 2px var(--accent);
 }
 .answer-body .options button[aria-pressed='true']:focus-visible {
@@ -589,7 +584,6 @@ time,
 }
 .confirm {
   width: 100%;
-  min-height: 48px;
 }
 .closed-answer p {
   white-space: pre-wrap;
@@ -633,7 +627,7 @@ time,
   margin: 8px 0 12px;
 }
 .answer-body .waiting,
-.urgent .waiting {
+.question-row .waiting {
   background: var(--yellow);
   color: var(--ink);
   border-radius: 7px;
@@ -642,6 +636,22 @@ time,
 }
 .answer-body .markdown {
   margin: 12px 0;
+}
+.decision-pane .markdown {
+  margin: 0 0 8px;
+}
+.answer-body .gallery {
+  margin: 8px 0 0;
+}
+/* Leave room for choices below the preview in the scrollable answer views. */
+.decision-pane .frame,
+dialog .answer-body .frame {
+  max-height: 36svh;
+}
+@media (max-width: 849px) {
+  .answer-body .markdown {
+    margin: 8px 0;
+  }
 }
 .answer-body .line {
   font-size: 13px;
@@ -703,9 +713,10 @@ dialog .answer-body h1 {
 dialog .answer-body .gallery {
   margin: 10px 0;
 }
-.inbox header {
-  min-height: 64px;
-  padding: 10px 8px 10px 16px;
+.inbox > header,
+.archive > header {
+  min-height: var(--header-height);
+  padding: 8px 8px 8px 16px;
   flex-wrap: wrap;
   justify-content: space-between;
   gap: 4px;
@@ -756,22 +767,8 @@ dialog .answer-body .gallery {
   vertical-align: text-bottom;
 }
 .question-row .answer {
-  background: var(--active);
-  color: var(--accent);
   flex: none;
-}
-@media (min-width: 621px) and (max-width: 849px) {
-  .question-row.urgent {
-    background: color-mix(in srgb, var(--amber) 10%, var(--paper));
-    color: var(--text);
-  }
-  .question-row.urgent > :focus-visible {
-    outline-color: var(--text);
-  }
-}
-.urgent .answer {
-  background: var(--ink);
-  color: var(--yellow);
+  padding-inline: 14px;
 }
 .notice a {
   padding-left: 46px;
@@ -807,7 +804,6 @@ dialog .answer-body .gallery {
   letter-spacing: -0.01em;
 }
 .notice time {
-  font-variant-numeric: tabular-nums;
   white-space: nowrap;
   margin-left: auto;
 }
@@ -815,9 +811,6 @@ dialog .answer-body .gallery {
   margin-top: 4px;
 }
 @media (max-width: 620px) {
-  .answer-body .gallery {
-    margin: 8px 0;
-  }
   .answer-body .options {
     margin: 6px 0;
     gap: 4px;
@@ -825,15 +818,9 @@ dialog .answer-body .gallery {
   .options button {
     padding: 8px 12px;
   }
-  .answer-body .markdown {
-    margin: 8px 0;
-  }
   .answer-body h1 {
     font-size: 24px;
     margin: 6px 0 8px;
-  }
-  .page .answer-body {
-    padding-top: 6px;
   }
   .question-row {
     display: block;
@@ -845,10 +832,6 @@ dialog .answer-body .gallery {
     position: absolute;
     right: 16px;
     top: calc(50% - 22px);
-    padding: 0 14px;
-  }
-  .question-row .answer svg {
-    display: none;
   }
   .question-row .line .grow {
     display: none;
@@ -884,20 +867,17 @@ dialog .answer-body .gallery {
 }
 @media (min-width: 850px) {
   .page {
-    margin: 32px auto;
+    background: none;
     min-height: 0;
-    border-radius: 24px;
-    box-shadow: var(--edge), 0 3px 12px var(--shadow);
-    width: 94%;
   }
   .page-head {
     top: calc(68px + var(--pan));
-    padding: 10px 16px;
-    border-radius: 24px 24px 0 0;
   }
-  .page .content,
-  .page.editor .fields {
-    padding: 24px 32px;
+  .document,
+  .editor,
+  .ticket.fresh,
+  .standing-page:has(> .task-form) {
+    max-width: 840px;
   }
   .content h1,
   .inbox h1,
@@ -921,9 +901,6 @@ dialog .answer-body .gallery {
   .question-row a:hover h3 {
     color: var(--accent);
   }
-  .page.question-page {
-    max-width: 1080px;
-  }
   .question-page .answer-body {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -940,13 +917,10 @@ dialog .answer-body .gallery {
   .question-page .answer-body:has(.answer-actions) .prompt,
   .question-page .answer-body:has(.answer-actions) .reply-form {
     overflow: auto;
-    max-height: max(100px, calc(var(--visible-height) - 246px));
+    max-height: max(100px, calc(var(--visible-height) - 260px));
   }
   .question-page .answer-body:has(.answer-actions) .reply-form {
-    max-height: max(100px, calc(var(--visible-height) - 306px));
-  }
-  .question-page .options {
-    margin-top: 6px;
+    max-height: max(100px, calc(var(--visible-height) - 320px));
   }
 }
 
@@ -1062,9 +1036,6 @@ dialog .answer-body .gallery {
   }
 }
 @media (min-width: 850px) {
-  .discussion {
-    min-width: 0;
-  }
   .discussion .conversation,
   .discussion .history {
     background: var(--paper);
@@ -1090,22 +1061,10 @@ dialog .answer-body .gallery {
     margin: 0;
     letter-spacing: -0.02em;
   }
-  .inbox.page,
-  .archive.page {
-    max-width: 1280px;
-    width: 92%;
-    background: none;
-    box-shadow: none;
-  }
-  .inbox > header,
-  .archive.page > header {
-    padding: 0 0 24px;
-    min-height: 68px;
-  }
   .question-browser,
   .streams {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     align-items: start;
     gap: clamp(24px, 4vw, 70px);
   }
@@ -1118,8 +1077,15 @@ dialog .answer-body .gallery {
     border-top: 1px solid var(--line);
   }
   .question-row[data-active='true'] {
-    background: var(--paper);
-    box-shadow: var(--edge);
+    color: var(--selected-muted);
+    background: var(--selected);
+    box-shadow: inset 4px 0 var(--accent);
+  }
+  .question-row.urgent[data-active='true'] {
+    box-shadow: inset 4px 0 var(--ink);
+  }
+  .question-row.urgent,
+  .question-row[data-active='true'] {
     border-radius: 16px;
   }
   .question-row[data-active='true'] + .question-row {
@@ -1130,13 +1096,6 @@ dialog .answer-body .gallery {
   }
   .question-row a {
     padding: 18px 0;
-  }
-  .question-row.urgent:not([data-active='true']) {
-    background: transparent;
-  }
-  .question-row.urgent .waiting {
-    background: var(--yellow);
-    color: var(--ink);
   }
   .decision-pane {
     display: block;
@@ -1174,43 +1133,28 @@ dialog .answer-body .gallery {
     font-size: 27px;
     text-wrap: pretty;
   }
-  .decision-pane .markdown {
-    margin: 4px 0 12px;
-  }
-  .decision-pane .gallery {
-    margin: 12px 0 0;
-  }
-  .decision-pane .options {
-    margin-top: 6px;
-    grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
-  }
-  .decision-pane .options button {
-    display: grid;
-    grid-template-columns: 18px minmax(0, 1fr);
-    gap: 2px 8px;
-  }
   .stream h2 {
     padding: 0 0 16px;
     font-size: 21px;
   }
   .stream .notice {
+    background: var(--paper);
+  }
+  .stream .notice:first-of-type {
     border-top: none;
-    padding: 0 8px 0 0;
+    border-top-left-radius: 16px;
+    border-top-right-radius: 16px;
+  }
+  .stream .notice:last-child {
+    border-bottom-left-radius: 16px;
+    border-bottom-right-radius: 16px;
+  }
+  .stream .notice button {
+    align-self: start;
+    margin-top: 9px;
   }
   .stream .notice a {
     padding-left: 54px;
-  }
-  .stream .notice + .notice a {
-    border-top: 1px solid var(--line);
-  }
-  .stream .unread {
-    background: var(--paper);
-    margin-bottom: 9px;
-    padding-left: 16px;
-    border-radius: 16px;
-  }
-  .stream .unread + .unread a {
-    border-top: none;
   }
   .stream .event {
     width: 38px;
@@ -1279,24 +1223,25 @@ dialog .answer-body .gallery {
     padding: 8px 16px;
     background: var(--bg);
   }
-  .question-row.urgent,
-  .question-row.urgent:has(> a:active) {
-    background: var(--yellow);
-    color: var(--ink);
-  }
-  .question-row.urgent :focus-visible {
-    outline-color: var(--ink);
-    outline-offset: -3px;
-  }
-  .question-row.urgent .answer:focus-visible {
-    outline-color: var(--yellow);
-  }
-  .question-row.urgent :is(.project, h3, .glyph, .waiting, .failed) {
-    color: inherit;
-  }
-  .question-row.urgent :is(.monogram, .waiting) {
-    background: var(--note-control);
-  }
+}
+.question-row.urgent,
+.question-row.urgent:has(> a:active) {
+  background: var(--yellow);
+  color: var(--ink);
+}
+.question-row.urgent :focus-visible {
+  outline-color: var(--ink);
+  outline-offset: -3px;
+}
+.question-row.urgent .answer:focus-visible {
+  outline-color: var(--yellow);
+}
+.question-row.urgent :is(.project, h3, .glyph, .waiting, .failed),
+.question-row.urgent a:hover h3 {
+  color: inherit;
+}
+.question-row.urgent :is(.monogram, .waiting) {
+  background: var(--note-control);
 }
 
 .push:empty {
@@ -1365,6 +1310,9 @@ dialog .answer-body .gallery {
     padding: 0 6px;
     gap: 3px;
   }
+  .question-page .answer-body {
+    padding-top: 6px;
+  }
   .question-page .prompt > .line {
     flex-wrap: nowrap;
     gap: 6px;
@@ -1398,19 +1346,13 @@ dialog .answer-body .gallery {
     }
   }
   .ticket .page-head h2 {
-    margin-right: auto;
-    flex: none;
     min-width: 0;
-    max-width: calc(100% - 132px);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .ticket .page-head {
-    gap: 0;
-    flex-wrap: nowrap;
-  }
   .ticket .composer {
+    z-index: 3;
     margin-top: auto;
     bottom: var(--keyboard);
     padding-right: 16px;
@@ -1448,20 +1390,6 @@ dialog .answer-body .gallery {
   }
 }
 
-@media (min-width: 850px) {
-  main:has(> .editor, > .new-ticket, > .question-page) {
-    min-height: calc(100dvh - 68px);
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-  }
-  .archive.page {
-    max-width: 1080px;
-  }
-  .page.editor {
-    max-width: 760px;
-  }
-}
 .fresh .origin {
   display: flex;
   align-items: center;
@@ -1529,7 +1457,6 @@ dialog .answer-body .gallery {
     padding: 8px;
   }
   .fresh .composer .primary {
-    border-radius: 12px;
     position: absolute;
     bottom: 8px;
     right: 8px;
@@ -1565,8 +1492,23 @@ dialog .answer-body .gallery {
     font-size: 12px;
   }
 }
-.decision-pane .options:has(.long) {
-  grid-template-columns: 1fr;
+@media (min-width: 621px) and (max-width: 849px) {
+  .question-page .options:not(:has(.long)) {
+    grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  }
+}
+@media (min-width: 621px) {
+  :is(.decision-pane, .question-page) .options {
+    margin-top: 6px;
+  }
+  .decision-pane .options:not(:has(.long)) {
+    grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  }
+  :is(.decision-pane, .question-page) .options button {
+    display: grid;
+    grid-template-columns: 18px minmax(0, 1fr);
+    gap: 2px 8px;
+  }
 }
 @media (max-width: 620px) {
   .options button.long {
@@ -1870,7 +1812,6 @@ dialog .answer-body .gallery {
 }
 .start-form .primary {
   margin-left: auto;
-  border-radius: 24px;
   padding-inline: 24px;
 }
 .start-prefix {
@@ -1912,7 +1853,7 @@ dialog .answer-body .gallery {
   padding: 0 12px;
   gap: 6px;
   color: var(--accent);
-  background: var(--active);
+  background: var(--selected);
   border-radius: 24px;
   font-size: 14px;
 }
@@ -1956,7 +1897,6 @@ dialog .draft-list {
   border-radius: 12px;
 }
 .draft-list li:has([aria-current]) {
-  background: var(--active);
   position: relative;
 }
 .draft-list li:has([aria-current])::before {
@@ -1988,9 +1928,6 @@ dialog .draft-list {
   line-height: 1.3;
   font-weight: 610;
   letter-spacing: -0.02em;
-}
-.draft-list [aria-current] strong {
-  color: var(--accent);
 }
 .draft-meta {
   display: flex;
@@ -2024,7 +1961,6 @@ dialog .draft-list {
 }
 .draft-meta time {
   white-space: nowrap;
-  font-variant-numeric: tabular-nums;
 }
 @media (hover: hover) {
   .draft-list .remove-draft:hover {
@@ -2042,24 +1978,17 @@ dialog .draft-list {
 }
 @media (min-width: 1080px) {
   /* Leave room for the first autosave even when the list is empty. */
-  main:has(> .new-ticket) {
-    justify-content: start;
-  }
   .new-ticket {
     display: grid;
-    grid-template-columns: minmax(0, 760px) minmax(300px, 1fr);
+    grid-template-columns: minmax(0, 840px) minmax(300px, 1fr);
     gap: 24px;
+    max-width: 1360px;
     align-items: start;
-    width: min(1120px, 100% - 48px);
-    margin: 32px max(24px, (100% - 1280px) / 2) 32px auto;
-  }
-  .new-ticket .page.editor {
-    width: 100%;
-    margin: 0;
   }
   .drafts {
     position: sticky;
-    top: 100px;
+    top: 92px;
+    margin-top: calc(var(--header-height) + 16px);
     max-height: max(240px, calc(100dvh - 132px));
     display: flex;
     flex-direction: column;

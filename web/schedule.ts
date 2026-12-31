@@ -1,4 +1,5 @@
 import { localTime, parseTime } from '../src/shared/time.ts'
+import { formatDate } from './dates.ts'
 import { Failure } from './api.ts'
 
 export const incompleteStart = 'Enter the complete start date and time.'
@@ -43,19 +44,15 @@ export function editStart(value: string, { original, initial, live, uncertain, b
   return startChange(value, initial, now)
 }
 
-const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
-
 export function shortStart(instant: string, now: Date) {
   const date = new Date(instant)
-  const clock = localTime(date).slice(11, 16)
-  if (date.toDateString() === now.toDateString()) return 'Today ' + clock
+  if (date.toDateString() === now.toDateString()) return 'Today ' + formatDate(date, 'time')
 
   const tomorrow = new Date(now)
   tomorrow.setDate(now.getDate() + 1)
   const nextDay = date.toDateString() === tomorrow.toDateString()
   const sameYear = date.getFullYear() === now.getFullYear()
-  if (nextDay && sameYear) return 'Tomorrow ' + clock
+  if (nextDay && sameYear) return 'Tomorrow ' + formatDate(date, 'time')
 
-  const day = date.getDate() + ' ' + months[date.getMonth()]
-  return (nextDay ? 'Tomorrow, ' : '') + day + (sameYear ? '' : ' ' + date.getFullYear()) + ' ' + clock
+  return (nextDay ? 'Tomorrow, ' : '') + formatDate(date, sameYear ? 'short' : 'full')
 }

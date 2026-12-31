@@ -39,6 +39,7 @@ import { moveFocus } from './device.ts'
 import { AnswerSheet, Recommended, choices, useAnswer, Receipt, useQuestionView, pendingAnswer } from './inbox.tsx'
 import { ProjectMenu } from './project-menu.tsx'
 import { motion, reducedMotion, enter } from './motion.ts'
+import { formatDate } from './dates.ts'
 import { StartLabel } from './start.tsx'
 import { PriorityMark } from './priority.tsx'
 import { Icon, Mark } from './icons.tsx'
@@ -203,7 +204,7 @@ function Elapsed({ date }: { date: string }) {
           ? Math.floor(minutes / 60) + ' h'
           : Math.floor(minutes / 1440) + ' d'
   return (
-    <time class="elapsed" dateTime={date} title={start.toLocaleString()}>
+    <time class="elapsed" dateTime={date} title={formatDate(start, 'exact')}>
       {duration}
     </time>
   )

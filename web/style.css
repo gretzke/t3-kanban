@@ -13,7 +13,10 @@
   --shadow: color-mix(in srgb, var(--ink) 10%, transparent);
   --shade: color-mix(in srgb, var(--ink) 24%, transparent);
   --edge: 0 0 0 1px color-mix(in srgb, var(--line) 65%, transparent);
+  --selected-muted: color-mix(in srgb, var(--muted) 72%, var(--text));
+  --selected: color-mix(in srgb, var(--accent) 12%, var(--paper));
   --note-control: color-mix(in srgb, var(--yellow) 92%, var(--ink));
+  --header-height: 60px;
   --top: env(safe-area-inset-top, 0px);
   --pan: 0px;
   --keyboard: 0px;
@@ -134,14 +137,18 @@ h3 {
   font-size: 16px;
   font-weight: 610;
 }
+.primary,
+.quick-send {
+  border-radius: 24px;
+}
 .primary {
   padding: 0 16px;
   background: var(--primary);
   color: var(--on-primary);
 }
 :is(.primary, .quick-send):is(:disabled, [aria-disabled='true']) {
-  background: var(--active);
-  color: var(--muted);
+  background: color-mix(in srgb, var(--text) 10%, var(--paper));
+  color: var(--selected-muted);
 }
 .grow {
   flex: 1;
@@ -297,7 +304,7 @@ nav > a b {
   min-width: 18px;
   line-height: 18px;
   border-radius: 12px;
-  background: var(--active);
+  background: var(--selected);
   color: var(--accent);
   padding: 0 4px;
   box-shadow: 0 0 0 2px var(--paper);
@@ -401,9 +408,9 @@ dialog header {
   gap: 12px;
   text-align: left;
 }
-.row[aria-pressed='true'] {
-  background: var(--active);
-  color: var(--accent);
+.action.restore {
+  border-radius: 24px;
+  padding-inline: 14px;
 }
 .project-divider {
   width: auto;
@@ -444,6 +451,21 @@ dialog:focus {
 @media (min-width: 850px) {
   :root {
     --nav: 0px;
+    --gutter: clamp(16px, 3vw, 60px);
+    --page-width: 1880px;
+  }
+  main {
+    max-width: var(--page-width);
+    margin-inline: auto;
+    padding: 16px var(--gutter) 48px;
+  }
+  .filters,
+  .page > header {
+    min-height: var(--header-height);
+    padding: 8px 0;
+    margin: 0 0 16px;
+    background: var(--bg);
+    box-shadow: none;
   }
   .mast {
     position: sticky;
@@ -451,7 +473,8 @@ dialog:focus {
     z-index: 5;
     background: var(--paper);
     height: 68px;
-    padding: 0 clamp(16px, 3vw, 60px);
+    --page-offset: max(0px, (100% - var(--page-width)) / 2);
+    padding: 0 calc(var(--page-offset) + var(--gutter));
     gap: clamp(14px, 4vw, 82px);
     box-shadow: 0 1px 0 var(--line);
   }
@@ -481,13 +504,17 @@ dialog:focus {
   }
   nav [aria-current],
   .board-button[aria-expanded='true'] {
-    background: var(--active);
+    background: var(--selected);
     color: var(--accent);
     font-weight: 680;
   }
   nav > a b {
     position: static;
     box-shadow: none;
+  }
+  nav > a[href='/n'][aria-current] b {
+    color: var(--on-primary);
+    background: var(--primary);
   }
   nav > a.primary {
     margin: 0 0 0 auto;
@@ -551,10 +578,6 @@ dialog:focus {
       transform: translateY(12px);
     }
   }
-}
-
-body:has(.page) .mast {
-  background: var(--paper);
 }
 
 @media (min-width: 850px) and (max-width: 960px) {
