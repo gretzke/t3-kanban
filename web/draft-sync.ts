@@ -16,14 +16,15 @@ const ENTRY = 'unsaved-draft:'
 const TYPING_MS = 800
 const LONGEST_MS = 5000
 const RETRY_MS = [2000, 5000, 15_000, 30_000]
-/** The page before a reload can hold its locks for a moment. */
 const LOCK_WAIT_MS = 300
+/** The page before a reload can hold its locks for a while, and without its entry a new draft looks deleted. */
+const OPEN_WAIT_MS = 3000
 
 export interface DraftEffects {
   api: {
     draft(id: string): Promise<Draft>
     saveDraft(id: string, body: SaveDraftBody): Promise<Draft>
-    deleteDraft(id: string, version: number, writer: string): Promise<void>
+    deleteDraft(id: string, version: number, writer: string, seq: number): Promise<void>
   }
   storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem' | 'key' | 'length'>
   /** Gives the function that frees the lock, or null if another form holds it. Not every browser has locks. */
@@ -44,12 +45,18 @@ export interface DraftView {
   problem(text: string): void
 }
 
+type Deleting = Pick<Draft, 'id' | 'version'>
+
 /** What waits in the storage for the server. */
 interface UnsavedDraft {
   id: string
   version: number
   /** A first save went out, so the server can have the draft. */
   sent: boolean
+  /** Of the last request, also if it never arrived. */
+  seq: number
+  /** The draft that was here before the form was cleared. The text after that belongs to the new id. */
+  deleting?: Deleting | undefined
   content: DraftContent
   files: Media[]
   at: number
@@ -60,8 +67,14 @@ interface UnsavedDraft {
 /** The form shows why, so nobody has to show this error again. */
 export class NoticeShown extends Error {}
 
+/**
+ * A submission runs from the click until the answer. It is uncertain if nobody knows whether the ticket was made. The
+ * content belongs to the request from the click until the end.
+ */
+type Phase = 'typing' | 'submitting' | 'creating' | 'uncertain' | 'created' | 'discarded'
+
 const isDraftConflict = (error: unknown): error is Failure => error instanceof Failure && error.code === 'draft_conflict'
-const isLost = (error: unknown) => !(error instanceof Failure) || error.status >= 500
+export const isLost = (error: unknown) => !(error instanceof Failure) || error.status >= 500
 const ignore = () => {}
 
 function keyOf(content: DraftContent, files: Media[]) {
@@ -76,6 +89,15 @@ export function createDraftSync(effects: DraftEffects) {
   const live = new Set<DraftSync>()
   const problems = new Set<string>()
   let recovering: Promise<void> | undefined
+  let news: Draft[] | null = null
+
+  const closed = (id: string) => [...live].find((sync) => sync.isClosed && sync.holds(id))
+
+  function show(sync: DraftSync, view: DraftView): DraftSync {
+    sync.open(view)
+    if (news) sync.remote(news)
+    return sync
+  }
 
   function entries() {
     const { storage } = effects
@@ -102,21 +124,40 @@ export function createDraftSync(effects: DraftEffects) {
   return {
     /** An empty form. */
     start(content: DraftContent, view: DraftView): DraftSync {
-      return new DraftSync(effects, live, effects.id(), { id: effects.id(), version: 0, content, files: [] }).open(view)
+      return show(new DraftSync(effects, live, effects.id(), { id: effects.id(), version: 0, content, files: [] }), view)
     },
 
     /** Fails if the server cannot give the draft. */
     async open(id: string, view: DraftView): Promise<DraftSync> {
-      for (const sync of live) {
-        if (sync.id !== id || !sync.isClosed) continue
-        if (!sync.isEnding) return sync.open(view)
+      for (let sync = closed(id); sync; sync = closed(id)) {
+        if (sync.id === id && !sync.isEnding) return show(sync, view)
         await sync.ended
       }
       for (const { formId, entry } of entries()) {
-        const left = entry.id === id ? await take(formId, LOCK_WAIT_MS) : null
-        if (left) return left.open(view)
+        if (entry.id !== id && entry.deleting?.id !== id) continue
+        const left = await take(formId, OPEN_WAIT_MS)
+        if (left?.id === id) return show(left, view)
+        // The answer of the server decides after that.
+        await left?.leave().catch(ignore)
       }
-      return new DraftSync(effects, live, effects.id(), await effects.api.draft(id)).open(view)
+      return show(new DraftSync(effects, live, effects.id(), await effects.api.draft(id)), view)
+    },
+
+    /** Deletes a draft that is not open, with what a closed form or a closed page still has for it. */
+    async remove(id: string, version: number): Promise<void> {
+      let sync = closed(id)
+      for (const { formId, entry } of sync ? [] : entries()) {
+        if (entry.id === id) sync ??= (await take(formId, LOCK_WAIT_MS)) ?? undefined
+      }
+      if (sync?.id === id) return sync.discard()
+      await sync?.ended
+      await effects.api.deleteDraft(id, version, effects.id(), 1)
+    },
+
+    /** All drafts of the server, after a change on any device. Null while nobody loads them. */
+    remote(list: Draft[] | null): void {
+      news = list
+      if (list) for (const sync of live) if (!sync.isClosed) sync.remote(list)
     },
 
     /** Saves what closed forms and closed pages left. */
@@ -125,7 +166,7 @@ export function createDraftSync(effects: DraftEffects) {
         for (const { formId } of entries().reverse()) {
           const left = await take(formId, 0)
           try {
-            await left?.flush()
+            await left?.leave()
           } catch (error) {
             if (error instanceof NoticeShown) continue
             if (isLost(error)) return
@@ -189,7 +230,7 @@ function oldDraft(text: string | null, parentKey: string | null, { id, now }: Dr
     const all: Media[] = Array.isArray(saved.files) ? saved.files : []
     const files = retry ? all.filter((file) => retry.mediaIds?.includes(file.id)) : all
     if (isEmptyDraft(content, files.length)) return null
-    const entry = { version: 0, sent: false, content, files, at: now() }
+    const entry = { version: 0, sent: false, seq: 0, content, files, at: now() }
     return retry ? { ...entry, id: retry.clientId, isRetry: true } : { ...entry, id: id() }
   } catch {
     return null
@@ -215,13 +256,10 @@ export class DraftSync {
   #isRetry: boolean
   /** The content that the server confirmed. Null during and after a request without an answer. */
   #saved: string | null
-  /** An answer of a delete can get lost, and its id must not get another text. */
-  #isDeleting = false
-  #isDiscarded = false
-  /** From the click until the answer. */
-  #isSubmitted = false
-  #isCreating = false
-  #isUncertain = false
+  #seq: number
+  /** Stays until the server confirmed the delete. */
+  #deleting: Deleting | undefined
+  #phase: Phase = 'typing'
   #entry: string | null = null
   #lock: Promise<(() => void) | null> | undefined
   #cancelTimer = ignore
@@ -246,6 +284,8 @@ export class DraftSync {
     const isLeft = 'sent' in origin
     this.#sent = isLeft && origin.sent
     this.#isRetry = isLeft && !!origin.isRetry
+    this.#seq = isLeft ? origin.seq : 0
+    this.#deleting = isLeft ? origin.deleting : undefined
     this.#saved = isLeft ? null : keyOf(this.content, this.files)
     this.#address = this.version > 0 || isLeft ? this.id : null
     if (free) this.#lock = Promise.resolve(free)
@@ -260,18 +300,22 @@ export class DraftSync {
 
   /** Nobody knows whether the ticket was made. */
   get isUncertain() {
-    return this.#isUncertain
+    return this.#phase === 'uncertain'
   }
 
   /** The draft goes away or becomes a ticket. */
   get isEnding() {
-    return this.#isDiscarded || this.#isCreating
+    return this.#phase !== 'typing'
   }
 
-  open(view: DraftView): this {
+  /** Also if the draft of this id is on its way out. */
+  holds(id: string): boolean {
+    return this.id === id || this.#deleting?.id === id
+  }
+
+  open(view: DraftView): void {
     this.#view = view
     if (this.#need() !== 'nothing') this.#sendSoon(0)
-    return this
   }
 
   edit(content: DraftContent, files: Media[]): void {
@@ -292,11 +336,12 @@ export class DraftSync {
       this.#sendSoon(Math.min(TYPING_MS, this.#unsavedSince + LONGEST_MS - now))
     }
     this.#move()
+    this.#hearLater()
   }
 
   /** Resolves when the server has everything. Rejects also after a notice, so that the user sees it first. */
   flush(): Promise<void> {
-    if (this.#isCreating) return Promise.resolve()
+    if (['creating', 'uncertain', 'created'].includes(this.#phase)) return Promise.resolve()
     this.#stopTimer()
     this.#running ??= this.#run()
     return this.#running
@@ -315,60 +360,70 @@ export class DraftSync {
 
   /** Saves once more. What fails waits in the storage. */
   close(): void {
-    if (this.isClosed) return
+    if (!this.isClosed) this.leave().catch(ignore)
+  }
+
+  /** Like close, but it tells what went wrong. */
+  async leave(): Promise<void> {
     this.#view = undefined
-    this.flush().catch(ignore)
-    if (this.#isUncertain) this.#finish()
+    try {
+      // The request on its way can fail and does not have the last change. That one also gets its try.
+      if (this.#running) {
+        await this.#running.catch((error) => {
+          if (error instanceof NoticeShown) throw error
+        })
+      }
+      await this.flush()
+    } finally {
+      const isSubmission = this.#phase === 'submitting' || this.#phase === 'creating'
+      if (this.isClosed && !this.#running && !isSubmission) this.#finish()
+    }
   }
 
   /** Deletes the draft. Rejects if another device changed it. */
   discard(): Promise<void> {
-    this.#view = undefined
-    this.#isDiscarded = true
-    this.#isCreating = false
+    this.#phase = 'discarded'
     this.content = blankContent(this.content.projectId, this.content.parentKey)
     this.files = []
     this.#store()
-    return this.flush()
+    return this.leave()
   }
 
   /** Makes the ticket from the saved draft. After an uncertain answer only the same request can follow. */
   async create<T>(send: (draft: { id: string; version: number }) => Promise<T>): Promise<T> {
-    const isAgain = this.#isUncertain
-    this.#isSubmitted = true
+    const isAgain = this.isUncertain
+    const isDiscarded = () => this.#phase === 'discarded'
+    this.#phase = 'submitting'
     try {
       if (!isAgain) await this.flush()
     } catch (error) {
-      this.#isSubmitted = false
+      if (!isDiscarded()) this.#phase = 'typing'
       throw error
     }
-    this.#isCreating = true
-    this.#isUncertain = false
+    if (isDiscarded()) throw new NoticeShown('This draft was deleted')
+    this.#phase = 'creating'
     try {
       const result = await send({ id: this.id, version: this.version })
       this.#view = undefined
+      if (!isDiscarded()) this.#phase = 'created'
       return result
     } catch (error) {
-      // Discard ended the wait for the answer.
-      if (this.#isDiscarded) throw error
-      this.#isUncertain = needsExactRetry(error, isAgain)
-      if (this.#isUncertain) throw error
-      this.#isCreating = false
-      this.#isSubmitted = false
-      if (!isDraftConflict(error)) throw error
+      if (isDiscarded()) throw error
+      this.#phase = needsExactRetry(error, isAgain) ? 'uncertain' : 'typing'
+      if (this.isUncertain || !isDraftConflict(error)) throw error
       this.#notices = []
       this.#separate(error.reason)
       const message = this.#notices.join(' ')
       this.flush().catch(ignore)
       throw new NoticeShown(message)
     } finally {
-      if (this.isClosed && !this.#running) this.#finish()
-      else this.#hearLater()
+      if (!this.isClosed) this.#hearLater()
+      else if (!isDiscarded()) void this.leave().catch(ignore)
     }
   }
 
   #need(): 'nothing' | 'save' | 'delete' {
-    if (this.#isDeleting) return 'delete'
+    if (this.#deleting) return 'delete'
     if (this.#isEmpty()) return this.version > 0 || this.#sent ? 'delete' : 'nothing'
     return keyOf(this.content, this.files) === this.#saved ? 'nothing' : 'save'
   }
@@ -378,7 +433,7 @@ export class DraftSync {
   }
 
   #isIdle() {
-    return !this.isClosed && !this.#isSubmitted && !this.#running && this.#need() === 'nothing'
+    return !this.isClosed && this.#phase === 'typing' && !this.#running && this.#need() === 'nothing'
   }
 
   /** The entry goes only when the server has the content. */
@@ -396,6 +451,8 @@ export class DraftSync {
         id: this.id,
         version: this.version,
         sent: this.#sent,
+        seq: this.#seq,
+        deleting: this.#deleting,
         content: this.content,
         files: this.files,
         at: now(),
@@ -432,8 +489,7 @@ export class DraftSync {
       throw error
     } finally {
       this.#running = undefined
-      if (this.isClosed) this.#finish()
-      else this.#hearLater()
+      this.#hearLater()
     }
   }
 
@@ -465,11 +521,13 @@ export class DraftSync {
     const { content, files } = this
     this.#sent = true
     this.#saved = null
+    this.#seq++
     this.#store()
     const draft = await this.#effects.api.saveDraft(this.id, {
       ...content,
       baseVersion: this.version,
       writer: this.formId,
+      seq: this.#seq,
       mediaIds: files.map((file) => file.id),
     })
     const held = new Set(draft.files.map((file) => file.id))
@@ -487,52 +545,53 @@ export class DraftSync {
       this.#view?.show(this.content, this.files)
       for (const { name } of removed) this.#tell(name + ' is no longer available.')
     }
+    // Its files were all that it had.
+    if (draft.version === 0) this.#renew()
     this.#store()
+    this.#move()
   }
 
   async #delete(): Promise<void> {
-    this.#isDeleting = true
-    await this.#effects.api.deleteDraft(this.id, this.version, this.formId)
-    this.#renew()
+    if (!this.#deleting) {
+      this.#deleting = { id: this.id, version: this.version }
+      this.#renew()
+    }
+    this.#seq++
     this.#store()
     this.#move()
+    await this.#effects.api.deleteDraft(this.#deleting.id, this.#deleting.version, this.formId, this.#seq)
+    this.#deleting = undefined
+    this.#store()
   }
 
   /** The server has another text, or the draft is gone. */
-  async #conflict(error: Failure): Promise<void> {
-    this.#isDeleting = false
-    if (this.#isRetry) {
-      // The ticket exists, so its text is not lost.
-      return this.#reset(error.reason)
+  async #conflict({ reason }: Failure): Promise<void> {
+    // The ticket exists, so its text is not lost.
+    if (this.#isRetry) return this.#reset(reason)
+    const { id } = this.#deleting ?? this
+    if (!this.isClosed && this.#isEmpty()) {
+      const other = await this.#effects.api.draft(id).catch((error) => {
+        if (isDraftConflict(error)) return error.reason
+        throw error
+      })
+      if (!this.isClosed && this.#isEmpty()) {
+        if (typeof other === 'string') return this.#reset(other)
+        this.#take(other)
+        this.#tell(reason)
+        return
+      }
+      if (typeof other === 'string') reason = other
     }
-    if (!this.#isEmpty()) return this.#separate(error.reason)
-    if (this.isClosed) {
-      this.#renew()
-      this.#store()
-      this.#tell(error.reason)
-      return
-    }
-    const { id } = this
-    let other: Draft | string
-    try {
-      other = await this.#effects.api.draft(id)
-    } catch (gone) {
-      if (!isDraftConflict(gone)) throw gone
-      other = gone.reason
-    }
-    if (!this.#isEmpty()) return this.#separate(typeof other === 'string' ? other : error.reason)
-    if (typeof other === 'string') this.#reset(other)
-    else {
-      this.#take(other)
-      this.#tell(error.reason)
-    }
+    this.#separate(reason)
   }
 
+  /** What the form has now is not the draft of the server any more. */
   #separate(reason: string): void {
-    this.#renew()
+    if (this.#deleting) this.#deleting = undefined
+    else this.#renew()
     this.#store()
     this.#move()
-    this.#tell(reason + '. Your text is now a separate draft.')
+    this.#tell(this.#isEmpty() ? reason : reason + '. Your text is now a separate draft.')
   }
 
   /** The next save makes another draft. */
@@ -541,13 +600,13 @@ export class DraftSync {
     this.version = 0
     this.#sent = false
     this.#saved = null
-    this.#isDeleting = false
     this.#isRetry = false
   }
 
   #reset(notice: string): void {
     this.content = blankContent()
     this.files = []
+    this.#deleting = undefined
     this.#renew()
     this.#store()
     this.#view?.show(this.content, this.files)
@@ -556,12 +615,15 @@ export class DraftSync {
   }
 
   #take(draft: Draft): void {
+    this.#deleting = undefined
+    this.id = draft.id
     this.version = draft.version
     this.content = contentOf(draft)
     this.files = draft.files
     this.#saved = keyOf(this.content, this.files)
     this.#store()
     this.#view?.show(this.content, this.files)
+    this.#move()
   }
 
   /** News waits while the form has changes. */

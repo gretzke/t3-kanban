@@ -539,6 +539,7 @@ async function seedDrafts(parentKey: string) {
       tags: [],
       tagInput: '',
       baseVersion: 0,
+      seq: 1,
       writer: crypto.randomUUID(),
       mediaIds: [],
       ...fields,

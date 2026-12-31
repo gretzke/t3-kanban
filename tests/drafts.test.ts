@@ -7,7 +7,7 @@ import { loadConfig } from '../src/server/config.ts'
 import { MIGRATIONS, openDatabase } from '../src/server/db.ts'
 import { deleteDraft, getDraft, listDrafts, saveDraft, takeDraft } from '../src/server/drafts.ts'
 import { AppError } from '../src/server/errors.ts'
-import { assignMedia, deleteMedia, sweepMedia } from '../src/server/media.ts'
+import { assignMedia, deleteMedia, resumePreviews, sweepMedia } from '../src/server/media.ts'
 import { addComment, createTicket, deleteTicket, getTicket, type NewTicket } from '../src/server/tickets.ts'
 import type { ChangeEvent, Draft, SaveDraftBody } from '../src/shared/types.ts'
 import { runCli } from './cli-runner.ts'
@@ -17,6 +17,8 @@ const AGENT: Actor = { type: 'agent', threadId: 'agent-1' }
 const uuid = () => crypto.randomUUID() as string
 const CHANGED = 'This draft changed on another device'
 const DELETED = 'This draft was deleted'
+/** Each request has a higher number than the one before, as in the browser. */
+let requests = 0
 
 function body(fields: Partial<SaveDraftBody> = {}): SaveDraftBody {
   return {
@@ -31,6 +33,7 @@ function body(fields: Partial<SaveDraftBody> = {}): SaveDraftBody {
     tagInput: '',
     baseVersion: 0,
     writer: '00000000-0000-4000-8000-000000000001',
+    seq: ++requests,
     mediaIds: [],
     ...fields,
   }
@@ -103,8 +106,8 @@ test('create, change, list, get and delete, and each change reports only the dra
   assert.deepEqual(listDrafts(app, HUMAN).map(({ id }) => id), [first, second])
   assert.equal(save(second, { title: 'Changed', baseVersion: 1 }).version, 2)
   assert.equal(getDraft(app, HUMAN, second).title, 'Changed')
-  deleteDraft(app, HUMAN, second, 2, uuid())
-  deleteDraft(app, HUMAN, second, 2, uuid())
+  deleteDraft(app, HUMAN, second, 2, uuid(), ++requests)
+  deleteDraft(app, HUMAN, second, 2, uuid(), ++requests)
   assert.throws(() => getDraft(app, HUMAN, second), conflict(DELETED))
   assert.deepEqual(events, Array.from({ length: 4 }, () => ({ topics: ['drafts'] })))
 })
@@ -138,7 +141,7 @@ test('two devices with the same version: the second one gets a conflict', async 
   save(id, { title: 'Bread and salt', writer: phone, baseVersion: 1 })
   assert.throws(() => save(id, { title: 'Bread and oil', writer: mac, baseVersion: 1 }), conflict(CHANGED))
   assert.throws(() => save(id, { title: 'Bread and oil', writer: mac, baseVersion: 0 }), conflict(CHANGED))
-  assert.throws(() => deleteDraft(app, HUMAN, id, 1, mac), conflict(CHANGED))
+  assert.throws(() => deleteDraft(app, HUMAN, id, 1, mac, ++requests), conflict(CHANGED))
   assert.throws(() => save(id, { title: 'New here', writer: uuid(), baseVersion: 0 }), conflict(CHANGED))
   assert.equal(getDraft(app, HUMAN, id).title, 'Bread and salt')
 })
@@ -158,15 +161,48 @@ test('a lost answer is no conflict with the own next text, but a change in betwe
   assert.throws(() => save(id, { title: 'Late', writer: phone, baseVersion: 5 }), conflict(CHANGED))
   assert.throws(() => save(id, { title: 'Late', writer: mac, baseVersion: 5 }), conflict(CHANGED))
   save(id, { title: 'Bread mac 2', writer: mac, baseVersion: 6 })
-  deleteDraft(app, HUMAN, id, 6, mac)
+  deleteDraft(app, HUMAN, id, 6, mac, ++requests)
   assert.deepEqual(listDrafts(app, HUMAN), [])
+})
+
+test('a late request of the same form changes nothing', async (t) => {
+  const { app, events, save } = await openApp(t)
+  const [id, mac] = [uuid(), uuid()]
+  save(id, { title: 'Bread', writer: mac, seq: 2 })
+  assert.throws(() => save(id, { title: 'B', writer: mac, seq: 1 }), conflict(CHANGED))
+  assert.throws(() => save(id, { title: 'B', writer: mac, seq: 2 }), conflict(CHANGED))
+  // The same text again only raises the number.
+  assert.equal(save(id, { title: 'Bread', writer: mac, seq: 5 }).version, 1)
+  assert.equal(save(id, { title: 'Bread', writer: mac, seq: 3 }).version, 1)
+  assert.throws(() => save(id, { title: 'Br', writer: mac, seq: 4 }), conflict(CHANGED))
+  assert.throws(() => deleteDraft(app, HUMAN, id, 1, mac, 5), conflict(CHANGED))
+  assert.equal(events.length, 1)
+  // Another form starts again at 1, and the older one cannot come back with its old version.
+  assert.equal(save(id, { title: 'Phone', writer: uuid(), baseVersion: 1, seq: 1 }).version, 2)
+  assert.throws(() => save(id, { title: 'Bre', writer: mac, baseVersion: 1, seq: 6 }), conflict(CHANGED))
+  assert.equal(getDraft(app, HUMAN, id).title, 'Phone')
+})
+
+test('a draft that has only files that are gone is not stored', async (t) => {
+  const { app, events, save, upload, hasFile } = await openApp(t)
+  const id = uuid()
+  const gone = { mediaIds: ['f'.repeat(32)] }
+  const nothing = save(id, gone)
+  assert.deepEqual([nothing.version, nothing.files, events, listDrafts(app, HUMAN)], [0, [], [], []])
+  const file = upload()
+  save(id, { title: 'Bread', mediaIds: [file] })
+  assert.throws(() => save(id, { ...gone, baseVersion: 7, writer: uuid() }), conflict(CHANGED))
+  assert.equal(save(id, { ...gone, baseVersion: 1 }).version, 0)
+  assert.deepEqual([listDrafts(app, HUMAN), hasFile(file), events.length], [[], false, 2])
+  // The answer got lost, and the browser asks again.
+  assert.equal(save(id, { ...gone, baseVersion: 1 }).version, 0)
 })
 
 test('a deleted draft does not come back with an old version', async (t) => {
   const { app, save } = await openApp(t)
   const id = uuid()
   save(id, { title: 'Bread' })
-  deleteDraft(app, HUMAN, id, 1, uuid())
+  deleteDraft(app, HUMAN, id, 1, uuid(), ++requests)
   assert.throws(() => save(id, { title: 'Bread!', baseVersion: 1 }), conflict(DELETED))
 })
 
@@ -178,7 +214,7 @@ test('only the user can use drafts', async (t) => {
     () => listDrafts(app, AGENT),
     () => getDraft(app, AGENT, id),
     () => saveDraft(app, AGENT, id, body({ title: 'x', baseVersion: 1 })),
-    () => deleteDraft(app, AGENT, id, 1, uuid()),
+    () => deleteDraft(app, AGENT, id, 1, uuid(), ++requests),
     () => takeDraft(app, AGENT, id, 1),
   ])
     assert.throws(attempt, (error) => error instanceof AppError && error.code === 'forbidden')
@@ -248,10 +284,10 @@ test('a file in two drafts stays until the last one is gone', async (t) => {
   const file = upload()
   save(first, { mediaIds: [file] })
   save(second, { mediaIds: [file] })
-  deleteDraft(app, HUMAN, first, 1, writer)
+  deleteDraft(app, HUMAN, first, 1, writer, ++requests)
   assert.ok(hasFile(file))
   assert.equal(getDraft(app, HUMAN, second).files.length, 1)
-  deleteDraft(app, HUMAN, second, 1, writer)
+  deleteDraft(app, HUMAN, second, 1, writer, ++requests)
   assert.ok(!hasFile(file))
 })
 
@@ -263,7 +299,7 @@ test('a creation takes a file out of the other drafts', async (t) => {
   const { key } = create({ mediaIds: [file], draft: { id: own, version: 1 } })
   const left = listDrafts(app, HUMAN)
   assert.deepEqual(left.map(({ id, version, files }) => [id, version, files.length]), [[text, 1, 0]])
-  deleteDraft(app, HUMAN, text, 1, uuid())
+  deleteDraft(app, HUMAN, text, 1, uuid(), ++requests)
   assert.ok(hasFile(file))
   assert.equal(getTicket(app, HUMAN, key).media.length, 1)
 })
@@ -278,6 +314,17 @@ test('a deleted file leaves its draft, and the drafts report it', async (t) => {
   deleteMedia(app, HUMAN, file)
   assert.deepEqual(events, [{ topics: ['drafts'] }])
   assert.deepEqual(listDrafts(app, HUMAN).map((draft) => [draft.id, draft.files.length]), [[id, 0]])
+})
+
+test('the drafts report the end of a preview', async (t) => {
+  const { app, events, save, upload } = await openApp(t)
+  const file = upload()
+  app.db.run("UPDATE media SET preview = 'pending' WHERE id = ?", file)
+  save(uuid(), { mediaIds: [file] })
+  events.length = 0
+  resumePreviews(app)
+  await waitFor('the change', () => events.length > 0)
+  assert.deepEqual(events, [{ topics: ['drafts'] }])
 })
 
 test('the sweep keeps the files of drafts, however old', async (t) => {
@@ -348,6 +395,7 @@ test('the routes check each field', async (t) => {
     [{ priority: 'soon' }, /priority must be/],
     [{ baseVersion: -1 }, /"baseVersion" must be/],
     [{ writer: 'me' }, /"writer" must be a UUID/],
+    [{ seq: 0 }, /"seq" must be a whole number/],
   ]
   for (const [fields, message] of wrong) {
     const response = await put(board, id, { title: 'Bread', ...fields })
@@ -357,14 +405,14 @@ test('the routes check each field', async (t) => {
   assert.equal((await put(board, 'no-uuid', { title: 'Bread' })).status, 400)
   assert.equal((await board.webRaw('GET', '/api/drafts/no-uuid')).status, 400)
   assert.equal((await put(board, id, { title: 'Bread' })).status, 200)
-  for (const query of ['', '?version=1', `?writer=${uuid()}`, `?version=x&writer=${uuid()}`]) {
+  for (const query of ['', '?version=1&seq=1', `?writer=${uuid()}`, `?version=x&writer=${uuid()}&seq=1`, `?version=1&writer=${uuid()}&seq=0`]) {
     assert.equal((await board.webRaw('DELETE', `/api/drafts/${id}${query}`)).status, 400, query)
   }
-  const late = await board.webRaw('DELETE', `/api/drafts/${id}?version=9&writer=${uuid()}`)
+  const late = await board.webRaw('DELETE', `/api/drafts/${id}?version=9&writer=${uuid()}&seq=1`)
   assert.equal(late.status, 409)
   assert.equal(errorOf(late).code, 'draft_conflict')
   assert.equal((await board.web<Draft[]>('GET', '/api/drafts')).length, 1)
-  await board.web('DELETE', `/api/drafts/${id}?version=1&writer=${uuid()}`)
+  await board.web('DELETE', `/api/drafts/${id}?version=1&writer=${uuid()}&seq=1`)
   assert.deepEqual(await board.web('GET', '/api/drafts'), [])
   const deleted = await board.webRaw('GET', `/api/drafts/${id}`)
   assert.deepEqual([deleted.status, errorOf(deleted).message], [409, DELETED])
@@ -398,7 +446,7 @@ test('a restart directly after the creation shows the ticket and no draft, and f
   assert.deepEqual((await board.web<Draft[]>('GET', '/api/drafts')).map((draft) => draft.id), [kept])
   await settle()
   assert.equal((await board.webRaw('GET', page.url)).status, 200)
-  await board.web('DELETE', `/api/drafts/${kept}?version=1&writer=${uuid()}`)
+  await board.web('DELETE', `/api/drafts/${kept}?version=1&writer=${uuid()}&seq=1`)
   await waitFor('no file', () => readdirSync(join(board.home, 'media')).length === 0)
   assert.equal((await board.webRaw('GET', page.url)).status, 404)
 })
@@ -451,7 +499,7 @@ test('the web listeners refuse a draft request without the header, of another or
   const request = { title: 'Bread' }
   assert.equal((await put(board, path.split('/')[3]!, request, { 'X-Kanban': '' })).status, 403)
   assert.equal((await put(board, path.split('/')[3]!, request, { Origin: 'https://evil.example' })).status, 403)
-  assert.equal((await board.webRaw('DELETE', `${path}?version=1&writer=${uuid()}`, {}, { 'X-Kanban': '' })).status, 403)
+  assert.equal((await board.webRaw('DELETE', `${path}?version=1&writer=${uuid()}&seq=1`, {}, { 'X-Kanban': '' })).status, 403)
   assert.equal((await board.webRaw('GET', '/api/drafts', undefined, { Origin: 'https://evil.example' })).status, 403)
   const tailnet = (method: string, target: string, login: Record<string, string>) =>
     send(
@@ -465,7 +513,7 @@ test('the web listeners refuse a draft request without the header, of another or
       method === 'GET' ? undefined : JSON.stringify(body(request)),
     )
   const login = { 'Tailscale-User-Login': 'you@example.com' }
-  for (const [method, target] of [['GET', '/api/drafts'], ['GET', path], ['PUT', path], ['DELETE', `${path}?version=1&writer=${uuid()}`]] as const) {
+  for (const [method, target] of [['GET', '/api/drafts'], ['GET', path], ['PUT', path], ['DELETE', `${path}?version=1&writer=${uuid()}&seq=1`]] as const) {
     assert.equal((await tailnet(method, target, {})).status, 403, `${method} without a login`)
     assert.equal((await tailnet(method, target, { 'Tailscale-User-Login': 'other@example.com' })).status, 403)
   }
