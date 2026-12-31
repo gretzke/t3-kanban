@@ -85,6 +85,10 @@ export function isSameArea(a: AreaId, b: AreaId): boolean {
   return a.projectId === b.projectId && a.subProjectId === b.subProjectId
 }
 
+export function hasSubProjects(app: App): boolean {
+  return app.db.get('SELECT 1 FROM sub_projects WHERE deleted_at IS NULL LIMIT 1') !== undefined
+}
+
 /** The main part first, then the sub-projects by name. */
 export function areasOfProject(app: App, projectId: string): Area[] {
   return allAreas(app, 'project_id = ?', projectId)

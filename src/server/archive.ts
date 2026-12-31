@@ -11,6 +11,8 @@ import { normalizeTag } from './tags.ts'
 import {
   defaultPosition,
   HAS_TAGS,
+  isForReceiver,
+  readChats,
   reportMove,
   SELECT_TICKET,
   subticketsOf,
@@ -69,6 +71,7 @@ function setArchived(app: App, ticket: TicketRow, time: string): void {
 }
 
 export function restoreTicket(app: App, actor: Actor, key: string): TicketDetail {
+  readChats(app, actor)
   return app.db.tx(() => {
     const ticket = ticketByKey(app, key)
     if (ticket.parent_key !== null) {
@@ -91,7 +94,7 @@ function restoreInTransaction(app: App, actor: Actor, ticket: TicketRow): void {
   )
   const isFree = ticket.status === 'todo' && ticket.thread_id === null
   // The ticket is no longer in a message that was never attempted or that did not arrive.
-  if (actor.type === 'human' && isFree && !wasAnnounced(app, ticket)) addTicketItem(app, ticket)
+  if (isFree && isForReceiver(app, actor, ticket) && !wasAnnounced(app, ticket)) addTicketItem(app, ticket)
   // The archive ended the notification of the review.
   if (actor.type === 'agent' && ticket.status === 'review' && ticket.parent_id === null) notifyReview(app, ticket)
   reportMove(app, ticket)
@@ -99,6 +102,8 @@ function restoreInTransaction(app: App, actor: Actor, ticket: TicketRow): void {
 
 export interface ArchiveFilter {
   projectId: string | null
+  /** Null is the main part of the project. Missing means the whole project. */
+  subProjectId?: number | null | undefined
   tags: string[]
   text: string
   /** Key of the last ticket of the page before. */
@@ -112,7 +117,7 @@ export function listArchive(app: App, filter: ArchiveFilter): TicketSummary[] {
   const rows = app.db.all<{ id: number }>(
     `SELECT t.id FROM tickets t
      WHERE t.archived_at IS NOT NULL AND t.parent_id IS NULL AND ${HAS_TAGS}
-       AND (:project IS NULL OR t.project_id = :project)
+       AND (:project IS NULL OR t.project_id = :project) AND (:whole OR t.sub_project_id IS :area)
        AND (:time IS NULL OR (t.archived_at, t.id) < (:time, :id))
        AND (json_array_length(:words) = 0 OR has_words(:words,
          (SELECT group_concat(x.heading || char(10) || x.body, char(10))
@@ -120,6 +125,8 @@ export function listArchive(app: App, filter: ArchiveFilter): TicketSummary[] {
      ORDER BY t.archived_at DESC, t.id DESC LIMIT :limit`,
     {
       project: filter.projectId,
+      whole: filter.subProjectId === undefined ? 1 : 0,
+      area: filter.subProjectId ?? null,
       tags: JSON.stringify([...new Set(filter.tags.map(normalizeTag))]),
       time: last?.archived_at ?? null,
       id: last?.id ?? null,

@@ -632,6 +632,34 @@ export interface CreateTicketBody {
   draft?: { id: string; version: number }
 }
 
+/** POST /api/projects/:id/sub-projects */
+export interface CreateSubProjectBody {
+  /** UUID, one for each intent. A repeated request returns the first result. */
+  clientId: string
+  name: string
+  /** The text or a folder is necessary. */
+  responsibility?: string
+  /** Relative to the project folder. */
+  folders?: string[]
+  /** Default: new. The board starts the chat and registers it. Null: no chat, so the main orchestrator gets the tickets. */
+  chat?: 'new' | { threadId: string } | null
+}
+
+/** PATCH /api/sub-projects/:id */
+export interface EditSubProjectBody {
+  name?: string
+  responsibility?: string
+  /** The whole list. */
+  folders?: string[]
+}
+
+/** GET /api/projects/:id/folders?path=. The direct subfolders by name, without hidden ones. An empty path is the project folder. */
+export interface FolderList {
+  path: string
+  /** Relative to the project folder, for example apps/web. */
+  folders: string[]
+}
+
 /** PUT /api/drafts/:id. The answer has version 0 and no files if the files are gone and nothing else is in the draft. */
 export interface SaveDraftBody extends DraftContent {
   /** The version that the browser knows. 0 for a new draft. */

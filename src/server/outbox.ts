@@ -745,7 +745,7 @@ export function tellNewArea(app: App, actor: Actor, ticketId: number, before: nu
     return
   }
   const hadChange = dropAttempted(app, ticketId) || isChange
-  if (isReceiver(app, actor, areaOfTicket(app, ticketId).projectId, after)) return decideStart(app, ticketId)
+  if (isReceiver(app, actor, ticketId)) return decideStart(app, ticketId)
   tellReceiver(app, ticketId, hadChange)
 }
 
@@ -766,9 +766,10 @@ export function tellArea(app: App, { projectId, subProjectId }: AreaId): void {
   }
 }
 
-function isReceiver(app: App, actor: Actor, projectId: string, areaId: number | null): boolean {
+/** The actor is the chat or the dispatcher that gets the messages about the ticket now. */
+export function isReceiver(app: App, actor: Actor, ticketId: number): boolean {
   if (actor.type !== 'agent' || actor.threadId === null) return false
-  const { chat, dispatcher } = areaOf(app, projectId, areaId)
+  const { chat, dispatcher } = areaOf(app, areaOfTicket(app, ticketId).projectId, receiverOfTicket(app, ticketId))
   return actor.threadId === chat || actor.threadId === dispatcher
 }
 

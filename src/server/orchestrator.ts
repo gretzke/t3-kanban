@@ -12,12 +12,22 @@ import {
   type Area,
   type AreaId,
 } from './areas.ts'
-import { dropOrders } from './chat-orders.ts'
+import { dropOrders, orderChat } from './chat-orders.ts'
 import { insertChat, savedState } from './chats.ts'
 import { AppError, badRequest, conflict } from './errors.ts'
 import { reportReceivers } from './losses.ts'
 import { addRole, cancelRole, makeBoardMessagesDue, refreshChats, tellArea } from './outbox.ts'
 import { areaLabel, projectById, projectLabel, projectView, showThread, subProjectIn, threadRef, type ProjectRow } from './projects.ts'
+import { areaByName, insertSubProject, isMainPart, tellMainOrchestrator } from './sub-projects.ts'
+
+/** A name of a sub-project selects it. One that does not exist is created with the other two values. */
+export interface Registration {
+  replace: boolean
+  userAsked: boolean
+  subProject?: string | null | undefined
+  responsibility?: string | undefined
+  folders?: string[] | undefined
+}
 
 /** The chat of each part of a project that gets its new Todo tickets and the comments of the user. */
 
@@ -39,14 +49,16 @@ export async function registerOrchestrator(
   app: App,
   actor: Actor,
   project: ProjectRow,
-  { replace, userAsked }: { replace: boolean; userAsked: boolean },
+  { replace, userAsked, subProject: name = null, responsibility, folders }: Registration,
 ): Promise<OrchestratorInfo> {
   const threadId = requireThread(actor)
-  const main = areaOf(app, project.id, null)
-  if (main.chat === threadId) {
+  const hasRole = responsibility !== undefined || folders !== undefined
+  if (isMainPart(name) && hasRole) throw badRequest('Only a sub-project has a responsibility and folders')
+  const known = registeredArea(app, project, name)
+  if (known?.chat === threadId) {
     // It writes no registration, so it cannot take the project back from a chat that the user chooses in the meantime.
     await showThread(app, threadId)
-    return orchestratorInfo(app, project, threadId, main)
+    return orchestratorInfo(app, project, threadId, known)
   }
   if (!userAsked) {
     throw new AppError(
@@ -58,10 +70,22 @@ export async function registerOrchestrator(
   await checkOrchestrator(app, project, threadId)
   // The user can have reopened the registered chat a moment ago. Not in the transaction, because a conflict undoes that.
   refreshChats(app)
-  app.db.tx(() => {
-    registerChat(app, areaOf(app, project.id, null), threadId, replace)
+  const area = app.db.tx(() => {
+    const existing = registeredArea(app, project, name)
+    if (existing && hasRole) {
+      throw conflict(`${existing.name} exists already. Use "kanban sub-project edit" to change it.`)
+    }
+    const input = { name: name!, responsibility: responsibility ?? '', folders: folders ?? [] }
+    const area = existing ?? insertSubProject(app, project, input)
+    registerChat(app, area, threadId, replace)
+    if (!existing) tellMainOrchestrator(app, actor, area)
+    return area
   })
-  return orchestratorInfo(app, project, threadId, main)
+  return orchestratorInfo(app, project, threadId, area)
+}
+
+function registeredArea(app: App, project: ProjectRow, name: string | null): Area | undefined {
+  return isMainPart(name) ? areaOf(app, project.id, null) : areaByName(app, project.id, name)
 }
 
 /** In the transaction of the caller. */
@@ -105,6 +129,14 @@ export async function setOrchestrator(
     chooseChatOf(app, area, threadId)
   })
   return projectView(app, project.id)
+}
+
+/** The user wants a new chat. The board starts it, and the schedule carries that out. */
+export function startOrchestrator(app: App, actor: Actor, projectId: string, subProjectId: number | null): Project {
+  requireHuman(actor)
+  refreshChats(app)
+  app.db.tx(() => orderChat(app, requestedArea(app, projectById(app, projectId).id, subProjectId), 'user'))
+  return projectView(app, projectId)
 }
 
 /** The user chose the chat on the board, so nobody told it yet what its sub-project is responsible for. */
