@@ -1,0 +1,10 @@
+{
+  "name": "t3-kanban-pictures",
+  "private": true,
+  "description": "Tools for the pictures of the README. The board does not need them.",
+  "type": "module",
+  "dependencies": {
+    "playwright": "1.66.1",
+    "sharp": "0.34.5"
+  }
+}

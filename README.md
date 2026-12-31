@@ -1,4 +1,108 @@
+<div align="center">
+
+<img src="web/public/icon.svg" width="76" alt="">
+
 # t3-kanban
+
+A board for all your [T3 Code](https://t3.codes) projects and their agents.<br>
+It runs on your Mac, and you also use it on your phone.
+
+[Quick start](#quick-start) · [Reference for agents](#reference-for-agents)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-dark.webp">
+  <img src="docs/images/hero-light.webp" width="1000" alt="The board on a Mac shows the questions and the running work of six projects. A phone next to it shows one question with three answers.">
+</picture>
+
+</div>
+
+## See what each project does
+
+All projects are on one board. You see what the agents work on, for how long, and what waits for you. Open a project to see its columns, its docs and your last answers.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/project-dark.webp">
+  <img src="docs/images/project-light.webp" alt="The board of one project, with the columns Review, In progress, Todo, Backlog and Done.">
+</picture>
+
+## Answer from the phone
+
+An agent that needs a decision asks on the board. It writes two to four answers and can recommend one. Tap an answer and send it, and the next question opens. You can also write your own answer. It goes to the chat that asked.
+
+<div align="center">
+<picture>
+  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/images/answer-still-dark.webp">
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/answer-still-light.webp">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/answer-dark.webp">
+  <img src="docs/images/answer-light.webp" width="320" alt="Two questions get an answer on a phone. After each answer the next question opens.">
+</picture>
+</div>
+
+## Write a ticket, and an agent starts
+
+Say what you want, add a photo and choose a priority. The board sends the ticket to the main chat of the project, and this chat gives it to an agent. An urgent ticket goes first. The comments tell you what the agent found and what it did.
+
+<div align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/new-ticket-dark.webp">
+  <img src="docs/images/new-ticket-light.webp" width="640" alt="Two phones. The first one shows the form for a new ticket with a photo. The second one shows the same ticket in progress, with a comment of the agent.">
+</picture>
+</div>
+
+## Follow a large ticket
+
+An agent can split a ticket into sub-tickets, so you see how much is done. The comments, the commits and your answers are on the same page.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/ticket-dark.webp">
+  <img src="docs/images/ticket-light.webp" alt="A ticket with five sub-tickets, three of them done. The comments and the commits are next to it.">
+</picture>
+
+## Know why the code is like this
+
+Agents save their design docs and commits with the ticket. Months later, `kanban lookup` takes a file or a commit and lists the tickets, the docs and your answers that explain it.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/doc-dark.webp">
+  <img src="docs/images/doc-light.webp" alt="A design doc with a decision, a table and a code example.">
+</picture>
+
+## Work that starts without you
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/later-dark.webp">
+  <img src="docs/images/later-light.webp" alt="Three phones. A standing task with its last runs, a ticket that starts on 12 March at 7:00, and the notifications with push turned on.">
+</picture>
+
+- Standing tasks: a small script looks for news, for example each morning. An agent starts only if there is news, and only with the permissions that you approved.
+- Start times: write the ticket today and let it start on Friday at 7:00. If the Mac sleeps at that time, the ticket starts after the wake.
+- Push: your phone tells you about a new question and about a ticket that needs your review. A tap opens it.
+
+## Your theme
+
+The board looks like your T3 Code, in light and in dark. You can also select one of six themes.
+
+<img src="docs/images/themes.webp" alt="The board in the themes T3 Code, T3 Chat, Grove, Ocean, Ember and Iris, each one in light and in dark.">
+
+## Quick start
+
+You need a Mac with Node.js 22.18 or newer and T3 Code. For the phone you also need [Tailscale](https://tailscale.com).
+
+```sh
+git clone https://github.com/gretzke/t3-kanban.git
+cd t3-kanban
+./install.sh
+```
+
+Then open http://127.0.0.1:4170 and choose the main chat of a project. Your agents learn the board from [two skills](#skill-for-agents). To use the board on your phone, follow [Other devices](#other-devices).
+
+An agent can also do all of this. Send it this text:
+
+```text
+Install the board from https://github.com/gretzke/t3-kanban for me. Follow skills/kanban/INSTALL.md.
+```
+
+## Reference for agents
 
 t3-kanban is a self-hosted kanban board for [T3 Code](https://t3.codes) projects. You use the web app on your Mac, and on your phone or tablet over Tailscale. Your agents use the `kanban` command.
 
@@ -16,14 +120,14 @@ If you are an agent and the user wants you to install the board, follow [skills/
 - `kanban agents` shows what the agents of a project do, and the board tells the orchestrator chat when one stalls.
 - Finished tickets move to an archive.
 
-## Requirements
+### Requirements
 
 - macOS
 - Node.js 22.18 or newer
 - T3 Code with its `t3` command in `~/.t3/bin/t3`
 - Tailscale, if you want to use the board on other devices
 
-## Install
+### Install
 
 ```sh
 git clone https://github.com/gretzke/t3-kanban.git
@@ -37,7 +141,7 @@ The script asks no questions. Before it changes anything, it checks the requirem
 
 Then open http://127.0.0.1:4170 on your Mac.
 
-## Orchestrator chat
+### Orchestrator chat
 
 The board sends new work to one chat of the project, the orchestrator chat. You decide which chat this is. There are two ways:
 
@@ -48,7 +152,7 @@ A second chat can take over only with `kanban orchestrator register --replace`, 
 
 Without an orchestrator chat, tickets and comments wait on the board. They go out when a chat registers. The board starts a chat itself in one case only: a ticket with a [start time](#start-later) is due and the project has no orchestrator chat, or only an archived or deleted one.
 
-## Other devices
+### Other devices
 
 The server listens only on 127.0.0.1. Tailscale Serve makes it available in your tailnet with HTTPS.
 
@@ -68,7 +172,7 @@ The server listens only on 127.0.0.1. Tailscale Serve makes it available in your
 
 The app from the Mac App Store has no `tailscale` command on the PATH. In that case use `/Applications/Tailscale.app/Contents/MacOS/Tailscale`. Do not use Tailscale Funnel. The board refuses its requests.
 
-## Push notifications
+### Push notifications
 
 The board can send a push to your devices for each new question, each review and each failed delivery. A review is a ticket without a parent that an agent moves to Review. A sub-ticket that moves to Review sends no push, and your own moves send none. Turn on "Push" on the notifications screen of each device. A tap on the push opens the question or the ticket.
 
@@ -87,7 +191,7 @@ The lock screen can show the text of a push. It has the key and the start of the
 
 The private key for push is in `~/.kanban/push-key.json`. If you delete this file, the server makes a new key at the next start. You must then turn on push again on each device. If the file is damaged, push is off, and the log names the file.
 
-## Theme
+### Theme
 
 By default the board has the theme of T3 Code on this Mac, with the same light or dark mode. All devices show the same. If T3 Code follows the system, the board follows the appearance of this Mac, also on your phone. A change in T3 Code reaches an open board in about a minute, because T3 Code writes it to its files after some seconds and the board looks every 20 seconds.
 
@@ -105,7 +209,7 @@ Of a theme that is not built in, the board uses only the colors, and not fonts, 
 
 An installed web app can keep its old color at the launch until you install it again.
 
-## Config
+### Config
 
 The config file is `~/.kanban/config.json`. A change takes effect after a restart:
 
@@ -131,7 +235,7 @@ launchctl kickstart -k gui/$(id -u)/io.github.t3-kanban
 | `workerEnv` | `{}` | Environment of the check and of the worker, for example `CLAUDE_CONFIG_DIR`. Without a `PATH` the board uses the usual folders for programs |
 | `timing` | `{}` | Intervals in milliseconds. You can change the values that start with `agent`, see [Agents](#agents). All others are only for tests |
 
-## How a ticket reaches an agent
+### How a ticket reaches an agent
 
 The board has five columns: Backlog, Todo, In progress, Review and Done. Backlog is for ideas. Todo means that an agent can take the ticket. Agents move finished work to Done. They use Review only for a test that you must do yourself.
 
@@ -141,7 +245,7 @@ The server waits 10 seconds after each new ticket or comment, but not longer tha
 
 An agent claims a ticket with `kanban claim` before it starts. A second claim fails, also from the same chat. A ticket that goes back to Todo or Backlog is free again.
 
-## Start later
+### Start later
 
 A ticket in Backlog can have a start time. At that time the board moves it to Todo and tells the orchestrator chat, also if an agent set the time.
 
@@ -157,7 +261,7 @@ If the Mac sleeps, the server is off or there is no connection, the ticket start
 
 If the project has no orchestrator chat, or if its chat is archived or deleted, the board starts one chat and registers it. A project that is archived in T3 Code gets no chat. The board tries this at most once an hour and three times in 24 hours. You get one notification if a limit is reached, if a message does not arrive, or if nobody takes the ticket in 24 hours of online time.
 
-## Standing tasks
+### Standing tasks
 
 A standing task is a rule that the board follows for a project, for example "look for new releases". It has three levels: a check, a worker and your agents. The check is a script that runs at an interval and prints only news, without a model. News starts one worker, an agent with fresh context that does what your instructions allow.
 
@@ -188,7 +292,7 @@ After 1 and 2 failures in a row the board tries again after 5 and 30 minutes, an
 
 The worker is Claude Code by default. A new version takes `workerCommand`, `workerModel` and `workerEnv` from the [config](#config) and keeps them, so a later change of the config does not change the task. For another agent, use a small script with `--worker` that reads the prompt from the standard input and prints the result as JSON. Such a script has no limits from the permissions, except the ones that it sets itself.
 
-### Pull requests
+#### Pull requests
 
 `--prs` is a check that the board brings with it. It watches the open pull requests of up to 20 repositories on github.com, of one author, or both. It needs the [`gh`](https://cli.github.com) command with a login. An empty check costs one call of `gh` for each 25 pull requests, and a few more if some of them are approved or not in the search any more.
 
@@ -230,7 +334,7 @@ The first check also reports what waits already. A repository that does not exis
 
 The output has one line of JSON for each pull request. If `isComplete` is false, more news of this pull request comes with the next check. `headCommit` is the commit that the check saw, and each approval names its commit. With `--match-head-commit` GitHub refuses the merge if somebody pushed after that. The worker runs in an empty folder, so each command needs `--repo`. It cannot write a comment on GitHub unless a permission names such a command.
 
-## Priority
+### Priority
 
 A ticket is `urgent`, `high`, `medium` or `low`. The default is `medium`.
 
@@ -246,7 +350,7 @@ An urgent ticket goes to the orchestrator chat at once and before the other mess
 
 An urgent message does not interrupt a running turn. A busy chat gets it as its next turn. A chat with an open request in T3 Code gets it when the request is closed. A ticket with a start time keeps that time, whatever its priority.
 
-## Comments and questions
+### Comments and questions
 
 Your comment on a ticket goes to the orchestrator chat of the project, whatever the column. A comment of an agent stays on the board.
 
@@ -260,7 +364,7 @@ If the server cannot read the database, it does not send the message again. The 
 
 A thread that has an open request in T3 Code gets no message from the board, because T3 Code would use the message as the answer to that request. The board waits until the request is closed. If a request opens between this check and the send, the message can still answer it. The `t3` command has no way to prevent that.
 
-## Sub-tickets
+### Sub-tickets
 
 A sub-ticket has its own key and belongs to the project of its parent. Only one level is possible.
 
@@ -276,7 +380,7 @@ kanban edit DEMO-13 --parent none
 
 `kanban list` shows only the tickets without a parent, with their progress. The status of the parent never changes on its own. If an agent moves a parent with open sub-tickets to Review or Done, the command names them. A sub-ticket that moves to Review sends no notification. A Todo message or a comment about a sub-ticket names the parent in the orchestrator chat. `kanban delete` of a parent needs `--subtickets`, and it deletes the sub-tickets too.
 
-## Agents
+### Agents
 
 An orchestrator chat starts other threads, and these can start more. `kanban agents` shows the ones below the orchestrator chat of the project, at all levels: first each agent that works or waits, then the ones that ended in the last 24 hours. Of the ended ones it shows each agent that lost its background task, and the last 10 others that the chat itself started. The last line tells how many more there are. `--all` shows all of them.
 
@@ -306,7 +410,7 @@ The chat gets one message for each stall. If the agent works again before the se
 
 If a T3 Code update changes the database, the board stops the search for stalls until its next start and writes the line `agents.off` to the log. `kanban agents` then ends with an error. All other parts of the board continue to work.
 
-## Docs
+### Docs
 
 A ticket can have design docs, for example a spec, a plan or a decision. A doc is Markdown. An agent adds it from a file or from the standard input, and the command prints its key:
 
@@ -320,7 +424,7 @@ The title is the first heading `# ...` of the text, or the file name if there is
 
 The docs are in `~/.kanban` and never in the repository of the project.
 
-## Commits and lookup
+### Commits and lookup
 
 An agent records the commits of a ticket in the repository of the project. The default is `HEAD`. A range leaves out merge commits.
 
@@ -346,11 +450,11 @@ A file or folder that exists comes before a commit with the same name. `--path` 
 - A file name with a line break is not stored. The command prints a warning.
 - In a shallow clone, git does not know the changes of the oldest commit. `kanban commit add` refuses this commit and says how to get the missing history.
 
-## Search
+### Search
 
 `kanban search` finds words in tickets, comments, docs and answered questions of the project. All words must occur in the same text. Case and accents do not matter, so `uber` also finds `über`. Of a doc only the newest version counts. `--all` searches all projects. A hit in a sub-ticket names the parent.
 
-## Archive
+### Archive
 
 A ticket that stays in Done for 7 days moves to the archive. You can change the time in the web app, or set it to never. The time counts from the last move to Done, also while the server is off.
 
@@ -360,7 +464,7 @@ You and your agents can also archive a ticket by hand, in any column. A restore 
 
 An archived ticket is not on the board and not in `kanban list`. `kanban list --archived` shows the archived tickets without a parent. `kanban list --parent KEY` shows the sub-tickets of a ticket, also the archived ones. Search, lookup and `kanban show` find it and mark it. You can comment on it and edit it, but it cannot move and nobody can claim it before a restore. The board deletes nothing on its own.
 
-## Security model
+### Security model
 
 A person who can put a ticket into Todo gives instructions to an agent with full access to your Mac. These rules protect the board:
 
@@ -387,7 +491,7 @@ These risks remain:
 - The board reads an internal database of T3 Code. It never writes to it. A T3 Code update can break this. The board then keeps the last known projects, and an unclear message needs your decision.
 - The board also reads the storage of the T3 Code desktop app, which has private data. It never writes to it, and it uses only the values for the [theme](#theme).
 
-## Command reference
+### Command reference
 
 ```
 kanban list [--all] [--archived] [--scheduled] [--parent KEY] [--status S]... [--priority P]...
@@ -450,7 +554,7 @@ The command finds the project from the T3 thread or from the current folder, als
 | 4 | Not found |
 | 5 | The server or T3 Code is not reachable |
 
-## Skill for agents
+### Skill for agents
 
 The skill in `skills/kanban/SKILL.md` tells agents how to use the board. The skill in `skills/orchestrator/SKILL.md` tells the top-level chat of a project how to run agents with little token use. Both work with Claude Code and Codex. Link them after the installation:
 
@@ -461,13 +565,13 @@ ln -s ~/.kanban/app/skills/orchestrator ~/.claude/skills/orchestrator
 ln -s ~/.kanban/app/skills/orchestrator ~/.codex/skills/orchestrator
 ```
 
-## Data and backups
+### Data and backups
 
 The server stores the config, the database `kanban.db`, the push key, the original files in `media` and the logs in `~/.kanban`. An update that changes the database first saves a copy in `backups`. The newest 5 copies stay. There is no other backup, so include the folder in the backup of your Mac.
 
 Your browser stores drafts of new tickets and comments on the device where you write them.
 
-## Update and uninstall
+### Update and uninstall
 
 To update, get the new version and run the script again. The data and the config stay. If the new version does not start, the script puts the old version back. If the new version already changed the database, the script prints the command that copies the backup back. If an update was interrupted, run the script again to repair the installation.
 
@@ -478,15 +582,17 @@ git pull
 
 `./uninstall.sh` stops the server and removes the app, the LaunchAgent and the command. The data stays in `~/.kanban`.
 
-## Limits
+### Limits
 
 - The board runs on one Mac. While the Mac sleeps, the board is offline and sends nothing. A ticket whose start time passes starts after the wake, and a standing task makes one check after it.
 - The board depends on the output of the `t3` command and on the internal T3 Code database. Both can change with a T3 Code update.
 - The board finds a stalled agent only below the registered orchestrator chat of a project.
 
-## Development
+### Development
 
-`npm run dev` starts a demo board with invented data and a fake `t3` command on http://127.0.0.1:5180, and `npm run seed` resets its data.
+`npm run dev` starts a demo board with invented data and a fake `t3` command on http://127.0.0.1:5180, and `npm run seed` resets its data. The data is in `scripts/demo`.
+
+`npm run pictures` makes all pictures of this README again and writes them to `docs/images`. It starts its own demo board with a temporary folder and a fixed time, so the same version of the board gives the same pictures. It needs a Chromium: run `npx playwright install chromium-headless-shell` in `scripts/pictures` once, or set `PICTURES_CHROME` to the path of one.
 
 `npm test` builds the app and runs all tests. They use a fake `t3` command and temporary folders. They never use `~/.kanban`.
 

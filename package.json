@@ -14,7 +14,8 @@
     "pretest": "npm run build",
     "test": "node --disable-warning=ExperimentalWarning --test \"tests/*.test.ts\"",
     "dev": "node --disable-warning=ExperimentalWarning scripts/dev.ts",
-    "seed": "node --disable-warning=ExperimentalWarning scripts/seed.ts"
+    "seed": "node --disable-warning=ExperimentalWarning scripts/seed.ts",
+    "pictures": "npm run build && npm ci --prefix scripts/pictures && node scripts/pictures/main.mjs"
   },
   "devDependencies": {
     "@preact/preset-vite": "2.10.6",
