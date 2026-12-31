@@ -1,8 +1,11 @@
 // The animated picture: two answers from the phone. The next question opens by itself.
+import { setTimeout as sleep } from 'node:timers/promises'
 import sharp from 'sharp'
 import { compose, PHONE, savePicture } from './frames.mjs'
 
 const STEP_MS = 50
+/** Real time for the requests after an answer. */
+const REFRESH_MS = 1000
 const WIDTH = 452
 const HEIGHT = 916
 /** Pixels of the clip for each CSS pixel. The README shows it smaller. */
@@ -11,6 +14,8 @@ const CLIP_WIDTH = 640
 export async function recordClip({ browser, context, colors, files, now }) {
   const page = await context.newPage()
   await page.clock.install({ time: new Date(now) })
+  await page.addInitScript(stopAnimations)
+  const send = await holdAnswers(page)
   await page.goto('/')
   await page.locator('.slip h3').waitFor()
   await page.evaluate(() => document.fonts.ready)
@@ -24,7 +29,7 @@ export async function recordClip({ browser, context, colors, files, now }) {
     if (last && last.screen.equals(screen)) last.ms += ms
     else frames.push({ screen, ms })
   }
-  /** Timers follow the clock of Playwright, and animations follow this loop. So each run gives the same frames. */
+  /** Timers follow the clock of Playwright, and animations follow this loop. So the speed of the Mac does not matter. */
   const play = async (ms) => {
     for (let time = 0; time < ms; time += STEP_MS) {
       await page.clock.runFor(STEP_MS)
@@ -32,7 +37,8 @@ export async function recordClip({ browser, context, colors, files, now }) {
         for (const animation of document.getAnimations()) {
           animation.pause()
           const end = animation.effect.getComputedTiming().endTime
-          const next = Number(animation.currentTime ?? 0) + step
+          const next = (window.animationTimes.get(animation) ?? 0) + step
+          window.animationTimes.set(animation, next)
           if (next >= end) animation.finish()
           else animation.currentTime = next
         }
@@ -54,7 +60,9 @@ export async function recordClip({ browser, context, colors, files, now }) {
     await add(350)
     const isAnswered = page.waitForResponse((response) => response.url().endsWith('/answer'))
     await tap(page.getByRole('button', { name: 'Send answer' }))
+    send()
     await isAnswered
+    await sleep(REFRESH_MS)
     // The receipt stays for a moment, then the next question comes.
     for (let step = 0; step < 100; step++) {
       await play(STEP_MS)
@@ -81,6 +89,27 @@ export async function recordClip({ browser, context, colors, files, now }) {
   await sharp(small, { join: { animated: true } })
     .webp({ quality: 74, alphaQuality: 80, effort: 5, loop: 0, delay: frames.map(({ ms }) => ms) })
     .toFile(files.clip)
+}
+
+/** Runs in the page. An animation that starts between two frames waits for the next one. */
+function stopAnimations() {
+  window.animationTimes = new WeakMap()
+  const animate = Element.prototype.animate
+  Element.prototype.animate = function (...values) {
+    const animation = animate.apply(this, values)
+    animation.pause()
+    return animation
+  }
+}
+
+/** Keeps each answer until the finger is away. Returns the function that lets it go. */
+async function holdAnswers(page) {
+  let release = () => {}
+  await page.route('**/answer', async (route) => {
+    await new Promise((resolve) => (release = resolve))
+    await route.continue()
+  })
+  return () => release()
 }
 
 /** A dot that shows where the finger is. */

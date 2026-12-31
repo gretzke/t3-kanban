@@ -23,20 +23,29 @@ const THEME = 't3-code'
 
 mkdirSync(folder, { recursive: true })
 const browser = await chromium.launch({ executablePath: process.env.PICTURES_CHROME })
-const board = await startBoard().catch(async (error) => {
-  await browser.close()
-  throw error
-})
+const boards = []
 try {
-  await setTheme(THEME)
-  const jobs = (await Promise.all(['light', 'dark'].map(jobsFor))).flat()
+  const appearances = ['light', 'dark']
+  await openBoard()
+  const jobs = (await Promise.all(appearances.map(jobsFor))).flat()
+  // A clip answers questions, so each one has its own board.
+  for (const appearance of appearances.filter((name) => isWanted(`answer-${name}`))) {
+    const own = await openBoard()
+    jobs.unshift(() => takeClip(own, appearance))
+  }
   await Promise.all(Array.from({ length: WORKERS }, () => work(jobs)))
   await takeThemes()
-  // Last, because it answers questions.
-  for (const appearance of ['light', 'dark']) await takeClip(appearance)
 } finally {
   await browser.close()
-  await board.stop()
+  await Promise.all(boards.map((board) => board.stop()))
+}
+
+/** The first board is the one of all pictures without a board of their own. */
+async function openBoard() {
+  const board = await startBoard()
+  boards.push(board)
+  await setTheme(THEME, board)
+  return board
 }
 
 async function work(jobs) {
@@ -54,7 +63,7 @@ async function jobsFor(appearance) {
     })
   }
   const mac = (open, size = MAC) => screen({ size, appearance }, open)
-  const phone = (open, size = PHONE, scroll = 0) => screen({ size, appearance, isPhone: true, scroll }, open)
+  const phone = (open, size = PHONE, isAtTitle = false) => screen({ size, appearance, isPhone: true, isAtTitle }, open)
   const window = (image, place, size = MAC) => ({ frame: 'window', screen: image, screenWidth: size.width, ...place })
   const device = (image, place) => ({ frame: 'phone', screen: image, screenWidth: PHONE.width, ...place })
 
@@ -68,9 +77,9 @@ async function jobsFor(appearance) {
   }))
 
   save('project', async () => {
-    const size = { width: 1440, height: 980 }
+    const size = { width: 1440, height: 900 }
     const image = await mac((page) => openProject(page, 'Sideband'), size)
-    return { width: 1482, height: 1070, items: [window(image, { x: 20, y: 14 }, size)] }
+    return { width: 1482, height: 990, items: [window(image, { x: 20, y: 14 }, size)] }
   })
 
   save('new-ticket', async () => {
@@ -80,7 +89,7 @@ async function jobsFor(appearance) {
       height: 916,
       items: [
         device(await phone(openDraft), { x: 20, y: 14 }),
-        device(await phone((page) => page.goto(`/t/${working}`), PHONE, 330), { x: 468, y: 14 }),
+        device(await phone((page) => page.goto(`/t/${working}`), PHONE, true), { x: 468, y: 14 }),
       ],
     }
   })
@@ -114,7 +123,8 @@ async function jobsFor(appearance) {
 /** Each theme in light and dark, so this picture is the same for both. */
 async function takeThemes() {
   if (!isWanted('themes')) return
-  const size = { width: 760, height: 470 }
+  // From 850 pixels the board has its wide layout.
+  const size = { width: 960, height: 594 }
   const items = []
   for (const [index, theme] of THEMES.entries()) {
     await setTheme(theme)
@@ -122,7 +132,7 @@ async function takeThemes() {
       await screen({ size, appearance: 'light' }, (page) => page.goto('/')),
       await screen({ size, appearance: 'dark' }, (page) => page.goto('/')),
     ]
-    const place = { x: 1 + (index % 3) * 500, y: 1 + Math.floor(index / 3) * 318, scale: 0.63 }
+    const place = { x: 1 + (index % 3) * 500, y: 1 + Math.floor(index / 3) * 318, scale: 0.4988 }
     items.push({ frame: 'card', screen: light, second: dark, screenWidth: size.width, ...place })
   }
   await setTheme(THEME)
@@ -130,10 +140,9 @@ async function takeThemes() {
   await finish('themes', await compose(browser, { width: 1482, height: 618, colors, items }))
 }
 
-async function takeClip(appearance) {
-  if (!isWanted(`answer-${appearance}`)) return
+async function takeClip(board, appearance) {
   const colors = await colorsOf(appearance)
-  const context = await newContext({ size: PHONE, appearance, isPhone: true })
+  const context = await newContext({ size: PHONE, appearance, isPhone: true, board })
   const files = { clip: join(folder, `answer-${appearance}.webp`), still: join(folder, `answer-still-${appearance}.webp`) }
   await recordClip({ browser, context, colors, files, now: NOW })
   await context.close()
@@ -141,7 +150,7 @@ async function takeClip(appearance) {
   report(files.still)
 }
 
-async function newContext({ size, appearance, isPhone = false }) {
+async function newContext({ size, appearance, isPhone = false, board = boards[0] }) {
   const context = await browser.newContext({
     baseURL: board.url,
     viewport: size,
@@ -163,7 +172,14 @@ async function screen(options, open) {
   await page.clock.setFixedTime(NOW)
   await open(page)
   await settle(page)
-  if (options.scroll) await page.evaluate((top) => scrollTo(0, top), options.scroll)
+  if (options.isAtTitle) {
+    await page.evaluate(() => {
+      // A short page ends before its title is below the bar.
+      document.querySelector('main').style.paddingBottom = '60px'
+      const bar = document.querySelector('.page-head').getBoundingClientRect().bottom
+      scrollBy({ top: document.querySelector('h1').getBoundingClientRect().top - bar - 8, behavior: 'instant' })
+    })
+  }
   // A card under the mouse looks different.
   if (!options.isPhone) await page.mouse.move(0, 0)
   const image = await page.screenshot({ animations: 'disabled', caret: 'hide' })
@@ -227,11 +243,11 @@ async function colorsOf(appearance) {
   return { appearance, ...theme[appearance].colors }
 }
 
-async function setTheme(theme) {
-  await api('/api/settings', { method: 'PUT', body: JSON.stringify({ theme, appearance: 'system' }) })
+async function setTheme(theme, board) {
+  await api('/api/settings', { method: 'PUT', body: JSON.stringify({ theme, appearance: 'system' }) }, board)
 }
 
-async function api(path, options = {}) {
+async function api(path, options = {}, board = boards[0]) {
   const headers = { 'content-type': 'application/json', 'x-kanban': '1', origin: board.url }
   const response = await fetch(board.url + path, { headers, ...options })
   if (!response.ok) throw new Error(`${path}: ${response.status} ${await response.text()}`)

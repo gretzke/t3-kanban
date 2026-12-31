@@ -212,7 +212,7 @@ function tellLoafLetter(player: Player): void {
     name: 'Look at the shop every morning',
     instructions:
       'Read the report of the shop.\n\n- If a page is slower than 2 seconds, make a ticket with priority: high.\n- If an order looks wrong, ask me.\n- In all other cases there is nothing to do.',
-    permissions: ['Read(reports/*)', 'Bash(shop-report --day *)'],
+    permissions: ['Read(reports/*)', 'Bash(shop-report --day *)', 'Bash(shop-report --pages *)'],
     check: { kind: 'script', script: '#!/bin/sh\nshop-report --since "$KANBAN_STATE"\n' },
     every: DAY,
     checkedAgo: 161,
@@ -306,7 +306,7 @@ function tellSwitchpath(player: Player): void {
       files: ['stairs.jpg'],
     })
     .claim(29)
-    .agent(9, 'The map data calls these steps a footpath. I now read the step count too, and the route goes around.')
+    .agent(9, 'The map data calls these steps a footpath. The route goes around them now.')
 
   project
     .ticket(27 * HOUR, 'Avoid gravel on the way to work', { tags: ['routing'], files: ['route.jpg'] })

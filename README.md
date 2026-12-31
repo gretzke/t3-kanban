@@ -18,11 +18,11 @@ It runs on your Mac, and you also use it on your phone.
 
 ## See what each project does
 
-All projects are on one board. You see what the agents work on, for how long, and what waits for you. Open a project to see its columns, its docs and your last answers.
+All projects are on one board. You see what the agents work on, for how long, and what waits for you. Point at Board to change the project. The page of a project shows its columns, its docs and your last answers.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/project-dark.webp">
-  <img src="docs/images/project-light.webp" alt="The board of one project, with the columns Review, In progress, Todo, Backlog and Done.">
+  <img src="docs/images/project-light.webp" alt="The board of one project, with the columns Todo, In progress, Review, Backlog and Done.">
 </picture>
 
 ## Answer from the phone
@@ -40,12 +40,12 @@ An agent that needs a decision asks on the board. It writes two to four answers 
 
 ## Write a ticket, and an agent starts
 
-Say what you want, add a photo and choose a priority. The board sends the ticket to the main chat of the project, and this chat gives it to an agent. An urgent ticket goes first. The comments tell you what the agent found and what it did.
+Say what you want, add a photo and choose a priority. The board sends the ticket to the main chat of the project, and this chat gives it to an agent. An urgent ticket goes first. If you leave the form, your text stays as a draft, and you can finish it on another device. The comments tell you what the agent found and what it did.
 
 <div align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/new-ticket-dark.webp">
-  <img src="docs/images/new-ticket-light.webp" width="640" alt="Two phones. The first one shows the form for a new ticket with a photo. The second one shows the same ticket in progress, with a comment of the agent.">
+  <img src="docs/images/new-ticket-light.webp" width="640" alt="Two phones. The first one shows the form for a new ticket with a photo. The second one shows the same ticket with a comment of the agent.">
 </picture>
 </div>
 
@@ -80,7 +80,7 @@ Agents save their design docs and commits with the ticket. Months later, `kanban
 
 ## Your theme
 
-The board looks like your T3 Code, in light and in dark. You can also select one of six themes.
+The board looks like your T3 Code, in light and in dark. If you change the theme there, the board follows. You can also select one of six themes for the board only.
 
 <img src="docs/images/themes.webp" alt="The board in the themes T3 Code, T3 Chat, Grove, Ocean, Ember and Iris, each one in light and in dark.">
 
