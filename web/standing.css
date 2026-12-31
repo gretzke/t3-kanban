@@ -7,17 +7,9 @@
 }
 .task-list h2,
 .task-list h2 .task-others {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  font-size: 16px;
+  margin: 0;
   color: var(--text);
   flex: 1;
-}
-.task-list h2 span {
-  font-weight: 500;
-  color: var(--muted);
-  margin-left: -3px;
 }
 .task-list button {
   font-size: 14px;
@@ -59,6 +51,7 @@
   }
   .task-list header {
     min-height: 44px;
+    margin-bottom: 8px;
   }
   .task-list h2 .task-others {
     color: var(--text);
@@ -133,7 +126,6 @@
   display: flex;
   flex-wrap: wrap;
   gap: 4px 16px;
-  font-variant-numeric: tabular-nums;
   color: var(--muted);
   font-size: 13px;
 }
@@ -225,10 +217,6 @@
 }
 .standing-page .page-head button:not(.primary) {
   padding: 0 6px;
-}
-.standing-page .primary,
-.task-buttons .primary {
-  border-radius: 24px;
 }
 .task-meta {
   display: flex;
@@ -563,17 +551,17 @@ dialog .task-form {
   }
   .task-list {
     position: relative;
-    padding-top: 34px;
+    padding-top: 44px;
   }
   .task-list header {
     position: absolute;
-    top: 2px;
+    top: 0;
     left: 0;
   }
   .task-columns {
     display: grid;
     position: absolute;
-    inset: 4px 0 auto;
+    inset: 6px 0 auto;
     color: var(--muted);
     font-size: 13px;
   }

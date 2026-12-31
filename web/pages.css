@@ -522,7 +522,7 @@ time,
 .editor .attach {
   color: var(--accent);
   margin-bottom: 10px;
-  background: var(--active);
+  background: var(--selected);
   border-radius: 24px;
   padding: 0 14px;
 }
@@ -530,10 +530,6 @@ time,
   padding-top: 14px;
   border-top: 1px solid var(--line);
   justify-content: space-between;
-}
-.editor .primary,
-.confirm {
-  border-radius: 24px;
 }
 .options {
   display: grid;
@@ -562,7 +558,7 @@ time,
   flex: none;
 }
 .options button[aria-pressed='true'] {
-  background: var(--active);
+  background: var(--selected);
   box-shadow: inset 0 0 0 2px var(--accent);
 }
 .answer-body .options button[aria-pressed='true']:focus-visible {
@@ -628,7 +624,7 @@ time,
   margin: 8px 0 12px;
 }
 .answer-body .waiting,
-.urgent .waiting {
+.question-row .waiting {
   background: var(--yellow);
   color: var(--ink);
   border-radius: 7px;
@@ -752,22 +748,8 @@ dialog .answer-body .gallery {
   vertical-align: text-bottom;
 }
 .question-row .answer {
-  background: var(--active);
-  color: var(--accent);
   flex: none;
-}
-@media (min-width: 621px) and (max-width: 849px) {
-  .question-row.urgent {
-    background: color-mix(in srgb, var(--amber) 10%, var(--paper));
-    color: var(--text);
-  }
-  .question-row.urgent > :focus-visible {
-    outline-color: var(--text);
-  }
-}
-.urgent .answer {
-  background: var(--ink);
-  color: var(--yellow);
+  padding-inline: 14px;
 }
 .notice a {
   padding-left: 46px;
@@ -803,7 +785,6 @@ dialog .answer-body .gallery {
   letter-spacing: -0.01em;
 }
 .notice time {
-  font-variant-numeric: tabular-nums;
   white-space: nowrap;
   margin-left: auto;
 }
@@ -841,10 +822,6 @@ dialog .answer-body .gallery {
     position: absolute;
     right: 16px;
     top: calc(50% - 22px);
-    padding: 0 14px;
-  }
-  .question-row .answer svg {
-    display: none;
   }
   .question-row .line .grow {
     display: none;
@@ -1096,8 +1073,14 @@ dialog .answer-body .gallery {
     border-top: 1px solid var(--line);
   }
   .question-row[data-active='true'] {
-    background: var(--paper);
-    box-shadow: var(--edge);
+    background: var(--selected);
+    box-shadow: inset 4px 0 var(--accent);
+  }
+  .question-row.urgent[data-active='true'] {
+    box-shadow: inset 4px 0 var(--ink);
+  }
+  .question-row.urgent,
+  .question-row[data-active='true'] {
     border-radius: 16px;
   }
   .question-row[data-active='true'] + .question-row {
@@ -1108,13 +1091,6 @@ dialog .answer-body .gallery {
   }
   .question-row a {
     padding: 18px 0;
-  }
-  .question-row.urgent:not([data-active='true']) {
-    background: transparent;
-  }
-  .question-row.urgent .waiting {
-    background: var(--yellow);
-    color: var(--ink);
   }
   .decision-pane {
     display: block;
@@ -1172,23 +1148,23 @@ dialog .answer-body .gallery {
     font-size: 21px;
   }
   .stream .notice {
+    padding: 0 8px 0 16px;
+    background: var(--paper);
+  }
+  .stream .notice:first-of-type {
     border-top: none;
-    padding: 0 8px 0 0;
+    border-radius: 16px 16px 0 0;
+  }
+  .stream .notice:last-child {
+    border-bottom-left-radius: 16px;
+    border-bottom-right-radius: 16px;
+  }
+  .stream .notice button {
+    align-self: start;
+    margin-top: 9px;
   }
   .stream .notice a {
     padding-left: 54px;
-  }
-  .stream .notice + .notice a {
-    border-top: 1px solid var(--line);
-  }
-  .stream .unread {
-    background: var(--paper);
-    margin-bottom: 9px;
-    padding-left: 16px;
-    border-radius: 16px;
-  }
-  .stream .unread + .unread a {
-    border-top: none;
   }
   .stream .event {
     width: 38px;
@@ -1257,24 +1233,25 @@ dialog .answer-body .gallery {
     padding: 8px 16px;
     background: var(--bg);
   }
-  .question-row.urgent,
-  .question-row.urgent:has(> a:active) {
-    background: var(--yellow);
-    color: var(--ink);
-  }
-  .question-row.urgent :focus-visible {
-    outline-color: var(--ink);
-    outline-offset: -3px;
-  }
-  .question-row.urgent .answer:focus-visible {
-    outline-color: var(--yellow);
-  }
-  .question-row.urgent :is(.project, h3, .glyph, .waiting, .failed) {
-    color: inherit;
-  }
-  .question-row.urgent :is(.monogram, .waiting) {
-    background: var(--note-control);
-  }
+}
+.question-row.urgent,
+.question-row.urgent:has(> a:active) {
+  background: var(--yellow);
+  color: var(--ink);
+}
+.question-row.urgent :focus-visible {
+  outline-color: var(--ink);
+  outline-offset: -3px;
+}
+.question-row.urgent .answer:focus-visible {
+  outline-color: var(--yellow);
+}
+.question-row.urgent :is(.project, h3, .glyph, .waiting, .failed),
+.question-row.urgent a:hover h3 {
+  color: inherit;
+}
+.question-row.urgent :is(.monogram, .waiting) {
+  background: var(--note-control);
 }
 
 .push:empty {
@@ -1493,7 +1470,6 @@ dialog .answer-body .gallery {
     padding: 8px;
   }
   .fresh .composer .primary {
-    border-radius: 12px;
     position: absolute;
     bottom: 8px;
     right: 8px;
@@ -1834,7 +1810,6 @@ dialog .answer-body .gallery {
 }
 .start-form .primary {
   margin-left: auto;
-  border-radius: 24px;
   padding-inline: 24px;
 }
 .start-prefix {
@@ -1876,7 +1851,7 @@ dialog .answer-body .gallery {
   padding: 0 12px;
   gap: 6px;
   color: var(--accent);
-  background: var(--active);
+  background: var(--selected);
   border-radius: 24px;
   font-size: 14px;
 }
@@ -1920,7 +1895,7 @@ dialog .draft-list {
   border-radius: 12px;
 }
 .draft-list li:has([aria-current]) {
-  background: var(--active);
+  background: var(--selected);
   position: relative;
 }
 .draft-list li:has([aria-current])::before {
@@ -1988,7 +1963,6 @@ dialog .draft-list {
 }
 .draft-meta time {
   white-space: nowrap;
-  font-variant-numeric: tabular-nums;
 }
 @media (hover: hover) {
   .draft-list .remove-draft:hover {

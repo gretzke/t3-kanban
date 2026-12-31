@@ -13,6 +13,7 @@
   --shadow: color-mix(in srgb, var(--ink) 10%, transparent);
   --shade: color-mix(in srgb, var(--ink) 24%, transparent);
   --edge: 0 0 0 1px color-mix(in srgb, var(--line) 65%, transparent);
+  --selected: color-mix(in srgb, var(--accent) 12%, var(--paper));
   --note-control: color-mix(in srgb, var(--yellow) 92%, var(--ink));
   --header-height: 60px;
   --top: env(safe-area-inset-top, 0px);
@@ -135,14 +136,18 @@ h3 {
   font-size: 16px;
   font-weight: 610;
 }
+.primary,
+.quick-send {
+  border-radius: 24px;
+}
 .primary {
   padding: 0 16px;
   background: var(--primary);
   color: var(--on-primary);
 }
 :is(.primary, .quick-send):is(:disabled, [aria-disabled='true']) {
-  background: var(--active);
-  color: var(--muted);
+  background: color-mix(in srgb, var(--text) 10%, var(--paper));
+  color: color-mix(in srgb, var(--muted) 72%, var(--text));
 }
 .grow {
   flex: 1;
@@ -298,7 +303,7 @@ nav > a b {
   min-width: 18px;
   line-height: 18px;
   border-radius: 12px;
-  background: var(--active);
+  background: var(--selected);
   color: var(--accent);
   padding: 0 4px;
   box-shadow: 0 0 0 2px var(--paper);
@@ -402,15 +407,25 @@ dialog header {
   gap: 12px;
   text-align: left;
 }
-.row[aria-pressed='true'] {
-  background: var(--active);
+.row[aria-pressed='true'],
+.project-choice[aria-pressed='true'],
+.action.restore,
+.question-row:not(.urgent) .answer {
+  background: var(--selected);
   color: var(--accent);
+}
+:is(.row, .project-choice)[aria-pressed='true'] .project {
+  color: inherit;
+}
+.action.restore {
+  border-radius: 24px;
+  padding-inline: 14px;
 }
 .project-divider {
   width: auto;
   height: 0;
   border: 0;
-  border-top: 1px solid color-mix(in srgb, var(--muted) 85%, transparent);
+  border-top: 1px solid var(--line);
   margin: 8px 10px;
 }
 dialog:focus {
@@ -497,7 +512,7 @@ dialog:focus {
   }
   nav [aria-current],
   .board-button[aria-expanded='true'] {
-    background: var(--active);
+    background: var(--selected);
     color: var(--accent);
     font-weight: 680;
   }

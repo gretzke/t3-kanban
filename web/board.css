@@ -31,7 +31,7 @@
 }
 .tools button[aria-pressed='true'],
 .reset {
-  background: var(--active);
+  background: var(--selected);
   color: var(--accent);
 }
 .reset {
@@ -99,7 +99,9 @@
   align-items: start;
   gap: 22px;
 }
-.workspace h2 {
+.workspace h2,
+.task-list h2,
+.task-list h2 .task-others {
   display: flex;
   align-items: center;
   gap: 9px;
@@ -108,7 +110,8 @@
   letter-spacing: -0.04em;
   margin: 0 0 12px;
 }
-.workspace h2 span {
+.workspace h2 span,
+.task-list h2 span {
   color: var(--muted);
   font-size: 15px;
   letter-spacing: 0;
@@ -614,7 +617,8 @@
     position: static;
   }
 
-  .workspace h2 {
+  .workspace h2,
+  .task-list h2 {
     font-size: 22px;
     margin-bottom: 16px;
   }
@@ -676,10 +680,6 @@ dialog:has(.tag-list) [role='switch'] {
 .tag-list .row span {
   overflow-wrap: anywhere;
   min-width: 0;
-}
-.tag-list .row[aria-pressed='true'] {
-  color: var(--paper);
-  background: var(--text);
 }
 .drop-shelf {
   display: none;
@@ -860,7 +860,6 @@ dialog:has(.tag-list) [role='switch'] {
 .quick-send {
   margin: 8px 0 0;
   width: 100%;
-  border-radius: 12px;
 }
 
 .elapsed {
@@ -1050,11 +1049,14 @@ dialog:has(.tag-list) [role='switch'] {
   }
   .column-links {
     display: flex;
-    margin-bottom: 10px;
+    margin-bottom: 12px;
     padding: 4px;
     background: var(--paper);
     box-shadow: var(--edge);
     border-radius: 14px;
+  }
+  .column-links:has(+ .workspace[data-sparse]) {
+    margin-bottom: 22px;
   }
   .column-links button {
     flex: 1 1 auto;
@@ -1273,7 +1275,6 @@ dialog:has(.tag-list) [role='switch'] {
 }
 .board-empty .primary {
   padding: 0 20px;
-  border-radius: 24px;
 }
 .empty-mark {
   color: var(--accent);

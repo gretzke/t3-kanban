@@ -119,7 +119,6 @@ export function Questions() {
               {q.status === 'open' && (
                 <button class="answer" onClick={() => setSheet(q.key)}>
                   Answer
-                  <Icon name="reply" size={16} />
                 </button>
               )}
             </div>

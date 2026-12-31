@@ -75,7 +75,7 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 0 8px 0 16px;
+  padding: 0 16px;
 }
 .archive-entry + .archive-entry {
   border-top: 1px solid var(--line);
@@ -186,19 +186,6 @@
     padding-inline: 14px;
     min-height: 46px;
   }
-  .archive-projects .row[aria-pressed='true'] {
-    background: var(--accent);
-    color: var(--paper);
-  }
-  .archive-projects .row[aria-pressed='true'] :is(.project, .glyph, svg) {
-    color: inherit;
-  }
-  .archive-projects .row[aria-pressed='true'] .monogram {
-    background: transparent;
-  }
-  .archive-projects .project-divider {
-    margin: 4px 14px;
-  }
   .archive-rows {
     background: var(--paper);
     box-shadow: var(--edge);
@@ -215,11 +202,6 @@
   .archive-entry time {
     margin-left: auto;
     order: 1;
-  }
-  .archive-entry .restore {
-    background: var(--active);
-    border-radius: 24px;
-    padding: 0 16px;
   }
 }
 
