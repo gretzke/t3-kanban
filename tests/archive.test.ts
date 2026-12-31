@@ -437,12 +437,14 @@ test('archive during the fifth send that fails: the notification of the third on
 
 test('a restored ticket whose fifth send fails gets a new notification', async (t) => {
   const board = await boardAfterNotification(t)
+  const [first] = await board.notifications()
   await change(board, 'DEMO-1', 'archive')
   assert.deepEqual(await noticesOf(board), [])
   await change(board, 'DEMO-1', 'restore')
   for (const _ of [4, 5]) await tryNowAndWait(board)
   assert.equal(messageStates(board), 'failed')
   assert.deepEqual(await noticesOf(board), ['DEMO-1 Once unread'])
+  assert.ok((await board.notifications())[0]!.id > first!.id)
 })
 
 test('a restored ticket gets a new notification while t3 cannot even check the chat', async (t) => {
@@ -457,11 +459,13 @@ test('a restored ticket gets a new notification while t3 cannot even check the c
 
 test('an archived ticket whose message becomes uncertain gets a new notification', async (t) => {
   const board = await boardAfterNotification(t)
+  const [first] = await board.notifications()
   await change(board, 'DEMO-1', 'archive')
   renameSync(board.t3.t3Database, `${board.t3.t3Database}.away`)
   await tryNow(board)
   await waitFor('uncertain', () => messageStates(board) === 'uncertain')
   assert.deepEqual(await noticesOf(board), ['DEMO-1 Once unread'])
+  assert.ok((await board.notifications())[0]!.id > first!.id)
 })
 
 test('without the T3 database the message of an archived ticket is uncertain, and Retry ends it', async (t) => {

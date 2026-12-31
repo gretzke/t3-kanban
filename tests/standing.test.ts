@@ -379,9 +379,9 @@ test('the notifications of a version that waits', async (t) => {
   const world = await StandingApp.open(t, false)
   const { app } = world
   const shown = () =>
-    listNotifications(app).map(({ kind, title, body, standingKey }) => [kind, title, body, standingKey])
+    listNotifications(app).map(({ kind, title, body, standingKey, readAt }) => [kind, title, body, standingKey, readAt])
   const key = world.create()
-  assert.deepEqual(shown(), [['review', 'S-1 Watch the shop', 'Ready to start', 'S-1']])
+  assert.deepEqual(shown(), [['review', 'S-1 Watch the shop', 'Ready to start', 'S-1', null]])
   editStanding(app, AGENT, key, { name: 'Two' })
   assert.equal(shown().length, 1)
   world.start(key)
@@ -389,7 +389,7 @@ test('the notifications of a version that waits', async (t) => {
   editStanding(app, HUMAN, key, { name: 'Three' })
   assert.deepEqual(shown(), [])
   editStanding(app, AGENT, key, { name: 'Four' })
-  assert.deepEqual(shown(), [['review', 'S-1 Four', 'Changed', 'S-1']])
+  assert.deepEqual(shown(), [['review', 'S-1 Four', 'Changed', 'S-1', null]])
   endStanding(app, key)
   assert.deepEqual(shown(), [])
 })
