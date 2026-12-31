@@ -40,14 +40,18 @@ export function DraftList({ current, onOpen }: { current: string | null; onOpen:
         return (
           <li key={draft.id} data-draft={draft.id}>
             <button class="row" aria-current={draft.id === current ? 'true' : undefined} onClick={() => onOpen(draft.id)}>
-              <Project id={draft.projectId} />
-              <strong>{name}</strong>
-              {draft.parentKey && <span>{draft.parentKey}</span>}
-              {draft.files.length > 0 && <Icon name="attach" size={16} />}
-              <Time date={draft.updatedAt} />
+              <span class={draft.projectId ? 'draft-project' : 'draft-project absent'}>
+                <Project id={draft.projectId} />
+              </span>
+              <strong>{name}</strong>{' '}
+              <span class="draft-meta">
+                {draft.parentKey && <span class="draft-parent">{draft.parentKey}</span>}
+                {draft.files.length > 0 && <Icon name="attach" size={15} />}
+                <Time date={draft.updatedAt} />
+              </span>
             </button>
             <button class="remove-draft" aria-label={'Delete draft ' + name} onClick={() => void remove(draft)}>
-              <Icon name="trash" size={18} />
+              <Icon name="trash" size={16} />
             </button>
           </li>
         )

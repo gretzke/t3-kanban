@@ -134,6 +134,23 @@ function TagEditor({
 /** The form with the list of the drafts, which stays when another draft opens. */
 export function NewTicket() {
   const current = session.value
+  const layout = useRef<HTMLDivElement>(null)
+  const previous = useRef<HTMLFormElement | null>(null)
+  // Keep the unmounted form visible but inert during a short fetch. Its
+  // document shortcuts are already gone and the controls keep their values.
+  useLayoutEffect(() => {
+    const page = layout.current!
+    if (current) {
+      previous.current = page.querySelector('form.editor')
+      return
+    }
+    const preview = page.querySelector('.draft-preview')
+    if (!preview || !previous.current) return
+    preview.append(previous.current)
+    previous.current = null
+    const timer = window.setTimeout(() => preview.replaceChildren(), 180)
+    return () => clearTimeout(timer)
+  }, [current])
   const count = drafts.value?.length ?? 0
   const isWide = useMediaQuery('(min-width: 1080px)')
   const [isListOpen, setListOpen] = useState(false)
@@ -157,23 +174,29 @@ export function NewTicket() {
   }
   const list = count > 0 && <DraftList current={openDraft} onOpen={open} />
   return (
-    <>
+    <div ref={layout} class="new-ticket">
       {current ? (
         <TicketForm key={current.key} session={current}>
           {!isWide && count > 0 && (
             <button type="button" class="drafts-button" aria-label={'Drafts, ' + count} onClick={() => setListOpen(true)}>
-              <Icon name="document" />
-              {count}
+              <Icon name="document" size={18} />
+              Drafts <span>{count}</span>
             </button>
           )}
         </TicketForm>
       ) : (
-        <div class="editor page">
-          <Loading />
+        <div>
+          <div class="draft-preview" inert />
+          <div class="editor page">
+            <Loading />
+          </div>
         </div>
       )}
       {isWide && list && (
         <aside class="drafts" aria-label="Drafts">
+          <h2>
+            Drafts <span>{count}</span>
+          </h2>
           {list}
         </aside>
       )}
@@ -182,7 +205,7 @@ export function NewTicket() {
           {list}
         </Sheet>
       )}
-    </>
+    </div>
   )
 }
 
@@ -191,7 +214,8 @@ function DraftNotice({ text }: { text: Signal<string> }) {
     <div role="status">
       {text.value && (
         <div class="draft-notice">
-          {text.value}
+          <Icon name="failed" size={18} />
+          <span>{text.value}</span>
           <button type="button" aria-label="Dismiss" onClick={() => (text.value = '')}>
             <Icon name="close" size={18} />
           </button>
