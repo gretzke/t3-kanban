@@ -13,7 +13,7 @@ If the command does not exist and the user wants the board, follow `INSTALL.md` 
 
 Find your role first.
 
-- **Orchestrator**: the one chat that the user made the orchestrator of the project. The user did this in the web app of the board, or said it in this chat, or the board started this chat for the project. `kanban orchestrator` marks it with `(this chat)`. It owns the board of the project. A chat that the user settled in T3 Code is not the orchestrator until the user reopens it.
+- **Orchestrator**: the one chat that the user made the orchestrator of the project, or of a sub-project of it (see [Sub-projects](#sub-projects)). The user did this in the web app of the board, or said it in this chat, or the board started this chat for the project. `kanban orchestrator` marks it with `(this chat)`. It owns the board of the project. A chat that the user settled in T3 Code is not the orchestrator until the user reopens it.
 - **Dispatcher**: a background agent that runs the project in the place of the orchestrator chat. `kanban dispatcher` marks it with `(this thread)`. All rules for the orchestrator are valid for it, except the ones about the chat.
 - **Other chat**: each other top-level chat, also if the project has no orchestrator chat. Do the task of the user. Do not register, do not rename the chat and do not run the board. Create or change a ticket only if the user asks for it.
 - **Child agent**: an agent that got its task from another agent. Read "Child agents" and ignore the rest, unless your brief says otherwise.
@@ -31,7 +31,7 @@ Run `kanban orchestrator register --user-asked` only if the user says in this ch
 
 If another chat is registered, do not replace it on your own. Use `--replace` only if the user says that this chat takes over the project.
 
-The orchestrator chat has the name `<project> orchestrator`, for example `shop orchestrator`. After you register, and each time `kanban orchestrator` shows another name for this chat, rename it with the tool `t3_thread_update` (action `rename`). Without this tool, leave the name as it is.
+The orchestrator chat has the name `<project> orchestrator`, for example `shop orchestrator`. The chat of a sub-project has the name `<project> <sub-project> orchestrator`. After you register, and each time `kanban orchestrator` shows another name for this chat, rename it with the tool `t3_thread_update` (action `rename`). Without this tool, leave the name as it is.
 
 ## Tickets
 
@@ -117,6 +117,38 @@ kanban list --parent DEMO-12
 - The parent does not move on its own. Move it when its status changes.
 - Only the parent in Review notifies the user. A sub-ticket in Review sends no message to anyone. Look at `kanban list --parent <KEY>` when a child agent ends.
 - Before you move a parent to `review` or `done`, finish its open sub-tickets, or say in the result comment why they stay open.
+
+## Sub-projects
+
+A project can have sub-projects. A sub-project has a name, a responsibility (a text, folders, or both) and its own orchestrator chat. Its tickets go to that chat, or to its dispatcher. The main orchestrator of the project keeps all other tickets.
+
+- A ticket with a sub-project goes to the orchestrator of the sub-project. If it has no orchestrator chat, or if the chat is settled, the ticket goes to the main orchestrator. The message says so.
+- A ticket without a sub-project goes to the main orchestrator.
+- Comments follow the ticket. The answer to a question goes to the chat that asked it.
+- A sub-ticket always has the sub-project of its parent.
+
+Commands:
+
+- `kanban sub-project list` and `kanban sub-project show NAME` show the sub-projects, their responsibility and their chats.
+- `kanban list` shows only the tickets of your sub-project if you are its orchestrator or its dispatcher. `kanban list --whole-project` shows all. `--sub-project NAME` or `--sub-project none` selects.
+- `kanban create ... --sub-project NAME` and `kanban edit KEY --sub-project NAME` give a ticket to a sub-project. The board tells its orchestrator once, so do not write to that chat yourself. `--sub-project none` gives the ticket to the main orchestrator.
+- `kanban orchestrator` shows your registration and, for a sub-project, your responsibility.
+
+Create a sub-project only if the user said it in this chat. Never use `--user-asked` on your own decision.
+
+```sh
+kanban sub-project create NAME --user-asked --responsible-for "TEXT" --folder PATH
+```
+
+The board starts a new chat for it and registers that chat. With `--no-chat` it starts none, and the main orchestrator gets the tickets. A project can have 20 sub-projects, and agents can start 5 chats for a project in 24 hours. While the board starts the chat, the tickets of the sub-project wait for it. Only the user can delete a sub-project, on the board.
+
+If the user makes this existing chat the orchestrator of a part of the project:
+
+```sh
+kanban orchestrator register --sub-project NAME --user-asked --responsible-for "TEXT" --folder PATH
+```
+
+This creates the sub-project if it does not exist. The main orchestrator chat keeps its registration, its tickets and its dispatcher. If the sub-project exists already, leave out `--responsible-for` and `--folder`, and use `kanban sub-project edit` to change them. The board then sends you the free tickets in Todo of the sub-project. `kanban list` shows all open ones.
 
 ## Messages from the board
 

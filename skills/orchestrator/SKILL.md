@@ -127,6 +127,12 @@ An agent that the chat started before still wakes the chat when it ends. The bes
 - When your context reaches the limit of the board, its messages say it. You can hand over only when none of your agents works, so do not start new work then. `kanban dispatcher hand-over` tells you how to end the turn.
 - If something wakes you after the handover, pass it on with `kanban dispatcher send`.
 
+## Sub-projects
+
+If you are the main orchestrator, the board tells you once about each new sub-project. Make its responsibility exact with `kanban sub-project edit NAME --responsible-for "TEXT" --folder PATH`. Then read your open tickets and give each one that belongs to the sub-project to it. After that, do not work on its tickets and do not watch its agents.
+
+If you are the orchestrator of a sub-project, work only on the tickets of `kanban list`. If you find work outside of your responsibility, create a ticket with `--sub-project none` or with the name of the sub-project that it belongs to. You can have your own dispatcher. It registers below your chat with the same command as the dispatcher of the main orchestrator.
+
 ## Yourself, one agent or several
 
 | Task | Who |
