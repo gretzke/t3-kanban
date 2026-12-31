@@ -16,6 +16,16 @@ export function isMac(device: Device) {
   return platform(device) === 'Mac'
 }
 
+/** Without a mouse or trackpad. The answer can change while the app is open. */
+export const touchOnly = () => !matchMedia('(any-pointer: fine)').matches
+
+/** Moves the focus to the target, but not away from something outside the given view. */
+export function moveFocus(target: HTMLElement | null, view?: Element | null) {
+  const current = document.activeElement
+  if (current && current !== document.body && !view?.contains(current)) return
+  target?.focus({ preventScroll: true })
+}
+
 export function deviceLabel(device: Device) {
   const name = platform(device)
   if (isIos(device)) return name

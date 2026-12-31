@@ -48,14 +48,14 @@ Agents often do not load a skill on their own. Offer to add this section to the 
 ```markdown
 # Kanban board
 
-Top-level T3 Code chats: use the `kanban` skill and the `orchestrator` skill. Load them at the start of project work and keep the board of the project current. Send me no status in the chat. Put questions for me on the board, unless they are urgent or block all work. Child agents create no tickets. If the board is not reachable, continue without it.
+The orchestrator chat of a project uses the `kanban` skill and the `orchestrator` skill, and keeps the board of the project current. A chat is the orchestrator only if I say so in the chat or choose it on the board. No other chat registers itself. Orchestrator chats: send me no status in the chat. Put questions for me on the board, unless they are urgent or block all work. Child agents create no tickets. If the board is not reachable, continue without it.
 ```
 
 Check: start a new agent session. The skill list contains `kanban` and `orchestrator`.
 
 ## 4. Connect the projects
 
-Each project has one orchestrator chat. It gets the new tickets and the comments of the user. The main chat of each project runs `kanban orchestrator register` one time. The user can also choose the chat in the web app.
+Each project has one orchestrator chat. It gets the new tickets and the comments of the user. Only the user makes a chat the orchestrator: the user chooses it in the web app, or tells a chat that it is the orchestrator now. This chat then runs `kanban orchestrator register`. Do not register a chat for another reason.
 
 Check: `kanban orchestrator` prints the chat.
 
@@ -63,7 +63,7 @@ Check: `kanban orchestrator` prints the chat.
 
 - The address on the Mac: http://127.0.0.1:4170
 - The address on the phone: `publicUrl` from `~/.kanban/config.json`
-- Push on an iPhone: open the address in Safari, tap Share, tap "Add to Home Screen" and keep "Open as Web App" on. Open T3 Kanban from the home screen. Open the notifications, turn on "Push", allow it, and tap "Send test".
+- Push on an iPhone: open the address in Safari, tap Share, tap "Add to Home Screen" and keep "Open as Web App" on. Open T3 Kanban from the home screen. Open the notifications. Turn on "Push" and allow it.
 
 ## Update
 

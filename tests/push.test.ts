@@ -11,6 +11,8 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { HUMAN, type Actor, type App } from '../src/server/app.ts'
 import { loadConfig } from '../src/server/config.ts'
 import { openDatabase } from '../src/server/db.ts'
+import { Events } from '../src/server/events.ts'
+import type { Call } from '../src/server/http.ts'
 import { createLog } from '../src/server/log.ts'
 import { notifyNotDelivered, notifyNotStarted, notifyStandingFailed, notifyStandingLimit, readNotifications } from '../src/server/notifications.ts'
 import { projectById, refreshProjects } from '../src/server/projects.ts'
@@ -18,6 +20,7 @@ import { createVapid, encrypt, newKeyPair, publicKeyOf } from '../src/server/pus
 import { isPushEndpoint } from '../src/server/push-endpoint.ts'
 import { createPush, requestPush, type PushRequest } from '../src/server/push.ts'
 import { askQuestion } from '../src/server/questions.ts'
+import { humanRoutes } from '../src/server/routes-human.ts'
 import { newWatchState } from '../src/server/stalls.ts'
 import { createStanding } from '../src/server/standing.ts'
 import { T3Cli } from '../src/server/t3-cli.ts'
@@ -276,7 +279,7 @@ test('the worker checks the address again before a request', async (t) => {
   push.pump()
   await tried(app, 1)
   assert.equal(jobs(app)[0]!.state, 'failed')
-  await assert.rejects(push.sendTest(HUMAN, hashOf('https://localhost/abc')), /This push service is not allowed/)
+  assert.equal(errorsOf(app)[0]!.last_error, 'This push service is not allowed')
   assert.equal(service.received.length, 0)
 })
 
@@ -550,6 +553,7 @@ test('a request for a deleted device does not change the device that has its id 
   push.unsubscribe(HUMAN, hashOf('https://web.push.apple.com/old'))
   push.subscribe(HUMAN, LOCAL, new Device('https://web.push.apple.com/new').body())
   assert.equal(app.db.get<{ id: number }>('SELECT id FROM push_subscriptions')!.id, 1)
+  assert.throws(() => push.unsubscribe(HUMAN, hashOf('https://web.push.apple.com/old')), { code: 'not_found' })
   service.answer = (response) => response.writeHead(201).end()
   ask(app)
   push.pump()
@@ -559,32 +563,25 @@ test('a request for a deleted device does not change the device that has its id 
   assert.equal(service.received.at(-1)!.url.endsWith('/new'), true)
 })
 
-test('a test push', async (t) => {
+test('a failed push shows its error on the device and in the log', async (t) => {
   const { app, service, push } = await setUp(t)
-  const device = new Device('https://web.push.apple.com/abc')
-  const { endpointHash: hash } = push.subscribe(HUMAN, PUBLIC, device.body())
+  push.subscribe(HUMAN, PUBLIC, new Device('https://web.push.apple.com/good').body())
+  push.subscribe(HUMAN, LOCAL, new Device('https://web.push.apple.com/bad').body('Mac Safari'))
+  service.answer = (response) =>
+    response.req.url === '/bad' ? response.writeHead(403).end('{"reason":"BadJwtToken"}') : response.writeHead(201).end()
   ask(app)
-  await push.sendTest(HUMAN, hash)
-  assert.deepEqual(device.read(service.received[0]!.body), {
-    web_push: 8030,
-    notification: { title: 'T3 Kanban', body: 'Push works', navigate: `${PUBLIC}/n`, tag: 'test' },
-    app_badge: '1',
-  })
-  await assert.rejects(push.sendTest(HUMAN, hash), { code: 'conflict' })
-  await assert.rejects(push.sendTest(HUMAN, hashOf('other')), { code: 'not_found' })
-  await assert.rejects(push.sendTest(AGENT, hash), { code: 'forbidden' })
-
-  // The next device gets the id of the deleted one, but not its pause.
-  push.unsubscribe(HUMAN, hash)
-  const next = push.subscribe(HUMAN, PUBLIC, new Device('https://web.push.apple.com/next').body())
-  assert.equal(app.db.get<{ id: number }>('SELECT id FROM push_subscriptions')!.id, 1)
-  await push.sendTest(HUMAN, next.endpointHash)
-  assert.throws(() => push.unsubscribe(HUMAN, hash), { code: 'not_found' })
-  assert.equal(push.state().subscriptions.length, 1)
-
-  service.answer = (response) => response.writeHead(403).end('{"reason":"BadJwtToken"}')
-  const other = push.subscribe(HUMAN, PUBLIC, new Device('https://web.push.apple.com/other').body())
-  await assert.rejects(push.sendTest(HUMAN, other.endpointHash), { code: 'bad_gateway', message: 'Push failed: 403 BadJwtToken' })
+  push.pump()
+  await tried(app, 1)
+  const route = humanRoutes(app, new Events(), push).find(
+    ({ method, segments }) => method === 'GET' && segments.join('/') === '/api/push',
+  )!
+  const { body } = (await route.handle({} as Call)) as { body: PushState }
+  assert.deepEqual(
+    body.subscriptions.map(({ label, lastError, lastSuccessAt }) => [label, lastError, lastSuccessAt !== null]),
+    [['iPhone', null, true], ['Mac Safari', '403 BadJwtToken', false]],
+  )
+  const log = readFileSync(join(app.home, 'logs/server.log'), 'utf8')
+  assert.match(log, / warn push\.failed subscription=2 error="403 BadJwtToken"\n/)
 })
 
 test('the list of devices', async (t) => {
@@ -626,7 +623,6 @@ test('a new key removes the subscriptions, and a broken key turns push off', asy
     ask(app)
     off.tick()
     assert.throws(() => off.subscribe(HUMAN, LOCAL, device.body()), { code: 'unavailable' })
-    await assert.rejects(off.sendTest(HUMAN, hashOf(device.endpoint)), { code: 'unavailable' })
     assert.equal(readFileSync(file, 'utf8'), content)
   }
   assert.equal(service.received.length, 0)
@@ -663,7 +659,7 @@ test('the routes, the key file and the service worker of a real server', async (
       JSON.stringify(body ?? {}),
     )
 
-  // No notification and no test push in this test, because this server would use the real push services.
+  // No notification in this test, because this server would use the real push services.
   const phone = new Device('https://web.push.apple.com/phone').body()
   const mac = new Device('https://web.push.apple.com/mac').body('Mac Safari')
   assert.equal((await tailnet('POST', '/api/push/subscriptions', phone)).status, 201)
@@ -680,11 +676,9 @@ test('the routes, the key file and the service worker of a real server', async (
   const path = (endpoint: string) => `/api/push/subscriptions/${hashOf(endpoint)}`
   for (const wrong of ['1', hashOf(mac.endpoint).toUpperCase(), `${hashOf(mac.endpoint)}0`, hashOf('other')]) {
     assert.equal((await board.webRaw('DELETE', `/api/push/subscriptions/${wrong}`)).status, 404)
-    assert.equal((await board.webRaw('POST', `/api/push/subscriptions/${wrong}/test`)).status, 404)
   }
   assert.equal((await board.webRaw('DELETE', path(phone.endpoint))).status, 204)
   assert.equal((await board.webRaw('DELETE', path(phone.endpoint))).status, 404)
-  assert.equal((await board.webRaw('POST', `${path(phone.endpoint)}/test`)).status, 404)
   assert.equal((await board.web<PushState>('GET', '/api/push')).subscriptions.length, 1)
 
   const answers = [await board.webRaw('GET', '/api/push'), await board.webRaw('GET', '/api/state')]
@@ -698,7 +692,6 @@ test('the routes, the key file and the service worker of a real server', async (
     ['GET', '/push'],
     ['POST', '/push/subscriptions'],
     ['DELETE', `/push/subscriptions/${hashOf(mac.endpoint)}`],
-    ['POST', `/push/subscriptions/${hashOf(mac.endpoint)}/test`],
   ] as const) {
     for (const prefix of ['/api', '/agent']) {
       assert.equal((await board.agentRaw('agent-1', method, prefix + path, mac)).status, 404, prefix + path)

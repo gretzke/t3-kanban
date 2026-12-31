@@ -15,6 +15,7 @@ import {
 } from './part-queue.ts'
 import { StartLabel } from './start.tsx'
 import { draft } from './forms.ts'
+import { isComposing } from './answers.ts'
 import { PriorityMark } from './priority.tsx'
 import { Icon } from './icons.tsx'
 import { deliveryIssue, parentChoices } from './logic.ts'
@@ -314,7 +315,7 @@ export function Subtickets({ item }: { item: TicketDetail }) {
                   e.preventDefault()
                   toggle()
                 }
-                if (e.key === 'Enter' && (e.repeat || e.isComposing || e.keyCode === 229)) e.preventDefault()
+                if (e.key === 'Enter' && (e.repeat || isComposing(e))) e.preventDefault()
               }}
             />
             <button type="button" aria-label="More fields" title="More fields" onClick={more}>

@@ -87,7 +87,7 @@ nav a {
   border-radius: 10px;
   font-weight: 560;
 }
-button:disabled {
+button:is(:disabled, [aria-disabled='true']) {
   opacity: 1;
   cursor: default;
 }
@@ -101,6 +101,10 @@ svg {
 :focus-visible {
   outline: 3px solid var(--accent);
   outline-offset: 1px;
+}
+/* Only code moves the focus to a heading. */
+:is(.answer-body h1, .inbox header h1, .slip h3):focus {
+  outline: none;
 }
 h1,
 h2,
@@ -125,7 +129,7 @@ h3 {
   background: var(--text);
   color: var(--paper);
 }
-.primary:disabled {
+.primary:is(:disabled, [aria-disabled='true']) {
   background: var(--line);
   color: var(--muted);
 }
@@ -576,7 +580,7 @@ body:has(.page) .mast {
   place-items: center;
   min-height: 60dvh;
 }
-button:disabled:not(.primary) {
+button:is(:disabled, [aria-disabled='true']):not(.primary) {
   opacity: 0.65;
 }
 :where(button:enabled, a, summary, select):active {

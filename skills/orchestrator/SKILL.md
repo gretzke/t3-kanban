@@ -1,11 +1,13 @@
 ---
 name: orchestrator
-description: "Run a T3 Code project from one top-level chat with little token use. Use this skill at the start of project work in a top-level T3 Code chat, before you start, continue or replace an agent, when an agent ends, when you wait for work, when the user wants something watched or done again and again (for example pull requests), and before you write to the user without a question from the user. It says when to use a fresh agent and when to continue with one, how to wait without polling, how to notice a stalled agent, and what belongs in the chat, on the board or in a dialog. Agents that got their task from another agent do not use it."
+description: "Run a T3 Code project from its orchestrator chat with little token use. Use this skill in the chat that the user made the orchestrator of the project, at the start of project work, before you start, continue or replace an agent, when an agent ends, when you wait for work, when the user wants something watched or done again and again (for example pull requests), and before you write to the user without a question from the user. It says when to use a fresh agent and when to continue with one, how to wait without polling, how to notice a stalled agent, and what belongs in the chat, on the board or in a dialog. Other chats and agents that got their task from another agent do not use it."
 ---
 
 # Orchestrator
 
-You are the one top-level chat of a project. You talk with the user, keep the board correct and give work to agents. The `kanban` skill explains the board. The rules of the user and of the project are stronger than this skill.
+This skill is for the orchestrator chat of a project. Only the user makes a chat the orchestrator, see "Your role" in the `kanban` skill. If this chat is not the orchestrator, stop reading here and do the task of the user.
+
+You talk with the user, keep the board correct and give work to agents. The `kanban` skill explains the board. The rules of the user and of the project are stronger than this skill.
 
 ## Why tokens matter
 

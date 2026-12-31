@@ -39,9 +39,9 @@ Then open http://127.0.0.1:4170 on your Mac.
 
 ## Orchestrator chat
 
-The board sends new work to one chat of the project, the orchestrator chat. Register it once for each project. There are two ways:
+The board sends new work to one chat of the project, the orchestrator chat. You decide which chat this is. There are two ways:
 
-- Tell the main chat of the project to run `kanban orchestrator register`.
+- Tell a chat of the project that it is the orchestrator now. It then runs `kanban orchestrator register`.
 - Choose one of the chats of the project in the web app.
 
 A second chat can take over only with `kanban orchestrator register --replace`, or if you choose it in the web app. A delegated thread cannot be the orchestrator chat.
@@ -104,7 +104,6 @@ An iPhone or iPad needs iOS 16.4 or newer and the web app on the home screen:
 2. Tap Share, then "Add to Home Screen". Keep "Open as Web App" on.
 3. Open T3 Kanban from the home screen.
 4. Open the notifications screen, turn on "Push" and allow notifications.
-5. Tap "Send test".
 
 From iOS 18.4, a tap opens the correct page. An older version can open the start page. If you remove the icon from the home screen, push is off for that device.
 
@@ -258,6 +257,8 @@ An urgent message does not interrupt a running turn. A busy chat gets it as its 
 Your comment on a ticket goes to the orchestrator chat of the project, whatever the column. A comment of an agent stays on the board.
 
 An agent asks a question with 2 to 4 prepared answers. You choose one or write your own. The agent continues with other work, and the answer arrives in its thread.
+
+In the answer field, Enter sends the answer and Shift+Enter makes a new line. After an answer, the board opens the next open question. On a device with only a touch keyboard, Enter makes a new line. The comment field of a ticket follows the same keys.
 
 The server saves each message before it sends it. After a crash or an error it looks in the T3 Code database to find out whether the message arrived. It looks twice with a pause of 15 seconds before it sends the message again. If the first message arrives later than that, the chat gets it twice. After 5 sends that did not arrive, the board marks the message as failed. It then waits until you try again.
 
