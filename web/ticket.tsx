@@ -14,7 +14,7 @@ import {
   createRequest,
 } from './forms.ts'
 import { api, Failure } from './api.ts'
-import { enterAction, ignoreRepeat, isComposing } from './answers.ts'
+import { enterAction, ignoreRepeat, isComposing, submitAction } from './answers.ts'
 import { moveFocus, touchOnly } from './device.ts'
 import { filter, tagsOf } from './logic.ts'
 import { ParentLink, ParentPicker, Subtickets } from './subtickets.tsx'
@@ -66,6 +66,7 @@ function TagEditor({
           maxLength={LIMITS.tag}
           onInput={(e) => setText(e.currentTarget.value)}
           onKeyDown={(e) => {
+            if (isComposing(e)) return
             if (e.key === 'Enter' || e.key === ',') {
               e.preventDefault()
               add(text)
@@ -130,6 +131,8 @@ export function TicketForm({
     [...available].sort((a, b) => (b.lastUsedAt || '').localeCompare(a.lastUsedAt || ''))[0]
   const titleField = useRef<HTMLTextAreaElement>(null)
   const form = useRef<HTMLFormElement>(null)
+  // A second submit can come before the next render.
+  const sending = useRef(false)
   const baseline = useRef(item && editBaseline(item))
   const [data, setData] = useState(() => {
     const d = draft(parent?.projectId ?? fallback?.id ?? '', item ? null : localStorage.getItem(storage))
@@ -172,6 +175,20 @@ export function TicketForm({
     return () => window.removeEventListener('resize', grow)
   }, [data.title])
 
+  // On the document and before the fields, because the tag field and a focused link take the key too.
+  useLayoutEffect(() => {
+    function press(e: KeyboardEvent) {
+      if (document.querySelector('dialog[open]')) return
+      const action = submitAction(e)
+      if (action === 'default') return
+      e.preventDefault()
+      e.stopPropagation()
+      if (action === 'send') form.current?.requestSubmit()
+    }
+    document.addEventListener('keydown', press, true)
+    return () => document.removeEventListener('keydown', press, true)
+  }, [])
+
   function cancelEdit() {
     const base = baseline.current!
     const dirty =
@@ -191,12 +208,18 @@ export function TicketForm({
     else problem.value = error.message
   }
 
+  /** The key can still be down when the form is gone. It must not follow a link that has the focus. */
+  function leaveFocus() {
+    if (form.current?.isConnected && document.activeElement instanceof HTMLElement) document.activeElement.blur()
+  }
+
   async function submit() {
-    if (!canSubmit) return
+    if (!canSubmit || sending.current) return
     const badInput = !!form.current?.querySelector<HTMLInputElement>('[type=datetime-local]')?.validity.badInput
     const intent = item ? null : createRequest(data, projectId, parent?.key, files, badInput)
     if (intent && 'error' in intent) return setStartError(intent.error)
     setStartError('')
+    sending.current = true
     setBusy(true)
     const success = await act(async () => {
       if (!intent) {
@@ -207,7 +230,9 @@ export function TicketForm({
           files,
           (message) => !!form.current && confirm(message),
         )
-        if (saved) cancel?.()
+        if (!saved) return
+        leaveFocus()
+        cancel?.()
         return
       }
       const result = await postIntent(storage, { ...data, files }, intent.request, api.create, (retry) =>
@@ -216,8 +241,10 @@ export function TicketForm({
       if (!form.current?.isConnected) return
       if (projectId) localStorage.setItem('project', projectId)
       if (project.value) project.value = projectId
+      leaveFocus()
       go('/t/' + result.key, true)
     }, undefined, data.startInput ? showCreateError : undefined)
+    sending.current = false
     setBusy(false)
     setFailed(!success)
   }
@@ -307,7 +334,7 @@ export function TicketForm({
             onKeyDown={(e) => {
               if (e.key !== 'Enter' || isComposing(e)) return
               e.preventDefault()
-              e.currentTarget.form?.requestSubmit()
+              if (!e.repeat) e.currentTarget.form?.requestSubmit()
             }}
             class="title"
             placeholder="Title"

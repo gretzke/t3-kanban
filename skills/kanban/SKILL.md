@@ -208,7 +208,8 @@ The board holds the state, so send no status to the chat. Do not list running wo
 - Do not create top-level tickets and do not register as the orchestrator chat.
 - If your brief names no ticket, do not write to the board.
 - If your brief names a ticket, read it with `kanban show`. You can add design docs and comment on important decisions.
-- If the brief gives you that ticket or a sub-ticket as your own work, claim it, and move it when its status changes.
+- If the brief gives you that ticket or a sub-ticket as your own work, claim it. When a sub-ticket is finished, move it to `done`.
+- Never move a ticket to `review`. This sends a push to the phone of the user. When your work on the ticket of the orchestrator is finished, leave it in `in-progress` and report. The orchestrator moves it after the release.
 - You can create sub-tickets of that ticket for its parts. If your ticket is a sub-ticket, create them under the same parent. Run `kanban list --parent <KEY>` first, because another agent may have created them.
 - Do not move the parent if the orchestrator owns it.
 - Put your questions into your report. Your parent decides whether they go on the board.
