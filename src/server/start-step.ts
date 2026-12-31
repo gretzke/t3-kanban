@@ -1,5 +1,5 @@
 import { ACTIVE_STATUSES } from './t3-agents.ts'
-import type { Turn } from './t3-db.ts'
+import type { ChatState, Turn } from './t3-db.ts'
 
 /** What to do next about a started ticket that nobody took. Without the database, so that all cases can be tested. */
 
@@ -19,7 +19,7 @@ export interface StartFacts {
   sentAt: string
   /** 'none' if the chat has no such turn. Null if the T3 database cannot be read. */
   turn: Turn | 'none' | null
-  chat: 'live' | 'gone' | null
+  chat: ChatState | null
 }
 
 /** After `decided` no message goes out any more. After `late` the user hears of it. */

@@ -252,11 +252,15 @@ export function answerMessage(
   key: string,
   question: string,
   answer: { text: string; ownWords: boolean },
-  asker: End['receiver'] | null,
+  asker: 'chat' | 'former-chat' | 'dispatcher' | null,
   end: End | null,
   ref: string,
 ): string {
-  const askers = { chat: 'The orchestrator chat', dispatcher: 'An earlier dispatcher' }
+  const askers = {
+    chat: 'The orchestrator chat',
+    'former-chat': 'An earlier orchestrator chat',
+    dispatcher: 'An earlier dispatcher',
+  }
   const label = answer.ownWords ? "Answer (the user's own words)" : 'Answer'
   return `The user answered question ${key} on the kanban board.${asker === null ? '' : `\n\n${askers[asker]} asked this question.`}
 

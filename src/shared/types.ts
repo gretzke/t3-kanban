@@ -107,8 +107,10 @@ export interface Project {
    * not Done and not archived. The archive always shows it.
    */
   hidden: boolean
-  /** The chat that gets new Todo tickets and comments of the user. */
+  /** The chat that gets new Todo tickets and comments of the user. Null also if it does not count now. */
   orchestrator: ThreadRef | null
+  /** The registered chat while it does not count: settled in T3 Code, or archived or deleted (gone). */
+  inactiveOrchestrator: (ThreadRef & { reason: 'settled' | 'gone' }) | null
   /** The agent below that chat that gets the messages in its place. While it is lost, the board keeps them. */
   dispatcher: (ThreadRef & { lost: DispatcherLoss | null }) | null
   lastUsedAt: string | null
@@ -733,14 +735,14 @@ export interface AgentContext {
 }
 
 export interface RegisterOrchestratorBody {
-  /** Take over from the chat that is registered now. */
+  /** Take over from the chat that is registered now. Not necessary if that one is settled, archived or deleted. */
   replace?: boolean
 }
 
 export interface OrchestratorInfo {
   project: Project
   orchestrator: ThreadRef | null
-  /** The calling thread is the orchestrator chat. */
+  /** The calling thread is the registered chat, also while it does not count. */
   isThisThread: boolean
 }
 

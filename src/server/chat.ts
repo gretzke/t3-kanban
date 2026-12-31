@@ -56,12 +56,14 @@ export async function ensureChat(app: App, projectId: string): Promise<void> {
 
 /**
  * A project without a registered chat needs one as much as one whose chat is gone, except if its dispatcher is there.
- * Null if it is not known.
+ * A settled chat never causes a new one, because only the user decides about that. So it counts as live here. Null if
+ * it is not known.
  */
 function chatStateOf(app: App, project: ProjectRow): 'live' | 'gone' | null {
-  const states = [project.orchestrator_thread_id, project.dispatcher_thread_id].map((threadId) =>
-    threadId === null ? 'gone' : app.t3db.chatState(threadId),
-  )
+  const states = [project.orchestrator_thread_id, project.dispatcher_thread_id].map((threadId) => {
+    const state = threadId === null ? 'gone' : app.t3db.chatState(threadId)
+    return state === 'settled' ? 'live' : state
+  })
   if (states.includes('live')) return 'live'
   return states.includes(null) ? null : 'gone'
 }

@@ -3,9 +3,9 @@ import { busyAgentsBelow } from './agents.ts'
 import { requireThread, type Actor, type App } from './app.ts'
 import { now } from './db.ts'
 import { AppError, conflict } from './errors.ts'
-import { currentDispatcher, hasHandedOver, insertDispatcher, saveLoss } from './losses.ts'
+import { currentDispatcher, hasHandedOver, insertDispatcher, reportReceivers, saveLoss } from './losses.ts'
 import { handOverText } from './messages.ts'
-import { addNote, isSendingTo, lastNotes, makeBoardMessagesDue } from './outbox.ts'
+import { addNote, isSendingTo, lastNotes, makeBoardMessagesDue, refreshChats } from './outbox.ts'
 import { projectById, projectLabel, projectView, threadRef, type ProjectRow } from './projects.ts'
 
 /**
@@ -18,6 +18,8 @@ const MAX_AGENTS = 5
 const UNREADABLE = 'The board cannot read the threads of T3 Code'
 
 export function dispatcherInfo(app: App, project: ProjectRow, threadId: string | null): DispatcherInfo {
+  // The user can have reopened or settled the chat a moment ago.
+  refreshChats(app)
   const view = projectView(app, project.id)
   const dispatcher = view.dispatcher && currentDispatcher(app, view.dispatcher.id)
   return {
@@ -83,10 +85,7 @@ export function removeDispatcher(app: App, actor: Actor, project: ProjectRow): D
 function saveDispatcher(app: App, projectId: string, threadId: string | null): void {
   app.db.run('UPDATE projects SET dispatcher_thread_id = ? WHERE id = ?', threadId, projectId)
   makeBoardMessagesDue(app, projectId)
-  app.db.changed('projects')
-  // The reason why their messages wait changed.
-  app.db.changed('tickets')
-  app.db.changed('questions')
+  reportReceivers(app)
   app.log('info', 'dispatcher.changed', { project: projectId, thread: threadId })
 }
 

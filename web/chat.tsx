@@ -105,7 +105,7 @@ function Chooser({ item }: { item: Project }) {
           )}
         </div>
       )}
-      {chat && (
+      {(chat || item.inactiveOrchestrator) && (
         <button class="row failed" disabled={busy} onClick={() => void save(null)}>
           Clear chat
         </button>

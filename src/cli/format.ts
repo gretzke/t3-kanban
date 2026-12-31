@@ -222,11 +222,19 @@ export function projectList(projects: Project[]): string {
 }
 
 export function orchestratorText({ project, orchestrator, isThisThread }: OrchestratorInfo): string {
-  if (!orchestrator) {
-    return `${project.label} has no orchestrator chat. Only the user makes a chat the orchestrator.`
-  }
-  const chat = `Orchestrator chat of ${project.label}: ${threadName(orchestrator)}${isThisThread ? '  (this chat)' : ''}`
-  return project.dispatcher ? `${chat}\n${dispatcherLine(project, false)}` : chat
+  const lines = orchestrator
+    ? [`Orchestrator chat of ${project.label}: ${threadName(orchestrator)}${isThisThread ? '  (this chat)' : ''}`]
+    : [`${project.label} has no orchestrator chat. Only the user makes a chat the orchestrator.`]
+  if (project.inactiveOrchestrator) lines.push(inactiveChatLine(project.inactiveOrchestrator, isThisThread))
+  if (project.dispatcher) lines.push(dispatcherLine(project, false))
+  return lines.join('\n')
+}
+
+function inactiveChatLine(chat: NonNullable<Project['inactiveOrchestrator']>, isThisThread: boolean): string {
+  const name = `${threadName(chat)}${isThisThread ? '  (this chat)' : ''}`
+  return chat.reason === 'settled'
+    ? `The registered chat is settled in T3 Code: ${name}. It is the orchestrator again when the user reopens it.`
+    : `The registered chat is archived or deleted in T3 Code: ${name}.`
 }
 
 function threadName({ title, link, id }: ThreadRef): string {
@@ -252,7 +260,13 @@ function dispatcherLine({ label, dispatcher }: Project, isThisThread: boolean, h
 }
 
 export function dispatcherText({ project, isThisThread, handedOverAt, messages }: DispatcherInfo): string {
-  const head = dispatcherLine(project, isThisThread, handedOverAt)
+  const isChatSettled = project.inactiveOrchestrator?.reason === 'settled'
+  const head = [
+    dispatcherLine(project, isThisThread, handedOverAt),
+    isChatSettled && 'The orchestrator chat is settled in T3 Code. The board keeps all messages until the user reopens it.',
+  ]
+    .filter(Boolean)
+    .join('\n')
   if (messages.length === 0) return head
   const notes = messages.map(({ body, createdAt, state }) => {
     const time = localTime(new Date(createdAt))

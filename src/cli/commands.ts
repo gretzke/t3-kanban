@@ -640,6 +640,9 @@ function dispatcherOutput(info: DispatcherInfo): Output {
 }
 
 function noteText({ project, handedOverAt }: DispatcherInfo): string {
+  if (project.inactiveOrchestrator?.reason === 'settled') {
+    return 'The orchestrator chat is settled in T3 Code. The board keeps the message until the user reopens it.'
+  }
   if (handedOverAt !== null) return 'The dispatcher handed over. The board keeps the message for the next one.'
   if (!project.dispatcher) {
     return project.orchestrator
