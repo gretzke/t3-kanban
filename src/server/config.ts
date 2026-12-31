@@ -35,6 +35,8 @@ const DEFAULT_TIMING = {
   standingMs: 10_000,
   /** Wait before the one retry after a login problem of a check or a worker. */
   loginRetryMs: 60_000,
+  /** Between two looks at the theme of T3 Code. */
+  themeCheckMs: 20_000,
 }
 
 export type Timing = typeof DEFAULT_TIMING
@@ -46,6 +48,10 @@ export interface Config {
   allowedLogins: string[]
   t3Command: string
   t3Database: string
+  /** The localStorage of the desktop app, a LevelDB folder. */
+  t3DesktopStorage: string
+  /** The file with the appearance of the Mac. */
+  macPreferences: string
   maxUploadMB: number
   /** Only for tests: a delegated thread can be the orchestrator chat. */
   allowChildOrchestrator: boolean
@@ -168,6 +174,8 @@ const READERS: { [K in keyof Config]: Reader<Config[K]> } = {
   allowedLogins: logins,
   t3Command: path,
   t3Database: path,
+  t3DesktopStorage: path,
+  macPreferences: path,
   maxUploadMB: integer(1, 1_000_000),
   allowChildOrchestrator: boolean,
   connectionChecks: webUrls,
@@ -185,6 +193,8 @@ export const DEFAULT_CONFIG = {
   allowedLogins: [],
   t3Command: '~/.t3/bin/t3',
   t3Database: '~/.t3/userdata/statev2.sqlite',
+  t3DesktopStorage: '~/Library/Application Support/t3code-v2/Local Storage/leveldb',
+  macPreferences: '~/Library/Preferences/.GlobalPreferences.plist',
   maxUploadMB: 4096,
   allowChildOrchestrator: false,
   connectionChecks: ['http://captive.apple.com/hotspot-detect.html', 'http://www.gstatic.com/generate_204'],

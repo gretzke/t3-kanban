@@ -1,3 +1,5 @@
+import type { AppearanceChoice, BoardTheme, ThemeChoice } from './theme.ts'
+
 export const STATUSES = ['backlog', 'todo', 'in_progress', 'review', 'done'] as const
 export type Status = (typeof STATUSES)[number]
 
@@ -441,12 +443,15 @@ export interface BoardState {
   standing: StandingSummary[]
   counts: Counts
   maxUploadBytes: number
+  theme: BoardTheme
 }
 
-/** GET and PUT /api/settings */
+/** GET and PUT /api/settings. A PUT with some of the values changes only these. */
 export interface Settings {
   /** Days in Done until a ticket goes to the archive, from 1 to 3650. Null means never. */
   archiveDoneDays: number | null
+  theme: ThemeChoice
+  appearance: AppearanceChoice
 }
 
 /**
@@ -499,7 +504,7 @@ export interface ApiError {
   error: { code: ErrorCode; message: string; hint?: string }
 }
 
-export type Topic = 'projects' | 'tickets' | 'questions' | 'notifications' | 'settings' | 'standing'
+export type Topic = 'projects' | 'tickets' | 'questions' | 'notifications' | 'settings' | 'standing' | 'theme'
 
 /** Data of the SSE event "change" on GET /api/events. Missing keys mean: load all of that topic. */
 export interface ChangeEvent {

@@ -10,21 +10,10 @@
   font-display: swap;
 }
 :root {
-  color-scheme: light dark;
-  --bg: light-dark(#edf3ef, #102426);
-  --paper: light-dark(#fff, #193335);
-  --text: light-dark(#112e2d, #f2faf6);
-  --muted: light-dark(#465c58, #b0c6c1);
-  --line: light-dark(#d5e0dc, #345052);
-  --accent: light-dark(#006456, #87e4c5);
-  --active: light-dark(#d1ece3, #244942);
-  --bad: light-dark(#a82243, #ff98a6);
-  --green: light-dark(#066550, #76dcac);
-  --amber: light-dark(#864700, #f9c177);
-  --blue: light-dark(#155ca1, #8fceff);
-  --cyan: light-dark(#006575, #82d9e8);
-  --ink: #103d3b;
-  --yellow: light-dark(#ffdb57, #f2c857);
+  --shadow: color-mix(in srgb, var(--ink) 10%, transparent);
+  --shade: color-mix(in srgb, var(--ink) 24%, transparent);
+  --edge: 0 0 0 1px color-mix(in srgb, var(--line) 65%, transparent);
+  --note-control: color-mix(in srgb, var(--yellow) 92%, var(--ink));
   --top: env(safe-area-inset-top, 0px);
   --bottom: env(safe-area-inset-bottom, 0px);
   --nav: calc(68px + var(--bottom));
@@ -91,6 +80,17 @@ button:is(:disabled, [aria-disabled='true']) {
   opacity: 1;
   cursor: default;
 }
+button:where(:disabled, [aria-disabled='true']) {
+  color: var(--muted);
+}
+::selection {
+  color: var(--paper);
+  background: var(--accent);
+}
+:disabled {
+  opacity: 1;
+  -webkit-text-fill-color: currentColor;
+}
 a {
   color: inherit;
   text-decoration: none;
@@ -99,7 +99,7 @@ svg {
   flex: none;
 }
 :focus-visible {
-  outline: 3px solid var(--accent);
+  outline: 3px solid var(--focus);
   outline-offset: 1px;
 }
 /* Only code moves the focus to a heading. */
@@ -126,11 +126,11 @@ h3 {
 }
 .primary {
   padding: 0 16px;
-  background: var(--text);
-  color: var(--paper);
+  background: var(--primary);
+  color: var(--on-primary);
 }
-.primary:is(:disabled, [aria-disabled='true']) {
-  background: var(--line);
+:is(.primary, .quick-send):is(:disabled, [aria-disabled='true']) {
+  background: var(--active);
   color: var(--muted);
 }
 .grow {
@@ -186,16 +186,16 @@ header {
   width: 22px;
   height: 22px;
   border-radius: 6px;
-  background: color-mix(in srgb, currentColor 10%, transparent);
+  background: color-mix(in srgb, currentColor 10%, var(--paper));
   font-size: 13px;
   font-weight: 700;
   letter-spacing: 0;
 }
 [data-color='violet'] {
-  color: light-dark(#7231aa, #d3abff);
+  color: var(--violet);
 }
 [data-color='pink'] {
-  color: light-dark(#9e275e, #ffa7d4);
+  color: var(--pink);
 }
 [data-color='red'] {
   color: var(--bad);
@@ -234,7 +234,7 @@ header {
   font-weight: 730;
   letter-spacing: -0.045em;
 }
-.brand img {
+.brand svg {
   width: 30px;
   height: 30px;
 }
@@ -289,7 +289,7 @@ nav b {
 }
 nav a[href='/q'] b {
   background: var(--yellow);
-  color: #322400;
+  color: var(--ink);
 }
 nav [aria-current] {
   color: var(--accent);
@@ -337,6 +337,13 @@ body:has(.composer) .alert {
   max-width: 94vw;
   z-index: 9;
 }
+.connection button:focus-visible {
+  outline-color: currentColor;
+  outline-offset: -3px;
+}
+.alert button:focus-visible {
+  outline-color: var(--paper);
+}
 body:has(dialog[open]) {
   overflow: hidden;
 }
@@ -351,9 +358,11 @@ dialog {
   margin: auto auto 0;
   padding: 0;
   overscroll-behavior: contain;
+  /* Keep the scrim on the dialog. WebKit does not always inherit variables on ::backdrop. */
+  box-shadow: var(--edge), 0 0 0 100vmax color-mix(in srgb, var(--scrim) 58%, transparent);
 }
 dialog::backdrop {
-  background: #05181980;
+  background: transparent;
   backdrop-filter: blur(4px);
 }
 dialog > div {
@@ -383,7 +392,7 @@ dialog header {
   width: auto;
   height: 0;
   border: 0;
-  border-top: 1px solid color-mix(in srgb, var(--muted) 70%, transparent);
+  border-top: 1px solid color-mix(in srgb, var(--muted) 85%, transparent);
   margin: 8px 10px;
 }
 dialog:focus {
@@ -452,8 +461,8 @@ dialog:focus {
     height: 19px;
   }
   nav [aria-current] {
-    background: var(--bg);
-    color: var(--text);
+    background: var(--active);
+    color: var(--accent);
     font-weight: 680;
   }
   nav b {
@@ -487,11 +496,11 @@ dialog:focus {
   }
 }
 @media (hover: hover) {
-  :where(button:enabled, nav a, a.action):hover {
+  :where(button:enabled:not([aria-disabled='true']), nav a, a.action):hover {
     background: var(--active);
     color: var(--accent);
   }
-  .primary:hover {
+  .primary:not(:disabled, [aria-disabled='true']):hover {
     background: var(--accent);
     color: var(--paper);
   }
@@ -518,11 +527,6 @@ dialog:focus {
   }
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    -webkit-font-smoothing: antialiased;
-  }
-}
 body:has(.page) .mast {
   background: var(--paper);
 }
@@ -557,7 +561,7 @@ body:has(.page) .mast {
     font-weight: 620;
     color: var(--muted);
   }
-  .brand img {
+  .brand svg {
     width: 24px;
     height: 24px;
   }
@@ -580,11 +584,8 @@ body:has(.page) .mast {
   place-items: center;
   min-height: 60dvh;
 }
-button:is(:disabled, [aria-disabled='true']):not(.primary) {
-  opacity: 0.65;
-}
-:where(button:enabled, a, summary, select):active {
-  opacity: 0.72;
+:where(button:enabled:not([aria-disabled='true']), a, summary, select):active {
+  box-shadow: inset 0 0 0 2px currentColor;
 }
 @media (pointer: coarse) {
   :is(.notice, .question-row, .archive-entry, .card):has(> a:active) {

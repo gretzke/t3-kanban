@@ -130,6 +130,8 @@ async function openApp(): Promise<App> {
     tailnetPort: DEV_PORT + 1,
     t3Command: join(fake.folder, 't3'),
     t3Database: fake.t3Database,
+    t3DesktopStorage: join(home, 't3-desktop'),
+    macPreferences: join(home, 'mac.plist'),
     connectionChecks: [],
   }
   writeFileSync(join(home, 'config.json'), `${JSON.stringify(settings, null, 2)}\n`)

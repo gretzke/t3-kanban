@@ -113,6 +113,24 @@ The lock screen can show the text of a push. It has the key and the start of the
 
 The private key for push is in `~/.kanban/push-key.json`. If you delete this file, the server makes a new key at the next start. You must then turn on push again on each device. If the file is damaged, push is off, and the log names the file.
 
+## Theme
+
+By default the board has the theme of T3 Code on this Mac, with the same light or dark mode. All devices show the same. If T3 Code follows the system, the board follows the appearance of this Mac, also on your phone. A change in T3 Code reaches an open board in about a minute, because T3 Code writes it to its files after some seconds and the board looks every 20 seconds.
+
+On the board, open Settings next to Filter. Theme and Appearance apply to all devices. Both start at Same as T3 Code. For Theme you can also select T3 Code (the stock theme), T3 Chat, Grove, Ocean, Ember or Iris. For Appearance you can also select System, Light or Dark. With System each device uses its own appearance.
+
+The board uses the first of these sources that has a theme:
+
+1. The choice in the desktop app. The board reads it from the files in `t3DesktopStorage`.
+2. The default theme of the T3 Code environment: `settings.json` and `themes/` in the folder of `t3Database`.
+3. The stock look of T3 Code.
+
+The board opens these files only for reading. It uses only the values for the theme and keeps nothing else, and no other value goes into the database, the log or a page. The storage of the desktop app has an internal format, so an update of T3 Code can break this. The board then keeps the last theme and writes the line `theme.unreadable` to the log.
+
+Of a theme that is not built in, the board uses only the colors, and not fonts, images or CSS. A color must be `#` with 3, 4, 6 or 8 digits, `rgb()`, `hsl()` or `oklch()` with plain numbers, `black` or `white`. In place of another value the board uses the color of T3 Chat. If a text is hard to read on its background, the board makes the color lighter or darker.
+
+An installed web app can keep its old color at the launch until you install it again.
+
 ## Config
 
 The config file is `~/.kanban/config.json`. A change takes effect after a restart:
@@ -129,6 +147,8 @@ launchctl kickstart -k gui/$(id -u)/io.github.t3-kanban
 | `allowedLogins` | `[]` | Tailscale logins that can use the board from other devices |
 | `t3Command` | `~/.t3/bin/t3` | Path of the `t3` command |
 | `t3Database` | `~/.t3/userdata/statev2.sqlite` | Path of the T3 Code database |
+| `t3DesktopStorage` | `~/Library/Application Support/t3code-v2/Local Storage/leveldb` | Folder with the storage of the T3 Code desktop app, for the [theme](#theme) |
+| `macPreferences` | `~/Library/Preferences/.GlobalPreferences.plist` | File with the appearance of this Mac |
 | `maxUploadMB` | `4096` | Largest upload |
 | `allowChildOrchestrator` | `false` | Lets a delegated thread be the orchestrator chat, only for tests |
 | `connectionChecks` | an address of Apple and one of Google | Addresses that show whether the Mac is online. The board asks them only while a ticket with a start time is due and not late, before it sends such a ticket, before it tells the orchestrator chat that its [dispatcher](#dispatcher) is lost, and before each run of an active [standing task](#standing-tasks). The request is a `GET` without data about you, your projects or the board. The operator of the address sees the IP address of your Mac. An address must not contain a user name or a password. `[]` switches the check off, and the board then always counts as online |
@@ -258,7 +278,7 @@ Your comment on a ticket goes to the orchestrator chat of the project, whatever 
 
 An agent asks a question with 2 to 4 prepared answers. You choose one or write your own. The agent continues with other work, and the answer arrives in its thread.
 
-In the answer field, Enter sends the answer and Shift+Enter makes a new line. After an answer, the board opens the next open question. On a device with only a touch keyboard, Enter makes a new line. The comment field of a ticket follows the same keys.
+In the answer field, Enter sends the answer and Shift+Enter makes a new line. After an answer, the board opens the next open question. On a device with only a touch keyboard, Enter makes a new line. The comment field of a ticket follows the same keys. In the ticket form, Command+Enter or Ctrl+Enter creates the ticket from each field.
 
 The server saves each message before it sends it. After a crash or an error it looks in the T3 Code database to find out whether the message arrived. It looks twice with a pause of 15 seconds before it sends the message again. If the first message arrives later than that, the chat gets it twice. After 5 sends that did not arrive, the board marks the message as failed. It then waits until you try again.
 
@@ -391,6 +411,7 @@ These risks remain:
 - The board stores and shows the environment of a standing task. Do not put a password or a token into it.
 - Another user account on the same Mac can also reach 127.0.0.1 and use the board. The board is made for a Mac with one user.
 - The board reads an internal database of T3 Code. It never writes to it. A T3 Code update can break this. The board then keeps the last known projects, and an unclear message needs your decision.
+- The board also reads the storage of the T3 Code desktop app, which has private data. It never writes to it, and it uses only the values for the [theme](#theme).
 
 ## Command reference
 
@@ -503,3 +524,5 @@ git pull
 ## License
 
 MIT
+
+The colors of the built-in themes are from T3 Code, also MIT. Its license is in [licenses/t3code.txt](licenses/t3code.txt).

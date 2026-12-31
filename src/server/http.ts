@@ -1,4 +1,5 @@
 import { chmodSync, createReadStream, readdirSync, rmSync, statSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type RequestListener, type Server, type ServerResponse } from 'node:http'
 import { extname, join, relative, sep } from 'node:path'
 import { LIMITS, type ApiError, type ErrorCode } from '../shared/types.ts'
@@ -78,6 +79,15 @@ const STATIC_TYPES: Record<string, string> = {
   '.map': 'application/json',
 }
 
+/** Changes the text of a static file at each request. The key is the URL path. */
+export type Rewrites = Map<string, (text: string) => string>
+
+/** The files of the web app. */
+interface Site {
+  files: Map<string, string>
+  rewrites: Rewrites
+}
+
 export interface Listeners {
   close(): void
 }
@@ -85,17 +95,18 @@ export interface Listeners {
 export async function listen(options: {
   config: Config
   webFolder: string
+  rewrites: Rewrites
   socketPath: string
   humanRoutes: Route[]
   agentRoutes: Route[]
   log: Log
 }): Promise<Listeners> {
   const { config, log } = options
-  const files = staticFiles(options.webFolder)
-  if (!files.has('/index.html')) log('warn', 'web.missing', { folder: options.webFolder })
+  const site = { files: staticFiles(options.webFolder), rewrites: options.rewrites }
+  if (!site.files.has('/index.html')) log('warn', 'web.missing', { folder: options.webFolder })
   const web = (check: (head: RequestHead, config: Config) => Verdict) =>
-    listener(log, WEB_HEADERS, (head) => check(head, config), options.humanRoutes, files)
-  const agent = listener(log, {}, checkAgent, options.agentRoutes, new Map())
+    listener(log, WEB_HEADERS, (head) => check(head, config), options.humanRoutes, site)
+  const agent = listener(log, {}, checkAgent, options.agentRoutes, { files: new Map(), rewrites: new Map() })
 
   const servers = [newServer(web(checkLocal)), newServer(web(checkTailnet)), newServer(agent)] as const
   await listenOnPort(servers[0], config.localPort, 'localPort')
@@ -144,7 +155,7 @@ function listener(
   headers: Record<string, string>,
   check: (head: RequestHead) => Verdict,
   routes: Route[],
-  files: Map<string, string>,
+  site: Site,
 ): RequestListener {
   return (req, res) => {
     for (const [name, value] of Object.entries(headers)) res.setHeader(name, value)
@@ -156,7 +167,7 @@ function listener(
     if (!verdict.ok) return refuse(res, verdict.status, verdict.message)
 
     const query = new URLSearchParams(queryStart < 0 ? '' : target.slice(queryStart))
-    respond(req, res, path, query, routes, files).catch((error: unknown) => {
+    respond(req, res, path, query, routes, site).catch((error: unknown) => {
       if (!(error instanceof AppError)) {
         log('error', 'request.failed', { method, route: path.split('/').slice(0, 3).join('/'), error: stackOf(error) })
       }
@@ -172,7 +183,7 @@ async function respond(
   path: string,
   query: URLSearchParams,
   routes: Route[],
-  files: Map<string, string>,
+  site: Site,
 ): Promise<void> {
   const segments = path.split('/')
   const matches = routes.filter((candidate) => matchesPath(candidate, segments))
@@ -185,7 +196,7 @@ async function respond(
     return
   }
   if (matches.length > 0) return refuse(res, 405, 'Method not allowed')
-  if (method === 'GET' && !/^\/(api|media|agent)(\/|$)/.test(path)) return sendStatic(req, res, path, files)
+  if (method === 'GET' && !/^\/(api|media|agent)(\/|$)/.test(path)) return sendStatic(req, res, path, site)
   refuse(res, 404, 'Not found')
 }
 
@@ -262,18 +273,25 @@ function staticFiles(folder: string): Map<string, string> {
   return new Map(files.map((file) => [`/${relative(folder, file).split(sep).join('/')}`, file]))
 }
 
-function sendStatic(req: IncomingMessage, res: ServerResponse, path: string, files: Map<string, string>): void {
+async function sendStatic(
+  req: IncomingMessage,
+  res: ServerResponse,
+  path: string,
+  { files, rewrites }: Site,
+): Promise<void> {
   const known = files.has(path) ? path : extname(path) === '' ? '/index.html' : null
   const file = known && files.get(known)
   if (!known || !file) return refuse(res, 404, 'Not found')
+  const rewrite = rewrites.get(known)
+  const text = rewrite?.(await readFile(file, 'utf8'))
   const type = STATIC_TYPES[extname(known)] ?? 'application/octet-stream'
   if (type.startsWith('text/html')) res.setHeader('Content-Security-Policy', HTML_POLICY)
   res.writeHead(200, {
     'Content-Type': type,
     'Cache-Control': known.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache',
   })
-  if (req.method === 'HEAD') {
-    res.end()
+  if (req.method === 'HEAD' || text !== undefined) {
+    res.end(text)
     return
   }
   createReadStream(file)

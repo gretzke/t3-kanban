@@ -82,6 +82,13 @@ test('the setting: never, a new value acts at once, and the last move to Done co
   app.db.onChange = (event) => events.push(event)
   setSettings(app, HUMAN, { archiveDoneDays: 30 })
   assert.deepEqual(events, [{ topics: ['settings'] }])
+  // Only the setting for the archive looks for due tickets.
+  setDoneAt(done('second'), Date.now() - 40 * DAY)
+  setSettings(app, HUMAN, { theme: 'iris', appearance: 'dark' })
+  assert.deepEqual(events.at(-1), { topics: ['settings', 'theme'] })
+  assert.deepEqual(archived(), [first])
+  setSettings(app, HUMAN, { archiveDoneDays: 30 })
+  assert.equal(archived().length, 2)
   assert.throws(() => setSettings(app, { type: 'agent', threadId: 'x' }, { archiveDoneDays: 1 }), /Only the user/)
 })
 
@@ -471,9 +478,13 @@ test('without the T3 database the message of an archived ticket is uncertain, an
 
 test('the settings are only for the user, and a project of T3 Code that is gone stays with its archive', async (t) => {
   const board = await Board.create(t)
-  assert.deepEqual(await board.web('GET', '/api/settings'), { archiveDoneDays: 7 })
+  const theme = { theme: 't3', appearance: 't3' }
+  assert.deepEqual(await board.web('GET', '/api/settings'), { archiveDoneDays: 7, ...theme })
   for (const days of [1, 3650, null]) {
-    assert.deepEqual(await board.web('PUT', '/api/settings', { archiveDoneDays: days }), { archiveDoneDays: days })
+    assert.deepEqual(await board.web('PUT', '/api/settings', { archiveDoneDays: days }), {
+      archiveDoneDays: days,
+      ...theme,
+    })
   }
   for (const days of [0, 3651, 1.5, '7', undefined]) {
     assert.equal((await board.webRaw('PUT', '/api/settings', { archiveDoneDays: days })).status, 400)
@@ -483,7 +494,7 @@ test('the settings are only for the user, and a project of T3 Code that is gone 
       assert.equal((await board.agentRaw('agent-1', method, path, { archiveDoneDays: 1 })).status, 404, `${method} ${path}`)
     }
   }
-  assert.deepEqual(await board.web('GET', '/api/settings'), { archiveDoneDays: null })
+  assert.deepEqual(await board.web('GET', '/api/settings'), { archiveDoneDays: null, ...theme })
 
   await board.createTicket('Last', { projectId: GARDEN, status: 'done' })
   await board.web('POST', '/api/tickets/GP-1/archive')

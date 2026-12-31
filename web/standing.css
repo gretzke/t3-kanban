@@ -36,6 +36,9 @@
   background: var(--paper);
   grid-template-columns: minmax(0, 1fr) auto 16px;
 }
+.task-list > :is(a, .task-others) {
+  box-shadow: var(--edge);
+}
 .task-list > .task-columns + a {
   border-top-left-radius: 14px;
   border-top-right-radius: 14px;
@@ -121,7 +124,7 @@
   padding: 4px 7px;
   border-radius: 7px;
   color: var(--amber);
-  background: color-mix(in srgb, var(--yellow) 14%, var(--paper));
+  background: color-mix(in srgb, var(--amber) 10%, var(--paper));
 }
 .task-state[data-tone='failed'] {
   color: var(--bad);
@@ -279,7 +282,7 @@
   margin: 0 0 10px;
 }
 .task-permissions {
-  background: color-mix(in srgb, var(--yellow) 16%, var(--paper));
+  background: color-mix(in srgb, var(--amber) 10%, var(--paper));
   border-left: 4px solid var(--yellow);
   padding: 14px;
   border-radius: 4px 12px 12px 4px;
@@ -344,7 +347,7 @@
 .task-settings pre {
   margin: 0 0 14px;
   padding: 12px;
-  background: var(--bg);
+  background: var(--field);
   border-radius: 10px;
 }
 .task-changes h3 {
@@ -448,6 +451,9 @@
   color: var(--ink);
   padding: 4px 16px;
 }
+.task-notice :focus-visible {
+  outline-color: var(--ink);
+}
 .task-form {
   padding: 16px;
 }
@@ -465,7 +471,7 @@ dialog .task-form {
   display: block;
   font-size: 16px;
   font-weight: 400;
-  background: var(--bg);
+  background: var(--field);
   border-radius: 10px;
   width: 100%;
   padding: 10px 12px;
@@ -524,7 +530,7 @@ dialog .task-form {
   border-color: var(--accent);
 }
 .task-events :focus-visible + span {
-  outline: 3px solid var(--accent);
+  outline: 3px solid var(--focus);
   outline-offset: 2px;
 }
 .task-pr-fields .row {
@@ -641,6 +647,7 @@ dialog .task-form {
   .standing-page > .task-form {
     margin: 0;
     background: var(--paper);
+    box-shadow: var(--edge);
     padding: 26px 32px;
     border-radius: 22px;
   }
