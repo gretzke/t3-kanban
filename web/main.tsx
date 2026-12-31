@@ -1,3 +1,4 @@
+import { effect } from '@preact/signals'
 import { render } from 'preact'
 import { useLayoutEffect, useRef } from 'preact/hooks'
 import { enter } from './motion.ts'
@@ -12,6 +13,7 @@ import {
   notices,
   path,
   problem,
+  preferences,
   question,
   questions,
   reconnect,
@@ -27,7 +29,8 @@ import { MoveSheet } from './common.tsx'
 import { Ticket, TicketForm } from './ticket.tsx'
 import { Questions, QuestionPage, Notifications, useQuestionView } from './inbox.tsx'
 import { startPush } from './push.ts'
-import { Icon } from './icons.tsx'
+import { Icon, Mark } from './icons.tsx'
+import { applyTheme } from './theme.ts'
 import './style.css'
 
 function Navigation() {
@@ -37,7 +40,7 @@ function Navigation() {
   return (
     <header class="mast">
       <a class="brand" href="/">
-        <img src="/icon.svg" width={32} height={32} alt="" />
+        <Mark size={32} />
         T3 Kanban
       </a>
       <nav>
@@ -77,7 +80,7 @@ function Navigation() {
 function Loading() {
   return (
     <div class="loading-page" role="status" aria-label="Loading">
-      <img src="/icon.svg" width={36} height={36} alt="" />
+      <Mark size={36} />
     </div>
   )
 }
@@ -119,7 +122,8 @@ function Content() {
 
 function App() {
   const route = path.value
-  const error = problem.value || archiveError.value || loadError.value
+  const dismiss = problem.value ? () => (problem.value = '') : preferences.alert.value ? preferences.dismiss : null
+  const error = problem.value || preferences.alert.value || archiveError.value || loadError.value
   const previous = useRef(route)
   const main = useRef<HTMLElement>(null)
   useLayoutEffect(() => {
@@ -137,8 +141,8 @@ function App() {
       {(error || (offline.value && (route !== '/' || !board.value))) && (
         <div class="alert" role="alert">
           {error || 'Reconnecting…'}
-          {problem.value ? (
-            <button aria-label="Dismiss" onClick={() => (problem.value = '')}>
+          {dismiss ? (
+            <button aria-label="Dismiss" onClick={dismiss}>
               <Icon name="close" />
             </button>
           ) : (
@@ -184,6 +188,9 @@ if (viewport) {
   viewport.addEventListener('scroll', inset)
   inset()
 }
+effect(() => {
+  if (board.value) applyTheme(board.value.theme)
+})
 connect()
 void startPush()
 render(<App />, document.getElementById('app')!)

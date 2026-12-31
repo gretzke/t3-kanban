@@ -106,7 +106,12 @@ async function pushService(t: TestContext, folder: string) {
 async function createApp(t: TestContext, home = temporaryFolder(t)): Promise<App> {
   mkdirSync(join(home, 'work'), { recursive: true })
   const { t3, command } = createFakeT3(join(home, 'fake-t3'), [{ id: DEMO, title: 'Demo', root: join(home, 'work') }])
-  writeFileSync(join(home, 'config.json'), JSON.stringify({ t3Command: command, t3Database: t3.t3Database }))
+  writeFileSync(join(home, 'config.json'), JSON.stringify({
+    t3Command: command,
+    t3Database: t3.t3Database,
+    t3DesktopStorage: join(home, 't3-desktop'),
+    macPreferences: join(home, 'mac.plist'),
+  }))
   const { config } = loadConfig(home)
   const log = createLog(home)
   const app: App = {

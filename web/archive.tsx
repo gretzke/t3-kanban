@@ -1,8 +1,6 @@
 import { useState, useRef, useEffect } from 'preact/hooks'
 import { STATUS_LABELS, LIMITS, type TicketSummary } from '../src/shared/types.ts'
-import { api } from './api.ts'
 import {
-  act,
   archived,
   archiveQuery,
   board,
@@ -11,32 +9,25 @@ import {
   loadArchive,
   archiveError,
   projects,
-  settings,
+  preferences,
 } from './state.ts'
 import { tagsOf } from './logic.ts'
 import { Icon } from './icons.tsx'
 import { Project, projectItems, Dial, dateLabel, ProgressMark } from './common.tsx'
 
 function ArchiveSetting() {
-  const [busy, setBusy] = useState(false)
-  const days = settings.value?.archiveDoneDays
+  const pending = preferences.pending.value.archiveDoneDays
+  const days = pending === undefined ? preferences.settings.value?.archiveDoneDays : pending
   const choices = [1, 3, 7, 14, 30, 90]
   if (days && !choices.includes(days)) choices.push(days)
-  async function save(value: string) {
-    setBusy(true)
-    await act(async () => {
-      settings.value = await api.saveSettings({ archiveDoneDays: Number(value) || null })
-    })
-    setBusy(false)
-  }
   return (
     <label class="age">
       Archive done tickets after
       <select
         aria-label="Archive done tickets after"
-        disabled={busy || days === undefined}
+        disabled={pending !== undefined || days === undefined}
         value={days ?? 0}
-        onChange={(e) => void save(e.currentTarget.value)}
+        onChange={(e) => void preferences.save('archiveDoneDays', Number(e.currentTarget.value) || null)}
       >
         {choices.map((n) => (
           <option value={n}>

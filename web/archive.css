@@ -45,7 +45,7 @@
   font-size: 16px;
   padding: 0 10px;
   border-radius: 10px;
-  background: var(--bg);
+  background: var(--field);
 }
 .archive-filters .archive-project {
   position: relative;
@@ -64,7 +64,7 @@
   pointer-events: none;
 }
 .archive-filters label:focus-within {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus);
 }
 .archive-filters input {
   width: 100%;
@@ -172,6 +172,7 @@
   }
   .archive-filters label {
     background: var(--paper);
+    box-shadow: var(--edge);
     padding: 2px 14px;
     border-radius: 12px;
   }
@@ -189,17 +190,21 @@
     min-height: 46px;
   }
   .archive-projects .row[aria-pressed='true'] {
-    background: var(--ink);
-    color: #fff;
+    background: var(--accent);
+    color: var(--paper);
   }
   .archive-projects .row[aria-pressed='true'] :is(.project, .glyph, svg) {
     color: inherit;
+  }
+  .archive-projects .row[aria-pressed='true'] .monogram {
+    background: transparent;
   }
   .archive-projects .project-divider {
     margin: 4px 14px;
   }
   .archive-rows {
     background: var(--paper);
+    box-shadow: var(--edge);
     border-radius: 18px;
     padding: 0 24px;
   }
