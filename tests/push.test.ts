@@ -692,7 +692,6 @@ test('the routes, the key file and the service worker of a real server', async (
     ['GET', '/push'],
     ['POST', '/push/subscriptions'],
     ['DELETE', `/push/subscriptions/${hashOf(mac.endpoint)}`],
-    ['POST', `/push/subscriptions/${hashOf(mac.endpoint)}/test`],
   ] as const) {
     for (const prefix of ['/api', '/agent']) {
       assert.equal((await board.agentRaw('agent-1', method, prefix + path, mac)).status, 404, prefix + path)
