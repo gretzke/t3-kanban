@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import { MIGRATIONS, openDatabase } from '../src/server/db.ts'
 import { CHAT_STATES, T3Db } from '../src/server/t3-db.ts'
-import { Board, createFakeT3, DEMO, GARDEN, settle, temporaryFolder, waitFor } from './harness.ts'
+import { Board, CHAT, createFakeT3, DEMO, GARDEN, settle, temporaryFolder, waitFor } from './harness.ts'
 import { hideT3 } from './watch-board.ts'
 
 /** The state of an orchestrator chat, as the board reads and saves it. */
@@ -61,18 +61,23 @@ test('while the T3 database cannot be read, the last state stays, also after a n
   await board.registerChat()
   await board.registerChat('gardener', GARDEN)
   board.t3.settle('gardener')
-  const inactive = async () =>
-    Object.fromEntries((await board.state()).projects.map(({ id, inactiveOrchestrator }) => [id, inactiveOrchestrator?.reason ?? null]))
-  const expected = { [DEMO]: null, [GARDEN]: 'settled' }
-  await waitFor('the settled chat', async () => (await inactive())[GARDEN] === 'settled')
+  const chats = async () =>
+    Object.fromEntries(
+      (await board.state()).projects.map(({ id, orchestrator, inactiveOrchestrator: inactive }) => [
+        id,
+        [orchestrator?.id ?? null, inactive && [inactive.id, inactive.reason]],
+      ]),
+    )
+  const expected = { [DEMO]: [CHAT, null], [GARDEN]: [null, ['gardener', 'settled']] }
+  await waitFor('the settled chat', async () => (await chats())[GARDEN]![0] === null)
 
   const bringBack = hideT3(board)
   await settle()
-  assert.deepEqual(await inactive(), expected)
+  assert.deepEqual(await chats(), expected)
   await board.kill()
   await board.start()
   await settle()
-  assert.deepEqual(await inactive(), expected)
+  assert.deepEqual(await chats(), expected)
   const { key } = await board.createTicket('Seeds', { projectId: GARDEN })
   await board.messages(0, 'gardener')
   assert.equal((await board.ticket(key)).delivery!.reason, 'no_orchestrator')
@@ -80,7 +85,7 @@ test('while the T3 database cannot be read, the last state stays, also after a n
   bringBack()
   board.t3.settle('gardener', false)
   await board.messages(1, 'gardener')
-  assert.deepEqual(await inactive(), { [DEMO]: null, [GARDEN]: null })
+  assert.deepEqual(await chats(), { [DEMO]: [CHAT, null], [GARDEN]: ['gardener', null] })
 })
 
 test('a settled background agent that is the orchestrator chat still counts', async (t) => {
