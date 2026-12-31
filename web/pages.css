@@ -548,7 +548,20 @@ time,
   height: 18px;
   flex: none;
 }
+.draft-list li:has([aria-current]),
+.row[aria-pressed='true'],
+.project-choice[aria-pressed='true'],
+.action.restore,
+.question-row:not(.urgent) .answer {
+  --muted: var(--selected-muted);
+  background: var(--selected);
+  color: var(--accent);
+}
+:is(.row, .project-choice)[aria-pressed='true'] .project {
+  color: inherit;
+}
 .options button[aria-pressed='true'] {
+  --muted: var(--selected-muted);
   background: var(--selected);
   box-shadow: inset 0 0 0 2px var(--accent);
 }
@@ -629,6 +642,11 @@ time,
 }
 .answer-body .gallery {
   margin: 8px 0 0;
+}
+/* Leave room for choices below the preview in the scrollable answer views. */
+.decision-pane .frame,
+dialog .answer-body .frame {
+  max-height: 36svh;
 }
 @media (max-width: 849px) {
   .answer-body .markdown {
@@ -899,10 +917,10 @@ dialog .answer-body .gallery {
   .question-page .answer-body:has(.answer-actions) .prompt,
   .question-page .answer-body:has(.answer-actions) .reply-form {
     overflow: auto;
-    max-height: max(100px, calc(var(--visible-height) - 246px));
+    max-height: max(100px, calc(var(--visible-height) - 260px));
   }
   .question-page .answer-body:has(.answer-actions) .reply-form {
-    max-height: max(100px, calc(var(--visible-height) - 306px));
+    max-height: max(100px, calc(var(--visible-height) - 320px));
   }
 }
 
@@ -1879,8 +1897,6 @@ dialog .draft-list {
   border-radius: 12px;
 }
 .draft-list li:has([aria-current]) {
-  --muted: var(--selected-muted);
-  background: var(--selected);
   position: relative;
 }
 .draft-list li:has([aria-current])::before {
@@ -1912,9 +1928,6 @@ dialog .draft-list {
   line-height: 1.3;
   font-weight: 610;
   letter-spacing: -0.02em;
-}
-.draft-list [aria-current] strong {
-  color: var(--accent);
 }
 .draft-meta {
   display: flex;

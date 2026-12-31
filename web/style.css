@@ -408,16 +408,6 @@ dialog header {
   gap: 12px;
   text-align: left;
 }
-.row[aria-pressed='true'],
-.project-choice[aria-pressed='true'],
-.action.restore,
-.question-row:not(.urgent) .answer {
-  background: var(--selected);
-  color: var(--accent);
-}
-:is(.row, .project-choice)[aria-pressed='true'] .project {
-  color: inherit;
-}
 .action.restore {
   border-radius: 24px;
   padding-inline: 14px;
@@ -483,7 +473,8 @@ dialog:focus {
     z-index: 5;
     background: var(--paper);
     height: 68px;
-    padding: 0 max(var(--gutter), (100% - var(--page-width)) / 2 + var(--gutter));
+    --page-offset: max(0px, (100% - var(--page-width)) / 2);
+    padding: 0 calc(var(--page-offset) + var(--gutter));
     gap: clamp(14px, 4vw, 82px);
     box-shadow: 0 1px 0 var(--line);
   }

@@ -146,7 +146,7 @@ dialog .project-list {
     position: absolute;
     top: 100%;
     width: var(--width);
-    left: min(16%, 232px, 100% - var(--width) - 24px);
+    left: min(var(--page-offset) + min(16%, 232px), 100% - var(--width) - 24px);
     border-radius: 0 0 18px 18px;
     background: var(--paper);
     box-shadow: 0 0 0 1px color-mix(in srgb, var(--muted) 45%, var(--line)), 0 14px 32px var(--shade);
