@@ -159,7 +159,15 @@ test('a chat without a known link stays the chosen one', async (t) => {
   const a = await AreaApp.open(t)
   const key = a.create('Web')
   a.claim(key)
-  a.app.db.run("UPDATE threads SET link = NULL WHERE thread_id = 'web'")
+  // The chats that must not replace it have a link.
+  for (const id of ['web', 'main', 'worker']) {
+    a.app.db.run(
+      `INSERT INTO threads (thread_id, link, seen_at) VALUES (:id, :link, '2027-01-01T00:00:00.000Z')
+       ON CONFLICT (thread_id) DO UPDATE SET link = excluded.link`,
+      { id, link: id === 'web' ? null : `https://app.example.com/threads/${id}` },
+    )
+  }
+  assert.equal(a.ticket(key).thread?.link, 'https://app.example.com/threads/worker')
   const chat = link(a, a.ticket(key))
   assert.deepEqual([chat?.id, chat?.link], ['web', null])
 })
