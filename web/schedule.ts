@@ -1,4 +1,5 @@
 import { localTime, parseTime } from '../src/shared/time.ts'
+import { formatDate } from './dates.ts'
 import { Failure } from './api.ts'
 
 export const incompleteStart = 'Enter the complete start date and time.'
@@ -41,17 +42,6 @@ export function editStart(value: string, { original, initial, live, uncertain, b
     return { startAt: original }
   }
   return startChange(value, initial, now)
-}
-
-export const locale = 'en-GB'
-
-export function formatDate(date: Date, format: 'date' | 'time' | 'short' | 'full' | 'exact') {
-  return date.toLocaleString(locale, {
-    ...(format === 'time' ? {} : { day: 'numeric', month: 'short' }),
-    ...(format === 'short' || format === 'time' ? {} : { year: 'numeric' }),
-    ...(format === 'date' ? {} : { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }),
-    ...(format === 'exact' ? { second: date.getSeconds() ? '2-digit' : undefined, timeZoneName: 'shortOffset' } : {}),
-  })
 }
 
 export function shortStart(instant: string, now: Date) {

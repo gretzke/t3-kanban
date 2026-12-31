@@ -1,7 +1,7 @@
 import { useState } from 'preact/hooks'
 import type { StandingSummary } from '../src/shared/types.ts'
 import { Project, Time } from './common.tsx'
-import { locale } from './schedule.ts'
+import { locale } from './dates.ts'
 import { Icon } from './icons.tsx'
 import { needsReview, outcome, standingState } from './standing.ts'
 

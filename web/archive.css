@@ -65,7 +65,7 @@
   min-height: 44px;
   outline: none;
 }
-.archive-filters svg {
+.archive-filters label svg {
   color: var(--muted);
 }
 .find {

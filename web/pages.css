@@ -628,16 +628,12 @@ time,
 .decision-pane .markdown {
   margin: 0 0 8px;
 }
-.decision-pane .gallery {
+.answer-body .gallery {
   margin: 8px 0 0;
 }
 @media (max-width: 849px) {
-  .answer-body .markdown,
-  .question-page .gallery {
+  .answer-body .markdown {
     margin: 8px 0;
-  }
-  .question-page .gallery {
-    margin-bottom: 0;
   }
 }
 .answer-body .line {
@@ -1333,17 +1329,10 @@ dialog .answer-body .gallery {
     }
   }
   .ticket .page-head h2 {
-    margin-right: auto;
-    flex: none;
     min-width: 0;
-    max-width: calc(100% - 132px);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-  }
-  .ticket .page-head {
-    gap: 0;
-    flex-wrap: nowrap;
   }
   .ticket .composer {
     margin-top: auto;

@@ -208,9 +208,10 @@
 .standing-link span {
   min-width: 0;
 }
-.standing-page .page-head {
-  padding-right: 14px;
-  gap: 8px;
+@media (min-width: 371px) and (max-width: 849px) {
+  .standing-page .page-head {
+    padding-right: 16px;
+  }
 }
 .standing-page .page-head button:not(.primary) {
   padding: 0 6px;
@@ -604,9 +605,6 @@ dialog .task-form {
   }
 }
 @media (min-width: 850px) {
-  .standing-page .page-head {
-    gap: 16px;
-  }
   .standing-page .content {
     padding: 0;
     display: grid;

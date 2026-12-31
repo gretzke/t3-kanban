@@ -4,7 +4,8 @@ import { api } from './api.ts'
 import { Sheet } from './common.tsx'
 import { Icon } from './icons.tsx'
 import { needsExactRetry } from './forms.ts'
-import { editStart, formatDate, incompleteStart, isStartError, shortStart, startInput } from './schedule.ts'
+import { formatDate } from './dates.ts'
+import { editStart, incompleteStart, isStartError, shortStart, startInput } from './schedule.ts'
 import { act, now, problem } from './state.ts'
 
 export function StartLabel({ item, part }: { item: TicketSummary; part?: boolean }) {

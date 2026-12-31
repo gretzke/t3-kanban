@@ -11,7 +11,7 @@ import {
 import { chatProject, act, board, ticket, back, moving, move, projects, ticketsByKey } from './state.ts'
 import { deliveryIssue, firstWithoutChat } from './logic.ts'
 import { Icon, Mark, hasIcon } from './icons.tsx'
-import { formatDate } from './schedule.ts'
+import { formatDate } from './dates.ts'
 import { api } from './api.ts'
 import { isWebLink, outsideLink } from './links.ts'
 

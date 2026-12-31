@@ -3,7 +3,8 @@ import { test, type TestContext } from 'node:test'
 import { STATUSES } from '../src/shared/types.ts'
 import { Failure } from '../web/api.ts'
 import { blankContent, chooseColumn, chooseStart, createRequest, needsExactRetry } from '../web/forms.ts'
-import { editStart, formatDate, incompleteStart, isStartError, shortStart, startChange, startInput } from '../web/schedule.ts'
+import { formatDate } from '../web/dates.ts'
+import { editStart, incompleteStart, isStartError, shortStart, startChange, startInput } from '../web/schedule.ts'
 
 const summer = '2030-07-08T14:15'
 const winter = Date.parse('2030-01-05T07:00Z')
