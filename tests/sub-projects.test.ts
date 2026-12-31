@@ -427,7 +427,9 @@ test('the command', async (t) => {
   const archived = 'Sub-project Web: the orchestrator chat is archived or deleted in T3 Code, and'
   assert.equal((await run(CHAT, ['orchestrator'])).split('\n')[1], `${archived} its dispatcher works on`)
   board.t3.endThread('second', 'archived_at', false)
-  await run('web-d', ['dispatcher', 'hand-over'])
+  // The command refuses while a message to the dispatcher is on its way.
+  await waitFor('the note', () => board.row<{ state: string }>("SELECT state FROM messages WHERE news = 'notes'").state === 'sent')
+  assert.match(await run('web-d', ['dispatcher', 'hand-over']), /REPLACE/)
   board.t3.endThread('second', 'archived_at')
   assert.equal((await run(CHAT, ['orchestrator'])).split('\n')[1], `${archived} the board keeps its messages for the next dispatcher`)
 })
