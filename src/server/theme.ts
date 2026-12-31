@@ -9,7 +9,7 @@ import { LevelDbError, type LevelDbCode } from './leveldb.ts'
 import { readMacAppearance } from './mac.ts'
 import { getSettings, saveValue, savedValue } from './settings.ts'
 import { PALETTES, ROLES, type Palette } from './t3-palettes.ts'
-import { readDesktopTheme, readEnvironmentTheme, type Mode, type T3Theme } from './t3-theme.ts'
+import { isMode, readDesktopTheme, readEnvironmentTheme, type Mode, type T3Theme } from './t3-theme.ts'
 
 /** The looks of the board. The database has the last known theme of T3 Code, so nothing waits for T3 Code. */
 
@@ -50,15 +50,15 @@ function parseSavedTheme(text: string | null): SavedTheme | null {
   if (text === null) return null
   try {
     const { source, theme } = JSON.parse(text) as SavedTheme
-    const isMode = ['light', 'dark', 'system'].includes(theme.mode)
-    return isMode && isPalette(theme.light) && isPalette(theme.dark) ? { source, theme } : null
+    const isKnown = (source === 'desktop' || source === 'environment') && isMode(theme.mode)
+    return isKnown && isPalette(theme.light) && isPalette(theme.dark) ? { source, theme } : null
   } catch {
     return null
   }
 }
 
 function isPalette(palette: Palette): boolean {
-  return ROLES.every((role) => /^#[0-9a-f]{6}$/.test(palette[role]))
+  return ROLES.every((role) => typeof palette[role] === 'string' && /^#[0-9a-f]{6}$/.test(palette[role]))
 }
 
 export interface ThemeWatch {
@@ -67,7 +67,7 @@ export interface ThemeWatch {
 }
 
 /** Reads the theme of T3 Code and the appearance of the Mac after a change of their files. */
-export function createThemeWatch(app: App): ThemeWatch {
+export function createThemeWatch(app: App, readStorage = readDesktopTheme): ThemeWatch {
   let isChecking = false
   let lastSignature = ''
   let lastProblem: string | null = null
@@ -75,7 +75,7 @@ export function createThemeWatch(app: App): ThemeWatch {
   /** Null if there is no theme key. The code is only logged when it is new. */
   async function readDesktop(): Promise<{ theme: T3Theme | null; problem: LevelDbCode | null }> {
     try {
-      return { theme: await readDesktopTheme(app.config.t3DesktopStorage), problem: null }
+      return { theme: await readStorage(app.config.t3DesktopStorage), problem: null }
     } catch (error) {
       if (error instanceof LevelDbError) return { theme: null, problem: error.code }
       throw error
@@ -85,6 +85,14 @@ export function createThemeWatch(app: App): ThemeWatch {
   function report(problem: string | null): void {
     if (problem !== null && problem !== lastProblem) app.log('warn', 'theme.unreadable', { code: problem })
     lastProblem = problem
+  }
+
+  function reportUnknown(): void {
+    try {
+      report('unknown')
+    } catch {
+      // The log can fail too, for example if the disk is full.
+    }
   }
 
   async function readAll(): Promise<void> {
@@ -97,8 +105,9 @@ export function createThemeWatch(app: App): ThemeWatch {
     if ((await signatureOf(app.config)) !== signature) return
     report(problem)
     save(app, mac, theme, environment)
-    const isComplete = mac !== null && problem !== 'io' && problem !== 'missing'
-    if (isComplete) lastSignature = signature
+    // A missing file is an answer too, because the signature changes when it appears.
+    const isMacRead = mac !== null || (await isMissing(app.config.macPreferences))
+    if (isMacRead && problem !== 'io') lastSignature = signature
   }
 
   return {
@@ -108,7 +117,7 @@ export function createThemeWatch(app: App): ThemeWatch {
       try {
         await readAll()
       } catch {
-        report('unknown')
+        reportUnknown()
       } finally {
         isChecking = false
       }
@@ -148,6 +157,13 @@ async function signatureOf(config: Config): Promise<string> {
 
 async function namesIn(folder: string): Promise<string[]> {
   return (await readdir(folder).catch(() => [])).sort()
+}
+
+async function isMissing(path: string): Promise<boolean> {
+  return stat(path).then(
+    () => false,
+    (error: NodeJS.ErrnoException) => error.code === 'ENOENT',
+  )
 }
 
 async function describeFile(path: string): Promise<string> {

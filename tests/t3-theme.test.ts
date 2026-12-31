@@ -5,7 +5,7 @@ import { test, type TestContext } from 'node:test'
 import { contrast, parseColor, toHex } from '../src/server/colors.ts'
 import { LevelDbError } from '../src/server/leveldb.ts'
 import { deriveColors, PALETTES, rgb, ROLES } from '../src/server/t3-palettes.ts'
-import { readDesktopTheme, readEnvironmentTheme, type T3Theme } from '../src/server/t3-theme.ts'
+import { findOwnThemes, readDesktopTheme, readEnvironmentTheme, type T3Theme } from '../src/server/t3-theme.ts'
 import { temporaryFolder } from './harness.ts'
 import { storageKey, storedText, writeDesktop, writeStorage, type DesktopValues } from './leveldb-files.ts'
 
@@ -89,7 +89,16 @@ test('halves replace the theme for one appearance', async (t) => {
     [{ theme: 'iris', halves: { dark: 'deleted' } }, builtIn('light', 'iris')],
     [{ theme: 'iris', halves: { dark: 5, light: null } }, builtIn('light', 'iris')],
     [{ theme: 'iris', halves: { dark: 't3-grove' } }, builtIn('light', 'iris', 'grove')],
-    [{ theme: 'iris', halves: { dark: 't3-code' } }, builtIn('light', 'iris', 't3-code')],
+    [{ theme: 'iris', halves: { dark: 't3-chat-dark' } }, builtIn('light', 'iris', 't3-chat')],
+    // The stock look is no theme, so it cannot be a half.
+    ...['t3-code', 'system', 'light', 'dark'].map((dark): [DesktopValues, T3Theme] => [
+      { theme: 'iris', halves: { dark } },
+      builtIn('light', 'iris'),
+    ]),
+    [
+      { theme: 'iris', halves: { dark: 't3-code' }, ownThemes: [{ ...night, id: 't3-code' }] },
+      { mode: 'light', light: PALETTES.iris.light, dark: nightDark },
+    ],
     [
       { theme: 'night', halves: { light: 'grove' }, ownThemes: [night] },
       { mode: 'dark', light: PALETTES.grove.light, dark: nightDark },
@@ -119,12 +128,18 @@ test('own themes', async (t) => {
   assert.equal((await theme({ theme: 't3-code', ownThemes: [{ ...night, id: 't3-code' }] }))!.dark.canvas, '#101010')
   assert.deepEqual(await theme({ theme: 'iris', ownThemes: [{ ...night, id: 'iris' }] }), builtIn('light', 'iris'))
 
+  for (const variants of [{}, { dark: {} }, { dark: { canvas: '#333333' } }, { dark: 5 }]) {
+    const one = await theme({ theme: 'night', ownThemes: [{ ...night, variants }] })
+    assert.deepEqual(one, { mode: 'dark', light: nightDark, dark: nightDark }, JSON.stringify(variants))
+  }
+
   const invalid: Record<string, unknown>[] = [
     { id: 'Night' }, { id: 'a'.repeat(49) }, { id: '../night' }, { id: 'system' }, { id: 't3-iris' }, { id: 5 },
     { label: '' }, { label: 'x'.repeat(49) }, { label: 5 }, { label: undefined },
     { appearance: 'system' }, { appearance: undefined },
     { colors: undefined }, { colors: [] }, { colors: null },
-    { variants: {} }, { variants: { dark: {} } }, { variants: { light: [] } }, { variants: { light: {}, blue: {} } }, { variants: [] },
+    { variants: { light: [] } }, { variants: { light: null } }, { variants: { light: {}, blue: {} } }, { variants: { blue: {} } },
+    { variants: [] },
   ]
   for (const change of invalid) {
     const item = { ...night, ...change }
@@ -135,6 +150,20 @@ test('own themes', async (t) => {
   for (const ownThemes of ['[', {}, null, 'text', [null, 5, 'night', []]]) {
     assert.deepEqual(await theme({ theme: 'night', ownThemes }), builtIn('system', 't3-code'))
   }
+})
+
+test('only the first valid own theme with an id is converted', () => {
+  let converted = 0
+  const counted = (theme: object) => ({
+    ...theme,
+    get colors() {
+      converted++
+      return night.colors
+    },
+  })
+  const list = [null, { ...night, label: '' }, night, ...Array(1000).fill(counted(night)), both, counted(both)]
+  assert.deepEqual(findOwnThemes(list, ['both', 'night', 'night', 'gone']).map(({ id }) => id), ['both', 'night'])
+  assert.equal(converted, 0)
 })
 
 test('the encodings and the size of a stored value', async (t) => {
@@ -226,6 +255,8 @@ test('the default theme of the environment', async (t) => {
     'no json': '{',
     'a list': [file],
     'no color': { name: 'x', appearance: 'dark', colors: { text: 'red' } },
+    'only a canvas that is not opaque': { name: 'x', appearance: 'dark', colors: { canvas: '#10182080' } },
+    'only such a canvas in the variant': { name: 'x', appearance: 'dark', variants: { light: { canvas: '#10182080' } } },
     'no appearance': { ...file, appearance: undefined },
     'no name': { ...file, name: undefined },
     'too large': { ...file, css: 'x'.repeat(1024 * 1024) },
