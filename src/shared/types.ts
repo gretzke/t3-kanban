@@ -65,6 +65,7 @@ export const LIMITS = {
   startsPerDay: 500,
   checkLimitMinutes: 10,
   workerLimitMinutes: 120,
+  endMinutes: 525_600,
   /** More than a ticket can have, because the form lets the user add more. */
   draftTags: 1000,
   draftFiles: 1000,
@@ -333,7 +334,11 @@ export interface StandingContent {
   maxStartsPerDay: number
   checkLimitMinutes: number
   workerLimitMinutes: number
+  end: StandingEnd | null
 }
+
+/** When a task ends by itself. The minutes count from the start of the user. */
+export type StandingEnd = { kind: 'after'; minutes: number } | { kind: 'at'; at: string }
 
 export type StandingCheck = { kind: 'script'; script: string } | PrCheck
 
@@ -403,8 +408,13 @@ export interface StandingSummary {
   /** Why an active task does not run a worker, although there can be news. */
   waitsFor: 'usage_limit' | 'daily_limit' | null
   lastCheckAt: string | null
-  /** Null if the task is not active. */
+  /** Null if the task is not active, or if its end comes before the next check. */
   nextCheckAt: string | null
+  /** The end that the last start of the user set, also of a task that ended. Null without an end. */
+  endsAt: string | null
+  /** Active, and the end has passed. Only a last worker is left. */
+  isEnding: boolean
+  endedByTime: boolean
   /** The last failure. Null after a good run. */
   error: string | null
   /** The newest 3, without the outcome nothing. */
@@ -659,6 +669,8 @@ export interface EditStandingBody extends Partial<StandingContent> {
 /** POST /api/standing/:key/start. The version that the user saw. */
 export interface StartStandingBody {
   version: number
+  /** The page shows the end of a task. A version with an end needs it. */
+  showsEnd?: boolean
 }
 
 /** POST /api/standing/:key/pause and /agent/standing/:key/pause */

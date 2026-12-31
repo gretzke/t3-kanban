@@ -67,6 +67,12 @@ export function hasOffset(text: string): boolean {
   return /(Z|[+-]\d\d:\d\d)$/.test(text)
 }
 
+/** For example 1 d, 36 h or 90 min. */
+export function lengthText(minutes: number): string {
+  if (minutes % 1440 === 0) return `${minutes / 1440} d`
+  return minutes % 60 === 0 ? `${minutes / 60} h` : `${minutes} min`
+}
+
 /** The local day, for example 2030-01-04. */
 export function dayOf(time: Date): string {
   return localTime(time).slice(0, 10)

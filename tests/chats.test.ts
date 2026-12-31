@@ -95,9 +95,9 @@ test('a settled background agent that is the orchestrator chat still counts', as
   assert.equal((await board.state()).projects.find(({ id }) => id === DEMO)!.orchestrator!.id, 'child')
 })
 
-test('the update of a database of version 11: the order, the chats, and the other columns of a thread', async (t) => {
+test('the update of a database of version 12: the order, the chats, and the other columns of a thread', async (t) => {
   const home = temporaryFolder(t)
-  const old = await openDatabase(home, MIGRATIONS.slice(0, 11))
+  const old = await openDatabase(home, MIGRATIONS.slice(0, 12))
   const time = '2030-01-04T12:00:00.000Z'
   for (const [id, chat, usedAt] of [['known', 'chat-1', time], ['new', 'chat-2', null], ['none', null, null]] as const) {
     old.run(

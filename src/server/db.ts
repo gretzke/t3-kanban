@@ -452,6 +452,11 @@ export const MIGRATIONS = [
     ELSE 0 END;
   `,
   `
+  -- When the approved version ends. Set only by the start of the user.
+  ALTER TABLE standing_tasks ADD COLUMN ends_at TEXT;
+  ALTER TABLE standing_tasks ADD COLUMN ended_by_time INTEGER NOT NULL DEFAULT 0 CHECK (ended_by_time IN (0, 1));
+  `,
+  `
   ALTER TABLE projects ADD COLUMN last_opened_at TEXT;
   -- A useful order until the user opened the projects.
   UPDATE projects SET last_opened_at = last_used_at;

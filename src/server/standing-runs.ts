@@ -12,7 +12,18 @@ import { endStandingLimits, notifyStandingFailed, notifyStandingLimit } from './
 import { addTicketItem } from './outbox.ts'
 import { refreshProjects } from './projects.ts'
 import { answerOf, askStandingQuestion, optionsOf, questionByNumber } from './questions.ts'
-import { pause, readyContent, reportStanding, standingById, standingKey, startsOfDay, type StandingRow } from './standing.ts'
+import {
+  endByTime,
+  endChecks,
+  hasReachedEnd,
+  pause,
+  readyContent,
+  reportStanding,
+  standingById,
+  standingKey,
+  startsOfDay,
+  type StandingRow,
+} from './standing.ts'
 import { createTicket, ticketByKey } from './tickets.ts'
 import {
   declaredPriorities,
@@ -66,6 +77,8 @@ interface Run {
   rowId: number | null
   checkState: Uint8Array | null
   news: NewsRow[]
+  /** The end of the task, if this is its last worker. */
+  lastEnd: string | null
 }
 
 interface NewsRow {
@@ -91,6 +104,7 @@ export function createStandingRunner(app: App, clock: () => Date = () => new Dat
     if (isStopped) return
     try {
       endHolds(app, time)
+      endTasks(app, time)
       endStandingLimits(app, dayOf(time))
       const tasks = activeTasks(app).filter(({ id, run_ref }) => run_ref === null && !places.has(id))
       for (const task of tasks) tellDayLimit(app, task, time)
@@ -233,6 +247,7 @@ const hasPassed = (at: string | null, time: Date): boolean => at === null || at 
 
 function isCheckDue(task: ActiveTask, time: Date): boolean {
   const { retry_at, next_check_at, news_bytes } = task
+  if (hasReachedEnd(task, time.toISOString())) return false
   return hasPassed(retry_at, time) && next_check_at !== null && hasPassed(next_check_at, time) && news_bytes <= MAX_NEWS_BYTES
 }
 
@@ -281,6 +296,28 @@ function endHolds(app: App, time: Date): void {
   })
 }
 
+/** Ends each task whose end has passed. One that still runs, or that has news for a last worker, ends later. */
+function endTasks(app: App, time: Date): void {
+  const over = app.db
+    .all<Pick<StandingRow, 'id' | 'run_ref' | 'next_check_at'> & { has_last_worker: number }>(
+      `SELECT t.id, t.run_ref, t.next_check_at, t.state = 'active' AND p.hidden = 0
+           AND EXISTS (SELECT 1 FROM standing_news WHERE standing_id = t.id) AS has_last_worker
+       FROM standing_tasks t JOIN projects p ON p.id = t.project_id
+       WHERE t.state IN ('active', 'paused') AND t.ends_at <= ?`,
+      time.toISOString(),
+    )
+    .map((task) => ({ ...task, isDone: task.run_ref === null && task.has_last_worker === 0 }))
+    // Without a next check the board already shows the end.
+    .filter(({ isDone, next_check_at }) => isDone || next_check_at !== null)
+  if (over.length === 0) return
+  app.db.tx(() => {
+    for (const { id, isDone } of over) {
+      if (isDone) endByTime(app, id)
+      else endChecks(app, id)
+    }
+  })
+}
+
 /* The start of a command */
 
 /** So that a project that was archived a moment ago starts nothing. Returns false after an error. */
@@ -298,8 +335,8 @@ function updateProjects(app: App): boolean {
 function begin(app: App, id: number, kind: Kind, time: Date): Run | null {
   return app.db.tx(() => {
     const ready = readyContent(app, id)
-    const { run_ref, check_state } = standingById(app, id)
-    if (!ready || run_ref !== null || !isDue(app, id, kind, time)) return null
+    const task = standingById(app, id)
+    if (!ready || task.run_ref !== null || !isDue(app, id, kind, time)) return null
     const run: Run = {
       ...ready,
       id,
@@ -307,8 +344,9 @@ function begin(app: App, id: number, kind: Kind, time: Date): Run | null {
       ref: newRunReference(),
       startedAt: time.toISOString(),
       rowId: null,
-      checkState: check_state,
+      checkState: task.check_state,
       news: [],
+      lastEnd: kind === 'worker' && isLastWorker(task, time) ? task.ends_at : null,
     }
     app.db.run(
       'UPDATE standing_tasks SET run_ref = ?, run_group = NULL, run_started_at = ? WHERE id = ?',
@@ -323,6 +361,13 @@ function begin(app: App, id: number, kind: Kind, time: Date): Run | null {
     reportStanding(app, id)
     return run
   })
+}
+
+/** No check comes after it. Before the end an answer or an order can still start another one. */
+function isLastWorker(task: StandingRow, time: Date): boolean {
+  const { ends_at, next_check_at } = task
+  if (ends_at === null) return false
+  return hasReachedEnd(task, time.toISOString()) || next_check_at === null || hasReachedEnd(task, next_check_at)
 }
 
 function insertRun(app: App, { id, version, kind, startedAt }: Run): number {
@@ -380,21 +425,20 @@ function prCheckFile(): string {
 }
 
 /** The data goes only to the standard input. */
-function startWorker(app: App, { ref, content, news }: Run, folder: string): RunningCommand {
+function startWorker(app: App, { ref, content, news, lastEnd }: Run, folder: string): RunningCommand {
   return runCommand({
     ref,
     argv: workerArguments(content),
     env: content.env,
     folder,
-    input: workerPrompt(inputOf(app, content.instructions, news)),
+    input: workerPrompt({ ...newsOf(app, news), instructions: content.instructions, lastEnd }),
     limitMs: content.workerLimitMinutes * MINUTE_MS,
     maxOutputBytes: MAX_WORKER_BYTES,
   })
 }
 
-function inputOf(app: App, instructions: string, news: NewsRow[]): WorkerInput {
+function newsOf(app: App, news: NewsRow[]): Pick<WorkerInput, 'checks' | 'answers'> {
   return {
-    instructions,
     checks: news
       .filter(({ question_number }) => question_number === null)
       .map(({ created_at, body }) => ({ at: created_at, output: body })),
@@ -486,6 +530,8 @@ function saveCheck(app: App, run: Run, result: CommandResult, time: Date): void 
       after(time, run.content.intervalMinutes * MINUTE_MS),
       run.id,
     )
+    // In the same transaction, so that the board reports the end once.
+    if (hasReachedEnd(standingById(app, run.id), time.toISOString())) endChecks(app, run.id)
     if (end.news !== '') {
       app.db.run(
         'INSERT INTO standing_news (standing_id, body, created_at) VALUES (?, ?, ?)',
@@ -585,7 +631,7 @@ function applyEnd(app: App, run: Run, end: WorkerEnd, time: Date): RunEnd {
   if (end.kind === 'result') {
     for (const { id } of run.news) app.db.run('DELETE FROM standing_news WHERE id = ?', id)
     endFailures(app, run.id)
-    return { denied, tokens, ...applyResult(app, run, end.result) }
+    return { denied, tokens, ...applyResult(app, run, end.result, time) }
   }
   const { error } = end
   if (end.kind === 'limited') {
@@ -597,7 +643,7 @@ function applyEnd(app: App, run: Run, end: WorkerEnd, time: Date): RunEnd {
   return { denied, tokens, outcome, error }
 }
 
-function applyResult(app: App, run: Run, result: WorkerResult): RunEnd {
+function applyResult(app: App, run: Run, result: WorkerResult, time: Date): RunEnd {
   const { log } = result
   const task = standingById(app, run.id)
   if (result.result === 'ticket') {
@@ -621,7 +667,7 @@ function applyResult(app: App, run: Run, result: WorkerResult): RunEnd {
   }
   if (result.result === 'question') {
     // No worker would read the answer.
-    if (task.state === 'ended') {
+    if (task.state === 'ended' || hasReachedEnd(task, time.toISOString())) {
       return { outcome: 'question', log: cutToLine(`${log} Question: ${result.question.question}`, MAX_ENDED_LOG) }
     }
     const question = { ...result.question, ticketKey: null, blocking: false, mediaIds: [] }
@@ -659,8 +705,10 @@ function countFailure(
     run.id,
   )
   if (minutes === undefined && task.state === 'active') {
-    pause(app, run.id, 'board', 'failures')
-    notifyStandingFailed(app, { ...task, name: run.content.name }, rowId, failures)
+    const isOver = hasReachedEnd(task, time.toISOString())
+    if (isOver) endByTime(app, run.id)
+    else pause(app, run.id, 'board', 'failures')
+    notifyStandingFailed(app, { ...task, name: run.content.name }, rowId, failures, isOver ? 'Ended' : 'Paused')
   }
   return 'failed'
 }

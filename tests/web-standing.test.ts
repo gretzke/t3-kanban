@@ -1,11 +1,19 @@
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import { decodeHTMLStrict } from 'entities'
 import { h } from 'preact'
 import { render } from 'preact-render-to-string'
 import assert from 'node:assert/strict'
-import { STANDING_DEFAULTS, type StandingContent, type StandingDetail } from '../src/shared/types.ts'
+import {
+  STANDING_DEFAULTS,
+  type StandingContent,
+  type StandingDetail,
+  type StandingEnd,
+  type StandingRun,
+} from '../src/shared/types.ts'
 import { api, Failure } from '../web/api.ts'
+import { formatDate } from '../web/dates.ts'
 import { routePath } from '../web/logic.ts'
+import { startInput } from '../web/schedule.ts'
 import {
   InstructionSource,
   approve,
@@ -13,7 +21,11 @@ import {
   diffLines,
   editBody,
   editFields,
+  endError,
+  hasPastEnd,
+  mostOf,
   needsReview,
+  outcome,
   readStandingDraft,
   standingState,
   standingReview,
@@ -29,6 +41,7 @@ const content: StandingContent = {
   workerCommand: ['demo', '--model', '{model}'],
   env: { REGION: 'west' },
   model: 'small',
+  end: null,
 }
 
 test('the board separates standing tasks and tickets with the same key', () => {
@@ -45,6 +58,7 @@ test('the state says why a worker waits and identifies decisions', () => {
     running: null,
     heldUntil: null,
     waitsFor: null,
+    isEnding: false,
   }
   const paused = { ...base, state: 'paused' as const }
   assert.equal(standingState(base), 'Active')
@@ -53,6 +67,11 @@ test('the state says why a worker waits and identifies decisions', () => {
   assert.equal(standingState({ ...base, heldUntil: '2035-10-10' }), 'Worker paused')
   assert.equal(standingState({ ...base, waitsFor: 'usage_limit' }), 'Usage limit')
   assert.equal(standingState({ ...base, waitsFor: 'daily_limit' }), 'Daily limit')
+  const ending = { ...base, isEnding: true }
+  assert.equal(standingState(ending), 'Ending')
+  assert.equal(standingState({ ...ending, running: 'worker' }), 'Worker running')
+  assert.equal(standingState({ ...ending, heldUntil: '2035-10-10' }), 'Worker paused')
+  assert.equal(standingState({ ...ending, waitsFor: 'daily_limit' }), 'Daily limit')
   assert.equal(standingState({ ...paused, pausedBy: 'human' }), 'Paused')
   assert.equal(standingState({ ...paused, pausedBy: 'agent' }), 'Paused by agent')
   assert.equal(standingState({ ...base, state: 'ended' }), 'Ended')
@@ -61,6 +80,13 @@ test('the state says why a worker waits and identifies decisions', () => {
   const failed = { ...paused, pauseReason: 'failures' as const, pausedBy: 'board' as const }
   assert.deepEqual([draft, changed, failed].map(standingState), ['Draft', 'Changed', 'Paused after failures'])
   assert.deepEqual([base, paused, draft, changed, failed].map(needsReview), [false, false, true, true, true])
+})
+
+test('a question that only the log has was not asked', () => {
+  const run = { outcome: 'question', questionKey: null } as StandingRun
+  assert.equal(outcome(run), 'Question logged')
+  assert.equal(outcome({ ...run, questionKey: 'Q-1' }), 'Question asked')
+  assert.equal(outcome({ ...run, outcome: 'done' }), 'Done')
 })
 
 test('a change shows every field, including argument boundaries and embedded newlines', () => {
@@ -233,6 +259,134 @@ test('old drafts keep their fields and use only a check from the same version', 
   }
 })
 
+const at = '2035-10-10T08:00:00.000Z'
+const withEnd = (end: StandingEnd | null) => ({ version: 2, content: { ...content, end } })
+
+test('the review and the comparison show the end', () => {
+  const shown = (end: StandingEnd | null) => values(withEnd(end).content).End
+  assert.deepEqual(shown(null), ['None'])
+  assert.deepEqual(shown({ kind: 'after', minutes: 1440 }), ['1 d after Start'])
+  assert.deepEqual(shown({ kind: 'after', minutes: 90 }), ['90 min after Start'])
+  assert.deepEqual(shown({ kind: 'at', at }), [formatDate(new Date(at), 'exact')])
+  const next = withEnd({ kind: 'after', minutes: 2160 }).content
+  assert.deepEqual(changes(content, next), [
+    {
+      field: 'End',
+      lines: [
+        { added: false, number: 1, text: 'None' },
+        { added: true, number: 1, text: '36 h after Start' },
+      ],
+    },
+  ])
+})
+
+test('the form keeps an end that the user does not change', () => {
+  const ends: (StandingEnd | null)[] = [
+    null,
+    ...[1, 90, 120, 1440, 525_600].map((minutes) => ({ kind: 'after' as const, minutes })),
+    { kind: 'at', at },
+    // The form shows only minutes in the local time.
+    { kind: 'at', at: '2035-10-10T08:00:12.000Z' },
+    { kind: 'at', at: '2035-10-28T00:30:00.000Z' },
+    { kind: 'at', at: '2035-10-28T01:30:00.000Z' },
+    { kind: 'at', at: '2020-10-10T08:00:00.000Z' },
+  ]
+  for (const end of ends) {
+    const task = withEnd(end)
+    const draft = readStandingDraft(JSON.stringify(editFields(task)), task)!
+    assert.deepEqual(editBody(draft).end, end)
+    assert.equal(endError(draft.end!), '')
+  }
+  const shown = (minutes: number) => {
+    const { count, unit } = editFields(withEnd({ kind: 'after', minutes })).end!
+    return [count, unit]
+  }
+  assert.deepEqual([90, 120, 1440].map(shown), [
+    ['90', 'min'],
+    ['2', 'h'],
+    ['1', 'd'],
+  ])
+})
+
+test('the form sends a changed end and refuses one in the past', () => {
+  const draft = editFields(withEnd({ kind: 'at', at }))
+  const end = draft.end!
+  const bodyOf = (fields: Partial<typeof end>) => editBody({ ...draft, end: { ...end, ...fields } }).end
+  assert.equal(bodyOf({ kind: 'none' }), null)
+  assert.deepEqual(bodyOf({ kind: 'after', count: '3', unit: 'd' }), { kind: 'after', minutes: 4320 })
+  const later = '2036-01-04T10:00:00.000Z'
+  assert.deepEqual(bodyOf({ at: startInput(later) }), { kind: 'at', at: later })
+  assert.equal(endError({ ...end, at: '2020-01-04T10:00' }), 'The end must be in the future.')
+  assert.equal(endError({ ...end, at: '2035-02-30T10:00' }), 'This time does not exist. Check the date and the clock change.')
+  assert.equal(endError({ ...end, kind: 'none', at: '2020-01-04T10:00' }), '')
+  assert.deepEqual([mostOf('min'), mostOf('h'), mostOf('d')], [525_600, 8760, 365])
+})
+
+test('a draft holds the end, and an old one takes it only from the same version', () => {
+  const task = withEnd({ kind: 'after', minutes: 60 })
+  const { end, ...old } = editFields(task)
+  const partial = { ...old, end: { ...end!, kind: 'at' as const, at: '' } }
+  assert.deepEqual(readStandingDraft(JSON.stringify(partial), task), partial)
+  assert.deepEqual(readStandingDraft(JSON.stringify(old), task)!.end, end)
+  const other = readStandingDraft(JSON.stringify(old), { ...task, version: 3 })!
+  assert.equal(other.end, null)
+  assert.ok(!('end' in editBody(other)))
+  for (const wrong of ['none', { ...end, kind: 'soon' }, { ...end, unit: 'w' }, { ...end, count: 1 }, { ...end, stored: {} }])
+    assert.equal(readStandingDraft(JSON.stringify({ ...old, end: wrong }), task), null)
+})
+
+function restoreZone(t: TestContext): void {
+  const { TZ } = process.env
+  t.after(() => {
+    if (TZ === undefined) delete process.env.TZ
+    else process.env.TZ = TZ
+  })
+}
+
+test('a draft from another time zone shows the time that it sends', (t) => {
+  restoreZone(t)
+  // The second 01:30 of the night, which its text alone does not tell.
+  const exact = '2035-11-04T06:30:00.000Z'
+  const task = withEnd({ kind: 'at', at: exact })
+  process.env.TZ = 'America/New_York'
+  const saved = editFields(task)
+  assert.equal(saved.end!.at, '2035-11-04T01:30')
+  process.env.TZ = 'Asia/Kolkata'
+  const restored = readStandingDraft(JSON.stringify(saved), task)!
+  assert.equal(restored.end!.at, '2035-11-04T12:00')
+  assert.deepEqual(editBody(restored).end, { kind: 'at', at: exact })
+  const hidden = readStandingDraft(JSON.stringify({ ...saved, end: { ...saved.end!, kind: 'none' } }), task)!
+  assert.deepEqual([hidden.end!.kind, hidden.end!.at], ['none', '2035-11-04T12:00'])
+  process.env.TZ = 'America/New_York'
+  assert.deepEqual(readStandingDraft(JSON.stringify(restored), task), saved)
+})
+
+test('a changed date of a draft stays as typed in another time zone', (t) => {
+  restoreZone(t)
+  const task = withEnd({ kind: 'at', at })
+  process.env.TZ = 'UTC'
+  const saved = editFields(task)
+  const typed = { ...saved, end: { ...saved.end!, at: '2035-10-10T13:30' } }
+  assert.deepEqual(readStandingDraft(JSON.stringify(typed), task), typed)
+  process.env.TZ = 'Asia/Kolkata'
+  const restored = readStandingDraft(JSON.stringify(typed), task)!
+  assert.equal(restored.end!.at, '2035-10-10T13:30')
+  // The old text now means another time.
+  const again = { ...restored, end: { ...restored.end!, at: '2035-10-10T08:00' } }
+  assert.deepEqual(editBody(again).end, { kind: 'at', at: '2035-10-10T02:30:00.000Z' })
+  // In India the typed text was also the one of the stored time.
+  process.env.TZ = 'UTC'
+  assert.equal(readStandingDraft(JSON.stringify(restored), task)!.end!.at, '2035-10-10T13:30')
+})
+
+test('a version whose date has passed cannot start', () => {
+  const past = (end: StandingEnd | null) => hasPastEnd(withEnd(end).content, Date.parse(at))
+  assert.deepEqual(
+    [null, { kind: 'after' as const, minutes: 1 }, { kind: 'at' as const, at }, { kind: 'at' as const, at: '2035-10-10T08:01:00.000Z' }].map(past),
+    [false, false, true, false],
+  )
+})
+
 test('line changes keep their position around duplicate lines and large replacements', () => {
   assert.deepEqual(diffLines(['a', 'b', 'b', 'c'], ['x', 'a', 'b', 'c', 'y']), [
     { added: true, number: 1, text: 'x' },
@@ -271,10 +425,12 @@ test('approval shows the full instruction source including link definitions and 
   assert.doesNotMatch(render(h(InstructionSource, { text: '<img>' })), /<img>/)
 })
 
+const refusal = (message: string) => new Failure(409, { error: { code: 'conflict', message } })
+
 test('start sends the displayed version and keeps it under review on conflict', async (t) => {
   const review = { key: 'S-1', version: 6, content } as StandingDetail
   const post = t.mock.method(api, 'startStanding', async () => {
-    throw new Failure(409)
+    throw refusal('S-1 has a newer version. Read it before you start it.')
   })
   assert.deepEqual(await approve(review), { task: review, conflict: true })
   assert.deepEqual(
@@ -285,6 +441,28 @@ test('start sends the displayed version and keeps it under review on conflict', 
     throw new Failure(500)
   })
   await assert.rejects(approve(review), Failure)
+  // Only a newer version locks the page.
+  const text = 'The end of S-1 is in the past. Change it first.'
+  post.mock.mockImplementation(async () => {
+    throw refusal(text)
+  })
+  await assert.rejects(approve(review), new Failure(409, { error: { code: 'conflict', message: text } }))
+})
+
+test('the page says that it shows the end', async (t) => {
+  const fetched = t.mock.method(globalThis, 'fetch', async () => Response.json({}))
+  await api.startStanding('S-1', 6)
+  const [, init] = fetched.mock.calls[0]!.arguments as unknown as [string, RequestInit]
+  assert.deepEqual(JSON.parse(init.body as string), { version: 6, showsEnd: true })
+})
+
+test('a task that is ending can only end', () => {
+  const live = { key: 'S-1', version: 1, state: 'active', isEnding: true, heldUntil: at, content } as StandingDetail
+  const review = standingReview(live, { reviewed: live, conflict: false, editor: { key: 'S-1', version: 1 } })
+  assert.ok(review.ending && review.canEnd)
+  assert.ok(!review.editing && !review.canOpen && !review.canStart && !review.canSave(1) && !review.canTakePause)
+  const ended = standingReview({ ...live, state: 'ended', isEnding: false }, { reviewed: live, conflict: false, editor: null })
+  assert.ok(ended.ended && !ended.ending && !ended.canEnd)
 })
 
 test('only the version under review can start or open an editor', () => {

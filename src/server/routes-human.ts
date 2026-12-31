@@ -7,6 +7,7 @@ import { badRequest, notFound } from './errors.ts'
 import type { Events } from './events.ts'
 import { created, noContent, ok, route, type Call, type Route } from './http.ts'
 import {
+  booleanField,
   clientIdField,
   deleteOptions,
   docVersion,
@@ -197,9 +198,10 @@ export function humanRoutes(app: App, events: Events, push: Push): Route[] {
       ok(editStanding(app, HUMAN, params[0]!, standingChanges(await body()))),
     ),
     // The only way to approve a version of a standing task.
-    route('POST', '/api/standing/:key/start', async ({ params, body }) =>
-      ok(startStanding(app, HUMAN, params[0]!, versionField(await body(), 'version'))),
-    ),
+    route('POST', '/api/standing/:key/start', async ({ params, body }) => {
+      const fields = await body()
+      return ok(startStanding(app, HUMAN, params[0]!, versionField(fields, 'version'), booleanField(fields, 'showsEnd')))
+    }),
     route('POST', '/api/standing/:key/pause', async ({ params, body }) =>
       ok(pauseStanding(app, HUMAN, params[0]!, timeField(await body(), 'until'))),
     ),

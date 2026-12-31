@@ -352,7 +352,7 @@ test('the push of a standing task', async (t) => {
   push.subscribe(HUMAN, PUBLIC, phone.body())
   const name = 'x'.repeat(100)
   createStanding(app, AGENT, DEMO, { name, instructions: 'SECRET', check: { kind: 'script', script: 'SECRET' } })
-  notifyStandingFailed(app, { id: 1, project_id: DEMO, name }, 7, 3)
+  notifyStandingFailed(app, { id: 1, project_id: DEMO, name }, 7, 3, 'Paused')
   notifyStandingLimit(app, { id: 1, project_id: DEMO, name }, 20, '2030-01-04')
   notifyStandingLimit(app, { id: 1, project_id: DEMO, name }, 20, '2030-01-04')
   push.pump()

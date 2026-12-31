@@ -424,7 +424,7 @@ function standing(player: Player, projectId: string, story: StandingStory): () =
     })
     id = Number(key.slice(2))
   })
-  player.at(story.ago - 5, () => startStanding(app, HUMAN, `S-${id}`, 1))
+  player.at(story.ago - 5, () => startStanding(app, HUMAN, `S-${id}`, 1, true))
   for (const { ago, ...run } of story.runs) player.at(ago, () => addRun(player, id, run))
   player.at(story.checkedAgo, () =>
     app.db.run(

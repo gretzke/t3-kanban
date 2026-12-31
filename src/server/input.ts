@@ -13,6 +13,7 @@ import {
   type SaveDraftBody,
   type StandingBody,
   type StandingCheck,
+  type StandingEnd,
   type Status,
 } from '../shared/types.ts'
 import { environmentProblem } from './config.ts'
@@ -242,6 +243,7 @@ export function standingChanges(fields: Fields): EditStandingBody {
   for (const [name, max] of Object.entries(numbers) as [keyof typeof numbers, number][]) {
     if (fields[name] !== undefined) changes[name] = countField(fields, name, max)
   }
+  if (fields.end !== undefined) changes.end = endField(fields)
   if (fields.baseVersion !== undefined) changes.baseVersion = versionField(fields, 'baseVersion')
   checkVisible(changes)
   return changes
@@ -256,7 +258,7 @@ const HIDDEN = /(?![\u200D\uFE00-\uFE0F])\p{Default_Ignorable_Code_Point}|\r(?!\
 /** The user approves what the screen shows, so no text can look different from what runs. */
 function checkVisible(changes: EditStandingBody): void {
   for (const [name, value] of Object.entries(changes)) {
-    const texts = typeof value === 'string' ? [value] : Object.entries(value).flat()
+    const texts = typeof value === 'string' ? [value] : Object.entries(value ?? {}).flat()
     for (const text of texts) {
       const [hidden] = HIDDEN.exec(String(text)) ?? []
       if (hidden === undefined) continue
@@ -311,6 +313,15 @@ function prCheck(fields: Fields): PrCheck {
     events: PR_EVENTS.filter((event) => events.includes(event)),
     withBots: booleanField(fields, 'withBots'),
   }
+}
+
+function endField(fields: Fields): StandingEnd | null {
+  const end = fields.end as Fields | null
+  if (end === null) return null
+  if (end.kind === 'after') return { kind: 'after', minutes: countField(end, 'minutes', LIMITS.endMinutes) }
+  const at = end.kind === 'at' ? timeField(end, 'at') : undefined
+  if (at === undefined) throw badRequest('"end" must be null, or have the kind "after" or "at"')
+  return { kind: 'at', at }
 }
 
 function commandField(fields: Fields): string[] {

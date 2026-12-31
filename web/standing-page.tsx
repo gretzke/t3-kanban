@@ -12,6 +12,7 @@ import {
   standingReview,
   changes,
   editBody,
+  hasPastEnd,
   outcome,
   values,
   type StandingDraft,
@@ -107,7 +108,7 @@ function Settings({ content }: { content: StandingContent }) {
     <section class="task-settings">
       <h2>Checks and limits</h2>
       <dl>
-        {(['Check interval', 'Starts per day', 'Check time limit', 'Worker time limit', 'Model'] as const).map(
+        {(['Check interval', 'Starts per day', 'Check time limit', 'Worker time limit', 'End', 'Model'] as const).map(
           (field) => (
             <div>
               <dt>{field}</dt>
@@ -232,17 +233,17 @@ export function StandingPage({ live }: { live: StandingDetail }) {
   const [message, setMessage] = useState('')
   const [dialog, setDialog] = useState<'end' | 'hold' | null>(null)
   const title = useRef<HTMLHeadingElement>(null)
-  const { task, ended, stale, editing, canOpen, canStart, canSave, canTakePause } = standingReview(live, {
+  const { task, ended, ending, stale, editing, canEnd, canOpen, canStart, canSave, canTakePause } = standingReview(live, {
     reviewed,
     conflict,
     editor,
   })
   const { key, content } = task
   useLayoutEffect(() => {
-    if (stale || ended || (live.state !== 'active' && dialog === 'hold')) setDialog(null)
-  }, [stale, ended, live.state, dialog])
+    if (stale || ended || ((ending || live.state !== 'active') && dialog === 'hold')) setDialog(null)
+  }, [stale, ended, ending, live.state, dialog])
   const active = task.state === 'active'
-  const locked = busy || !canOpen
+  const locked = busy || !canEnd
   const showRuns = task.runs.length > 0 || active || !!task.lastCheckAt
   const monitor = showRuns && !task.needsApproval
   const phone = useMediaQuery('(max-width: 849px)')
@@ -270,7 +271,8 @@ export function StandingPage({ live }: { live: StandingDetail }) {
   }
 
   async function submit(action: 'run' | 'pause' | 'end' | 'start' | 'save', draft?: StandingDraft, until?: string) {
-    if (busy || (draft ? !canSave(draft.baseVersion) : action === 'start' ? !canStart : !canOpen)) return
+    const isAllowed = { start: canStart, end: canEnd, run: canOpen, pause: canOpen, save: false }[action]
+    if (busy || !(draft ? canSave(draft.baseVersion) : isAllowed)) return
     setDialog(null)
     setBusy(true)
     setMessage('')
@@ -287,6 +289,7 @@ export function StandingPage({ live }: { live: StandingDetail }) {
       }
       let notice = ''
       if (action === 'start') {
+        if (hasPastEnd(result.content)) throw new Error('The end is in the past. Change it first.')
         const approval = await approve(result)
         if (approval.conflict) {
           if (path.peek() === route) {
@@ -320,11 +323,13 @@ export function StandingPage({ live }: { live: StandingDetail }) {
         to="/"
         onBack={editing && !ended ? () => edit(false) : undefined}
       >
+        {canEnd && (
+          <button class="error" disabled={busy} onClick={() => setDialog('end')}>
+            End
+          </button>
+        )}
         {canOpen && (
           <>
-            <button class="error" disabled={busy} onClick={() => setDialog('end')}>
-              End
-            </button>
             <button disabled={busy} onClick={() => edit(true)}>
               Change
             </button>
@@ -399,6 +404,12 @@ export function StandingPage({ live }: { live: StandingDetail }) {
                 {task.name}
               </h1>
               {task.heldUntil && <p>Worker paused until {shortStart(task.heldUntil, new Date())}</p>}
+              {task.endsAt && (!ended || task.endedByTime) && (
+                <p>
+                  {task.endedByTime ? 'Ended by time, ' : 'Ends '}
+                  {shortStart(task.endsAt, new Date())}
+                </p>
+              )}
               {task.error && task.runs[0]?.error !== task.error && <p class="error">{task.error}</p>}
               {canTakePause && (
                 <div class="task-buttons">
