@@ -353,6 +353,30 @@ export const MIGRATIONS = [
   ALTER TABLE questions ADD COLUMN standing_id INTEGER REFERENCES standing_tasks(id);
   ALTER TABLE notifications ADD COLUMN standing_id INTEGER REFERENCES standing_tasks(id);
   `,
+  `
+  ALTER TABLE projects ADD COLUMN dispatcher_thread_id TEXT;
+  -- Each thread that is or was the dispatcher of a project.
+  CREATE TABLE dispatchers (
+    thread_id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id),
+    -- The threads between the orchestrator chat and the dispatcher.
+    buffers_json TEXT NOT NULL,
+    registered_at TEXT NOT NULL,
+    lost_reason TEXT CHECK (lost_reason IN ('gone', 'failed', 'stalled')),
+    lost_since TEXT,
+    lost_run_id TEXT,
+    -- The message to the chat about this loss.
+    alert_id INTEGER REFERENCES messages(id) ON DELETE SET NULL
+  );
+  -- What a board message is about. Null for an answer.
+  ALTER TABLE messages ADD COLUMN news TEXT CHECK (news IN ('tickets', 'starts', 'stalls', 'notes', 'loss'));
+  UPDATE messages SET news = CASE WHEN is_stall THEN 'stalls' WHEN is_start THEN 'starts' ELSE 'tickets' END
+    WHERE kind = 'board';
+  ALTER TABLE messages DROP COLUMN is_start;
+  ALTER TABLE messages DROP COLUMN is_stall;
+  -- The text of a note.
+  ALTER TABLE messages ADD COLUMN body TEXT;
+  `,
 ]
 
 export async function openDatabase(home: string, migrations: string[] = MIGRATIONS): Promise<Db> {

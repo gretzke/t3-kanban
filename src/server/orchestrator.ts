@@ -75,10 +75,11 @@ function checkNotDelegated(isDelegated: boolean | null): void {
   }
 }
 
-/** In the transaction of the caller. */
+/** In the transaction of the caller. The dispatcher of another chat is not below the new one. */
 export function saveOrchestrator(app: App, projectId: string, threadId: string | null): void {
   const changed = app.db.run(
-    'UPDATE projects SET orchestrator_thread_id = :thread WHERE id = :id AND orchestrator_thread_id IS NOT :thread',
+    `UPDATE projects SET orchestrator_thread_id = :thread, dispatcher_thread_id = NULL
+     WHERE id = :id AND orchestrator_thread_id IS NOT :thread`,
     { thread: threadId, id: projectId },
   )
   if (changed === 0) return
@@ -86,6 +87,7 @@ export function saveOrchestrator(app: App, projectId: string, threadId: string |
   app.db.changed('projects')
   // The reason why their messages wait changed.
   app.db.changed('tickets')
+  app.db.changed('questions')
   app.log('info', 'orchestrator.changed', { project: projectId, thread: threadId })
 }
 

@@ -54,10 +54,16 @@ export async function ensureChat(app: App, projectId: string): Promise<void> {
   if (unclear) await settle(app, unclear)
 }
 
-/** A project without a registered chat needs one as much as one whose chat is gone. Null if it is not known. */
+/**
+ * A project without a registered chat needs one as much as one whose chat is gone, except if its dispatcher is there.
+ * Null if it is not known.
+ */
 function chatStateOf(app: App, project: ProjectRow): 'live' | 'gone' | null {
-  const threadId = project.orchestrator_thread_id
-  return threadId === null ? 'gone' : app.t3db.chatState(threadId)
+  const states = [project.orchestrator_thread_id, project.dispatcher_thread_id].map((threadId) =>
+    threadId === null ? 'gone' : app.t3db.chatState(threadId),
+  )
+  if (states.includes('live')) return 'live'
+  return states.includes(null) ? null : 'gone'
 }
 
 /** Returns the try if it is not clear whether it started a thread. */

@@ -38,6 +38,16 @@
   gap: 9px;
   text-align: left;
 }
+.project-name {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+.project-name .failed {
+  padding-left: 34px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
 .project-choice .project {
   font-size: 15px;
   font-weight: 610;

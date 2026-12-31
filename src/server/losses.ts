@@ -1,0 +1,179 @@
+import type { App } from './app.ts'
+import type { Timing } from './config.ts'
+import { now } from './db.ts'
+import type { Stall } from './stalls.ts'
+import { ACTIVE_STATUSES, WAITS_FOR_START } from './t3-agents.ts'
+import type { LastTurn } from './t3-db.ts'
+
+/**
+ * The dispatchers, and the only definition of a dispatcher that is lost. The board keeps the messages of a lost
+ * dispatcher until it works again or another thread takes over.
+ */
+
+export type LossReason = 'gone' | 'failed' | 'stalled'
+
+export interface Loss {
+  /** Archived or deleted, or its last turn failed and nothing started, or it shows no activity. */
+  reason: LossReason
+  since: string
+  runId: string | null
+}
+
+/** A thread that is or was the dispatcher of a project. */
+export interface DispatcherRow {
+  thread_id: string
+  project_id: string
+  buffers_json: string
+  lost_reason: LossReason | null
+  lost_since: string | null
+  lost_run_id: string | null
+  /** The message to the orchestrator chat about this loss. */
+  alert_id: number | null
+}
+
+/** The threads below the orchestrator chat that are no owners. */
+export interface DispatcherTree {
+  dispatcher: string | null
+  /** The threads between the chat and a dispatcher, also an earlier one. They only wait. */
+  buffers: Set<string>
+  /** The buffers and all dispatchers. An agent that one of them started counts as one of the chat. */
+  members: Set<string>
+}
+
+/** Undefined if the thread is not the dispatcher of a project now. */
+export function currentDispatcher(app: App, threadId: string): DispatcherRow | undefined {
+  return app.db.get<DispatcherRow>(
+    `SELECT d.* FROM dispatchers d JOIN projects p ON p.dispatcher_thread_id = d.thread_id WHERE d.thread_id = ?`,
+    threadId,
+  )
+}
+
+/** Also for an earlier one. */
+export function isDispatcher(app: App, threadId: string): boolean {
+  return app.db.get('SELECT 1 FROM dispatchers WHERE thread_id = ?', threadId) !== undefined
+}
+
+/** In the transaction of the caller. A thread that registers again has no loss any more. */
+export function insertDispatcher(app: App, projectId: string, threadId: string, buffers: string[]): void {
+  app.db.run(
+    `INSERT OR REPLACE INTO dispatchers (thread_id, project_id, buffers_json, registered_at) VALUES (?, ?, ?, ?)`,
+    threadId,
+    projectId,
+    JSON.stringify(buffers),
+    now(),
+  )
+}
+
+export function treeOf(app: App, projectId: string): DispatcherTree {
+  const project = app.db.get<{ id: string | null }>('SELECT dispatcher_thread_id AS id FROM projects WHERE id = ?', projectId)
+  const rows = app.db.all<DispatcherRow>('SELECT * FROM dispatchers WHERE project_id = ?', projectId)
+  const dispatcher = project?.id ?? null
+  const buffers = new Set(rows.flatMap((row) => JSON.parse(row.buffers_json) as string[]))
+  // An earlier dispatcher can start the next one and then take over again.
+  if (dispatcher !== null) buffers.delete(dispatcher)
+  return { dispatcher, buffers, members: new Set([...buffers, ...rows.map((row) => row.thread_id)]) }
+}
+
+/** A buffer only waits, and a dispatcher that hangs is a loss. */
+export function canStall(tree: DispatcherTree, threadId: string, kind: Stall['kind']): boolean {
+  return !tree.buffers.has(threadId) && (threadId !== tree.dispatcher || kind === 'lost')
+}
+
+/**
+ * What changes for a dispatcher now: a loss to save, or 'back' if its loss ended. 'wait' if another run failed, but its
+ * end is not known yet. Null if all stays the same. The only place that decides it. Somebody can have started a lost
+ * dispatcher again, and it failed again. That is a new loss.
+ */
+export function nextLoss(
+  row: DispatcherRow,
+  turn: LastTurn,
+  stall: Stall | null,
+  time: number,
+  awakeSince: number,
+  timing: Timing,
+): Loss | 'back' | 'wait' | null {
+  if (row.lost_reason === null) return lossOf(turn, stall, time, awakeSince, timing)
+  if (hasRecovered(row, turn)) return 'back'
+  if (turn.goneAt !== null) return row.lost_reason === 'gone' ? null : goneLoss(turn)
+  const runId = turn.run?.id ?? null
+  if (!isFailed(turn) || runId === row.lost_run_id) return null
+  const since = failedSince(turn)
+  return since === null ? 'wait' : { reason: 'failed', since, runId }
+}
+
+/** The turn is null if it cannot be read, but the thread is gone for certain. */
+export function goneLoss(turn: LastTurn | null): Loss {
+  return { reason: 'gone', since: turn?.goneAt ?? now(), runId: turn?.run?.id ?? null }
+}
+
+/** The first condition that is true counts. */
+export function lossOf(
+  turn: LastTurn,
+  stall: Stall | null,
+  time: number,
+  awakeSince: number,
+  timing: Timing,
+): Loss | null {
+  const runId = turn.run?.id ?? null
+  if (turn.goneAt !== null) return goneLoss(turn)
+  if (stall && stall.kind !== 'lost') return { reason: 'stalled', since: stall.since, runId }
+  const since = failedSince(turn)
+  if (since === null || time - Math.max(Date.parse(since), awakeSince) < timing.dispatcherLostMs) return null
+  return { reason: 'failed', since, runId }
+}
+
+/** Null if the last turn did not fail. After a usage limit the time counts from the end of the limit. */
+function failedSince(turn: LastTurn): string | null {
+  const { run, resetAt } = turn
+  if (!isFailed(turn) || !run?.endedAt) return null
+  return resetAt !== null && Date.parse(resetAt) > Date.parse(run.endedAt) ? resetAt : run.endedAt
+}
+
+function isFailed({ run, isStopped }: LastTurn): boolean {
+  return run?.status === 'failed' || (run?.status === 'interrupted' && !isStopped)
+}
+
+export function hasRecovered(row: DispatcherRow, turn: LastTurn): boolean {
+  if (turn.goneAt !== null) return false
+  if (row.lost_reason === 'gone') return true
+  if (isFailed(turn)) return false
+  const { run, lastActivityAt } = turn
+  if (!run || !ACTIVE_STATUSES.includes(run.status) || run.id !== row.lost_run_id) return true
+  if (WAITS_FOR_START.includes(run.status)) return false
+  return lastActivityAt !== null && Date.parse(lastActivityAt) > Date.parse(row.lost_since!)
+}
+
+/** A dispatcher that was lost and is now gone too keeps the message about its loss. Each other loss is a new one. */
+export function saveLoss(app: App, threadId: string, loss: Loss): void {
+  const isWorse =
+    loss.reason === 'gone' &&
+    app.db.run(`UPDATE dispatchers SET lost_reason = 'gone' WHERE thread_id = ? AND lost_reason IS NOT NULL`, threadId) > 0
+  if (!isWorse) {
+    app.db.run(
+      `UPDATE dispatchers SET lost_reason = ?, lost_since = ?, lost_run_id = ?, alert_id = NULL WHERE thread_id = ?`,
+      loss.reason,
+      loss.since,
+      loss.runId,
+      threadId,
+    )
+  }
+  reportLoss(app)
+  app.log('warn', 'dispatcher.lost', { thread: threadId, reason: loss.reason })
+}
+
+/** The caller also calls makeBoardMessagesDue. */
+export function clearLoss(app: App, threadId: string): void {
+  app.db.run(
+    'UPDATE dispatchers SET lost_reason = NULL, lost_since = NULL, lost_run_id = NULL, alert_id = NULL WHERE thread_id = ?',
+    threadId,
+  )
+  reportLoss(app)
+  app.log('info', 'dispatcher.back', { thread: threadId })
+}
+
+/** The reason why the messages wait changed. */
+function reportLoss(app: App): void {
+  app.db.changed('projects')
+  app.db.changed('tickets')
+  app.db.changed('questions')
+}

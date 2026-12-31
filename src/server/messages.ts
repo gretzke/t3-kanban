@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { localTime } from '../shared/time.ts'
 import { STATUS_LABELS, type Priority, type Status, type TicketRef, type TicketSummary } from '../shared/types.ts'
+import type { LossReason } from './losses.ts'
 import type { StallRow } from './stalls.ts'
 
 /** All texts that go to a thread, and the command in them. */
@@ -10,9 +11,15 @@ export function newReference(): string {
   return `kb-${randomBytes(6).toString('hex')}`
 }
 
-/** Long chats can have an old copy of the skills, so each message to an orchestrator chat says it. */
-const NO_TEXT = 'End the turn without any text in the chat.'
-const WORK_WITHOUT_TEXT = 'Do the work and update the board. Then end the turn without any text in the chat.'
+/** The orchestrator chat of a project, or the dispatcher that gets the messages in its place. */
+export type Receiver = 'chat' | 'dispatcher'
+
+const SHORT_END = 'End the turn with one short sentence.'
+/** Long chats can have an old copy of the skills, so each message says it. */
+const LAST_LINES: Record<Receiver, string> = {
+  chat: 'Do the work and update the board. Then end the turn with one short sentence. The board shows the rest.',
+  dispatcher: 'Do the work and update the board. Then end the turn with one short sentence. The user does not read it.',
+}
 
 export interface BoardNews {
   /** The user made them urgent. A ticket that is also in tickets is not in this list. */
@@ -39,6 +46,7 @@ export function boardMessage(
   projectLabel: string,
   { urgent, tickets, comments }: BoardNews,
   ref: string,
+  receiver: Receiver = 'chat',
 ): string {
   const urgentKeys = [...urgent, ...tickets.filter(({ priority }) => priority === 'urgent')].map(({ key }) => key)
   const parts = urgentKeys.length > 0 ? [urgentLine(urgentKeys)] : []
@@ -65,7 +73,7 @@ export function boardMessage(
     )
   }
   parts.push(
-    `Read a ticket with \`${cmd} show <KEY>\`. The kanban board sent this message for the user.\n${WORK_WITHOUT_TEXT}\nReference: ${ref}`,
+    `Read a ticket with \`${cmd} show <KEY>\`. The kanban board sent this message for the user.\n${LAST_LINES[receiver]}\nReference: ${ref}`,
   )
   return parts.join('\n\n')
 }
@@ -103,26 +111,82 @@ function startNote({ at, messageNumber }: TicketStart): string {
   return `start time ${localTime(new Date(at))}${repeated}`
 }
 
-/** Stalls never share a message with tickets or comments. */
-export function stallMessage(cmd: string, stalls: StallRow[], time: number, ref: string): string {
+/** Stalls never share a message with tickets or comments. The dispatcher can get one about itself. */
+export function stallMessage(
+  cmd: string,
+  stalls: StallRow[],
+  time: number,
+  ref: string,
+  dispatcherId: string | null = null,
+): string {
   return `Agents without activity:
-${stalls.map((stall) => stallLine(stall, time)).join('\n')}
+${stalls.map((stall) => (stall.thread_id === dispatcherId ? ownLine(stall, time) : stallLine(stall, time))).join('\n')}
 
 Look at each one with \`${cmd} agents\` and read its thread. If it hangs, cancel it and start it again, or tell the agent that started it. If it lost its background task, send it a message to continue. If it works or has finished, do nothing. The board sends one message for each stall.
 
 The kanban board sent this message. The user did not write it.
-${WORK_WITHOUT_TEXT}
+${LAST_LINES[dispatcherId === null ? 'chat' : 'dispatcher']}
 Reference: ${ref}`
 }
 
 function stallLine({ kind, title, parent_title: parent, since, thread_id: thread }: StallRow, time: number): string {
-  const minutes = `${Math.floor((time - Date.parse(since)) / 60_000)} min`
+  const minutes = minutesSince(since, time)
   const problems = {
     start: `did not start for ${minutes}.`,
     quiet: `shows no activity for ${minutes}.`,
     lost: `ended its turn to wait for a background task. The task is gone for ${minutes}, and nothing woke the agent.`,
   }
   return `- "${title}"${parent === null ? '' : ` (started by "${parent}")`} ${problems[kind]} Thread: ${thread}`
+}
+
+function ownLine({ since }: StallRow, time: number): string {
+  return `- You ended your turn to wait for a background task. The task is gone for ${minutesSince(since, time)}. Start it again if you still need it.`
+}
+
+function minutesSince(since: string, time: number): string {
+  return `${Math.floor((time - Date.parse(since)) / 60_000)} min`
+}
+
+/** A note of the orchestrator chat to its dispatcher. */
+export function noteMessage(projectLabel: string, body: string, ref: string): string {
+  return `Message from the orchestrator chat of ${projectLabel}, for you as the dispatcher. The chat talks with the user.
+
+${body}
+
+${LAST_LINES.dispatcher}
+Reference: ${ref}`
+}
+
+/** The only message of the board to an orchestrator chat that has a dispatcher. */
+export function lossMessage(
+  cmd: string,
+  projectLabel: string,
+  loss: { reason: LossReason; since: string; thread: string },
+  time: number,
+  ref: string,
+): string {
+  const minutes = minutesSince(loss.since, time)
+  const wake = `\`${cmd} dispatcher send "Continue your work."\``
+  const problems = {
+    gone: 'is archived or deleted.',
+    failed: `failed, and nothing started for ${minutes}.`,
+    stalled: `shows no activity for ${minutes}.`,
+  }
+  const steps = {
+    gone: `Start a new dispatcher now, as the skill \`orchestrator\` says. It registers with \`${cmd} dispatcher register --replace\`.`,
+    failed: `Run ${wake} once. If the dispatcher fails again, start a new one as the skill \`orchestrator\` says.`,
+    stalled: `Read the end of its thread. If it works, do nothing. If it hangs, stop its turn and run ${wake}.`,
+  }
+  return `The dispatcher of ${projectLabel} ${problems[loss.reason]}
+Thread: ${loss.thread}
+
+The board keeps its messages. ${steps[loss.reason]}
+
+\`${cmd} dispatcher remove\` sends the messages of the board to this chat again.
+
+The kanban board sent this message once for this loss. The user did not write it.
+${SHORT_END}
+Reference: ${ref}`
 }
 
 /** The first message of an orchestrator chat that the board starts. The tickets come in the next one. */
@@ -132,25 +196,28 @@ export function newChatMessage(projectLabel: string, ref: string): string {
 Do nothing yet. The board sends the tickets in the next message. If you have the skills \`kanban\` and \`orchestrator\`, load them then.
 
 The kanban board sent this message for the user.
-${NO_TEXT}
+${SHORT_END}
 Reference: ${ref}`
 }
 
+/** The asker is not null if the answer goes to another thread. The receiver is null for all other agents. */
 export function answerMessage(
   cmd: string,
   key: string,
   question: string,
   answer: { text: string; ownWords: boolean },
-  isToOrchestrator: boolean,
+  asker: Receiver | null,
+  receiver: Receiver | null,
   ref: string,
 ): string {
+  const askers = { chat: 'The orchestrator chat', dispatcher: 'An earlier dispatcher' }
   const label = answer.ownWords ? "Answer (the user's own words)" : 'Answer'
-  return `The user answered question ${key} on the kanban board.
+  return `The user answered question ${key} on the kanban board.${asker === null ? '' : `\n\n${askers[asker]} asked this question.`}
 
 Question: ${question}
 ${label}: ${answer.text}
 
-This is the user's answer, sent by the kanban board. \`${cmd} question show ${key}\` shows the same answer.${isToOrchestrator ? `\n${WORK_WITHOUT_TEXT}` : ''}
+This is the user's answer, sent by the kanban board. \`${cmd} question show ${key}\` shows the same answer.${receiver === null ? '' : `\n${LAST_LINES[receiver]}`}
 Reference: ${ref}`
 }
 

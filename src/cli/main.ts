@@ -60,7 +60,7 @@ async function main(argv: string[]): Promise<void> {
   else print(output.text)
 }
 
-const COMMAND_GROUPS = ['tag', 'question', 'orchestrator', 'doc', 'commit', 'standing']
+const COMMAND_GROUPS = ['tag', 'question', 'orchestrator', 'dispatcher', 'doc', 'commit', 'standing']
 
 /** The first word, or the first two for a group. Options can stand before and between them. */
 function commandName(argv: string[]): string {

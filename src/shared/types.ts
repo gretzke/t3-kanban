@@ -104,6 +104,8 @@ export interface Project {
   hidden: boolean
   /** The chat that gets new Todo tickets and comments of the user. */
   orchestrator: ThreadRef | null
+  /** The agent below that chat that gets the messages in its place. While it is lost, the board keeps them. */
+  dispatcher: (ThreadRef & { lost: { reason: 'gone' | 'failed' | 'stalled'; since: string } | null }) | null
   lastUsedAt: string | null
   /** The numbers of the columns, so without archived tickets and without sub-tickets. */
   counts: Record<Status, number>
@@ -129,7 +131,7 @@ export interface Media {
 export type DeliveryState = 'pending' | 'sending' | 'sent' | 'failed' | 'uncertain' | 'cancelled'
 
 /** Why a pending message waits without an error. */
-export type DeliveryReason = 'no_orchestrator' | 'thread_input'
+export type DeliveryReason = 'no_orchestrator' | 'no_dispatcher' | 'thread_input'
 
 /**
  * The message to a T3 thread that contains this ticket, comment or answer. Close tickets and comments
@@ -690,6 +692,33 @@ export interface OrchestratorInfo {
   isThisThread: boolean
 }
 
+export interface RegisterDispatcherBody {
+  /** Take over from the dispatcher that is registered now. */
+  replace?: boolean
+}
+
+/** POST /agent/dispatcher/messages */
+export interface SendNoteBody {
+  body: string
+}
+
+/** A message of the orchestrator chat to the dispatcher. */
+export interface DispatcherNote {
+  body: string
+  createdAt: string
+  state: DeliveryState
+  /** Null until it is certain that it arrived. */
+  arrivedAt: string | null
+}
+
+export interface DispatcherInfo {
+  project: Project
+  /** The calling thread is the dispatcher. */
+  isThisThread: boolean
+  /** The newest 10, oldest first. A new dispatcher learns from them what the chat told the one before. */
+  messages: DispatcherNote[]
+}
+
 export type AgentState =
   | 'starting'
   | 'running'
@@ -704,8 +733,10 @@ export type AgentState =
 export interface Agent {
   threadId: string
   title: string
-  /** The agent that started it. Null if the orchestrator chat did. */
+  /** The agent that started it. Null if the orchestrator chat, a dispatcher or a buffer did. */
   parent: { threadId: string; title: string } | null
+  /** It gets the messages of the board. */
+  isDispatcher: boolean
   model: string | null
   state: AgentState
   /** Why it waits. Only in the state waiting. */

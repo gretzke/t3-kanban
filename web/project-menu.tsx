@@ -90,7 +90,10 @@ function ProjectList({ close }: { close: () => void }) {
               title={p.label}
               onClick={() => choose(p.id)}
             >
-              <Project id={p.id} />
+              <span class="project-name">
+                <Project id={p.id} />
+                {p.dispatcher?.lost && <span class="failed">Dispatcher lost</span>}
+              </span>
               {p.id === project.value && <Icon name="check" size={16} />}
               {!!p.counts.in_progress && (
                 <span class="project-count" aria-label={p.counts.in_progress + ' in progress'}>
