@@ -548,6 +548,8 @@ export const MIGRATIONS = [
   ALTER TABLE dispatchers ADD COLUMN wake_id INTEGER REFERENCES messages(id) ON DELETE SET NULL;
   -- The wakes after a failed turn since its last completed turn.
   ALTER TABLE dispatchers ADD COLUMN wakes INTEGER NOT NULL DEFAULT 0;
+  -- For the time of the last renewal.
+  CREATE INDEX messages_wakes ON messages(thread_id, attempt_at) WHERE news = 'wake';
   `,
 ]
 

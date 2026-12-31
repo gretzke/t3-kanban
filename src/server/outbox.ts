@@ -431,33 +431,40 @@ function isWake({ news }: MessageRow): boolean {
   return news === 'clear' || news === 'wake'
 }
 
-/** The open message of addWake that this thread gets next. */
-function openWake(app: App, threadId: string): MessageRow | undefined {
-  const open = app.db.all<{ id: number }>(
-    "SELECT id FROM messages WHERE state IN ('pending', 'sending') AND news IN ('clear', 'wake') ORDER BY id",
-  )
-  return open.map(({ id }) => messageById(app, id)!).find(({ target }) => target === threadId)
+type OpenWake = Pick<MessageRow, 'id' | 'waits_for_input' | 'error'>
+
+/** The open wake of each dispatcher that was read already. One for each list, so that the list reads each only once. */
+export type OpenWakes = Map<string, OpenWake | undefined>
+
+/**
+ * The open message of addWake that this dispatcher gets next. A message that can go to a dispatcher shows that no chat of
+ * its area holds back the others, so they go to it too.
+ */
+function openWake(app: App, dispatcherId: string, wakes: OpenWakes): OpenWake | undefined {
+  if (!wakes.has(dispatcherId)) wakes.set(dispatcherId, app.db.get<OpenWake>(WAKE_QUERIES.openWake, dispatcherId))
+  return wakes.get(dispatcherId)
+}
+
+/** Each one uses an index, because the table keeps all old messages. */
+export const WAKE_QUERIES = {
+  openWake: `SELECT m.id, m.waits_for_input, m.error FROM dispatchers d CROSS JOIN messages m
+       ON m.project_id = d.project_id AND m.sub_project_id IS d.sub_project_id
+     WHERE d.thread_id = ? AND m.state IN ('pending', 'sending') AND (m.state = 'pending' OR m.thread_id = d.thread_id)
+       AND m.news IN ('clear', 'wake') ORDER BY m.id LIMIT 1`,
+  openRenewal: `SELECT 1 FROM messages WHERE project_id = ? AND sub_project_id IS ? AND state IN ('pending', 'sending')
+       AND (news = 'clear' OR (news = 'wake' AND body <> 'failed')) AND (state = 'pending' OR thread_id = ?)`,
+  lastRenewal: `SELECT MAX(attempt_at) AS at FROM messages
+     WHERE thread_id = ? AND news = 'wake' AND state = 'sent' AND body IN ('renewed', 'no_successor')`,
 }
 
 /** A renewal of the present dispatcher of the area did not go out yet, or it is not clear yet whether it arrived. */
 export function hasOpenRenewal(app: App, { projectId, subProjectId }: AreaId, dispatcherId: string): boolean {
-  const open = app.db.get(
-    `SELECT 1 FROM messages WHERE project_id = ? AND sub_project_id IS ? AND (news = 'clear' OR (news = 'wake' AND body <> 'failed'))
-       AND (state = 'pending' OR (state = 'sending' AND thread_id = ?))`,
-    projectId,
-    subProjectId,
-    dispatcherId,
-  )
-  return open !== undefined
+  return app.db.get(WAKE_QUERIES.openRenewal, projectId, subProjectId, dispatcherId) !== undefined
 }
 
 /** When the board last renewed this dispatcher, also one without a command for that. Null if it never did. */
 function lastRenewal(app: App, threadId: string): string | null {
-  return app.db.get<{ at: string | null }>(
-    `SELECT MAX(attempt_at) AS at FROM messages
-     WHERE thread_id = ? AND news = 'wake' AND state = 'sent' AND body IN ('renewed', 'no_successor')`,
-    threadId,
-  )!.at
+  return app.db.get<{ at: string | null }>(WAKE_QUERIES.lastRenewal, threadId)!.at
 }
 
 /** Tells the main orchestrator of a new sub-project. No screen shows it, so it can wait long. */
@@ -1038,13 +1045,18 @@ export function factsOf(app: App, start: StartRow): (StartFacts & { threadId: st
  * Outside of Todo only an uncertain announcement counts, because the user has to decide about it. The message
  * that the ticket became urgent counts until it arrived, if the announcement has nothing to show.
  */
-export function deliveryOfTicket(app: App, { id, status }: Pick<TicketRow, 'id' | 'status'>): Delivery | null {
+export function deliveryOfTicket(
+  app: App,
+  { id, status }: Pick<TicketRow, 'id' | 'status'>,
+  wakes: OpenWakes = new Map(),
+): Delivery | null {
   const newest = (kind: string) =>
     deliveryWhere(
       app,
       `m.id = (SELECT MAX(message_id) FROM message_items JOIN messages ON messages.id = message_id
          WHERE ticket_id = ? AND ${kind} AND is_obsolete = 0)`,
       id,
+      wakes,
     )
   const last = newest(IS_ANNOUNCEMENT)
   const announcement = status === 'todo' || last?.state === 'uncertain' ? last : null
@@ -1052,24 +1064,24 @@ export function deliveryOfTicket(app: App, { id, status }: Pick<TicketRow, 'id' 
   return newest(`is_change = 1 AND ${IS_LIVE}`) ?? announcement
 }
 
-export function deliveryOfComment(app: App, commentId: number): Delivery | null {
-  return deliveryWhere(app, 'm.id = (SELECT message_id FROM message_items WHERE comment_id = ?)', commentId)
+export function deliveryOfComment(app: App, commentId: number, wakes?: OpenWakes): Delivery | null {
+  return deliveryWhere(app, 'm.id = (SELECT message_id FROM message_items WHERE comment_id = ?)', commentId, wakes)
 }
 
-export function deliveryOfQuestion(app: App, questionNumber: number): Delivery | null {
-  return deliveryWhere(app, 'm.question_number = ?', questionNumber)
+export function deliveryOfQuestion(app: App, questionNumber: number, wakes?: OpenWakes): Delivery | null {
+  return deliveryWhere(app, 'm.question_number = ?', questionNumber, wakes)
 }
 
-function deliveryWhere(app: App, condition: string, id: number): Delivery | null {
+function deliveryWhere(app: App, condition: string, id: number, wakes?: OpenWakes): Delivery | null {
   const message = app.db.get<MessageRow>(`${SELECT_MESSAGE} WHERE ${condition}`, id)
-  return message ? toDelivery(app, message) : null
+  return message ? toDelivery(app, message, wakes) : null
 }
 
-function toDelivery(app: App, message: MessageRow): Delivery {
+function toDelivery(app: App, message: MessageRow, wakes?: OpenWakes): Delivery {
   const { id, state } = message
   if (state !== 'pending') return { id, state, reason: null, error: message.error }
   if (message.target === null) return { id, state, reason: 'no_orchestrator', error: chatProblem(app, message) }
-  const cause = causeOf(app, message)
+  const cause = causeOf(app, message, wakes)
   if (cause?.id === id && isHeldByLoss(message)) return { id, state, reason: 'no_dispatcher', error: message.error }
   return { id, state, reason: cause?.waits_for_input ? 'thread_input' : null, error: cause?.error ?? null }
 }
@@ -1080,9 +1092,9 @@ function toDelivery(app: App, message: MessageRow): Delivery {
  * for one that the board starts soon. That is no problem, so the board shows none. An old error of a send says nothing
  * about a message that waits for another one.
  */
-function causeOf(app: App, message: MessageRow): MessageRow | null {
+function causeOf(app: App, message: MessageRow, wakes: OpenWakes = new Map()): OpenWake | null {
   if (message.target === null) return message
-  const wake = isWake(message) ? undefined : openWake(app, message.target)
+  const wake = isWake(message) || !message.to_dispatcher ? undefined : openWake(app, message.target, wakes)
   if (wake && (wake.waits_for_input || wake.error !== null)) return wake
   if (isHeldByLoss(message)) return isLossShown(app, message) ? message : null
   return wake ?? message

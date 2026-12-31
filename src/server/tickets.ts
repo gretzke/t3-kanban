@@ -38,6 +38,7 @@ import {
   removeTicketItems,
   tellNewArea,
   tellUrgent,
+  type OpenWakes,
 } from './outbox.ts'
 import { listProjects, projectById, threadRef } from './projects.ts'
 import { questionsOfTicket } from './questions.ts'
@@ -144,7 +145,8 @@ function progressOf(app: App, id: number): Progress | null {
   return progress.total === 0 ? null : { done: progress.done, total: progress.total }
 }
 
-export function ticketSummary(app: App, actor: Actor, row: TicketRow): TicketSummary {
+/** A list gives the same wakes to all its tickets. */
+export function ticketSummary(app: App, actor: Actor, row: TicketRow, wakes?: OpenWakes): TicketSummary {
   const media = mediaOf(app, 'ticket_id', row.id)
   const cover = media.find((item) => /^(image|video)\//.test(item.mime))
   const counts = app.db.get<{ comments: number; questions: number; docs: number }>(
@@ -171,7 +173,7 @@ export function ticketSummary(app: App, actor: Actor, row: TicketRow): TicketSum
     openQuestions: counts.questions,
     docCount: counts.docs,
     thread: row.thread_id === null ? null : threadRef(app, row.thread_id),
-    delivery: deliveryOfTicket(app, row),
+    delivery: deliveryOfTicket(app, row, wakes),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     statusChangedAt: row.status_changed_at,
@@ -182,17 +184,23 @@ export function ticketSummary(app: App, actor: Actor, row: TicketRow): TicketSum
   }
 }
 
+export function ticketSummaries(app: App, actor: Actor, rows: TicketRow[]): TicketSummary[] {
+  const wakes: OpenWakes = new Map()
+  return rows.map((row) => ticketSummary(app, actor, row, wakes))
+}
+
 export function ticketDetail(app: App, actor: Actor, id: number): TicketDetail {
   const row = ticketById(app, id)!
+  const wakes: OpenWakes = new Map()
   return {
-    ...ticketSummary(app, actor, row),
+    ...ticketSummary(app, actor, row, wakes),
     description: row.description,
-    subtickets: subticketsOf(app, id).map((subticket) => ticketSummary(app, actor, subticket)),
+    subtickets: subticketsOf(app, id).map((subticket) => ticketSummary(app, actor, subticket, wakes)),
     media: mediaOf(app, 'ticket_id', id).map((item) => toMedia(app, item, actor)),
     comments: app.db
       .all<CommentRow>('SELECT * FROM comments WHERE ticket_id = ? ORDER BY id', id)
-      .map((comment) => toComment(app, actor, comment)),
-    questions: questionsOfTicket(app, actor, id),
+      .map((comment) => toComment(app, actor, comment, wakes)),
+    questions: questionsOfTicket(app, actor, id, wakes),
     docs: docsOfTicket(app, id),
     commits: commitsOfTicket(app, id),
   }
@@ -208,7 +216,7 @@ export function boardState(app: App, actor: Actor): BoardState {
   )
   return {
     projects: listProjects(app),
-    tickets: rows.map((row) => ticketSummary(app, actor, row)),
+    tickets: ticketSummaries(app, actor, rows),
     standing: standingSummaries(app),
     counts: boardCounts(app),
     maxUploadBytes: app.config.maxUploadMB * 1024 * 1024,
@@ -268,7 +276,7 @@ export function listTickets(app: App, actor: Actor, filter: TicketFilter): Ticke
       limit: filter.limit,
     },
   )
-  return rows.map((row) => ticketSummary(app, actor, row))
+  return ticketSummaries(app, actor, rows)
 }
 
 /** The tickets with a start time, also sub-tickets, the next one first. */
@@ -290,7 +298,7 @@ export function listScheduled(
       limit: filter.limit,
     },
   )
-  return rows.map((row) => ticketSummary(app, actor, row))
+  return ticketSummaries(app, actor, rows)
 }
 
 export interface NewTicket {
@@ -803,7 +811,7 @@ export interface NewComment {
   mediaIds: string[]
 }
 
-function toComment(app: App, actor: Actor, row: CommentRow): Comment {
+function toComment(app: App, actor: Actor, row: CommentRow, wakes?: OpenWakes): Comment {
   const media: Media[] = mediaOf(app, 'comment_id', row.id).map((item) => toMedia(app, item, actor))
   return {
     id: row.id,
@@ -811,7 +819,7 @@ function toComment(app: App, actor: Actor, row: CommentRow): Comment {
     body: row.body,
     threadId: row.thread_id,
     media,
-    delivery: deliveryOfComment(app, row.id),
+    delivery: deliveryOfComment(app, row.id, wakes),
     createdAt: row.created_at,
   }
 }
