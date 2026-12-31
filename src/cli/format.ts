@@ -223,7 +223,7 @@ export function projectList(projects: Project[]): string {
 
 export function orchestratorText({ project, orchestrator, isThisThread }: OrchestratorInfo): string {
   if (!orchestrator) {
-    return `${project.label} has no orchestrator chat. Register this chat with: kanban orchestrator register`
+    return `${project.label} has no orchestrator chat. Only the user makes a chat the orchestrator.`
   }
   const chat = `Orchestrator chat of ${project.label}: ${threadName(orchestrator)}${isThisThread ? '  (this chat)' : ''}`
   return project.dispatcher ? `${chat}\n${dispatcherLine(project, false)}` : chat

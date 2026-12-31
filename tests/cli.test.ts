@@ -141,7 +141,7 @@ test('the orchestrator chat: show, register, replace', async (t) => {
   const link = `https://app.example.com/threads/${THREAD}`
   assert.equal(
     await text(['orchestrator']),
-    'Demo has no orchestrator chat. Register this chat with: kanban orchestrator register',
+    'Demo has no orchestrator chat. Only the user makes a chat the orchestrator.',
   )
   const registered = `Orchestrator chat of Demo: Uses the command  ${link}  (this chat)`
   assert.equal(await text(['orchestrator', 'register']), registered)
@@ -161,7 +161,7 @@ test('agents: text and JSON for each state', async (t) => {
   const { board, run, text, json } = await cliBoard(t)
   assert.equal(
     await text(['agents']),
-    'Demo has no orchestrator chat. Register this chat with: kanban orchestrator register',
+    'Demo has no orchestrator chat. Only the user makes a chat the orchestrator.',
   )
   assert.deepEqual(await json(['agents']), { orchestrator: null, agents: [], more: 0 })
   await text(['orchestrator', 'register'])
