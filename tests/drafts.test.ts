@@ -7,7 +7,7 @@ import { loadConfig } from '../src/server/config.ts'
 import { MIGRATIONS, openDatabase } from '../src/server/db.ts'
 import { deleteDraft, getDraft, listDrafts, saveDraft, takeDraft } from '../src/server/drafts.ts'
 import { AppError } from '../src/server/errors.ts'
-import { assignMedia, deleteMedia, sweepMedia } from '../src/server/media.ts'
+import { assignMedia, deleteMedia, resumePreviews, sweepMedia } from '../src/server/media.ts'
 import { addComment, createTicket, deleteTicket, getTicket, type NewTicket } from '../src/server/tickets.ts'
 import type { ChangeEvent, Draft, SaveDraftBody } from '../src/shared/types.ts'
 import { runCli } from './cli-runner.ts'
@@ -314,6 +314,17 @@ test('a deleted file leaves its draft, and the drafts report it', async (t) => {
   deleteMedia(app, HUMAN, file)
   assert.deepEqual(events, [{ topics: ['drafts'] }])
   assert.deepEqual(listDrafts(app, HUMAN).map((draft) => [draft.id, draft.files.length]), [[id, 0]])
+})
+
+test('the drafts report the end of a preview', async (t) => {
+  const { app, events, save, upload } = await openApp(t)
+  const file = upload()
+  app.db.run("UPDATE media SET preview = 'pending' WHERE id = ?", file)
+  save(uuid(), { mediaIds: [file] })
+  events.length = 0
+  resumePreviews(app)
+  await waitFor('the change', () => events.length > 0)
+  assert.deepEqual(events, [{ topics: ['drafts'] }])
 })
 
 test('the sweep keeps the files of drafts, however old', async (t) => {
