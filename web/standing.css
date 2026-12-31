@@ -55,14 +55,10 @@
 }
 @media (max-width: 759px) {
   .task-list {
-    order: 2;
     margin-bottom: 12px;
   }
   .task-list header {
     min-height: 44px;
-  }
-  .filters:has(.work-buttons) + .task-list {
-    margin-top: -8px;
   }
   .task-list h2 .task-others {
     color: var(--text);
