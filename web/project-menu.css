@@ -102,6 +102,13 @@ dialog:has(.project-list) header {
 }
 dialog .project-list {
   min-height: 0;
+  padding-top: 4px;
+}
+.board-switch dialog[open]:not(:modal) {
+  position: fixed;
+  inset-block: auto var(--nav);
+  max-height: calc(100dvh - var(--nav) - var(--top) - 12px);
+  box-shadow: var(--edge), 0 -12px 32px var(--shade);
 }
 @media (min-width: 850px) {
   .board-switch {
@@ -114,7 +121,7 @@ dialog .project-list {
     transform: rotate(180deg);
   }
   .project-panel {
-    --width: min(calc(100% - 48px), max(1, var(--columns)) * 350px);
+    --width: min(calc(100% - 48px), var(--columns) * 350px);
     position: absolute;
     top: 100%;
     width: var(--width);

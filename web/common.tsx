@@ -79,16 +79,20 @@ document.addEventListener(
 )
 
 export function Sheet({
+  preview = false,
   title,
   close,
   children,
 }: {
+  preview?: boolean
   title: string
   close: (() => void) | undefined
   children: ComponentChildren
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   useLayoutEffect(() => {
+    // A mouse preview must leave focus and the trigger available.
+    if (preview) return
     const el = dialog.current!
     const opener = pointerOpener ?? document.activeElement
     pointerOpener = null
@@ -114,10 +118,11 @@ export function Sheet({
         target?.focus({ preventScroll: true })
       })
     }
-  }, [])
+  }, [preview])
   return (
     <dialog
       ref={dialog}
+      open={preview || undefined}
       tabIndex={-1}
       aria-label={title}
       onCancel={(event) => {

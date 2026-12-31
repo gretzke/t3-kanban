@@ -65,7 +65,12 @@ function ProjectList({ close }: { close: () => void }) {
       <div class="project-grid">
         {projectItems(boardProjects.value, (p) => (
           <div class="project-entry" key={p.id}>
-            <button class="project-choice" aria-pressed={p.id === project.value} title={p.label} onClick={() => choose(p.id)}>
+            <button
+              class="project-choice"
+              aria-pressed={p.id === project.value}
+              title={p.label}
+              onClick={() => choose(p.id)}
+            >
               <Project id={p.id} />
               {p.id === project.value && <Icon name="check" size={16} />}
               {!!p.counts.in_progress && (
@@ -114,7 +119,7 @@ export function ProjectMenu({ current, selector = false }: { current?: boolean; 
     if (mode === 'pinned' && keyboard.current) focusChoice()
   }, [mode])
   useLayoutEffect(() => {
-    if (!open || !wide) return
+    if (!open || (!wide && mode !== 'hover')) return
     function outside(event: Event) {
       if (!root.current?.contains(event.target as Node)) close()
     }
@@ -132,7 +137,7 @@ export function ProjectMenu({ current, selector = false }: { current?: boolean; 
       document.removeEventListener('pointerdown', outside, true)
       document.removeEventListener('focusin', outside)
     }
-  }, [open, wide])
+  }, [mode, wide])
 
   const title = selector && (project.value ? <Project id={project.value} /> : 'All projects')
   if (selector && wide) return <h1 class="project-title">{title}</h1>
@@ -141,12 +146,12 @@ export function ProjectMenu({ current, selector = false }: { current?: boolean; 
       ref={root}
       class={selector ? 'project-selector' : 'board-switch'}
       onPointerEnter={(event) => {
-        if (!wide || event.pointerType !== 'mouse') return
+        if (selector || event.pointerType !== 'mouse') return
         clearTimeout(timer.current)
         if (!open) timer.current = window.setTimeout(() => change('hover'), 180)
       }}
       onPointerLeave={(event) => {
-        if (!wide || event.pointerType !== 'mouse') return
+        if (selector || event.pointerType !== 'mouse') return
         clearTimeout(timer.current)
         if (mode === 'hover') timer.current = window.setTimeout(close, 250)
       }}
@@ -158,7 +163,11 @@ export function ProjectMenu({ current, selector = false }: { current?: boolean; 
         aria-current={current ? 'page' : undefined}
         aria-expanded={open}
         aria-haspopup="dialog"
-        onClick={(event) => mode === 'pinned' ? close() : pin(event.detail === 0)}
+        onClick={(event) => {
+          if (mode !== 'pinned') pin(event.detail === 0)
+          else if (event.detail === 0) focusChoice()
+          else close()
+        }}
         onKeyDown={(event) => {
           if (event.key === 'ArrowDown') {
             event.preventDefault()
@@ -167,18 +176,29 @@ export function ProjectMenu({ current, selector = false }: { current?: boolean; 
           }
         }}
       >
-        {selector ? title : <><Icon name="board" />Board</>}
+        {selector ? title : (
+          <>
+            <Icon name="board" />
+            Board
+          </>
+        )}
         <Icon name="down" size={16} />
       </button>
-      {open && (wide ? (
-        <div class="project-panel" role="dialog" aria-label="Projects" style={{ '--columns': Math.min(5, Math.ceil(boardProjects.value.length / 2)) }}>
+      {open && wide && (
+        <div
+          class="project-panel"
+          role="dialog"
+          aria-label="Projects"
+          style={{ '--columns': Math.max(1, Math.min(5, Math.ceil(boardProjects.value.length / 2))) }}
+        >
           <ProjectList close={close} />
         </div>
-      ) : (
-        <Sheet title="Projects" close={close}>
+      )}
+      {open && !wide && (
+        <Sheet title="Projects" close={close} preview={mode === 'hover'}>
           <ProjectList close={close} />
         </Sheet>
-      ))}
+      )}
     </div>
   )
 }
