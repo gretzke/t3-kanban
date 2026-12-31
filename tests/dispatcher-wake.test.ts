@@ -3,6 +3,8 @@ import { test } from 'node:test'
 import { deliveryOfQuestion, retryDelivery, WAKE_QUERIES } from '../src/server/outbox.ts'
 import { HUMAN } from '../src/server/app.ts'
 import { removeDispatcher, renewOrHandOver, repairDispatcher, repairOfDelivery } from '../src/server/dispatcher.ts'
+import { addCommits } from '../src/server/commits.ts'
+import { lookUp } from '../src/server/lookup.ts'
 import { projectById, projectView } from '../src/server/projects.ts'
 import { boardState } from '../src/server/tickets.ts'
 import { agentIn, AreaApp } from './area-app.ts'
@@ -317,6 +319,16 @@ test('a list reads the wake of a dispatcher only once', async (t) => {
   }) as typeof db.get
   const { tickets } = boardState(world.app, HUMAN)
   assert.deepEqual(tickets.map(({ delivery }) => delivery!.error), [OFFLINE, OFFLINE, OFFLINE])
+  assert.equal(reads, 1)
+
+  for (const [index, { key }] of tickets.entries()) {
+    const commit = { hash: String(index).repeat(40), patchId: null, subject: key, committedAt: world.now(), files: ['a.ts'] }
+    addCommits(world.app, agent('worker'), key, [commit])
+    app.answeredQuestion(DISPATCHER, 'Which color?', key)
+  }
+  reads = 0
+  const found = lookUp(world.app, HUMAN, DEMO, { path: 'a.ts' }).tickets
+  assert.deepEqual(found.map(({ questions }) => questions[0]!.delivery!.error), [OFFLINE, OFFLINE, OFFLINE])
   assert.equal(reads, 1)
 })
 
