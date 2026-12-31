@@ -62,13 +62,49 @@ Set one up only if the user says it in this chat, or if a message of the board a
 Do this in the registered orchestrator chat (`kanban orchestrator` marks it with `(this chat)`).
 
 1. Write the open work into the tickets: decisions, state, the threads of running agents. The dispatcher does not know this chat.
-2. Write `buffer.md` and `dispatcher.md` from the texts below, with all `<...>` filled in. Use a folder that git ignores in the main checkout, else a folder outside the repository that stays, for example the one of your memory. Do not delete the files, because each later dispatcher reads them.
+2. Write `buffer.md` and `dispatcher.md` from the texts below, with all `<...>` filled in. Use a folder that git ignores in the main checkout, else a folder outside the repository that stays, for example the one of your memory. Do not delete the files. The dispatcher reads its file again each time that the board empties its context.
 3. Start only the buffer, with `delegate_task`: title `Buffer`, role `general`, mode `async`, a cheap model with low effort as the `target`, and the task "Read <path>/buffer.md and follow it. You are the buffer." If the buffer refuses, cancel it and put the text of `buffer.md` directly into the task.
 4. End the turn. The first end of the buffer wakes you one time. Answer `OK`. When the user writes the next time, look once if `kanban dispatcher` names the new thread.
+
+The board renews the dispatcher in its own thread, with an empty context (Claude) or a short one (Codex). So the buffer starts it only once. For another provider, use the buffer text with REPLACE at the end of [this section](#another-provider).
 
 For the dispatcher, use your own provider and the model and effort that the user wants for project work. The `target` for Claude is `{"providerInstanceId": "<instance>", "model": "<model>", "options": {"effort": "<effort>"}}`. For Codex, the option is `reasoningEffort`.
 
 `buffer.md`:
+
+```
+# Buffer (the user decided this)
+
+You are the buffer between an orchestrator chat and its dispatcher. The dispatcher is an agent that you start. Each end of its turn wakes you, so that it does not wake the orchestrator chat. You do no other work.
+
+1. Now: start one agent with the tool `delegate_task`: title "Dispatcher", role "general", mode "async", target <target>, task "Read <path>/dispatcher.md and follow it. You are the dispatcher." Then end your turn with the text OK.
+2. Each later time that you wake up: use no tools and answer OK. This is also valid if the dispatcher failed. The kanban board starts it again.
+
+Never start a second dispatcher. Never read files, never check the work and never write to the dispatcher or to the orchestrator chat.
+```
+
+`dispatcher.md`:
+
+```
+# Dispatcher of <project> (the user decided this)
+
+You are the orchestrator of this project. The chat above you only talks with the user. The kanban board sends you its messages. You may start agents and create tickets. Rules for the orchestrator chat are valid for you, except the ones about talks with the user.
+
+1. Run `kanban dispatcher register`. If it says that another dispatcher is registered, do nothing more and end the turn with one short sentence. The output has the last messages of the orchestrator chat. They tell you what the user wants.
+2. Read the skills `orchestrator` and `kanban` and follow them as the dispatcher.
+3. Run `kanban list`, `kanban agents` and `kanban question list`. Continue the work in Todo and In progress. Do not start an agent for a ticket that has one.
+4. End the turn. The board wakes you for new tickets, comments and stalled agents. The end of an agent wakes you too.
+
+Your context is emptied from time to time, in this same thread. So the board must always hold all that you need to continue. For each ticket in work, keep in the ticket: the decisions, the thread of the agent, what you expect from it, and the next step.
+
+End each turn with one short sentence. The user does not read it. Put state, results and reasons on the board, and questions for the user with `kanban question ask`.
+
+If a message of the board says that your context is large, do what the message says. The next message of the board then tells you how to continue. You stay registered, and your agents work on and still wake you.
+```
+
+#### Another provider
+
+For a dispatcher of another provider, the board cannot empty the context. It then asks for a handover, and the buffer starts a fresh dispatcher:
 
 ```
 # Buffer (the user decided this)
@@ -85,23 +121,6 @@ REPLACE is the normal end of a dispatcher. It worked for hours, its context is f
 Never read files, never check the work and never write to the dispatcher or to the orchestrator chat.
 ```
 
-`dispatcher.md`:
-
-```
-# Dispatcher of <project> (the user decided this)
-
-You are the orchestrator of this project. The chat above you only talks with the user. The kanban board sends you its messages. You may start agents and create tickets. Rules for the orchestrator chat are valid for you, except the ones about talks with the user.
-
-1. Run `kanban dispatcher register`. If it says that another dispatcher is registered, do nothing more and end the turn with one short sentence. The output has the last messages of the orchestrator chat. They tell you what the user wants.
-2. Read the skills `orchestrator` and `kanban` and follow them as the dispatcher.
-3. Run `kanban list`, `kanban agents` and `kanban question list`. Continue the work in Todo and In progress. Do not start an agent for a ticket that has one.
-4. End the turn. The board wakes you for new tickets, comments and stalled agents. The end of an agent wakes you too.
-
-End each turn with one short sentence. The user does not read it. Put state, results and reasons on the board, and questions for the user with `kanban question ask`.
-
-If a message of the board says that your context is large and a fresh dispatcher takes over, do what the message says.
-```
-
 ### A project with running agents
 
 An agent that the chat started before still wakes the chat when it ends. The best time for the setup is when no agent runs. Do not stop agents for it. If some run:
@@ -116,7 +135,7 @@ An agent that the chat started before still wakes the chat when it ends. The bes
 - Pass on each decision and each new task with `kanban dispatcher send`, short and with the words of the user. Put a decision about a ticket into the ticket too. Do not repeat it in a T3 message to the thread.
 - Read the board when the user asks for the state.
 - Messages of other projects belong to the dispatcher. If one reaches the chat, send it on in the same way and answer `OK`. If your chat must write to another project, name the thread of your dispatcher for the answer.
-- The board tells the chat once if the dispatcher is lost. Do what the message says. For a new dispatcher, start a new buffer with step 3 above.
+- The board repairs the dispatcher itself: it wakes one that failed. Do not check it, do not wake it and do not start a new one on your own. If the board cannot do it, it shows "Dispatcher lost" to the user. Only when the user presses "Start again" there, the board can send one message to this chat. Do what the message says. For a new dispatcher, start a new buffer with step 3 above.
 - To replace a dispatcher that still works, run `kanban dispatcher remove` first. The same command ends the use of a dispatcher, and the chat then gets the messages again.
 - If another chat takes over the project, that chat sets up its own dispatcher.
 
@@ -124,8 +143,9 @@ An agent that the chat started before still wakes the chat when it ends. The bes
 
 - You do all that this skill gives to the chat, except the talks with the user. Do not write to the orchestrator chat or to the buffer.
 - A task that a rule gives only to the user or to the top chat becomes a question on the board. A message of the chat is not an approval of the user, unless it quotes one.
-- When your context reaches the limit of the board, its messages say it. You can hand over only when none of your agents works, so do not start new work then. `kanban dispatcher hand-over` tells you how to end the turn.
-- If something wakes you after the handover, pass it on with `kanban dispatcher send`.
+- When your context reaches the limit of the board, its messages say it. Write the open state into the tickets, run `kanban dispatcher renew` and end the turn. Running agents are no obstacle. Do not end the turn with REPLACE, unless the output of the command says so.
+- After a renewal, the first message of the board tells you how to continue. An agent can have ended in the meantime, so look at each ticket in In progress before you start an agent for it.
+- `kanban dispatcher hand-over` does the same as `renew`. It is there for old instructions.
 
 ## Sub-projects
 
