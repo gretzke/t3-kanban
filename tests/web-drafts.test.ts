@@ -8,7 +8,7 @@ import { AppError } from '../src/server/errors.ts'
 import { createTicket } from '../src/server/tickets.ts'
 import type { Draft, DraftContent, Media } from '../src/shared/types.ts'
 import { api, Failure } from '../web/api.ts'
-import { createDraftSync, NoticeShown, type DraftEffects, type DraftSync } from '../web/draft-sync.ts'
+import { createDraftSync, isLost, NoticeShown, type DraftEffects, type DraftSync } from '../web/draft-sync.ts'
 import { blankContent } from '../web/forms.ts'
 import { temporaryFolder } from './harness.ts'
 
@@ -58,16 +58,24 @@ async function openWorld(t: TestContext) {
   function device({ hasLocks = true } = {}) {
     const storage = new FakeStorage()
     const locks = new Set<string>()
+    let waiting: (() => void)[] = []
+    function free(name: string) {
+      locks.delete(name)
+      waiting.forEach((resolve) => resolve())
+      waiting = []
+    }
     const net = { fates: [] as Fate[], isOffline: false }
 
-    async function call<T>(run: () => T): Promise<T> {
+    /** The arguments are what the form has at the moment of the send, however late they arrive. */
+    async function call<T, A extends unknown[]>(run: (...args: A) => T, ...now: A): Promise<T> {
+      const args = structuredClone(now)
       const fate = net.isOffline ? 'offline' : net.fates.shift()
       if (fate === 'offline') throw new TypeError('Failed to fetch')
       if (typeof fate === 'number') throw new Failure(fate, { error: { code: 'internal', message: 'Refused' } })
       if (typeof fate === 'object' && 'before' in fate) await fate.before
       let result: T
       try {
-        result = structuredClone(run())
+        result = structuredClone(run(...args))
       } catch (error) {
         const { code, message } = error as AppError
         throw new Failure(STATUS[code] ?? 500, { error: { code, message } })
@@ -90,19 +98,26 @@ async function openWorld(t: TestContext) {
       const effects: DraftEffects = {
         api: {
           draft: (id) => alive(call(() => getDraft(app, HUMAN, id))),
-          saveDraft: (id, body) => alive(call(() => saveDraft(app, HUMAN, id, body))),
-          deleteDraft: (id, version, writer) => alive(call(() => deleteDraft(app, HUMAN, id, version, writer))),
+          saveDraft: (id, body) => alive(call((sent) => saveDraft(app, HUMAN, id, sent), body)),
+          deleteDraft: (...args) => alive(call((...sent) => deleteDraft(app, HUMAN, ...sent), ...args)),
         },
         storage,
         lock: !hasLocks
           ? undefined
-          : async (name) => {
-              if (locks.has(name)) return null
+          : async (name, waitMs) => {
+              const end = time + waitMs
+              while (locks.has(name)) {
+                if (time >= end) return null
+                await new Promise<void>((resolve) => {
+                  timers.push({ at: end, run: resolve })
+                  waiting.push(resolve)
+                })
+              }
               locks.add(name)
               held.add(name)
               return () => {
-                locks.delete(name)
                 held.delete(name)
+                free(name)
               }
             },
         later: (run, ms) => {
@@ -158,17 +173,15 @@ async function openWorld(t: TestContext) {
           create: () =>
             current.create((draft) =>
               alive(
-                call(() =>
-                  createTicket(app, HUMAN, {
-                    ...current.content,
-                    clientId: form.address,
-                    title: 'Bread',
-                    mediaIds: current.files.map((file) => file.id),
-                    status: 'backlog',
-                    claim: false,
-                    draft,
-                  }),
-                ),
+                call((sent) => createTicket(app, HUMAN, sent), {
+                  ...current.content,
+                  clientId: form.address,
+                  title: 'Bread',
+                  mediaIds: current.files.map((file) => file.id),
+                  status: 'backlog' as const,
+                  claim: false,
+                  draft,
+                }),
               ),
             ),
         }
@@ -179,10 +192,12 @@ async function openWorld(t: TestContext) {
         problems,
         recover: () => sync.recover((text) => problems.push(text)),
         importOld: () => sync.importOld(),
+        remove: (id: string, version: number) => sync.remove(id, version),
+        remote: (list: Draft[]) => sync.remote(list),
         /** The browser ends the page. Its locks are free, and no answer arrives. */
         leave() {
           isGone = true
-          for (const name of held) locks.delete(name)
+          for (const name of held) free(name)
         },
       }
     }
@@ -199,9 +214,9 @@ async function openWorld(t: TestContext) {
     change(id: string, description: string, fields: object = {}): Draft {
       const { files, version, updatedAt: _, id: __, ...content } = getDraft(app, HUMAN, id)
       const mediaIds = files.map((file) => file.id)
-      return saveDraft(app, HUMAN, id, { ...content, mediaIds, description, baseVersion: version, writer: crypto.randomUUID(), ...fields })
+      return saveDraft(app, HUMAN, id, { ...content, mediaIds, description, baseVersion: version, writer: crypto.randomUUID(), seq: 1, ...fields })
     },
-    remove: (id: string) => deleteDraft(app, HUMAN, id, getDraft(app, HUMAN, id).version, crypto.randomUUID()),
+    remove: (id: string) => deleteDraft(app, HUMAN, id, getDraft(app, HUMAN, id).version, crypto.randomUUID(), 1),
     makeTicket(draft?: { id: string; version: number }, clientId: string = crypto.randomUUID()) {
       const base = { projectId: 'demo', title: 'Made elsewhere', description: '', tags: [], mediaIds: [], claim: false }
       return createTicket(app, HUMAN, { ...base, clientId, status: 'backlog', draft })
@@ -1000,13 +1015,13 @@ test('a save and a delete outlive the page unless the body is too large for it',
     return Response.json({})
   })
   const save = (description: string) =>
-    api.saveDraft('a', { ...blankContent('demo'), description, baseVersion: 0, writer: 'b', mediaIds: [] })
+    api.saveDraft('a', { ...blankContent('demo'), description, baseVersion: 0, writer: 'b', seq: 1, mediaIds: [] })
   await save('Flour')
   await save('x'.repeat(59_000))
   await save('x'.repeat(60_000))
   // The limit counts bytes.
   await save('ü'.repeat(30_000))
-  await api.deleteDraft('a', 1, 'b')
+  await api.deleteDraft('a', 1, 'b', 2)
   assert.deepEqual(requests, [
     ['PUT', true],
     ['PUT', true],
@@ -1014,4 +1029,321 @@ test('a save and a delete outlive the page unless the body is too large for it',
     ['PUT', false],
     ['DELETE', true],
   ])
+})
+
+test('each request that the form waits for ends after 30 seconds as a lost answer', async (t) => {
+  const limits = new Map<AbortSignal, number>()
+  t.mock.method(AbortSignal, 'timeout', (ms: number) => {
+    const signal = AbortSignal.abort(new DOMException('', 'TimeoutError'))
+    limits.set(signal, ms)
+    return signal
+  })
+  t.mock.method(globalThis, 'fetch', async (_: string, { signal }: { signal: AbortSignal | null }) => {
+    assert.equal(limits.get(signal!), 30_000)
+    signal!.throwIfAborted()
+  })
+  const content = blankContent('demo')
+  for (const request of [
+    () => api.draft('a'),
+    () => api.saveDraft('a', { ...content, baseVersion: 0, writer: 'b', seq: 1, mediaIds: [] }),
+    () => api.deleteDraft('a', 1, 'b', 2),
+    () => api.create({ clientId: 'a', projectId: 'demo', title: 'Bread', draft: { id: 'a', version: 1 } }),
+  ])
+    await assert.rejects(request, (error: Error) => error.name === 'TimeoutError' && isLost(error))
+})
+
+/** A request that never arrives, but the form learns it only later. */
+function heldRequest() {
+  const { promise, resolve } = Promise.withResolvers<void>()
+  const failing = promise.then(() => {
+    throw new TypeError('Failed to fetch')
+  })
+  failing.catch(() => {})
+  return { arrives: { before: promise }, fails: { before: failing }, release: resolve }
+}
+
+for (const [name, fates, message] of [
+  ['the ticket is made', ['arrives'], 'This draft is now DEMO-1'],
+  ['the request for the ticket fails', ['arrives', 'offline'], ''],
+  ['the save before it fails', ['fails'], ''],
+] as const)
+  test(`opening a draft during its creation waits for the end: ${name}`, async (t) => {
+    const world = await openWorld(t)
+    const mac = world.device()
+    const page = mac.page()
+    const form = page.form().start()
+    form.type('Flour')
+    await world.pass(800)
+    form.type('Flour and water')
+    const held = heldRequest()
+    mac.net.fates = fates.map((fate) => (fate === 'offline' ? fate : held[fate]))
+    const created = form.create().then(() => 'made', () => 'failed')
+    form.sync.close()
+    let isOpen = false
+    const again = page.form()
+    const opened = again.open(form.address!).finally(() => (isOpen = true))
+    opened.catch(() => {})
+    await settle()
+    assert.equal(isOpen, false)
+    held.release()
+    assert.equal(await created, message ? 'made' : 'failed')
+    if (message) await assert.rejects(opened, { message })
+    else {
+      await opened
+      assert.equal(again.text, 'Flour and water')
+      again.type('Flour, water and salt')
+      await world.pass(800)
+    }
+    assert.deepEqual([world.texts(), world.tickets()], message ? [[], ['Flour and water']] : [['Flour, water and salt'], []])
+    assert.deepEqual([again.notice, mac.entries()], ['', []])
+  })
+
+test('opening a draft waits for a slow request for its ticket', async (t) => {
+  const world = await openWorld(t)
+  const mac = world.device()
+  const page = mac.page()
+  const form = page.form().start()
+  form.type('Flour')
+  await world.pass(800)
+  const held = heldRequest()
+  mac.net.fates = [held.arrives]
+  const created = form.create()
+  form.sync.close()
+  const opened = page.form().open(form.address!)
+  opened.catch(() => {})
+  await settle()
+  held.release()
+  await created
+  await assert.rejects(opened, { message: 'This draft is now DEMO-1' })
+})
+
+test('a draft that is deleted from the list before its ticket is requested makes no ticket', async (t) => {
+  const world = await openWorld(t)
+  const mac = world.device()
+  const page = mac.page()
+  const form = page.form().start()
+  form.type('Flour')
+  await world.pass(800)
+  form.type('Flour and water')
+  const held = heldRequest()
+  mac.net.fates = [held.arrives]
+  const created = form.create()
+  form.sync.close()
+  const removed = page.remove(form.address!, 1)
+  held.release()
+  await assert.rejects(created, { message: DELETED })
+  await removed
+  assert.deepEqual([world.texts(), world.tickets(), mac.entries()], [[], [], []])
+})
+
+for (const first of ['', 'Flour'])
+  test(`a save that arrives after the page is gone does not replace newer text, ${first ? 'later' : 'first'} save`, async (t) => {
+    const world = await openWorld(t)
+    const mac = world.device()
+    const page = mac.page()
+    const form = page.form().start()
+    if (first) form.type(first)
+    await world.pass(800)
+    const held = heldRequest()
+    mac.net.fates = [held.arrives]
+    form.type('Flour w')
+    await world.pass(800)
+    form.type('Flour and water')
+    page.leave()
+    await mac.page().recover()
+    assert.deepEqual(world.texts(), ['Flour and water'])
+    held.release()
+    await settle()
+    assert.deepEqual([world.texts(), mac.entries()], [['Flour and water'], []])
+  })
+
+test('a save that arrives directly after a reload is no conflict with the next text', async (t) => {
+  const world = await openWorld(t)
+  const mac = world.device()
+  const page = mac.page()
+  const form = page.form().start()
+  const held = heldRequest()
+  mac.net.fates = [held.arrives]
+  form.type('Flour')
+  await world.pass(800)
+  page.leave()
+  const again = await mac.page().form().open(form.address!)
+  again.type('Flour and water')
+  held.release()
+  await settle()
+  await world.pass(800)
+  assert.deepEqual([world.texts(), again.notice, mac.entries()], [['Flour and water'], '', []])
+})
+
+for (const order of ['before', 'after'] as const)
+  test(`text that is typed during a delete survives a reload, the delete arrives ${order} the recovery`, async (t) => {
+    const world = await openWorld(t)
+    const mac = world.device()
+    const page = mac.page()
+    const form = page.form().start()
+    form.type('Flour')
+    await world.pass(800)
+    const { address } = form
+    const held = heldRequest()
+    mac.net.fates = [held.arrives]
+    form.type('')
+    await world.pass(800)
+    form.type('Water')
+    assert.ok(form.address && form.address !== address)
+    page.leave()
+    if (order === 'before') held.release()
+    await settle()
+    const next = mac.page()
+    const again = await next.form().open(form.address!)
+    assert.equal(again.text, 'Water')
+    await world.pass(800)
+    held.release()
+    await settle()
+    assert.deepEqual([world.texts(), again.address, again.notice, mac.entries()], [['Water'], form.address, '', []])
+  })
+
+test('a delete that another device made impossible keeps its text and the text typed since', async (t) => {
+  const world = await openWorld(t)
+  const mac = world.device()
+  const page = mac.page()
+  const form = page.form().start()
+  form.type('Flour')
+  await world.pass(800)
+  const { address } = form
+  mac.net.isOffline = true
+  form.type('')
+  await world.pass(800)
+  form.type('Water')
+  world.change(address!, 'Flour there')
+  page.leave()
+  mac.net.isOffline = false
+  // The address of the old draft waits for the delete and then asks the server.
+  const again = await mac.page().form().open(address!)
+  assert.equal(again.text, 'Flour there')
+  assert.deepEqual([world.texts(), mac.entries()], [['Flour there', 'Water'], []])
+})
+
+for (const action of ['close', 'discard'] as const)
+  test(`${action} during a request that fails still sends the last change`, async (t) => {
+    const world = await openWorld(t)
+    const mac = world.device()
+    const form = mac.page().form().start()
+    form.type('Flour')
+    await world.pass(800)
+    const held = heldRequest()
+    mac.net.fates = [held.fails]
+    form.type('Flour and')
+    await world.pass(800)
+    form.type('Flour and water')
+    const ended = form.sync[action]()
+    held.release()
+    await ended
+    await settle()
+    assert.deepEqual([world.texts(), mac.entries()], [action === 'close' ? ['Flour and water'] : [], []])
+  })
+
+test('a draft that is deleted from the list does not come back from its closed form or a closed page', async (t) => {
+  const world = await openWorld(t)
+  const mac = world.device()
+  const page = mac.page()
+  const form = page.form().start()
+  form.type('Flour')
+  await world.pass(800)
+  const held = heldRequest()
+  mac.net.fates = [held.arrives]
+  form.type('Flour and water')
+  form.sync.close()
+  const removed = page.remove(form.address!, 1)
+  held.release()
+  await removed
+  await page.recover()
+  assert.deepEqual([world.texts(), mac.entries()], [[], []])
+  const second = page.form().start()
+  second.type('Oil')
+  await world.pass(800)
+  second.type('Oil and salt')
+  page.leave()
+  const next = mac.page()
+  await next.remove(second.address!, 1)
+  await next.recover()
+  assert.deepEqual([world.texts(), mac.entries()], [[], []])
+  // Nothing on this device knows this one.
+  const other = world.device().page().form().start()
+  other.type('Bread')
+  await world.pass(800)
+  await assert.rejects(next.remove(other.address!, 7), { message: CHANGED })
+  await next.remove(other.address!, 1)
+  assert.deepEqual(world.texts(), [])
+})
+
+test('news that arrives while a draft opens reaches its form', async (t) => {
+  const world = await openWorld(t)
+  const mac = world.device()
+  const first = world.device().page().form().start()
+  first.type('Flour')
+  await world.pass(800)
+  const page = mac.page()
+  const gate = Promise.withResolvers<void>()
+  mac.net.fates = [{ after: gate.promise }]
+  const form = page.form()
+  const opened = form.open(first.address!)
+  await settle()
+  world.change(first.address!, 'Flour there')
+  page.remote(world.drafts())
+  gate.resolve()
+  await opened
+  await settle()
+  assert.deepEqual([form.text, form.notice], ['Flour there', ''])
+})
+
+test('an undo to the saved text takes the news that waited', async (t) => {
+  const world = await openWorld(t)
+  const form = world.device().page().form().start()
+  form.type('Flour')
+  await world.pass(800)
+  form.type('Flour w')
+  world.change(form.address!, 'Flour there')
+  form.sync.remote(world.drafts())
+  form.type('Flour')
+  assert.equal(form.text, 'Flour there')
+  await world.pass(60_000)
+  assert.deepEqual([world.texts(), form.notice], [['Flour there'], ''])
+})
+
+test('text that is typed while the server drops the only file is saved', async (t) => {
+  const world = await openWorld(t)
+  const mac = world.device()
+  const form = mac.page().form().start()
+  const held = heldRequest()
+  mac.net.fates = [held.arrives]
+  form.attach({ id: 'e'.repeat(32), name: 'only.png' } as Media)
+  await world.pass(800)
+  form.type('Flour')
+  held.release()
+  await settle()
+  assert.deepEqual([world.texts(), form.address], [['Flour'], world.drafts()[0]!.id])
+  assert.deepEqual([form.notice, mac.entries()], ['only.png is no longer available.', []])
+})
+
+test('opening a draft waits up to 3 seconds for the page before a reload', async (t) => {
+  const world = await openWorld(t)
+  const mac = world.device()
+  for (const ms of [2900, 3100]) {
+    const page = mac.page()
+    const form = page.form().start()
+    form.type('Flour')
+    // The save of the old page never arrives.
+    mac.net.fates = [{ before: new Promise(() => {}) }]
+    const again = mac.page().form()
+    const opened = again.open(form.address!)
+    opened.catch(() => {})
+    await world.pass(ms)
+    page.leave()
+    await settle()
+    if (ms < 3000) {
+      await opened
+      assert.equal(again.text, 'Flour')
+      await world.pass(800)
+    } else await assert.rejects(opened, { message: DELETED })
+  }
 })

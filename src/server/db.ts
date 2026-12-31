@@ -362,6 +362,8 @@ export const MIGRATIONS = [
     -- The form that wrote last, and the version before its first change in a row. A lost answer is no conflict with itself.
     writer TEXT NOT NULL,
     writer_since INTEGER NOT NULL,
+    -- The last request of this form. An older one can arrive later.
+    writer_seq INTEGER NOT NULL,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
   );

@@ -11,6 +11,7 @@ interface DraftRow {
   content_json: string
   writer: string
   writer_since: number
+  writer_seq: number
   updated_at: string
 }
 
@@ -34,7 +35,7 @@ export function getDraft(app: App, actor: Actor, id: string): Draft {
 
 export function saveDraft(app: App, actor: Actor, id: string, body: SaveDraftBody): Draft {
   requireHuman(actor)
-  const { baseVersion, writer, mediaIds, ...content } = body
+  const { baseVersion, writer, seq, mediaIds, ...content } = body
   // With the ids of the request: if a file is gone, the answer tells it to the form.
   if (isEmptyDraft(content, mediaIds.length)) throw badRequest('The draft is empty')
   return app.db.tx(() => {
@@ -42,26 +43,39 @@ export function saveDraft(app: App, actor: Actor, id: string, body: SaveDraftBod
     const json = JSON.stringify(content)
     const time = now()
     const row = draftById(app, id)
+    const isEmpty = isEmptyDraft(content, files.length)
+    const nothing: Draft = { ...content, id, version: 0, files: [], updatedAt: time }
     if (!row) {
-      if (baseVersion !== 0 || ticketOfDraft(app, id)) throw gone(app, id)
+      if ((baseVersion !== 0 && !isEmpty) || ticketOfDraft(app, id)) throw gone(app, id)
+      if (isEmpty) return nothing
       app.db.run(
-        `INSERT INTO drafts (id, version, content_json, writer, writer_since, created_at, updated_at)
-         VALUES (?, 1, ?, ?, 0, ?, ?)`,
+        `INSERT INTO drafts (id, version, content_json, writer, writer_since, writer_seq, created_at, updated_at)
+         VALUES (?, 1, ?, ?, 0, ?, ?, ?)`,
         id,
         json,
         writer,
+        seq,
         time,
         time,
       )
     } else {
       const isSame = row.content_json === json && files.join() === filesOf(app, id).map((file) => file.id).join()
-      if (isSame) return toDraft(app, actor, row)
-      if (!fits(row, baseVersion, writer)) throw changedElsewhere()
+      if (isSame) {
+        app.db.run('UPDATE drafts SET writer_seq = MAX(writer_seq, ?) WHERE id = ? AND writer = ?', seq, id, writer)
+        return toDraft(app, actor, row)
+      }
+      if (!fits(row, baseVersion, writer, seq)) throw changedElsewhere()
+      if (isEmpty) {
+        removeDraft(app, id)
+        return nothing
+      }
       app.db.run(
-        'UPDATE drafts SET version = version + 1, content_json = ?, writer = ?, writer_since = ?, updated_at = ? WHERE id = ?',
+        `UPDATE drafts SET version = version + 1, content_json = ?, writer = ?, writer_since = ?, writer_seq = ?,
+         updated_at = ? WHERE id = ?`,
         json,
         writer,
         row.writer === writer ? row.writer_since : row.version,
+        seq,
         time,
         id,
       )
@@ -75,20 +89,25 @@ export function saveDraft(app: App, actor: Actor, id: string, body: SaveDraftBod
   })
 }
 
-export function deleteDraft(app: App, actor: Actor, id: string, version: number, writer: string): void {
+export function deleteDraft(app: App, actor: Actor, id: string, version: number, writer: string, seq: number): void {
   requireHuman(actor)
   app.db.tx(() => {
     const row = draftById(app, id)
     if (!row) return
-    if (!fits(row, version, writer)) throw changedElsewhere()
-    const files = filesOf(app, id).map((file) => file.id)
-    app.db.run('DELETE FROM drafts WHERE id = ?', id)
-    const unused = files.filter(
-      (file) => !isInDraft(app, file) && app.db.run(`DELETE FROM media WHERE id = ? AND ${FREE}`, file) > 0,
-    )
-    removeFilesAfterCommit(app, unused)
-    app.db.changed('drafts')
+    if (!fits(row, version, writer, seq)) throw changedElsewhere()
+    removeDraft(app, id)
   })
+}
+
+/** Also removes its files that nothing else uses. */
+function removeDraft(app: App, id: string): void {
+  const files = filesOf(app, id).map((file) => file.id)
+  app.db.run('DELETE FROM drafts WHERE id = ?', id)
+  const unused = files.filter(
+    (file) => !isInDraft(app, file) && app.db.run(`DELETE FROM media WHERE id = ? AND ${FREE}`, file) > 0,
+  )
+  removeFilesAfterCommit(app, unused)
+  app.db.changed('drafts')
 }
 
 /** Removes the draft that becomes a ticket, but not its files. It runs in the transaction of the caller. */
@@ -121,8 +140,10 @@ export function removeFromDrafts(app: App, mediaId: string): void {
 }
 
 /** A form also fits if only its own changes came after the version that it knows, because an answer can get lost. */
-function fits(row: DraftRow, version: number, writer: string): boolean {
-  return row.version === version || (row.writer === writer && version >= row.writer_since)
+function fits(row: DraftRow, version: number, writer: string, seq: number): boolean {
+  if (row.writer !== writer) return row.version === version
+  // The form of an older request is gone or has sent a newer one.
+  return seq > row.writer_seq && version >= row.writer_since
 }
 
 function gone(app: App, id: string): AppError {

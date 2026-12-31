@@ -144,7 +144,8 @@ export function humanRoutes(app: App, events: Events, push: Push): Route[] {
     route('DELETE', '/api/drafts/:id', (call) => {
       const version = draftVersion(Number(call.query.get('version') ?? Number.NaN), 'version')
       const writer = uuidField({ writer: call.query.get('writer') }, 'writer')
-      deleteDraft(app, HUMAN, draftId(call), version, writer)
+      const seq = versionField({ seq: Number(call.query.get('seq') ?? Number.NaN) }, 'seq')
+      deleteDraft(app, HUMAN, draftId(call), version, writer, seq)
       return noContent()
     }),
 

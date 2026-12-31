@@ -570,12 +570,14 @@ export interface CreateTicketBody {
   draft?: { id: string; version: number }
 }
 
-/** PUT /api/drafts/:id */
+/** PUT /api/drafts/:id. The answer has version 0 and no files if the files are gone and nothing else is in the draft. */
 export interface SaveDraftBody extends DraftContent {
   /** The version that the browser knows. 0 for a new draft. */
   baseVersion: number
   /** UUID of the form that writes. */
   writer: string
+  /** Grows with each request of the form, so that a late one cannot replace newer text. */
+  seq: number
   mediaIds: string[]
 }
 

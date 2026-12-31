@@ -190,6 +190,7 @@ export function draftFields(fields: Fields): SaveDraftBody {
     tagInput: textField(fields, 'tagInput', LIMITS.tag),
     baseVersion: draftVersion(fields.baseVersion, 'baseVersion'),
     writer: uuidField(fields, 'writer'),
+    seq: versionField(fields, 'seq'),
     mediaIds: listField(fields, 'mediaIds', LIMITS.draftFiles),
   }
 }

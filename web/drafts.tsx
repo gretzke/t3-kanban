@@ -1,10 +1,9 @@
 import { useRef } from 'preact/hooks'
 import type { Draft } from '../src/shared/types.ts'
-import { api } from './api.ts'
 import { Project, Time } from './common.tsx'
-import { discardDraft } from './draft-session.ts'
+import { deleteDraft } from './draft-session.ts'
 import { Icon } from './icons.tsx'
-import { act, drafts, refresh } from './state.ts'
+import { drafts, refresh } from './state.ts'
 
 export function draftName({ title, description, files }: Pick<Draft, 'title' | 'description' | 'files'>) {
   const line = description.split('\n').find((text) => text.trim())
@@ -19,8 +18,7 @@ export function DraftList({ current, onOpen }: { current: string | null; onOpen:
     if (!confirm('Delete draft?')) return
     const index = items.indexOf(draft)
     const next = items[index + 1] ?? items[index - 1]
-    if (draft.id === current) await discardDraft('/new')
-    else if (!(await act(() => api.deleteDraft(draft.id, draft.version, crypto.randomUUID())))) {
+    if (!(await deleteDraft(draft))) {
       await refresh({ topics: ['drafts'] })
       return
     }

@@ -1,10 +1,10 @@
 import { effect, signal, untracked, type Signal } from '@preact/signals'
-import type { DraftContent, Media, TicketDetail } from '../src/shared/types.ts'
+import type { Draft, DraftContent, Media, TicketDetail } from '../src/shared/types.ts'
 import { api, Failure } from './api.ts'
-import { createDraftSync, NoticeShown, type DraftSync, type DraftView } from './draft-sync.ts'
+import { createDraftSync, isLost, NoticeShown, type DraftSync, type DraftView } from './draft-sync.ts'
 import { blankContent } from './forms.ts'
 import { currentRequest } from './logic.ts'
-import { connections, drafts, go, path, problem } from './state.ts'
+import { act, connections, drafts, go, path, problem } from './state.ts'
 
 const REOPEN_MS = 3000
 
@@ -119,15 +119,27 @@ export function newWithTitle(parent: TicketDetail, title: string) {
   go('/new?parent=' + encodeURIComponent(parent.key))
 }
 
-/** Deletes the open draft and leaves its form. Without a connection the recovery deletes it later. */
-export async function discardDraft(next: string) {
+/** Deletes the open draft and leaves its form. False if it stays. Without a connection the recovery deletes it later. */
+export async function discardDraft(next: string): Promise<boolean> {
   const deleted = session.peek()!.sync.discard()
   go(next, true)
   try {
     await deleted
   } catch (error) {
-    if (error instanceof NoticeShown) problem.value = error.message
+    if (!isLost(error) || error instanceof NoticeShown) {
+      problem.value = (error as Error).message
+      return false
+    }
   }
+  return true
+}
+
+/** Deletes a draft of the list. False if it stays. */
+export function deleteDraft({ id, version }: Draft): Promise<boolean> {
+  const isSelected = new URLSearchParams(path.peek().split('?')[1]).get('draft') === id
+  if (isSelected && session.peek()) return discardDraft('/new')
+  if (isSelected) go('/new', true)
+  return act(() => page.remove(id, version))
 }
 
 export function startDrafts() {
@@ -143,7 +155,7 @@ export function startDrafts() {
   })
   effect(() => {
     const list = drafts.value
-    if (list) untracked(() => session.peek()?.sync.remote(list))
+    untracked(() => page.remote(list))
   })
   effect(() => {
     const isStart = connections.value === 0
