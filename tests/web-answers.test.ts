@@ -6,6 +6,7 @@ import {
   blankAnswer,
   enterAction,
   nextQuestion,
+  submitAction,
   updateAnswer,
   pruneAnswers,
   questionView,
@@ -151,6 +152,35 @@ test('Enter sends, and it stays a normal key for a new line, an input method and
     [{ key: 'a', keyCode: 65 }, false, 'default'],
   ] as const) {
     assert.equal(enterAction({ ...press, ...change }, touchOnly), action, JSON.stringify([change, touchOnly]))
+  }
+})
+
+test('Enter submits a form only with Command or Control, and never for an input method or a held key', () => {
+  const press = {
+    key: 'Enter',
+    shiftKey: false,
+    metaKey: false,
+    ctrlKey: false,
+    altKey: false,
+    repeat: false,
+    isComposing: false,
+    keyCode: 13,
+  }
+  assert.equal(submitAction(press), 'default')
+  assert.equal(submitAction({ ...press, repeat: true }), 'default')
+  for (const keys of [{ metaKey: true }, { ctrlKey: true }, { metaKey: true, ctrlKey: true }]) {
+    for (const [change, action] of [
+      [{}, 'send'],
+      [{ shiftKey: true }, 'default'],
+      [{ altKey: true }, 'default'],
+      [{ repeat: true }, 'ignore'],
+      [{ altKey: true, repeat: true }, 'default'],
+      [{ isComposing: true }, 'default'],
+      [{ keyCode: 229 }, 'default'],
+      [{ key: 'a', keyCode: 65 }, 'default'],
+    ] as const) {
+      assert.equal(submitAction({ ...press, ...keys, ...change }), action, JSON.stringify([keys, change]))
+    }
   }
 })
 
