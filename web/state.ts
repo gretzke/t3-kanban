@@ -13,7 +13,6 @@ import {
   boardRows,
   currentRequest,
   deleteQuestion,
-  filter,
   movedBoard,
   routePath,
   sameSubtickets,
@@ -46,8 +45,10 @@ export const boardSearch = signal('')
 export const boardContent = computed(() => {
   const shown = new Set(boardProjects.value.map((p) => p.id))
   const inProjects = board.value?.tickets.filter((t) => shown.has(t.projectId)) ?? []
-  const tickets = filter(inProjects, project.value, '', subProject.value)
-  return { tickets, ...boardRows(tickets, questions.value ?? [], tag.value, boardSearch.value, project.value, subProject.value, projects.value) }
+  return boardRows(inProjects, questions.value ?? [], tag.value, boardSearch.value, project.value, {
+    part: subProject.value,
+    projects: projects.value,
+  })
 })
 export const lastMove = signal<string | null>(null)
 export const grouped = signal(false)

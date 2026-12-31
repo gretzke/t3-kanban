@@ -12,6 +12,10 @@ import './project-menu.css'
 function focusEntry(entry: HTMLElement | null | undefined) {
   if (!entry) return
   entry.focus({ preventScroll: true })
+  revealEntry(entry)
+}
+
+function revealEntry(entry: HTMLElement) {
   const grid = entry.closest<HTMLElement>('.project-grid')
   if (!grid) return
   const box = entry.getBoundingClientRect()
@@ -34,7 +38,7 @@ function navigate(event: TargetedKeyboardEvent<HTMLDivElement>) {
   const current = entries[index]
   // Groups in the same grid row can have different numbers of children.
   const box = (el: HTMLElement) => el.getBoundingClientRect()
-  const { top, left } = box(current)
+  const { top, bottom, left } = box(current)
   const rest = entries.slice(1)
   let next
   if (key === 'Home') next = entries[0]
@@ -42,21 +46,25 @@ function navigate(event: TargetedKeyboardEvent<HTMLDivElement>) {
   else if (!index) next = key === 'ArrowDown' ? rest[0] : null
   else if (key === 'ArrowLeft' || key === 'ArrowRight') {
     const sign = key === 'ArrowLeft' ? -1 : 1
-    const others = rest.filter((el) => (box(el).left - left) * sign > 0 &&
-      box(el).top < box(current).bottom && box(el).bottom > top)
+    const others = rest.filter((el) => (box(el).left - left) * sign > 0 && box(el).top < bottom && box(el).bottom > top)
     const distance = (el: HTMLElement) => Math.abs(box(el).left - left) + Math.abs(box(el).top - top)
     next = others.sort((a, b) => distance(a) - distance(b))[0]
   } else {
     const up = key === 'ArrowUp'
-    const column = rest.filter((el) => box(el).left === left)
-    const neighbor = column[column.indexOf(current) + (up ? -1 : 1)]
-    const below = rest.filter((el) => box(el).top >= box(current).bottom)
-    next = neighbor ?? (up ? entries[0] : below.sort((a, b) => box(a).top - box(b).top || box(b).left - box(a).left)[0])
+    const others = rest.filter((el) => (up ? box(el).bottom <= top : box(el).top >= bottom))
+    const gap = (el: HTMLElement) => (up ? top - box(el).bottom : box(el).top - bottom)
+    const offset = (el: HTMLElement) => Math.abs(box(el).left - left)
+    next = others.sort((a, b) => gap(a) - gap(b) || offset(a) - offset(b))[0] ?? (up ? entries[0] : null)
   }
   focusEntry(next)
 }
 
-function Entry({ item, part, choose, close }: {
+function Entry({
+  item,
+  part,
+  choose,
+  close,
+}: {
   item: ProjectData
   part?: SubProject
   choose: (id: string, detail: number, part?: number) => void
@@ -72,8 +80,14 @@ function Entry({ item, part, choose, close }: {
       <button
         class="project-choice"
         aria-pressed={active}
-        aria-label={[label, count ? count + ' in progress' : '', chatStatus(area), area.dispatcher?.lost && 'Dispatcher lost']
-          .filter(Boolean).join(', ')}
+        aria-label={[
+          label,
+          count ? count + ' in progress' : '',
+          chatStatus(area),
+          area.dispatcher?.lost && 'Dispatcher lost',
+        ]
+          .filter(Boolean)
+          .join(', ')}
         title={label}
         onClick={(event) => choose(item.id, event.detail, part?.id)}
       >
@@ -109,11 +123,20 @@ function ProjectList({ close }: { close: (restoreFocus?: boolean) => void }) {
       const target = focused.current.isConnected
         ? focused.current
         : (row.current?.isConnected && row.current.querySelector<HTMLElement>('.project-choice')) ||
-          group.current?.querySelector<HTMLElement>('.project-choice') || overview.current
+          group.current?.querySelector<HTMLElement>('.project-choice') ||
+          overview.current
       target?.focus({ preventScroll: true })
     }
     if (grid.current) grid.current.scrollTop = scroll.current
   })
+  useLayoutEffect(() => {
+    // The sheet has to be visible before the browser can measure its rows.
+    const frame = requestAnimationFrame(() => {
+      const current = grid.current?.querySelector<HTMLElement>('.part-entry [aria-pressed=true]')
+      if (current && !scroll.current) revealEntry(current)
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [])
   function choose(id: string, detail: number, part?: number) {
     close(detail === 0 && path.value === '/')
     selectProject(id, part)
@@ -140,19 +163,24 @@ function ProjectList({ close }: { close: (restoreFocus?: boolean) => void }) {
         Show overview
         {!project.value && <Icon name="check" size={17} />}
       </button>
-      <div
-        class="project-grid"
-        ref={grid}
-        onScroll={(event) => (scroll.current = event.currentTarget.scrollTop)}
-      >
+      <div class="project-grid" ref={grid} onScroll={(event) => (scroll.current = event.currentTarget.scrollTop)}>
         {projectItems(listed, (p) => {
-          const canAdd = !p.hidden && p.subProjects.length < LIMITS.subProjects &&
+          const canAdd =
+            !p.hidden &&
+            p.subProjects.length < LIMITS.subProjects &&
             (p.subProjects.length > 0 || p.id === project.value)
           const rows = 1 + p.subProjects.length + Number(canAdd)
           return (
-            <div class="project-group" key={p.id} style={{ gridRow: 'span ' + rows }}>
+            <div
+              class="project-group"
+              key={p.id}
+              style={{ '--rows': rows }}
+              data-many={p.subProjects.length >= 6 || undefined}
+            >
               <Entry item={p} choose={choose} close={close} />
-              {p.subProjects.map((part) => <Entry key={part.id} item={p} part={part} choose={choose} close={close} />)}
+              {p.subProjects.map((part) => (
+                <Entry key={part.id} item={p} part={part} choose={choose} close={close} />
+              ))}
               {canAdd && (
                 <button
                   class="project-choice add-part"
@@ -232,9 +260,18 @@ export function ProjectMenu({ current, selector = false }: { current?: boolean; 
   }, [mode, wide])
 
   const part = selector && subProject.value
-  const title = selector && (part ? (
-    <span class="part-title"><Project id={project.value} /><span>{part.name}</span></span>
-  ) : project.value ? <Project id={project.value} /> : 'All projects')
+  const title =
+    selector &&
+    (part ? (
+      <span class="part-title">
+        <Project id={project.value} />
+        <span>{part.name}</span>
+      </span>
+    ) : project.value ? (
+      <Project id={project.value} />
+    ) : (
+      'All projects'
+    ))
   if (selector && wide) return <h1 class="project-title">{title}</h1>
   return (
     <div
@@ -255,7 +292,13 @@ export function ProjectMenu({ current, selector = false }: { current?: boolean; 
       <button
         ref={trigger}
         class={selector ? 'project-menu' : 'board-button'}
-        aria-label={selector ? part && selectedProject.value ? 'Choose project, ' + areaName(selectedProject.value, part) : 'Choose project' : undefined}
+        aria-label={
+          selector
+            ? part && selectedProject.value
+              ? 'Choose project, ' + areaName(selectedProject.value, part)
+              : 'Choose project'
+            : undefined
+        }
         aria-current={current ? 'page' : undefined}
         aria-expanded={open}
         aria-haspopup="dialog"
@@ -272,7 +315,9 @@ export function ProjectMenu({ current, selector = false }: { current?: boolean; 
           }
         }}
       >
-        {selector ? title : (
+        {selector ? (
+          title
+        ) : (
           <>
             <Icon name="board" />
             Board

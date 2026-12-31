@@ -299,11 +299,17 @@ function TicketForm({
   const parts = selectedProject?.subProjects ?? []
   const part = partOf(selectedProject, data.subProjectId)
   useLayoutEffect(() => {
-    if (!data.subProjectId || part || !selectedProject) return
-    // If the original part disappeared this is not an edit by the user.
-    if (baseline.current?.subProjectId === data.subProjectId) baseline.current.subProjectId = undefined
-    setData({ ...data, subProjectId: undefined })
-  }, [selectedProject, data.subProjectId])
+    if (!selectedProject) return
+    // An untouched edit follows other devices. If a pending choice disappears,
+    // keep the ticket's live assignment. A draft has no ticket to fall back to.
+    const base = baseline.current
+    if (base?.uncertainText?.subProjectId !== undefined) return
+    const untouched = base && base.subProjectId === data.subProjectId
+    if (!untouched && (!data.subProjectId || part)) return
+    const live = partOf(selectedProject, item?.subProject?.id)?.id
+    if (base) base.subProjectId = live
+    if (live !== data.subProjectId) setData({ ...data, subProjectId: live })
+  }, [selectedProject, data.subProjectId, item?.subProject?.id])
   const [startError, setStartError] = useState('')
   const locked = !!retry
   const canSubmit = (locked || !!(projectId && data.title.trim())) && !pending && !busy
@@ -429,16 +435,23 @@ function TicketForm({
     setFailed(!success)
   }
   const partField = !parentKey && !item?.parent && parts.length > 0 && (
-            <label class="ticket-part">
-              <Icon name="parts" size={17} />
-              <select aria-label="Sub-project" value={part?.id ?? ''}
-                onChange={(e) => setData({ ...data, subProjectId: Number(e.currentTarget.value) || undefined })}>
-                <option value="">No sub-project</option>
-                {parts.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-              </select>
-              <Icon name="down" size={16} />
-            </label>
-          )
+    <label class="ticket-part">
+      <Icon name="parts" size={17} />
+      <select
+        aria-label="Sub-project"
+        value={part?.id ?? ''}
+        onChange={(e) => setData({ ...data, subProjectId: Number(e.currentTarget.value) || undefined })}
+      >
+        <option value="">No sub-project</option>
+        {parts.map((p) => (
+          <option key={p.id} value={p.id}>
+            {p.name}
+          </option>
+        ))}
+      </select>
+      <Icon name="down" size={16} />
+    </label>
+  )
   return (
     <form
       ref={form}

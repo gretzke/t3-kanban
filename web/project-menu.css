@@ -164,6 +164,7 @@ dialog .project-list {
 .project-group {
   min-width: 0;
   display: grid;
+  grid-row: span var(--rows);
   grid-template-rows: subgrid;
   grid-template-columns: minmax(0, 1fr);
 }
@@ -230,7 +231,7 @@ dialog .project-list {
   font-weight: 400;
   margin-left: 0.15em;
 }
-.manage-part {
+.manage-part:not(.failed) {
   color: var(--muted);
 }
 .project-menu .part-title {
@@ -247,4 +248,22 @@ dialog .project-list {
 }
 .project-menu .part-title .glyph {
   display: none;
+}
+
+/* A large family can use the full menu width. Its first row remains the project. */
+.project-group[data-many] {
+  grid-column: 1 / -1;
+  grid-row: auto;
+  grid-template-columns: subgrid;
+  grid-template-rows: auto;
+}
+.project-group[data-many] > :nth-child(2) {
+  grid-column-start: 1;
+}
+.project-group[data-many] .part-entry .project-choice::after {
+  display: none;
+}
+.project-group[data-many] .part-entry .project-choice::before {
+  top: 25%;
+  height: 25%;
 }

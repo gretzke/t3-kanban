@@ -174,7 +174,9 @@ export function missingFiles(files: Media[], attached: Media[]) {
 
 export function editBaseline(item: Fields & Partial<Pick<TicketDetail, 'subProject'>>): EditBaseline {
   return {
-    title: item.title, description: item.description, tags: item.tags,
+    title: item.title,
+    description: item.description,
+    tags: item.tags,
     ...(item.subProject && { subProjectId: item.subProject.id }),
   }
 }

@@ -95,8 +95,13 @@ function Filters() {
               <Project id={p.id} />
             </button>
             {p.subProjects.map((part) => (
-              <button class="row archive-part" key={part.id} aria-label={areaName(p, part)}
-                aria-pressed={part.id === active?.id} onClick={() => choose(p.id, part.id)}>
+              <button
+                class="row archive-part"
+                key={part.id}
+                aria-label={areaName(p, part)}
+                aria-pressed={part.id === active?.id}
+                onClick={() => choose(p.id, part.id)}
+              >
                 <Icon name="parts" size={16} /> {part.name}
               </button>
             ))}
@@ -106,22 +111,29 @@ function Filters() {
       <label class="archive-project">
         <select
           aria-label="Project"
-          value={JSON.stringify([values.projectId ?? '', active?.id])}
+          value={active ? 'part:' + active.id : (values.projectId ?? '')}
           onChange={(e) => {
-            const [projectId, id] = JSON.parse(e.currentTarget.value)
-            choose(projectId, id)
+            const option = e.currentTarget.selectedOptions[0]
+            choose(option.dataset.project ?? option.value, Number(option.dataset.part))
           }}
         >
-          <option value={JSON.stringify(['', null])}>All projects</option>
-          {projectItems(listed, (p) => (
-            !p.subProjects.length ? <option key={p.id} value={JSON.stringify([p.id, null])}>{p.label}</option> :
-            <optgroup key={p.id} label={p.label}>
-              <option value={JSON.stringify([p.id, null])}>{p.label}{p.subProjects.length ? ' (whole project)' : ''}</option>
-              {p.subProjects.map((part) => (
-                <option key={part.id} value={JSON.stringify([p.id, part.id])}>{areaName(p, part)}</option>
-              ))}
-            </optgroup>
-          ))}
+          <option value="">All projects</option>
+          {projectItems(listed, (p) =>
+            !p.subProjects.length ? (
+              <option key={p.id} value={p.id}>
+                {p.label}
+              </option>
+            ) : (
+              <optgroup key={p.id} label={p.label}>
+                <option value={p.id}>{p.label} (whole project)</option>
+                {p.subProjects.map((part) => (
+                  <option key={part.id} value={'part:' + part.id} data-project={p.id} data-part={part.id}>
+                    {areaName(p, part)}
+                  </option>
+                ))}
+              </optgroup>
+            ),
+          )}
         </select>
         <Icon name="down" size={16} />
       </label>

@@ -106,6 +106,15 @@ export function partOf(project: Project | undefined, id?: number) {
   return project?.subProjects.find((part) => part.id === id)
 }
 
+// Show the result of Create while a refresh is in flight. A live event may
+// already have supplied a newer name or registered the new chat.
+export function withCreatedPart(board: BoardState, id: string, created: SubProject): BoardState {
+  const project = board.projects.find((p) => p.id === id)
+  if (!project || partOf(project, created.id)) return board
+  const subProjects = [...project.subProjects, created].sort((a, b) => a.name.localeCompare(b.name))
+  return { ...board, projects: board.projects.map((p) => (p === project ? { ...p, subProjects } : p)) }
+}
+
 export function areaName(project: Project, part?: SubProject) {
   return part ? project.label + ' / ' + part.name : project.label
 }
@@ -129,12 +138,18 @@ export function chatWait(delivery: Delivery | null | undefined, project?: Projec
 }
 
 export function waitingForChat(tickets: TicketSummary[], projectId: string, part?: SubProject) {
-  return tickets.filter((t) => t.projectId === projectId && t.subProject?.id === part?.id &&
-    t.delivery?.reason === 'no_orchestrator').length
+  return tickets.filter(
+    (t) => t.projectId === projectId && t.subProject?.id === part?.id && t.delivery?.reason === 'no_orchestrator',
+  ).length
 }
 
 export function filter(tickets: TicketSummary[], project: string, tag: string, part?: SubProject) {
-  return tickets.filter((t) => (!project || t.projectId === project) && (!part || t.subProject?.id === part.id) && (!tag || t.tags.includes(tag)))
+  return tickets.filter(
+    (t) =>
+      (!project || t.projectId === project) &&
+      (!part || t.subProject?.id === part.id) &&
+      (!tag || t.tags.includes(tag)),
+  )
 }
 
 function matches(ticket: TicketSummary, query: string) {
@@ -182,7 +197,15 @@ export function parentChoices(tickets: TicketSummary[], item: TicketSummary, sea
 }
 
 // Search the whole family, but keep the parent's position, status and tags on its card.
-export function boardRows(tickets: TicketSummary[], questions: Question[], tag: string, search: string, project = '', part?: SubProject, projects: Project[] = []) {
+export function boardRows(
+  all: TicketSummary[],
+  questions: Question[],
+  tag: string,
+  search: string,
+  project = '',
+  { part, projects = [] }: { part?: SubProject; projects?: Project[] } = {},
+) {
+  const tickets = filter(all, project, '', part)
   const query = search.trim().toLowerCase()
   const matching = new Set<string>()
   const parents = new Map<string, string>()
@@ -197,8 +220,11 @@ export function boardRows(tickets: TicketSummary[], questions: Question[], tag: 
     if (!part) return true
     if (q.ticketKey) return keys.has(q.ticketKey)
     const id = q.thread?.id
-    return !!id && !q.standing && (id === part.dispatcher?.id || id === part.orchestrator?.id ||
-      id === part.inactiveOrchestrator?.id)
+    return (
+      !!id &&
+      !q.standing &&
+      (id === part.dispatcher?.id || id === part.orchestrator?.id || id === part.inactiveOrchestrator?.id)
+    )
   }
   const matchesQuestion = (q: Question) =>
     inPart(q) &&
@@ -206,8 +232,16 @@ export function boardRows(tickets: TicketSummary[], questions: Question[], tag: 
     ((!tag && !query) || (!!q.ticketKey && matching.has(parents.get(q.ticketKey) ?? q.ticketKey)))
   const related = questions.filter(matchesQuestion)
   function issueOf(item: TicketSummary | Question) {
-    if (item.delivery?.reason === 'no_orchestrator' && 'subProject' in item &&
-      chatWait(item.delivery, projects.find((p) => p.id === item.projectId), item.subProject?.id)) return null
+    if (
+      item.delivery?.reason === 'no_orchestrator' &&
+      'subProject' in item &&
+      chatWait(
+        item.delivery,
+        projects.find((p) => p.id === item.projectId),
+        item.subProject?.id,
+      )
+    )
+      return null
     return deliveryIssue(item.delivery)
   }
   const issues = [...family, ...related].filter(issueOf)
@@ -222,7 +256,7 @@ export function boardRows(tickets: TicketSummary[], questions: Question[], tag: 
       const issue = problems.get(t.key)
       return issue && !issueOf(t) ? { ...t, delivery: issue } : t
     })
-  return { visible, related, issues, family, matchesQuestion }
+  return { tickets, visible, related, issues, family, matchesQuestion }
 }
 
 export function tagsOf(tickets: TicketSummary[]) {

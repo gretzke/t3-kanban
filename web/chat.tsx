@@ -1,5 +1,11 @@
 import { useState } from 'preact/hooks'
-import { LIMITS, type Project, type ProjectThread, type OrchestratorState, type SubProject } from '../src/shared/types.ts'
+import {
+  LIMITS,
+  type Project,
+  type ProjectThread,
+  type OrchestratorState,
+  type SubProject,
+} from '../src/shared/types.ts'
 import { api } from './api.ts'
 import { board, chatProject, projects, refresh } from './state.ts'
 import { Sheet, Time } from './common.tsx'
@@ -46,7 +52,9 @@ export function ChatControls({ item, part, close }: Props & { close: () => void 
           chatProject.value = { projectId: item.id, subProjectId: part?.id }
         }}
       >
-        {chat ? <Icon name="edit" size={16} /> : (
+        {chat ? (
+          <Icon name="edit" size={16} />
+        ) : (
           <>
             {!!waiting && <span>{waiting} waiting</span>}
             <Icon name={area.chatStart === 'starting' ? 'clock' : 'add-chat'} size={18} />
@@ -64,9 +72,7 @@ export function ChatPicker() {
   const part = partOf(item, target.subProjectId)
   if (target.subProjectId && !part) return null
   const key = JSON.stringify(target)
-  return target.form
-    ? <PartForm key={key} item={item} part={part} />
-    : <Chooser key={key} item={item} part={part} />
+  return target.form ? <PartForm key={key} item={item} part={part} /> : <Chooser key={key} item={item} part={part} />
 }
 
 function Chooser({ item, part }: Props) {
@@ -80,11 +86,12 @@ function Chooser({ item, part }: Props) {
   const close = () => (chatProject.value = null)
   async function save(next: ProjectThread | 'new' | null) {
     if (busy || starting) return
-    const question = next === 'new'
-      ? 'Start a new orchestrator chat with full access for ' + name + '?'
-      : next
-        ? 'Send Todo tickets and comments for ' + name + ' to “' + (next.title || 'Untitled chat') + '”?'
-        : 'Clear the orchestrator chat for ' + name + '?'
+    const question =
+      next === 'new'
+        ? 'Start a new orchestrator chat with full access for ' + name + '?'
+        : next
+          ? 'Send Todo tickets and comments for ' + name + ' to “' + (next.title || 'Untitled chat') + '”?'
+          : 'Clear the orchestrator chat for ' + name + '?'
     if (!confirm(question)) return
     const target = chatProject.value
     setBusy(true)
@@ -104,14 +111,24 @@ function Chooser({ item, part }: Props) {
     <Sheet title={name + ' orchestrator'} close={busy ? undefined : close}>
       <div class="chat-actions">
         {part ? (
-          <button class="row" disabled={busy}
-            onClick={() => (chatProject.value = { projectId: item.id, subProjectId: part.id, form: 'edit' })}>
+          <button
+            class="row"
+            disabled={busy}
+            onClick={() => (chatProject.value = { projectId: item.id, subProjectId: part.id, form: 'edit' })}
+          >
             <Icon name="edit" size={17} /> Edit sub-project
           </button>
-        ) : !item.hidden && item.subProjects.length < LIMITS.subProjects && (
-          <button class="row" disabled={busy} onClick={() => (chatProject.value = { projectId: item.id, form: 'new' })}>
-            <Icon name="plus" size={17} /> New sub-project
-          </button>
+        ) : (
+          !item.hidden &&
+          item.subProjects.length < LIMITS.subProjects && (
+            <button
+              class="row"
+              disabled={busy}
+              onClick={() => (chatProject.value = { projectId: item.id, form: 'new' })}
+            >
+              <Icon name="plus" size={17} /> New sub-project
+            </button>
+          )
         )}
         <ChatStatus area={area} />
         {!item.hidden && !chat && !starting && (
@@ -120,10 +137,19 @@ function Chooser({ item, part }: Props) {
           </button>
         )}
       </div>
-      {error && <div class="error" role="alert">{error}</div>}
+      {error && (
+        <div class="error" role="alert">
+          {error}
+        </div>
+      )}
       {!starting && (
         <>
-          {loadingError && <div class="error" role="alert">{loadingError}<button onClick={retry}>Retry</button></div>}
+          {loadingError && (
+            <div class="error" role="alert">
+              {loadingError}
+              <button onClick={retry}>Retry</button>
+            </div>
+          )}
           {!threads && !loadingError && <p>Loading chats…</p>}
           {threads?.length === 0 && !loadingError && <p>No existing chats</p>}
           {threads?.map((t) => (
