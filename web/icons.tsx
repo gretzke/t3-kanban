@@ -37,6 +37,7 @@ const paths: Record<string, string> = {
   tag: 'M3 3h9l10 10-9 9L3 12ZM8 8h.1',
   check: 'm4 12 5 5L20 6',
   move: 'M3 7h17l-4-4M20 17H3l4 4',
+  'add-chat': 'M20 11V4H3v13h4v4l5-4h1 M19 14v8m-4-4h8',
   comment: 'M3 5h18v13H9l-5 3V5Z',
   link: 'M7 17 18 6 M8 6h10v10',
   trash: 'M3 6h18 M9 6V3h6v3 M5 6l1 15h12l1-15 M10 10v7m4-7v7',

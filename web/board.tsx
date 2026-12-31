@@ -33,12 +33,12 @@ import {
   loadError,
 } from './state.ts'
 import { deliveryIssue, groups, tagsOf, place, openQuestions, openQuestionsByTicket } from './logic.ts'
-import { ProgressMark, Project, projectItems, Sheet, Dial, Switch, useMediaQuery } from './common.tsx'
+import { ProgressMark, Project, Sheet, Dial, Switch, useMediaQuery } from './common.tsx'
 import { api } from './api.ts'
 import { ignoreRepeat } from './answers.ts'
 import { moveFocus } from './device.ts'
 import { AnswerSheet, Recommended, choices, useAnswer, Receipt, useQuestionView, pendingAnswer } from './inbox.tsx'
-import { ChatRow } from './chat.tsx'
+import { ProjectMenu } from './project-menu.tsx'
 import { motion, reducedMotion, enter } from './motion.ts'
 import { StartLabel } from './start.tsx'
 import { PriorityMark } from './priority.tsx'
@@ -47,38 +47,6 @@ import { Icon } from './icons.tsx'
 function showProject(id: string) {
   selectProject(id)
   window.scrollTo(0, 0)
-}
-
-function ProjectPicker({ close }: { close: () => void }) {
-  const choose = (id: string) => {
-    showProject(id)
-    close()
-  }
-  return (
-    <Sheet title="Projects" close={close}>
-      <button class="row" aria-pressed={!project.value} onClick={() => choose('')}>
-        All projects
-        <span class="grow" />
-        {!project.value && <Icon name="check" />}
-      </button>
-      {projectItems(boardProjects.value, (p) => (
-        <div key={p.id}>
-          <button class="row" aria-pressed={p.id === project.value} onClick={() => choose(p.id)}>
-            <Project id={p.id} />
-            <span class="grow" />
-            {!!p.counts.in_progress && (
-              <span class="line">
-                <Dial status="in_progress" />
-                {p.counts.in_progress}
-              </span>
-            )}
-            {p.id === project.value && <Icon name="check" />}
-          </button>
-          <ChatRow item={p} close={close} />
-        </div>
-      ))}
-    </Sheet>
-  )
 }
 
 interface FilterProps {
@@ -97,10 +65,7 @@ function Filters({ tickets, review, issues, search, setSearch, children }: Filte
   return (
     <header class="filters">
       <div class="filter-controls">
-        <button aria-label="Choose project" class="project-menu" onClick={() => setDialog('Projects')}>
-          {project.value ? <Project id={project.value} /> : 'All projects'}
-          <Icon name="down" />
-        </button>
+        <ProjectMenu selector />
         <div class="grow" />
         <div class="tools">
           <button
@@ -179,7 +144,6 @@ function Filters({ tickets, review, issues, search, setSearch, children }: Filte
           </Sheet>
         )}
         {dialog === 'Settings' && <ThemeSettings close={close} />}
-        {dialog === 'Projects' && <ProjectPicker close={close} />}
         {dialog === 'Filter' && (
           <Sheet title={dialog} close={close}>
             <Switch label="Group by tag" checked={grouped.value} onChange={() => (grouped.value = !grouped.value)} />

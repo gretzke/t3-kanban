@@ -110,7 +110,7 @@ export function Sheet({
         if (document.activeElement !== document.body || document.querySelector('dialog[open]')) return
         const target =
           document.querySelector<HTMLElement>('.project-menu, .question-row a, .page-head button') ??
-          document.querySelector<HTMLElement>('nav a[aria-current], nav .primary')
+          document.querySelector<HTMLElement>('nav [aria-current], nav .primary')
         target?.focus({ preventScroll: true })
       })
     }

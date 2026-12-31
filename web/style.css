@@ -66,7 +66,7 @@ select {
 button,
 a.action,
 .primary,
-nav a {
+nav > a {
   min-width: 44px;
   min-height: 44px;
   display: inline-flex;
@@ -250,7 +250,8 @@ nav {
   box-shadow: 0 -1px 0 var(--line);
   justify-content: space-around;
 }
-nav a {
+nav > a,
+.board-button {
   position: relative;
   font-size: 11px;
   gap: 4px;
@@ -258,21 +259,22 @@ nav a {
   color: var(--muted);
   flex: 1;
 }
-nav a svg {
+nav > a svg,
+.board-button > svg:first-child {
   width: 22px;
   height: 22px;
 }
-nav a:nth-child(3) {
+nav > a:nth-child(3) {
   order: 4;
   flex: 1.28;
 }
-nav a:nth-child(4) {
+nav > a:nth-child(4) {
   order: 5;
 }
 nav .primary span {
   display: none;
 }
-nav b {
+nav > a b {
   text-align: center;
   font-variant-numeric: tabular-nums;
   position: absolute;
@@ -287,11 +289,12 @@ nav b {
   padding: 0 4px;
   box-shadow: 0 0 0 2px var(--paper);
 }
-nav a[href='/q'] b {
+nav > a[href='/q'] b {
   background: var(--yellow);
   color: var(--ink);
 }
-nav [aria-current] {
+nav [aria-current],
+.board-button[aria-expanded='true'] {
   color: var(--accent);
   font-weight: 700;
 }
@@ -447,8 +450,9 @@ dialog:focus {
     justify-content: flex-start;
     box-shadow: none;
   }
-  nav a,
-  nav a:nth-child(n) {
+  nav > a,
+  nav > a:nth-child(n),
+  .board-button {
     order: 0;
     flex: none;
     font-size: 14px;
@@ -456,20 +460,22 @@ dialog:focus {
     flex-direction: row;
     padding: 0 clamp(6px, 1vw, 18px);
   }
-  nav a svg {
+  nav > a svg,
+  .board-button > svg:first-child {
     width: 19px;
     height: 19px;
   }
-  nav [aria-current] {
+  nav [aria-current],
+  .board-button[aria-expanded='true'] {
     background: var(--active);
     color: var(--accent);
     font-weight: 680;
   }
-  nav b {
+  nav > a b {
     position: static;
     box-shadow: none;
   }
-  nav a.primary {
+  nav > a.primary {
     margin: 0 0 0 auto;
     width: auto;
     height: 44px;
@@ -496,7 +502,7 @@ dialog:focus {
   }
 }
 @media (hover: hover) {
-  :where(button:enabled:not([aria-disabled='true']), nav a, a.action):hover {
+  :where(button:enabled:not([aria-disabled='true']), nav > a, a.action):hover {
     background: var(--active);
     color: var(--accent);
   }
@@ -506,10 +512,11 @@ dialog:focus {
   }
 }
 @media (max-width: 370px) {
-  nav a {
+  nav > a,
+  .board-button {
     font-size: 10px;
   }
-  nav a.primary {
+  nav > a.primary {
     margin: 0 3px;
     width: 44px;
     height: 44px;
@@ -536,7 +543,8 @@ body:has(.page) .mast {
     padding-inline: 14px;
     gap: 12px;
   }
-  nav a:nth-child(n) {
+  nav > a:nth-child(n),
+  .board-button {
     padding-inline: 6px;
     gap: 5px;
     font-size: 13px;

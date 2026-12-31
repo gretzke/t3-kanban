@@ -24,6 +24,7 @@ import { DocumentPage } from './document.tsx'
 import { Archive } from './archive.tsx'
 import { StandingPage } from './standing-page.tsx'
 import { Board } from './board.tsx'
+import { ProjectMenu } from './project-menu.tsx'
 import { ChatPicker } from './chat.tsx'
 import { MoveSheet } from './common.tsx'
 import { Ticket, TicketForm } from './ticket.tsx'
@@ -44,18 +45,12 @@ function Navigation() {
         T3 Kanban
       </a>
       <nav>
-        <a
-          href="/"
-          aria-current={
+        <ProjectMenu
+          current={
             !inArchive &&
             (route === '/' || route.startsWith('/t/') || route.startsWith('/d/') || route.startsWith('/s/'))
-              ? 'page'
-              : undefined
           }
-        >
-          <Icon name="board" />
-          Board
-        </a>
+        />
         <a href="/q" aria-current={route.startsWith('/q') ? 'page' : undefined}>
           <Icon name="questions" />
           Questions{!!counts?.openQuestions && <b>{counts.openQuestions}</b>}

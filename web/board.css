@@ -9,14 +9,16 @@
   gap: 6px;
   margin: 6px 0 16px;
 }
-.project-menu,
-.project-menu .project {
+.project-title,
+.project-title .project {
   font-size: clamp(22px, 6.3vw, 32px);
   font-weight: 700;
   letter-spacing: -0.041em;
   min-width: 0;
 }
 .project-menu {
+  white-space: nowrap;
+  letter-spacing: -0.035em;
   max-width: 100%;
   gap: 8px;
 }
@@ -72,22 +74,8 @@
 .issue-link h3 {
   margin-top: 5px;
 }
-.chat-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  padding: 0 4px 8px 10px;
-  color: var(--muted);
-  font-size: 13px;
-}
-.chat-row button,
 .thread-choice time {
   flex: none;
-}
-.chat-row button {
-  color: var(--accent);
-  padding: 0 5px;
 }
 .thread {
   min-width: 0;
@@ -102,9 +90,6 @@
 }
 .thread-choice time {
   margin-left: auto;
-}
-.blocked {
-  color: var(--bad);
 }
 .workspace {
   display: grid;
@@ -456,7 +441,7 @@
   gap: 9px;
 }
 .branch .glyph,
-.project-menu .glyph {
+.project-title .glyph {
   width: 30px;
   height: 30px;
   border-radius: 10px;
@@ -959,7 +944,7 @@ dialog:has(.tag-list) [role='switch'] {
   .work-buttons .issues > svg:last-child {
     display: none;
   }
-  .filters .project-menu {
+  .filters .project-title {
     max-width: 55%;
   }
   .filters .reset {
@@ -1061,7 +1046,7 @@ dialog:has(.tag-list) [role='switch'] {
   .columns > .review {
     top: 12px;
   }
-  .filters .project-menu {
+  .filters .project-selector {
     margin-left: 118px;
     max-width: 46%;
   }
@@ -1096,9 +1081,11 @@ dialog:has(.tag-list) [role='switch'] {
     margin-right: auto;
     order: 0;
   }
-  .project-menu {
+  .project-selector {
     max-width: calc(100% - 232px);
     margin-left: 106px;
+  }
+  .project-menu {
     font-size: 16px;
     font-weight: 620;
     gap: 6px;
@@ -1360,9 +1347,11 @@ dialog:has(.tag-list) [role='switch'] {
   }
 }
 @media (max-width: 370px) {
-  .project-menu {
+  .project-selector {
     margin-left: 94px;
     max-width: calc(100% - 220px);
+  }
+  .project-menu {
     padding: 0 6px;
     font-size: 14px;
     gap: 3px;
