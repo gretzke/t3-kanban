@@ -125,6 +125,7 @@ test('the update of a database of version 12: the order, the chats, and the othe
   assert.equal(threads.length, 3)
   assert.deepEqual(first, {
     thread_id: 'chat-1', project_id: 'known', link: 'link', title: 'Main', seen_at: time, chat_state: 'live', chat_of: 'known',
+    chat_sub_project_id: null,
   })
   assert.deepEqual([second!.thread_id, second!.project_id, second!.chat_of], ['chat-2', null, 'new'])
   assert.match(second!.seen_at!, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/)

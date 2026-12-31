@@ -105,7 +105,7 @@ test('the migration keeps all rows, makes a backup and leaves a clean database',
 
   const db = await openDatabase(home)
   const after = rowsOf(db)
-  const added = { parent_id: null, start_at: null, priority: 'medium', standing_id: null, standing_version: null, draft_id: null }
+  const added = { parent_id: null, start_at: null, priority: 'medium', standing_id: null, standing_version: null, draft_id: null, sub_project_id: null }
   before.tickets = before.tickets!.map((row) => ({ ...(row as object), ...added }))
   for (const table of ['questions', 'notifications']) {
     before[table] = before[table]!.map((row) => ({ ...(row as object), standing_id: null }))
@@ -114,12 +114,12 @@ test('the migration keeps all rows, makes a backup and leaves a clean database',
   const [notification] = after.notifications as { deleted_at: string }[]
   assert.notEqual(notification!.deleted_at, null)
   before.notifications = before.notifications!.map((row) => ({ ...(row as object), deleted_at: notification!.deleted_at }))
-  before.message_items = before.message_items!.map((row) => ({ ...(row as object), is_change: 0 }))
-  before.messages = before.messages!.map((row, index) => ({ ...(row as object), news: index === 0 ? 'tickets' : null, body: null, from_dispatcher: 0 }))
+  before.message_items = before.message_items!.map((row) => ({ ...(row as object), is_change: 0, is_moved: 0, is_obsolete: 0 }))
+  before.messages = before.messages!.map((row, index) => ({ ...(row as object), news: index === 0 ? 'tickets' : null, body: null, from_dispatcher: 0, sub_project_id: null, receiver_sub_project_id: null }))
   before.projects = before.projects!.map((row) => ({ ...(row as object), dispatcher_thread_id: null, last_opened_at: null }))
-  before.threads = before.threads!.map((row) => ({ ...(row as object), chat_state: 'live', chat_of: null }))
+  before.threads = before.threads!.map((row) => ({ ...(row as object), chat_state: 'live', chat_of: null, chat_sub_project_id: null }))
   Object.assign(before, { starts: [], chat_starts: [], agent_stalls: [], dispatchers: [], drafts: [], draft_media: [] })
-  Object.assign(before, { standing_tasks: [], standing_versions: [], standing_runs: [], standing_news: [] })
+  Object.assign(before, { standing_tasks: [], standing_versions: [], standing_runs: [], standing_news: [], sub_projects: [] })
   assert.deepEqual(after, before)
   assert.deepEqual(db.all('PRAGMA foreign_key_check'), [])
   assert.equal(db.get<{ integrity_check: string }>('PRAGMA integrity_check')!.integrity_check, 'ok')

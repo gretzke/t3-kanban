@@ -115,7 +115,7 @@ export function saveOrchestrator(app: App, projectId: string, threadId: string |
   )
   if (changed === 0) return
   if (threadId !== null) {
-    insertChat(app, projectId, threadId)
+    insertChat(app, { projectId, subProjectId: null }, threadId)
     makeBoardMessagesDue(app, projectId)
   }
   reportReceivers(app)
