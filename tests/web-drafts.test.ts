@@ -1044,6 +1044,7 @@ test('each request that the form waits for ends after 30 seconds as a lost answe
   })
   const content = blankContent('demo')
   for (const request of [
+    () => api.drafts(),
     () => api.draft('a'),
     () => api.saveDraft('a', { ...content, baseVersion: 0, writer: 'b', seq: 1, mediaIds: [] }),
     () => api.deleteDraft('a', 1, 'b', 2),
@@ -1156,6 +1157,27 @@ for (const first of ['', 'Flour'])
     await settle()
     assert.deepEqual([world.texts(), mac.entries()], [['Flour and water'], []])
   })
+
+test('a save that arrives after its undo and a reload does not bring the text back', async (t) => {
+  const world = await openWorld(t)
+  const mac = world.device()
+  const first = mac.page().form().start()
+  first.type('Keep')
+  await world.pass(800)
+  first.sync.close()
+  const page = mac.page()
+  const form = await page.form().open(first.address!)
+  const held = heldRequest()
+  mac.net.fates = [held.arrives]
+  form.type('Unwanted')
+  await world.pass(800)
+  form.type('Keep')
+  page.leave()
+  await mac.page().recover()
+  held.release()
+  await settle()
+  assert.deepEqual([world.texts(), mac.entries()], [['Keep'], []])
+})
 
 test('a save that arrives directly after a reload is no conflict with the next text', async (t) => {
   const world = await openWorld(t)
@@ -1274,6 +1296,49 @@ test('a draft that is deleted from the list does not come back from its closed f
   await assert.rejects(next.remove(other.address!, 7), { message: CHANGED })
   await next.remove(other.address!, 1)
   assert.deepEqual(world.texts(), [])
+})
+
+test('a delete from the list ends also if another tab cleared the draft in the meantime', async (t) => {
+  const world = await openWorld(t)
+  const mac = world.device()
+  const form = mac.page().form().start()
+  form.type('Flour')
+  await world.pass(800)
+  const { address } = form
+  form.type('')
+  let isRemoved = false
+  const removed = mac.page().remove(address!, 1).then(() => (isRemoved = true))
+  await settle()
+  // The delete of the first tab fails, and the other one gets an entry with a new id.
+  mac.net.fates = ['offline']
+  form.sync.close()
+  await settle()
+  assert.ok(isRemoved)
+  await removed
+  assert.deepEqual([world.texts(), mac.entries()], [[], []])
+})
+
+test('a discard after a close keeps the lock until its delete has an answer', async (t) => {
+  const world = await openWorld(t)
+  const mac = world.device()
+  const page = mac.page()
+  const form = page.form().start()
+  form.type('Flour')
+  await world.pass(800)
+  const [save, removal] = [heldRequest(), heldRequest()]
+  mac.net.fates = [save.fails, removal.arrives, 'offline']
+  form.type('Flour and water')
+  form.sync.close()
+  const removed = page.remove(form.address!, 1)
+  save.release()
+  await settle()
+  await mac.page().recover()
+  // The other tab sent nothing.
+  assert.deepEqual(mac.net.fates, ['offline'])
+  mac.net.fates = []
+  removal.release()
+  await removed
+  assert.deepEqual([world.texts(), mac.entries()], [[], []])
 })
 
 test('news that arrives while a draft opens reaches its form', async (t) => {

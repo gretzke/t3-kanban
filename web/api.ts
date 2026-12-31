@@ -72,7 +72,7 @@ export const api = {
     request<StandingDetail>('standing/' + key + '/start', 'POST', { version }),
   standingAction: (key: string, action: 'run' | 'pause' | 'end', until?: string) =>
     request<StandingDetail>('standing/' + key + '/' + action, 'POST', { until }),
-  drafts: () => request<Draft[]>('drafts'),
+  drafts: () => request<Draft[]>('drafts', 'GET', undefined, { hasLimit: true }),
   draft: (id: string) => request<Draft>('drafts/' + encodeURIComponent(id), 'GET', undefined, { hasLimit: true }),
   saveDraft: (id: string, body: SaveDraftBody) =>
     request<Draft>('drafts/' + encodeURIComponent(id), 'PUT', body, { outlivesPage: true }),

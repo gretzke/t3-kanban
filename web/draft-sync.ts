@@ -147,7 +147,11 @@ export function createDraftSync(effects: DraftEffects) {
     async remove(id: string, version: number): Promise<void> {
       let sync = closed(id)
       for (const { formId, entry } of sync ? [] : entries()) {
-        if (entry.id === id) sync ??= (await take(formId, LOCK_WAIT_MS)) ?? undefined
+        if (sync || entry.id !== id) continue
+        const left = await take(formId, LOCK_WAIT_MS)
+        if (left?.id === id) sync = left
+        // Its form was cleared while the lock was busy.
+        else await left?.leave().catch(ignore)
       }
       if (sync?.id === id) return sync.discard()
       await sync?.ended
@@ -269,6 +273,8 @@ export class DraftSync {
   #problem = ''
   #notices: string[] = []
   #running: Promise<void> | undefined
+  /** A discard can come while a close still waits. The last one ends the form. */
+  #leaving = 0
   #news: Draft[] | undefined
   #address: string | null
   #end = ignore
@@ -366,6 +372,7 @@ export class DraftSync {
   /** Like close, but it tells what went wrong. */
   async leave(): Promise<void> {
     this.#view = undefined
+    this.#leaving++
     try {
       // The request on its way can fail and does not have the last change. That one also gets its try.
       if (this.#running) {
@@ -376,7 +383,7 @@ export class DraftSync {
       await this.flush()
     } finally {
       const isSubmission = this.#phase === 'submitting' || this.#phase === 'creating'
-      if (this.isClosed && !this.#running && !isSubmission) this.#finish()
+      if (--this.#leaving === 0 && this.isClosed && !isSubmission) this.#finish()
     }
   }
 

@@ -183,6 +183,20 @@ test('a late request of the same form changes nothing', async (t) => {
   assert.equal(getDraft(app, HUMAN, id).title, 'Phone')
 })
 
+test('an undo of another form counts as its change, so its delayed save changes nothing', async (t) => {
+  const { app, events, save } = await openApp(t)
+  const [id, mac, phone] = [uuid(), uuid(), uuid()]
+  save(id, { title: 'Keep', writer: mac, seq: 4 })
+  // The save with number 1 is still on its way.
+  assert.equal(save(id, { title: 'Keep', writer: phone, baseVersion: 1, seq: 2 }).version, 1)
+  assert.throws(() => save(id, { title: 'Unwanted', writer: phone, baseVersion: 1, seq: 1 }), conflict(CHANGED))
+  assert.deepEqual([getDraft(app, HUMAN, id).title, events.length], ['Keep', 1])
+  // An old version takes nothing over.
+  assert.equal(save(id, { title: 'Keep', writer: uuid(), baseVersion: 0, seq: 9 }).version, 1)
+  assert.equal(save(id, { title: 'Keep it', writer: phone, baseVersion: 1, seq: 3 }).version, 2)
+  assert.throws(() => save(id, { title: 'Late', writer: mac, baseVersion: 1, seq: 5 }), conflict(CHANGED))
+})
+
 test('a draft that has only files that are gone is not stored', async (t) => {
   const { app, events, save, upload, hasFile } = await openApp(t)
   const id = uuid()

@@ -61,7 +61,17 @@ export function saveDraft(app: App, actor: Actor, id: string, body: SaveDraftBod
     } else {
       const isSame = row.content_json === json && files.join() === filesOf(app, id).map((file) => file.id).join()
       if (isSame) {
-        app.db.run('UPDATE drafts SET writer_seq = MAX(writer_seq, ?) WHERE id = ? AND writer = ?', seq, id, writer)
+        if (row.writer === writer) {
+          app.db.run('UPDATE drafts SET writer_seq = MAX(writer_seq, ?) WHERE id = ?', seq, id)
+        } else if (row.version === baseVersion) {
+          // An undo. The save before it can still be on its way.
+          app.db.run(
+            'UPDATE drafts SET writer = ?, writer_since = version, writer_seq = ? WHERE id = ?',
+            writer,
+            seq,
+            id,
+          )
+        }
         return toDraft(app, actor, row)
       }
       if (!fits(row, baseVersion, writer, seq)) throw changedElsewhere()
