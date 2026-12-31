@@ -1069,21 +1069,23 @@ function toDelivery(app: App, message: MessageRow): Delivery {
   const { id, state } = message
   if (state !== 'pending') return { id, state, reason: null, error: message.error }
   if (message.target === null) return { id, state, reason: 'no_orchestrator', error: chatProblem(app, message) }
-  if (isHeldByLoss(message) && isLossShown(app, message)) return { id, state, reason: 'no_dispatcher', error: message.error }
   const cause = causeOf(app, message)
+  if (cause?.id === id && isHeldByLoss(message)) return { id, state, reason: 'no_dispatcher', error: message.error }
   return { id, state, reason: cause?.waits_for_input ? 'thread_input' : null, error: cause?.error ?? null }
 }
 
 /**
- * The message whose problem keeps this pending one back: itself, or the one that starts its dispatcher. Null if it waits
- * for the next dispatcher, or for one that the board starts soon. That is no problem, so the board shows none. An old
- * error of a send says nothing about a message that waits for another one.
+ * The message whose problem keeps this pending one back: itself, or the one that starts its dispatcher. The problem of
+ * that one comes first, also for a dispatcher that the board shows as lost. Null if it waits for the next dispatcher, or
+ * for one that the board starts soon. That is no problem, so the board shows none. An old error of a send says nothing
+ * about a message that waits for another one.
  */
 function causeOf(app: App, message: MessageRow): MessageRow | null {
   if (message.target === null) return message
-  if (isHeldByLoss(message) && isLossShown(app, message)) return message
   const wake = isWake(message) ? undefined : openWake(app, message.target)
-  return wake ?? (isHeldByLoss(message) ? null : message)
+  if (wake && (wake.waits_for_input || wake.error !== null)) return wake
+  if (isHeldByLoss(message)) return isLossShown(app, message) ? message : null
+  return wake ?? message
 }
 
 function isLossShown(app: App, { target }: MessageRow): boolean {
@@ -1135,7 +1137,8 @@ export function retryDelivery(app: App, actor: Actor, id: number): Delivery {
   return app.db.tx(() => {
     const message = requestedMessage(app, id)
     const cause = message.state === 'pending' ? causeOf(app, message) : null
-    const isStuck = cause !== null && (cause.error !== null || cause.waits_for_input === 1 || cause.target === null)
+    const hasProblem = cause !== null && (cause.error !== null || cause.waits_for_input === 1)
+    const isStuck = hasProblem || (message.state === 'pending' && message.target === null)
     if (!isStuck && message.state !== 'failed' && message.state !== 'uncertain') {
       throw conflict(`The message is ${message.state}, so there is nothing to try again`)
     }
