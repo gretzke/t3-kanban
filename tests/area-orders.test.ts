@@ -206,6 +206,17 @@ test('a start that a killed server left open ends if the project is hidden now, 
   a.app.db.run('UPDATE projects SET hidden = 1 WHERE id = ?', DEMO)
   await a.run()
   assert.deepEqual([states(a), a.area('Web').chat, a.world.starts], [['dropped'], null, 0])
+
+  // Also if the user reopened the old chat, and not before the old command ended.
+  a.app.db.run("UPDATE chat_starts SET state = 'starting'")
+  a.register('Api', 'old')
+  a.app.db.run("UPDATE chat_starts SET state = 'starting', sub_project_id = ?", a.id('Api'))
+  let waits = 0
+  const waitForOldStart = a.app.t3.waitForOldStart.bind(a.app.t3)
+  t.mock.method(a.app.t3, 'waitForOldStart', (...values: Parameters<typeof waitForOldStart>) => (waits++, waitForOldStart(...values)))
+  await a.run()
+  assert.deepEqual([states(a), a.area('Api').chat, waits], [['dropped'], 'old', 1])
+
   a.delete('Web')
   assert.deepEqual(a.app.db.all<{ name: string }>('SELECT name FROM sub_projects WHERE deleted_at IS NULL').map(({ name }) => name), ['Api'])
 })

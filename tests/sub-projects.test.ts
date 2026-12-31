@@ -432,4 +432,16 @@ test('the command', async (t) => {
   assert.match(await run('web-d', ['dispatcher', 'hand-over']), /REPLACE/)
   board.t3.endThread('second', 'archived_at')
   assert.equal((await run(CHAT, ['orchestrator'])).split('\n')[1], `${archived} the board keeps its messages for the next dispatcher`)
+
+  // The start waits for the list of the threads, so no thread starts in this test.
+  board.t3.endThread('second', 'archived_at', false)
+  board.t3.settle('second')
+  board.t3.behave({ list: { isHeld: true } })
+  const { id } = (await project(board)).subProjects[0]!
+  await board.web('POST', `/api/projects/${DEMO}/orchestrator/start`, { subProjectId: id })
+  assert.equal(
+    (await run(CHAT, ['dispatcher', '--sub-project', 'Web'])).split('\n')[1],
+    'The board starts an orchestrator chat. All messages wait for the new chat.',
+  )
+  assert.equal((await run(CHAT, ['orchestrator'])).split('\n')[1], 'Sub-project Web: the board starts an orchestrator chat for it')
 })

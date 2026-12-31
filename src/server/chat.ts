@@ -48,10 +48,12 @@ async function followStart(app: App, id: number): Promise<void> {
   const area = areaOfStart(app, start)
   const state = stateNow(app, start)
   if (start.state === 'starting') {
-    if (state === 'live') return endStart(app, start, 'started')
     const isOrder = isOrdered(app, start)
     // An order must not stay open in a hidden project, because its sub-project could not be deleted.
-    if (area.hidden ? !isOrder : state === null) return
+    if (!area.hidden || !isOrder) {
+      if (state === 'live') return endStart(app, start, 'started')
+      if (area.hidden || state === null) return
+    }
     await app.t3.waitForOldStart(start.project_id, start.title, start.attempt_at)
     if (isOrder && areaOfStart(app, start).hidden) return endStart(app, start, 'dropped')
     return settle(app, start)

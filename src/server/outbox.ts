@@ -1328,7 +1328,7 @@ function beginSend(
     if (!checked || holdIfGone(app, checked) || isHeldBack(checked, openMessages(app))) return null
     dropStaleItems(app, id, true)
     // A ticket can have changed its area since the look for the arrival. A message without an attempt has no such item.
-    leaveMisplaced(app, id)
+    if (checked.first_attempt_at !== null) leaveMisplaced(app, id)
     if (waitsForOlder(app, checked)) return null
     dropKnownTickets(app, id)
     const message = messageById(app, id)

@@ -320,13 +320,20 @@ const SETTLED_MAIN = 'The board keeps all messages until the user reopens it.'
 const SETTLED_PART =
   'Its tickets go to the main orchestrator, and its messages to the dispatcher wait until the user reopens it.'
 
+/** Why the dispatcher gets nothing now. */
+function waitNote(info: DispatcherInfo): string | false {
+  const { chatStart, inactiveOrchestrator } = partOf(info)
+  if (chatStart === 'starting') return 'The board starts an orchestrator chat. All messages wait for the new chat.'
+  if (inactiveOrchestrator?.reason !== 'settled') return false
+  return `The orchestrator chat is settled in T3 Code. ${info.subProject ? SETTLED_PART : SETTLED_MAIN}`
+}
+
 export function dispatcherText(info: DispatcherInfo): string {
   const { isThisThread, handedOverAt, messages } = info
   const part = partOf(info)
-  const isChatSettled = part.inactiveOrchestrator?.reason === 'settled'
   const head = [
     dispatcherLine(part, isThisThread, handedOverAt),
-    isChatSettled && `The orchestrator chat is settled in T3 Code. ${info.subProject ? SETTLED_PART : SETTLED_MAIN}`,
+    waitNote(info),
   ]
     .filter(Boolean)
     .join('\n')

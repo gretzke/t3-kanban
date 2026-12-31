@@ -418,16 +418,16 @@ test('an answer goes to the thread that gets the messages of the part of the ask
     ['old-d', settle, 'main', true],
     ['old-d', clear, 'main', true],
     ['old-d', remove, 'main'],
-    // The dispatcher, and one that handed over, with each state of the chat.
+    // The dispatcher, and one that handed over to api-d, with each state of the chat.
     ...(
       [
-        [none, 'web-d', null],
-        [archive, 'web-d', null],
+        [none, 'web-d', 'api-d'],
+        [archive, 'web-d', 'api-d'],
         [settle, 'main', 'main'],
         [remove, 'main', 'main'],
         [order, null, null],
-        [hide, 'web-d', null],
-        [withoutMain(archive), 'web-d', null],
+        [hide, 'web-d', 'api-d'],
+        [withoutMain(archive), 'web-d', 'api-d'],
         [withoutMain(settle), null, null],
         [withoutMain(remove), 'web-d', null],
       ] as const
@@ -435,10 +435,11 @@ test('an answer goes to the thread that gets the messages of the part of the ask
       const isForMain = change === settle
       return [
         ['web-d', (a) => (a.addDispatcher('Web'), change(a)), working, isForMain],
-        ['web-d', (a) => (a.addDispatcher('Web'), handOverNow(a, 'web-d'), change(a)), handedOver, isForMain],
+        ['web-d', (a) => (a.addDispatcher('Web'), handOverNow(a, 'web-d'), a.addDispatcher('Web', 'api-d'), change(a)), handedOver, isForMain],
       ]
     }),
-    ['web-d', (a) => (a.addDispatcher('Web'), handOverNow(a, 'web-d'), a.addDispatcher('Web', 'api-d')), 'api-d'],
+    // The next one did not register yet.
+    ['web-d', (a) => (a.addDispatcher('Web'), handOverNow(a, 'web-d')), null],
     ['web', hide, 'web'],
     ['old', hide, 'old'],
     ['main', settle, 'main'],
