@@ -402,6 +402,23 @@ function TicketCard({ item, sparse, moved, badge }: CardProps) {
 
 const columnOrder: Status[] = ['todo', 'in_progress', 'review', 'backlog', 'done']
 
+// The two side lanes share a grid row to keep the DOM in reading order.
+// Give each lower section the height of its own predecessor, so a long
+// Todo list does not push Done away from Review.
+function laneHeight(element: HTMLElement | null) {
+  const grid = element?.parentElement
+  if (!element || !grid?.classList.contains('columns')) return
+  const property = element.classList.contains('todo') ? '--todo-height' : '--decisions-height'
+  const observer = new ResizeObserver(([entry]) => {
+    grid.style.setProperty(property, entry.borderBoxSize[0].blockSize + 'px')
+  })
+  observer.observe(element)
+  return () => {
+    observer.disconnect()
+    grid.style.removeProperty(property)
+  }
+}
+
 function ColumnLinks({ tickets }: { tickets: TicketSummary[] }) {
   return (
     <div class="column-links" role="group" aria-label="Jump to column">
@@ -417,7 +434,10 @@ function ColumnLinks({ tickets }: { tickets: TicketSummary[] }) {
               column?.querySelector('h2')?.focus({ preventScroll: true })
             }}
           >
-            <span><Dial status={status} />{count}</span>
+            <span>
+              <Dial status={status} />
+              {count}
+            </span>
             {STATUS_LABELS[status]}
           </button>
         )
@@ -445,6 +465,7 @@ function Column({
   }
   return (
     <section
+      ref={status === 'todo' ? laneHeight : undefined}
       class={'column ' + status + (hover ? ' drop' : '')}
       onDragOver={(e) => {
         if (!e.dataTransfer?.types.includes('application/x-ticket')) return
@@ -934,7 +955,7 @@ export function Board() {
                   {todo}
                   {running}
                   {(decisions || review) && (
-                    <div class="decisions">
+                    <div ref={laneHeight} class="decisions">
                       {decisions}
                       {review}
                     </div>

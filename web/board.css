@@ -52,8 +52,6 @@
   font-size: 13px;
   gap: 5px;
   padding: 0 7px;
-}
-.issues {
   color: var(--bad);
   background: color-mix(in srgb, var(--bad) 12%, var(--paper));
 }
@@ -70,9 +68,6 @@
 .issue-link h3 {
   margin-top: 5px;
 }
-.thread-choice time {
-  flex: none;
-}
 .thread {
   min-width: 0;
 }
@@ -85,6 +80,7 @@
   flex: 1;
 }
 .thread-choice time {
+  flex: none;
   margin-left: auto;
 }
 .workspace,
@@ -603,12 +599,14 @@
     grid-column: -2;
     grid-row: 1;
   }
-  .columns > .todo ~ .backlog,
+  .columns > .todo ~ .backlog {
+    margin-top: calc(var(--todo-height) + 26px);
+  }
   .columns > .decisions ~ .finished {
-    grid-row: 2;
+    margin-top: calc(var(--decisions-height) + 26px);
   }
   .columns > .in_progress {
-    grid-row: 1 / span 2;
+    grid-row: 1;
     position: sticky;
     top: 82px;
   }
