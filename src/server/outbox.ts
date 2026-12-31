@@ -13,8 +13,10 @@ import {
   currentDispatcher,
   goneLoss,
   isDispatcher,
+  isQuiet,
   isShown,
   keepsAll,
+  MAX_WAKES,
   nextLoss,
   reportReceivers,
   saveLoss,
@@ -1495,7 +1497,13 @@ function isWakeReady(app: App, message: MessageRow): boolean {
     if (message.body !== 'failed') return true
     if (dispatcher.lost_reason === 'failed') {
       if (!refreshLoss(app, message, dispatcher)) return false
-      if (currentDispatcher(app, dispatcher.thread_id)!.lost_reason === 'failed') return true
+      const current = currentDispatcher(app, dispatcher.thread_id)!
+      if (current.lost_reason === 'failed') {
+        // It can have failed again while the wake waited, for example at a usage limit. The user does not wait for that.
+        if (current.wakes > MAX_WAKES || isQuiet(app, current, Date.now())) return true
+        holdBack(app, message, null)
+        return false
+      }
     }
   }
   cancelWake(app, message.id)

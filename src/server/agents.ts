@@ -9,6 +9,7 @@ import {
   currentDispatcher,
   goneLoss,
   hasWorkedSinceWake,
+  isQuiet,
   isStarting,
   MAX_WAKES,
   nextLoss,
@@ -200,11 +201,6 @@ function checkDispatcher(app: App, area: WatchedArea, agents: T3Agent[] | null, 
     // The time alone changes what the board shows of a start.
     if (current.wake_id !== null || current.alert_id !== null) reportReceivers(app)
   })
-}
-
-/** The time in which somebody else can start the dispatcher, or the next one can register. It does not pass in a sleep. */
-function isQuiet(app: App, { lost_since: since }: DispatcherRow, time: number): boolean {
-  return time - Math.max(Date.parse(since!), app.agentWatch.awakeSince) >= app.config.timing.dispatcherLostMs
 }
 
 /** A message to the dispatcher of a settled chat could only wait. */

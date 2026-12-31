@@ -90,6 +90,11 @@ export function isRepairing(app: App, { alert_id: alertId, wakes, wake_id: wakeI
   return isStarting(app, alertId, time) || (wakes > MAX_WAKES && isStarting(app, wakeId, time))
 }
 
+/** The time in which somebody else can start the dispatcher, or the next one can register. It does not pass in a sleep. */
+export function isQuiet(app: App, { lost_since: since }: DispatcherRow, time: number): boolean {
+  return time - Math.max(Date.parse(since!), app.agentWatch.awakeSince) >= app.config.timing.dispatcherLostMs
+}
+
 /** Also for one that was replaced since then. */
 export function hasHandedOver(app: App, area: AreaId, threadId: string): boolean {
   const row = app.db.get(
