@@ -8,7 +8,7 @@ import { boardState } from '../src/server/tickets.ts'
 import { agentIn, AreaApp } from './area-app.ts'
 import { agent, assertQuietChat, DISPATCHER, DispatcherApp } from './dispatcher-app.ts'
 import { CHAT, DEMO } from './harness.ts'
-import { MINUTE } from './schedule-app.ts'
+import { MINUTE, until } from './schedule-app.ts'
 
 /** The board starts a dispatcher again after a failed turn, and the user can order one more start. */
 
@@ -135,9 +135,13 @@ test('while the second wake waits or is on its way, the board shows no loss, but
   const key = world.create('Waits')
   assert.deepEqual([app.loss, world.sends, deliveryOf(app, key)], [null, 1, { ...waits, error: OFFLINE }])
   world.isOnline = true
-  app.failTurns(MINUTE)
-  await app.pass(1)
-  assert.deepEqual([app.loss, world.sends, deliveryOf(app, key)], [null, 2, waits])
+  app.t3.behave({ send: { isHeld: true }, turn: { status: 'failed', endedAt: world.now(MINUTE) } })
+  const passed = app.pass(1)
+  await until('the second wake', () => world.sends === 2)
+  assert.deepEqual([app.wakes.at(-1)!.state, app.loss, deliveryOf(app, key)], ['sending', null, waits])
+  app.failTurns()
+  await passed
+  assert.deepEqual([app.loss, deliveryOf(app, key)], [null, waits])
   await app.passFailing(11)
   assert.deepEqual([app.loss, world.sends], ['failed', 2])
   assertQuietChat(world)
@@ -208,7 +212,7 @@ test('after failed wakes the first click wakes the dispatcher, and the second on
   app.repair()
   assert.throws(() => app.repair(), { code: 'conflict', message: 'The board already starts the dispatcher.' })
   assert.deepEqual([app.loss, app.project.dispatcher!.lost!.isRepairing], ['failed', true])
-  await app.passFailing(9)
+  await app.passFailing(10)
   assert.equal(world.sends, 3)
   assert.match(app.messages()[2]!, FAILED)
   assert.equal(app.project.dispatcher!.lost!.isRepairing, true)
@@ -217,10 +221,11 @@ test('after failed wakes the first click wakes the dispatcher, and the second on
   const { db } = world.app
   const { onChange } = db
   db.onChange = (event) => {
-    changes++
+    if (event.topics.includes('projects')) changes++
     onChange(event)
   }
-  await app.passFailing(2)
+  await app.passFailing(1)
+  db.onChange = onChange
   assert.ok(changes > 0)
   assert.deepEqual([app.loss, app.project.dispatcher!.lost!.isRepairing], ['failed', false])
   assertQuietChat(world)
