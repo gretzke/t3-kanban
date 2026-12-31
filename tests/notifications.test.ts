@@ -223,6 +223,7 @@ const QUESTION = { question: 'Which colour?', context: '', options: ['Red', 'Blu
 test('an answered or withdrawn question has no notification, and an open one keeps it', async (t) => {
   const world = await StandingApp.open(t, false)
   const { app } = world
+  world.world.t3.addThread({ id: 'agent-1', projectId: DEMO, title: 'Agent' })
   const inbox = new Inbox(app)
   const task = world.create()
   world.start(task)
@@ -241,6 +242,9 @@ test('an answered or withdrawn question has no notification, and an open one kee
   assert.deepEqual([inbox.titles, inbox.unread], [[`${open} Open?`], 1])
   await inbox.sendAll()
   assert.equal(inbox.sent, 1)
+  // The answer goes out in the background. Its send must end before the database closes.
+  await until('the answer', () => app.db.get("SELECT 1 FROM messages WHERE state = 'sent'") !== undefined)
+  await world.world.deliver()
 })
 
 const TAKEN: Record<string, (app: App, key: string) => void> = {
