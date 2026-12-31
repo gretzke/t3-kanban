@@ -17,7 +17,7 @@ import { createLog } from './log.ts'
 import { resumePreviews, stopPreviews, sweepMedia } from './media.ts'
 import { shellWord } from './messages.ts'
 import { endStandingLimits } from './notifications.ts'
-import { createOutboxWorker } from './outbox.ts'
+import { createOutboxWorker, refreshChats } from './outbox.ts'
 import { refreshProjects } from './projects.ts'
 import { createPush, requestPush } from './push.ts'
 import { agentRoutes } from './routes-agent.ts'
@@ -84,6 +84,7 @@ async function main(): Promise<void> {
     log,
   })
   refreshProjects(app)
+  refreshChats(app)
 
   const outbox = createOutboxWorker(app)
   const runner = createStandingRunner(app)
@@ -121,6 +122,7 @@ async function main(): Promise<void> {
   sweep()
   const timers = [
     setInterval(() => refreshProjects(app), PROJECTS_INTERVAL_MS),
+    setInterval(() => refreshChats(app), config.timing.chatCheckMs),
     setInterval(() => archiveDue(app, new Date()), ARCHIVE_INTERVAL_MS),
     setInterval(sweep, SWEEP_INTERVAL_MS),
     setInterval(push.tick, PUSH_INTERVAL_MS),

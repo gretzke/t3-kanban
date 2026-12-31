@@ -7,7 +7,7 @@ export interface DemoProject {
   color: string
 }
 
-/** The board shows them in this order. */
+/** The user opened the first one last, so the board shows them in this order. */
 export const PROJECTS: DemoProject[] = [
   { id: 'sideband', title: 'Sideband', icon: 'audio-lines', color: 'violet' },
   { id: 'tidal', title: 'Tidal Atlas', icon: 'waves', color: 'blue' },
@@ -19,6 +19,7 @@ export const PROJECTS: DemoProject[] = [
 
 /** Projects with rare states, for the development. They are not in the pictures. */
 export const STATE_PROJECTS: DemoProject[] = [
+  { id: 'kite', title: 'Kite Shop', icon: 'shopping-cart', color: 'pink' },
   { id: 'attic', title: 'Attic Scanner', icon: 'archive', color: 'cyan' },
   { id: 'night', title: 'Night Garden', icon: 'cloud-sun', color: 'violet' },
 ]

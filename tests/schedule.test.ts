@@ -100,7 +100,7 @@ test('the update of a database of version 3 keeps all rows, and the database gua
   const [projects, tickets, messages, items] = rows(db) as Record<string, unknown>[][]
   assert.equal(tickets!.length, 20)
   assert.ok(tickets!.every(({ start_at: startAt }) => startAt === null))
-  assert.ok(projects!.every(({ dispatcher_thread_id: dispatcher }) => dispatcher === null))
+  assert.ok(projects!.every((row) => row.dispatcher_thread_id === null && row.last_opened_at === null))
   assert.ok(messages!.every((row) => row.news === 'tickets' && row.body === null && row.from_dispatcher === 0))
   assert.ok(tickets!.every(({ priority }) => priority === 'medium'))
   assert.ok(items!.every(({ is_change: isChange }) => isChange === 0))
@@ -110,7 +110,7 @@ test('the update of a database of version 3 keeps all rows, and the database gua
   const oldTickets = ['priority', 'start_at', 'standing_id', 'standing_version', 'draft_id'].reduce((list, key) => without(key, list), tickets!)
   assert.deepEqual(
     [
-      without('dispatcher_thread_id', projects!),
+      without('last_opened_at', without('dispatcher_thread_id', projects!)),
       oldTickets,
       ['news', 'body', 'from_dispatcher'].reduce((list, key) => without(key, list), messages!),
       without('is_change', items!),

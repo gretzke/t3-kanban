@@ -195,8 +195,9 @@ function tellLoss(app: App, project: WatchedProject, time: number): void {
 }
 
 function saveStalls(app: App, project: WatchedProject, agents: T3Agent[], time: Date): void {
-  // A stall of an archived chat would be saved and dropped in each check.
-  if (app.t3db.chatState(project.chat) === 'gone') return
+  // A stall of an archived chat would be saved and dropped in each check. The one of a settled chat could only wait.
+  const state = app.t3db.chatState(project.chat)
+  if (state === 'gone' || state === 'settled') return
   const tree = treeOf(app, project.id)
   app.db.tx(() => {
     for (const agent of agents) {

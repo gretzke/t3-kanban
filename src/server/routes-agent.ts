@@ -92,9 +92,10 @@ export function agentRoutes(app: App): Route[] {
       ok(orchestratorInfo(app, await findProject(app, projectHints(req)), threadOf(req))),
     ),
     route('POST', '/agent/orchestrator', async ({ req, body }) => {
-      const replace = booleanField(await body(), 'replace')
+      const fields = await body()
+      const options = { replace: booleanField(fields, 'replace'), userAsked: booleanField(fields, 'userAsked') }
       const project = await findProject(app, projectHints(req))
-      return ok(await registerOrchestrator(app, actorOf(req), project, replace))
+      return ok(await registerOrchestrator(app, actorOf(req), project, options))
     }),
 
     route('GET', '/agent/dispatcher', async ({ req }) =>

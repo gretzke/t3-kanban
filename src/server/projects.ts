@@ -1,11 +1,12 @@
 import { realpathSync } from 'node:fs'
 import { basename, dirname, isAbsolute } from 'node:path'
 import { STATUSES, type AgentContext, type Project, type ProjectIcon, type Status, type ThreadRef } from '../shared/types.ts'
-import type { App } from './app.ts'
+import { requireHuman, type Actor, type App } from './app.ts'
+import { stateOfChat } from './chats.ts'
 import { now } from './db.ts'
 import { badRequest, notFound } from './errors.ts'
 import { currentDispatcher, isShown } from './losses.ts'
-import type { T3Project } from './t3-db.ts'
+import type { ChatState, T3Project } from './t3-db.ts'
 import type { T3Calls, T3Result, T3Thread } from './t3-cli.ts'
 
 /** Q-1 is a question, D-1 is a doc and S-1 is a standing task. */
@@ -21,6 +22,11 @@ export interface ProjectRow {
   prefix: string
   hidden: number
   last_used_at: string | null
+}
+
+type ListedProject = ProjectRow & {
+  /** Null without a registered chat. */
+  chat_state: ChatState | null
 }
 
 /** Takes over new and changed projects of T3 Code. Without the T3 database the last list stays. */
@@ -107,15 +113,25 @@ export function projectById(app: App, id: string): ProjectRow {
   return project
 }
 
+/** The user chose the board of this project. */
+export function openProject(app: App, actor: Actor, id: string): void {
+  requireHuman(actor)
+  const project = projectById(app, id)
+  app.db.tx(() => {
+    app.db.run('UPDATE projects SET last_opened_at = ? WHERE id = ?', now(), project.id)
+    app.db.changed('projects')
+  })
+}
+
 /**
- * Not archived or deleted in T3 Code, or with tickets, also archived ones. The projects with an orchestrator chat come
- * first.
+ * Not archived or deleted in T3 Code, or with tickets, also archived ones. The projects with an orchestrator chat that
+ * works come first. In both groups the project that the user opened last is the first one.
  */
 export function listProjects(app: App): Project[] {
-  const rows = app.db.all<ProjectRow>(
-    `SELECT * FROM projects WHERE hidden = 0
+  const rows = app.db.all<ListedProject>(
+    `SELECT *, ${stateOfChat('orchestrator_thread_id')} AS chat_state FROM projects WHERE hidden = 0
        OR EXISTS (SELECT 1 FROM tickets WHERE project_id = projects.id)
-     ORDER BY orchestrator_thread_id IS NULL, title COLLATE NOCASE, prefix`,
+     ORDER BY chat_state IS 'live' DESC, last_opened_at DESC, title COLLATE NOCASE, prefix`,
   )
   const counts = ticketCounts(app)
   return rows.map((row) => toProject(app, row, rows, counts))
@@ -150,10 +166,12 @@ function noTickets(): Record<Status, number> {
 
 function toProject(
   app: App,
-  row: ProjectRow,
+  row: ListedProject,
   visible: ProjectRow[],
   counts: Map<string, Record<Status, number>>,
 ): Project {
+  const chat = row.orchestrator_thread_id === null ? null : threadRef(app, row.orchestrator_thread_id)
+  const state = row.chat_state
   return {
     id: row.id,
     prefix: row.prefix,
@@ -162,16 +180,19 @@ function toProject(
     root: row.root,
     icon: parseIcon(row.icon_json),
     hidden: row.hidden === 1,
-    orchestrator: row.orchestrator_thread_id === null ? null : threadRef(app, row.orchestrator_thread_id),
-    dispatcher: row.dispatcher_thread_id === null ? null : dispatcherRef(app, row.dispatcher_thread_id),
+    orchestrator: state === 'live' ? chat : null,
+    inactiveOrchestrator: chat && state !== null && state !== 'live' ? { ...chat, reason: state } : null,
+    dispatcher: row.dispatcher_thread_id === null ? null : dispatcherRef(app, row.dispatcher_thread_id, state === 'settled'),
     lastUsedAt: row.last_used_at,
     counts: counts.get(row.id) ?? noTickets(),
   }
 }
 
-function dispatcherRef(app: App, threadId: string): Project['dispatcher'] {
+/** While the chat is settled, this is the reason why the messages wait, and not a loss of the dispatcher. */
+function dispatcherRef(app: App, threadId: string, isChatSettled: boolean): Project['dispatcher'] {
   const { lost_reason: reason, lost_since: since, alert_id: alertId } = currentDispatcher(app, threadId)!
-  return { ...threadRef(app, threadId), lost: isShown(reason, alertId) ? { reason: reason!, since: since! } : null }
+  const isLost = !isChatSettled && isShown(reason, alertId)
+  return { ...threadRef(app, threadId), lost: isLost ? { reason: reason!, since: since! } : null }
 }
 
 function labelOf(row: ProjectRow, visible: ProjectRow[]): string {

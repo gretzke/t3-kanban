@@ -31,6 +31,8 @@ const DEFAULT_TIMING = {
   agentLostMs: 300_000,
   /** Time after the failed turn of a dispatcher until it counts as lost, and after a loss until the chat hears of it. */
   dispatcherLostMs: 600_000,
+  /** Between two looks at the state of the orchestrator chats. */
+  chatCheckMs: 10_000,
   /** Between two looks at the standing tasks. */
   standingMs: 10_000,
   /** Wait before the one retry after a login problem of a check or a worker. */

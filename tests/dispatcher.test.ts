@@ -167,13 +167,13 @@ test('the dispatcher can do on the socket what the chat can do, and it has no co
   ])
   const task = await board.web<StandingDetail>('GET', '/api/standing/S-2')
   assert.equal(task.state, 'draft')
-  assert.equal((await board.agentRaw(DISPATCHER, 'POST', '/agent/orchestrator', { replace: true })).status, 403)
+  assert.equal((await board.agentRaw(DISPATCHER, 'POST', '/agent/orchestrator', { replace: true, userAsked: true })).status, 403)
 })
 
 test('another chat ends the dispatcher, and the same chat keeps it', async (t) => {
   const board = await dispatcherBoard(t)
   const choose = (threadId: string) => board.web('PUT', `/api/projects/${DEMO}/orchestrator`, { threadId })
-  const registerChat = (thread: string) => board.agent(thread, 'POST', '/agent/orchestrator', { replace: true })
+  const registerChat = (thread: string) => board.agent(thread, 'POST', '/agent/orchestrator', { replace: true, userAsked: true })
   board.t3.setPending(DISPATCHER, true)
   const { key } = await board.createTicket('Waits')
   await board.ticketDelivery(key, 'waits', ({ reason }) => reason === 'thread_input')

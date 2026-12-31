@@ -10,7 +10,7 @@ import { openDatabase } from '../src/server/db.ts'
 import { takeLock } from '../src/server/lock.ts'
 import { createLog } from '../src/server/log.ts'
 import { setOrchestrator } from '../src/server/orchestrator.ts'
-import { refreshProjects } from '../src/server/projects.ts'
+import { openProject, refreshProjects } from '../src/server/projects.ts'
 import { newWatchState } from '../src/server/stalls.ts'
 import { T3Cli } from '../src/server/t3-cli.ts'
 import { T3Db } from '../src/server/t3-db.ts'
@@ -38,6 +38,7 @@ const player = new Player(app)
 tellStories(player)
 if (isForPictures) tellStairwayDraft(player)
 else tellStates(player, fake)
+projects.forEach(({ id }, index) => player.at((index + 1) * HOUR, () => openProject(app, HUMAN, id)))
 tellMany(player, Number(process.env.KANBAN_SEED_TICKETS ?? 0))
 await player.play()
 // The user read the older notifications.

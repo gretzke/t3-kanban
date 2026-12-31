@@ -181,7 +181,7 @@ export function saveLoss(app: App, threadId: string, loss: Loss): void {
       threadId,
     )
   }
-  reportLoss(app)
+  reportReceivers(app)
   if (loss.reason === 'handed_over') app.log('info', 'dispatcher.handed-over', { thread: threadId })
   else app.log('warn', 'dispatcher.lost', { thread: threadId, reason: loss.reason })
 }
@@ -192,12 +192,12 @@ export function clearLoss(app: App, threadId: string): void {
     'UPDATE dispatchers SET lost_reason = NULL, lost_since = NULL, lost_run_id = NULL, alert_id = NULL WHERE thread_id = ?',
     threadId,
   )
-  reportLoss(app)
+  reportReceivers(app)
   app.log('info', 'dispatcher.back', { thread: threadId })
 }
 
-/** The reason why the messages wait changed, or whether the board shows it. */
-export function reportLoss(app: App): void {
+/** Who gets the messages changed, or the reason why they wait, or whether the board shows it. */
+export function reportReceivers(app: App): void {
   app.db.changed('projects')
   app.db.changed('tickets')
   app.db.changed('questions')

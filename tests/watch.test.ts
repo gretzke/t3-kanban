@@ -252,7 +252,6 @@ const ENDS: Record<string, (app: WatchApp, run: string) => void> = {
     agents.addRun('agent', { status: 'running', startedAt: world.now() })
   },
   'the agent is archived': ({ world }) => world.t3.endThread('agent', 'archived_at'),
-  'the chat is archived': ({ world }) => world.t3.endThread(CHAT, 'archived_at'),
   'another chat': ({ world }) => {
     world.t3.addThread({ id: 'second', projectId: DEMO, title: 'Second' })
     world.app.db.tx(() => saveOrchestrator(world.app, DEMO, 'second'))
@@ -275,6 +274,43 @@ test('a stall that ended before the send gives no message', async (t) => {
       assert.deepEqual([app.states(), app.stalls(), app.world.sends], [['cancelled'], [], 0])
     })
   }
+})
+
+test('a stall of a chat that is settled or archived waits, and goes out once after the reopen', async (t) => {
+  const ends: Record<string, (app: WatchApp, isEnded: boolean) => void> = {
+    settled: ({ world }, isEnded) => world.t3.settle(CHAT, isEnded),
+    archived: ({ world }, isEnded) => world.t3.endThread(CHAT, 'archived_at', isEnded),
+  }
+  for (const [name, end] of Object.entries(ends)) {
+    await t.test(name, async (t) => {
+      const app = await WatchApp.open(t)
+      app.agents.addRunning({ id: 'agent', parent: CHAT }, app.world.now())
+      app.pass(20)
+      await app.hold()
+      end(app, true)
+      await app.release()
+      app.pass(5)
+      await app.world.deliver()
+      assert.deepEqual([app.states(), app.stalls().length, app.world.sends], [['pending'], 1, 0])
+      end(app, false)
+      await app.world.deliver()
+      app.pass(5)
+      await app.world.deliver()
+      assert.deepEqual([app.states(), app.messages().length], [['sent'], 1])
+    })
+  }
+})
+
+test('a settled chat gets no new stall until it is open again', async (t) => {
+  const app = await WatchApp.open(t)
+  app.agents.addRunning({ id: 'agent', parent: CHAT }, app.world.now())
+  app.world.t3.settle(CHAT)
+  app.pass(30)
+  assert.deepEqual(app.states(), [])
+  app.world.t3.settle(CHAT, false)
+  app.pass(1)
+  await app.world.deliver()
+  assert.equal(app.messages().length, 1)
 })
 
 test('only the stalls that are still there are in the message', async (t) => {

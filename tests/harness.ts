@@ -29,6 +29,7 @@ const FAST_TIMING = {
   retry3Ms: 150,
   inputRetryMs: 200,
   startCheckMs: 100,
+  chatCheckMs: 100,
   standingMs: 100,
   loginRetryMs: 300,
 }

@@ -456,6 +456,19 @@ export const MIGRATIONS = [
   ALTER TABLE standing_tasks ADD COLUMN ends_at TEXT;
   ALTER TABLE standing_tasks ADD COLUMN ended_by_time INTEGER NOT NULL DEFAULT 0 CHECK (ended_by_time IN (0, 1));
   `,
+  `
+  ALTER TABLE projects ADD COLUMN last_opened_at TEXT;
+  -- A useful order until the user opened the projects.
+  UPDATE projects SET last_opened_at = last_used_at;
+  -- The last state that the board read of an orchestrator chat. Other threads keep the default.
+  ALTER TABLE threads ADD COLUMN chat_state TEXT NOT NULL DEFAULT 'live' CHECK (chat_state IN ('live', 'settled', 'gone'));
+  -- The project whose orchestrator chat this thread is or was. Like the rows of dispatchers, it stays after a replacement.
+  ALTER TABLE threads ADD COLUMN chat_of TEXT REFERENCES projects(id);
+  INSERT INTO threads (thread_id, seen_at, chat_of)
+    SELECT orchestrator_thread_id, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), id FROM projects
+    WHERE orchestrator_thread_id IS NOT NULL
+    ON CONFLICT (thread_id) DO UPDATE SET chat_of = excluded.chat_of;
+  `,
 ]
 
 export async function openDatabase(home: string, migrations: string[] = MIGRATIONS): Promise<Db> {

@@ -456,11 +456,11 @@ export const COMMANDS: Record<string, Command> = {
     },
   },
   'orchestrator register': {
-    usage: 'orchestrator register [--replace]',
-    options: { replace: flag },
+    usage: 'orchestrator register --user-asked [--replace]',
+    options: { 'user-asked': flag, replace: flag },
     args: [0, 0],
     async run({ client, values }) {
-      const body = { replace: values.flag('replace') }
+      const body = { userAsked: values.flag('user-asked'), replace: values.flag('replace') }
       const info = await client.send<OrchestratorInfo>('POST', '/agent/orchestrator', body)
       return { json: info, text: orchestratorText(info) }
     },
@@ -644,6 +644,9 @@ function dispatcherOutput(info: DispatcherInfo): Output {
 }
 
 function noteText({ project, handedOverAt }: DispatcherInfo): string {
+  if (project.inactiveOrchestrator?.reason === 'settled') {
+    return 'The orchestrator chat is settled in T3 Code. The board keeps the message until the user reopens it.'
+  }
   if (handedOverAt !== null) return 'The dispatcher handed over. The board keeps the message for the next one.'
   if (!project.dispatcher) {
     return project.orchestrator

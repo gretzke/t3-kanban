@@ -8,7 +8,7 @@ import { openDatabase } from '../src/server/db.ts'
 import type { LogFields } from '../src/server/log.ts'
 import { listNotifications } from '../src/server/notifications.ts'
 import { saveOrchestrator } from '../src/server/orchestrator.ts'
-import { createOutboxWorker, type OutboxWorker } from '../src/server/outbox.ts'
+import { createOutboxWorker, refreshChats, type OutboxWorker } from '../src/server/outbox.ts'
 import { refreshProjects } from '../src/server/projects.ts'
 import { createSchedule, type Schedule } from '../src/server/schedule.ts'
 import { newWatchState } from '../src/server/stalls.ts'
@@ -121,12 +121,19 @@ export class ScheduleApp {
 
   async deliver(): Promise<void> {
     this.advance(5)
+    // The server does this each 10 seconds.
+    refreshChats(this.app)
     this.#outbox.pump()
     await until('an idle outbox', () => {
       const working = this.app.db.get(
         `SELECT 1 FROM messages m JOIN projects p ON p.id = m.project_id
+           LEFT JOIN threads c ON c.thread_id = p.orchestrator_thread_id
+           LEFT JOIN questions q ON q.number = m.question_number
+           -- The dispatcher gets no loss, and in a hidden project no answer to the chat.
            LEFT JOIN dispatchers d ON d.thread_id = p.dispatcher_thread_id AND m.news IS NOT 'loss'
-         WHERE state = 'sending' OR (state = 'pending' AND next_try_at <= ? AND orchestrator_thread_id IS NOT NULL
+             AND NOT (p.hidden = 1 AND q.thread_id IS p.orchestrator_thread_id)
+         WHERE m.state = 'sending' OR (m.state = 'pending' AND next_try_at <= ? AND orchestrator_thread_id IS NOT NULL
+           AND (chat_state = 'live' OR (chat_state = 'gone' AND d.thread_id IS NOT NULL))
            AND (news IS NOT 'notes' OR from_dispatcher = 1 OR dispatcher_thread_id IS NOT NULL)
            AND (lost_reason IS NULL OR (news = 'notes' AND lost_reason NOT IN ('gone', 'handed_over'))))`,
         this.now(),

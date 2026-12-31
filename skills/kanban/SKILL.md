@@ -13,7 +13,7 @@ If the command does not exist and the user wants the board, follow `INSTALL.md` 
 
 Find your role first.
 
-- **Orchestrator**: the one chat that the user made the orchestrator of the project. The user did this in the web app of the board, or said it in this chat, or the board started this chat for the project. `kanban orchestrator` marks it with `(this chat)`. It owns the board of the project.
+- **Orchestrator**: the one chat that the user made the orchestrator of the project. The user did this in the web app of the board, or said it in this chat, or the board started this chat for the project. `kanban orchestrator` marks it with `(this chat)`. It owns the board of the project. A chat that the user settled in T3 Code is not the orchestrator until the user reopens it.
 - **Dispatcher**: a background agent that runs the project in the place of the orchestrator chat. `kanban dispatcher` marks it with `(this thread)`. All rules for the orchestrator are valid for it, except the ones about the chat.
 - **Other chat**: each other top-level chat, also if the project has no orchestrator chat. Do the task of the user. Do not register, do not rename the chat and do not run the board. Create or change a ticket only if the user asks for it.
 - **Child agent**: an agent that got its task from another agent. Read "Child agents" and ignore the rest, unless your brief says otherwise.
@@ -27,7 +27,7 @@ kanban list
 kanban question list
 ```
 
-Run `kanban orchestrator register` only if the user says in this chat that it is the orchestrator now. A project without an orchestrator chat is not a reason, and a request for project work is not a reason. After the registration, the board sends new Todo tickets and comments of the user to this chat.
+Run `kanban orchestrator register --user-asked` only if the user says in this chat that it is the orchestrator now. The option states exactly this fact, so never add it for another reason. A project without an orchestrator chat is not a reason, and a request for project work is not a reason. After the registration, the board sends new Todo tickets and comments of the user to this chat.
 
 If another chat is registered, do not replace it on your own. Use `--replace` only if the user says that this chat takes over the project.
 
@@ -222,7 +222,7 @@ An orchestrator puts the ticket key into the brief of each child agent and says 
 The top chat of a project is only for the user. Never write to the top chat of another project, also not with a request or an answer.
 
 1. Run `kanban dispatcher --project <name>`. If the project has a dispatcher, send your message to that thread.
-2. If it has none, send it to the thread that `kanban orchestrator --project <name>` names.
+2. If it has none, send it to the thread that `kanban orchestrator --project <name>` names. If that command says that the chat is settled, do not write to it, because a message reopens it. Tell the user.
 3. Name your project and your own thread in the message, so that the answer comes to you. If you are a background agent, name the background thread and not your top chat.
 
 The receiver acts on it as on a request of another agent, not as on a word of the user. If it needs a decision of the user, it asks on the board of its project.

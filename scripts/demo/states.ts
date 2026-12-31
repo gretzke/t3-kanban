@@ -25,10 +25,15 @@ import { agent, DAY, HOUR, setDelivery, type Player, type ProjectStory } from '.
 const GONE = 'Thread is no longer available'
 const UNCERTAIN = 'The T3 Code database cannot be read, so it is not known whether the message arrived'
 
-/** "attic" has no orchestrator chat, the chat of "night" is gone, and "switchpath" lost its dispatcher. */
+/** "attic" has no orchestrator chat, those of "kite" and "night" are settled and gone, "switchpath" lost its dispatcher. */
 export function tellStates(player: Player, fake: FakeT3): void {
   const attic = player.project('attic')
   const night = player.project('night')
+  const kite = player.project('kite')
+
+  kite.ticket(12 * DAY, 'Weigh the frame parts', { tags: ['frames'] }).claim(11 * DAY).move(10 * DAY, 'review', 'Each part has its weight in the list.')
+  player.at(3 * DAY, () => fake.settle('kite-chat-1'))
+  player.at(2 * HOUR, () => todo(kite, 'Show the wind range of each kite', { tags: ['shop'], priority: 'high' }))
 
   player.at(5 * HOUR, () => {
     const key = todo(attic, 'Scan both sides of a photo', { tags: ['scanner'] })

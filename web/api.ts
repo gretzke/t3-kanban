@@ -107,6 +107,7 @@ export const api = {
   tags: (key: string, tags: string[]) => request<TicketDetail>('tickets/' + key + '/tags', 'PUT', { tags }),
   move: (key: string, body: MoveTicketBody) => request<TicketDetail>('tickets/' + key + '/move', 'POST', body),
   threads: (id: string) => request<ProjectThread[]>('projects/' + encodeURIComponent(id) + '/threads'),
+  opened: (id: string) => request<void>('projects/' + encodeURIComponent(id) + '/opened', 'POST', {}),
   orchestrator: (id: string, threadId: string | null) =>
     request('projects/' + encodeURIComponent(id) + '/orchestrator', 'PUT', { threadId }),
   attach: (key: string, mediaIds: string[]) => request('tickets/' + key + '/media', 'POST', { mediaIds }),

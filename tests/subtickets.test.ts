@@ -41,7 +41,9 @@ async function openApp(t: TestContext) {
   for (const [id, prefix] of [['demo', 'DEMO'], ['garden', 'GARD']] as const) {
     db.run('INSERT INTO projects (id, title, root, prefix, updated_at) VALUES (?, ?, ?, ?, ?)', id, prefix, `/tmp/${id}`, prefix, '')
   }
-  const app = { home, config: loadConfig(home).config, db, log: () => {} } as unknown as App
+  // T3 Code cannot be read, so the saved states of the chats stay.
+  const t3db = { chatStates: () => null }
+  const app = { home, config: loadConfig(home).config, db, t3db, log: () => {} } as unknown as App
   const create = (title: string, fields: Partial<NewTicket> = {}) =>
     createTicket(app, HUMAN, {
       clientId: null, projectId: 'demo', title, description: '', status: 'backlog', tags: [], mediaIds: [], claim: false, ...fields,
@@ -114,7 +116,8 @@ test('the migration keeps all rows, makes a backup and leaves a clean database',
   before.notifications = before.notifications!.map((row) => ({ ...(row as object), deleted_at: notification!.deleted_at }))
   before.message_items = before.message_items!.map((row) => ({ ...(row as object), is_change: 0 }))
   before.messages = before.messages!.map((row, index) => ({ ...(row as object), news: index === 0 ? 'tickets' : null, body: null, from_dispatcher: 0 }))
-  before.projects = before.projects!.map((row) => ({ ...(row as object), dispatcher_thread_id: null }))
+  before.projects = before.projects!.map((row) => ({ ...(row as object), dispatcher_thread_id: null, last_opened_at: null }))
+  before.threads = before.threads!.map((row) => ({ ...(row as object), chat_state: 'live', chat_of: null }))
   Object.assign(before, { starts: [], chat_starts: [], agent_stalls: [], dispatchers: [], drafts: [], draft_media: [] })
   Object.assign(before, { standing_tasks: [], standing_versions: [], standing_runs: [], standing_news: [] })
   assert.deepEqual(after, before)

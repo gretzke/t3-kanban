@@ -113,7 +113,7 @@ test('the log has no text of tickets and comments', async (t) => {
   const board = await Board.create(t)
   const { key } = await board.createTicket('Secret title', { description: 'Secret description' })
   board.t3.addThread({ id: 'chat', projectId: DEMO, title: 'Secret chat' })
-  await board.agent('chat', 'POST', '/agent/orchestrator')
+  await board.agent('chat', 'POST', '/agent/orchestrator', { userAsked: true })
   await board.comment(key, 'Secret comment')
   await waitFor('message', () => board.t3.messages('chat').length === 1)
   await board.kill('SIGTERM')

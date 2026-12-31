@@ -55,7 +55,23 @@ export interface LastTurn {
   lastActivityAt: string | null
 }
 
+/** Whether a thread can work as an orchestrator chat. Gone is archived or deleted, and it comes before settled. */
+export type ChatState = 'live' | 'settled' | 'gone'
+
 const MAX_LEVELS = 50
+
+/**
+ * T3 Code settles most background agents itself, so settled does not count for them. The state is null if the payload
+ * cannot be read. CROSS JOIN keeps the order, so that the threads come from their primary key.
+ */
+export const CHAT_STATES = `SELECT t.thread_id AS id, CASE
+    WHEN t.archived_at IS NOT NULL OR t.deleted_at IS NOT NULL THEN 'gone'
+    WHEN json_valid(t.payload_json) THEN CASE
+      WHEN json_extract(t.payload_json, '$.settledOverride') IS 'settled'
+        AND json_extract(t.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent' THEN 'settled'
+      ELSE 'live' END
+    END AS state
+  FROM json_each(?) AS ids CROSS JOIN orchestration_v2_projection_threads AS t ON t.thread_id = ids.value`
 
 export const THREAD_QUERIES = {
   /** The parents of a thread, nearest first. It ends at the chat, or at a step that is not from a subagent. */
@@ -149,14 +165,15 @@ export class T3Db {
     return rows && rows[0]?.found === 1
   }
 
+  /** The only place that decides the state of a chat. A thread is not in the map if its state is not known. */
+  chatStates(threadIds: string[]): Map<string, ChatState> | null {
+    const rows = this.#read<{ id: string; state: ChatState | null }>(CHAT_STATES, JSON.stringify(threadIds))
+    return rows && new Map(rows.flatMap(({ id, state }) => (state === null ? [] : [[id, state] as const])))
+  }
+
   /** Null also if the thread is not in the database. */
-  chatState(threadId: string): 'live' | 'gone' | null {
-    const row = this.#read<{ gone: number }>(
-      `SELECT archived_at IS NOT NULL OR deleted_at IS NOT NULL AS gone
-       FROM orchestration_v2_projection_threads WHERE thread_id = ?`,
-      threadId,
-    )?.[0]
-    return row ? (row.gone ? 'gone' : 'live') : null
+  chatState(threadId: string): ChatState | null {
+    return this.chatStates([threadId])?.get(threadId) ?? null
   }
 
   /** The turn of the message with the reference. */
