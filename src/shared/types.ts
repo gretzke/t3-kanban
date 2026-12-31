@@ -49,6 +49,8 @@ export const LIMITS = {
   /** Tickets in one answer of GET /api/archive. Fewer mean that it is the last page. */
   archivePage: 50,
   archiveDays: 3650,
+  /** The newest ones in the list of the user. */
+  notifications: 200,
   standingName: 100,
   instructions: 20_000,
   checkScript: 100_000,
@@ -108,10 +110,16 @@ export interface Project {
   /** The chat that gets new Todo tickets and comments of the user. */
   orchestrator: ThreadRef | null
   /** The agent below that chat that gets the messages in its place. While it is lost, the board keeps them. */
-  dispatcher: (ThreadRef & { lost: { reason: 'gone' | 'failed' | 'stalled'; since: string } | null }) | null
+  dispatcher: (ThreadRef & { lost: DispatcherLoss | null }) | null
   lastUsedAt: string | null
   /** The numbers of the columns, so without archived tickets and without sub-tickets. */
   counts: Record<Status, number>
+}
+
+export interface DispatcherLoss {
+  /** handed_over only if the next dispatcher did not register in time. */
+  reason: 'gone' | 'failed' | 'stalled' | 'handed_over'
+  since: string
 }
 
 export type MediaKind = 'image' | 'video' | 'audio' | 'file'
@@ -737,7 +745,7 @@ export interface OrchestratorInfo {
 }
 
 export interface RegisterDispatcherBody {
-  /** Take over from the dispatcher that is registered now. */
+  /** Take over from a dispatcher that is not lost and did not hand over. */
   replace?: boolean
 }
 
@@ -759,8 +767,16 @@ export interface DispatcherInfo {
   project: Project
   /** The calling thread is the dispatcher. */
   isThisThread: boolean
+  /** When the dispatcher handed over. The board keeps the messages until the next one registers. */
+  handedOverAt: string | null
   /** The newest 10, oldest first. A new dispatcher learns from them what the chat told the one before. */
   messages: DispatcherNote[]
+}
+
+/** POST /agent/dispatcher/hand-over */
+export interface HandOverInfo extends DispatcherInfo {
+  /** How the dispatcher ends its turn now. */
+  instructions: string
 }
 
 export type AgentState =

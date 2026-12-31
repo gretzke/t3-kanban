@@ -10,10 +10,13 @@ import type { LastTurn } from './t3-db.ts'
  * dispatcher until it works again or another thread takes over.
  */
 
-export type LossReason = 'gone' | 'failed' | 'stalled'
+export type LossReason = 'gone' | 'failed' | 'stalled' | 'handed_over'
 
 export interface Loss {
-  /** Archived or deleted, or its last turn failed and nothing started, or it shows no activity. */
+  /**
+   * Archived or deleted, or its last turn failed and nothing started, or it shows no activity, or it handed over and
+   * the next one is not registered yet.
+   */
   reason: LossReason
   since: string
   runId: string | null
@@ -46,6 +49,26 @@ export function currentDispatcher(app: App, threadId: string): DispatcherRow | u
     `SELECT d.* FROM dispatchers d JOIN projects p ON p.dispatcher_thread_id = d.thread_id WHERE d.thread_id = ?`,
     threadId,
   )
+}
+
+/** No note can start this dispatcher again, so the board keeps all messages for the next one. */
+export function keepsAll(reason: LossReason | null): boolean {
+  return reason === 'gone' || reason === 'handed_over'
+}
+
+/** After a handover the next dispatcher registers soon. It is a problem only when the chat has to hear of it. */
+export function isShown(reason: LossReason | null, alertId: number | null): boolean {
+  return reason !== null && (reason !== 'handed_over' || alertId !== null)
+}
+
+/** Also for one that was replaced since then. */
+export function hasHandedOver(app: App, projectId: string, threadId: string): boolean {
+  const row = app.db.get(
+    `SELECT 1 FROM dispatchers WHERE thread_id = ? AND project_id = ? AND lost_reason = 'handed_over'`,
+    threadId,
+    projectId,
+  )
+  return row !== undefined
 }
 
 /** Also for an earlier one. */
@@ -82,7 +105,7 @@ export function canStall(tree: DispatcherTree, threadId: string, kind: Stall['ki
 /**
  * What changes for a dispatcher now: a loss to save, or 'back' if its loss ended. 'wait' if another run failed, but its
  * end is not known yet. Null if all stays the same. The only place that decides it. Somebody can have started a lost
- * dispatcher again, and it failed again. That is a new loss.
+ * dispatcher again, and it failed again. That is a new loss. Only a registration ends a handover.
  */
 export function nextLoss(
   row: DispatcherRow,
@@ -92,6 +115,7 @@ export function nextLoss(
   awakeSince: number,
   timing: Timing,
 ): Loss | 'back' | 'wait' | null {
+  if (row.lost_reason === 'handed_over') return null
   if (row.lost_reason === null) return lossOf(turn, stall, time, awakeSince, timing)
   if (hasRecovered(row, turn)) return 'back'
   if (turn.goneAt !== null) return row.lost_reason === 'gone' ? null : goneLoss(turn)
@@ -158,7 +182,8 @@ export function saveLoss(app: App, threadId: string, loss: Loss): void {
     )
   }
   reportLoss(app)
-  app.log('warn', 'dispatcher.lost', { thread: threadId, reason: loss.reason })
+  if (loss.reason === 'handed_over') app.log('info', 'dispatcher.handed-over', { thread: threadId })
+  else app.log('warn', 'dispatcher.lost', { thread: threadId, reason: loss.reason })
 }
 
 /** The caller also calls makeBoardMessagesDue. */
@@ -171,8 +196,8 @@ export function clearLoss(app: App, threadId: string): void {
   app.log('info', 'dispatcher.back', { thread: threadId })
 }
 
-/** The reason why the messages wait changed. */
-function reportLoss(app: App): void {
+/** The reason why the messages wait changed, or whether the board shows it. */
+export function reportLoss(app: App): void {
   app.db.changed('projects')
   app.db.changed('tickets')
   app.db.changed('questions')

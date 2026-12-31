@@ -3,7 +3,7 @@ import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { COMMANDS } from '../src/cli/commands.ts'
-import type { AgentList, DispatcherInfo, DocSummary, Project, Question, SearchHit, StandingDetail, StandingSummary, TicketDetail } from '../src/shared/types.ts'
+import type { AgentList, DispatcherInfo, DocSummary, HandOverInfo, Project, Question, SearchHit, StandingDetail, StandingSummary, TicketDetail } from '../src/shared/types.ts'
 import { runCli, type CliResult } from './cli-runner.ts'
 import { addDispatcherThread, DISPATCHER } from './dispatcher-app.ts'
 import { minutesAgo } from './fake-agents.ts'
@@ -115,10 +115,12 @@ test('each command prints its object with --json', async (t) => {
   addDispatcherThread(board.t3, DISPATCHER, THREAD)
   const registered = await json<DispatcherInfo>(['dispatcher', 'register', '--thread', DISPATCHER])
   assert.deepEqual([registered.project.dispatcher!.id, registered.isThisThread], [DISPATCHER, true])
+  const handedOver = await json<HandOverInfo>(['dispatcher', 'hand-over', '--thread', DISPATCHER])
+  assert.match(handedOver.instructions, /REPLACE/)
   const sent = await json<DispatcherInfo>(['dispatcher', 'send', 'Hello'])
   assert.deepEqual(sent.messages.map(({ body }) => body), ['Hello'])
   assert.equal((await json<DispatcherInfo>(['dispatcher', 'remove'])).project.dispatcher, null)
-  const ofDispatcher = ['dispatcher register', 'dispatcher send', 'dispatcher remove']
+  const ofDispatcher = ['dispatcher register', 'dispatcher hand-over', 'dispatcher send', 'dispatcher remove']
 
   // These need a start by the user.
   writeFileSync(file, 'true')

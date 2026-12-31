@@ -8,6 +8,7 @@ import {
   type TicketSummary,
   type Delivery,
   type PushState,
+  type Notification,
 } from '../src/shared/types.ts'
 import { compareTickets, rankOf } from '../src/shared/order.ts'
 
@@ -76,6 +77,16 @@ export function deliveryIssue(item?: Delivery | null) {
   if (item.reason === 'no_dispatcher') return 'Dispatcher lost'
   if (item.reason === 'thread_input') return 'Waiting for input in T3'
   return item.error ? 'Not delivered' : null
+}
+
+/** The shown pushes that are no longer unread in the list. An id that a full list does not reach is unknown and stays. */
+export function endedPushes<T extends { tag: string }>(shown: T[], list: Pick<Notification, 'id' | 'readAt'>[]): T[] {
+  const unread = new Set(list.filter(({ readAt }) => readAt === null).map(({ id }) => id))
+  const oldest = list.length < LIMITS.notifications ? 0 : list.at(-1)!.id
+  return shown.filter(({ tag }) => {
+    const id = /^n(\d+)$/.exec(tag)?.[1]
+    return id !== undefined && Number(id) >= oldest && !unread.has(Number(id))
+  })
 }
 
 /** The key is null if the browser does not tell it. */

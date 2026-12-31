@@ -1,6 +1,7 @@
 import { useState } from 'preact/hooks'
 import type { StandingSummary } from '../src/shared/types.ts'
 import { Project, Time } from './common.tsx'
+import { locale } from './dates.ts'
 import { Icon } from './icons.tsx'
 import { needsReview, outcome, standingState } from './standing.ts'
 
@@ -32,7 +33,7 @@ export function Activity({ task }: { task: StandingSummary }) {
         <span>Next check</span> <b>{task.nextCheckAt ? <Time date={task.nextCheckAt} /> : 'None'}</b>
       </span>
       <span>
-        <span>Tokens in 7 days</span> <b>{(input + cached + output).toLocaleString('en')}</b>
+        <span>Tokens in 7 days</span> <b>{(input + cached + output).toLocaleString(locale)}</b>
       </span>
     </div>
   )

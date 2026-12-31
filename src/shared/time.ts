@@ -67,6 +67,11 @@ export function hasOffset(text: string): boolean {
   return /(Z|[+-]\d\d:\d\d)$/.test(text)
 }
 
+/** The local day, for example 2030-01-04. */
+export function dayOf(time: Date): string {
+  return localTime(time).slice(0, 10)
+}
+
 /** Local time with its offset, for example 2030-01-04T01:00+01:00. parseTime reads it. */
 export function localTime(time: Date): string {
   const two = (value: number) => String(value).padStart(2, '0')

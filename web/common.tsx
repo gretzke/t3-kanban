@@ -11,6 +11,7 @@ import {
 import { chatProject, act, board, ticket, back, moving, move, projects, ticketsByKey } from './state.ts'
 import { deliveryIssue, firstWithoutChat } from './logic.ts'
 import { Icon, Mark, hasIcon } from './icons.tsx'
+import { formatDate } from './dates.ts'
 import { api } from './api.ts'
 import { isWebLink, outsideLink } from './links.ts'
 
@@ -367,23 +368,26 @@ export function DeliveryState({ item, projectId }: { item?: Delivery | null; pro
     <div class="delivery error">
       {issue}
       {item.error && <p>{item.error}</p>}
-      <div class="actions">
-        {missing && projectId ? (
-          <button onClick={() => (chatProject.value = projectId)}>Choose chat</button>
-        ) : (
-          <>
-            <button
-              onClick={() => {
-                if (!unclear || confirm('The message may arrive twice. Send it again?'))
-                  void act(() => api.delivery(item.id, 'retry'))
-              }}
-            >
-              {unclear ? 'Send again' : 'Retry'}
-            </button>
-            {unclear && <button onClick={() => void act(() => api.delivery(item.id, 'resolve'))}>Mark as sent</button>}
-          </>
-        )}
-      </div>
+      {/* Without a receiver a retry is not possible. */}
+      {(!missing || projectId) && (
+        <div class="actions">
+          {missing ? (
+            <button onClick={() => (chatProject.value = projectId!)}>Choose chat</button>
+          ) : (
+            <>
+              <button
+                onClick={() => {
+                  if (!unclear || confirm('The message may arrive twice. Send it again?'))
+                    void act(() => api.delivery(item.id, 'retry'))
+                }}
+              >
+                {unclear ? 'Send again' : 'Retry'}
+              </button>
+              {unclear && <button onClick={() => void act(() => api.delivery(item.id, 'resolve'))}>Mark as sent</button>}
+            </>
+          )}
+        </div>
+      )}
     </div>
   )
 }
@@ -392,17 +396,12 @@ export function Time({ date }: { date: string }) {
   const time = new Date(date)
   const today = time.toDateString() === new Date().toDateString()
   return (
-    <time dateTime={date} title={time.toLocaleString()}>
-      {time.toLocaleString('en', {
-        ...(today ? {} : { day: 'numeric', month: 'short' }),
-        hour: '2-digit',
-        minute: '2-digit',
-        hourCycle: 'h23',
-      })}
+    <time dateTime={date} title={formatDate(time, 'exact')}>
+      {formatDate(time, today ? 'time' : 'short')}
     </time>
   )
 }
 
 export function dateLabel(iso: string) {
-  return new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
+  return formatDate(new Date(iso), 'date')
 }

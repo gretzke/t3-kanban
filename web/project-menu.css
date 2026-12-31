@@ -24,14 +24,12 @@
 }
 .project-grid .project-divider {
   grid-column: 1/-1;
-  border-color: var(--line);
 }
 .project-entry {
-  display: flex;
-  align-items: stretch;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44px 44px;
 }
 .project-choice {
-  flex: 1;
   min-width: 0;
   justify-content: start;
   padding: 4px 10px;
@@ -62,13 +60,6 @@
   overflow-wrap: anywhere;
   line-height: 1.3;
 }
-.project-choice[aria-pressed='true'] {
-  color: var(--accent);
-  background: var(--active);
-}
-.project-choice[aria-pressed='true'] .project {
-  color: inherit;
-}
 .project-count {
   display: inline-flex;
   align-items: center;
@@ -92,12 +83,17 @@
   font-size: 12px;
   flex: none;
 }
+.project-choice + button.chat-control {
+  grid-column: 2/-1;
+  justify-content: flex-end;
+  padding-right: 13px;
+  gap: 5px;
+}
 .chat-control:hover {
   background: var(--active);
   color: var(--accent);
 }
 .project-choice.overview {
-  flex: none;
   align-self: flex-start;
   font-weight: 660;
   padding: 0 13px;
@@ -150,10 +146,10 @@ dialog .project-list {
     position: absolute;
     top: 100%;
     width: var(--width);
-    left: min(16%, 232px, 100% - var(--width) - 24px);
+    left: min(var(--page-offset) + min(16%, 232px), 100% - var(--width) - 24px);
     border-radius: 0 0 18px 18px;
     background: var(--paper);
-    box-shadow: var(--edge), 0 14px 32px var(--shade);
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--muted) 45%, var(--line)), 0 14px 32px var(--shade);
   }
   /* Cover the gap below the navigation buttons on a diagonal approach. */
   .project-panel::before {

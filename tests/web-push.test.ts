@@ -2,8 +2,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { runInNewContext } from 'node:vm'
-import type { PushState } from '../src/shared/types.ts'
-import { isStaleSubscription } from '../web/logic.ts'
+import { LIMITS, type PushState } from '../src/shared/types.ts'
+import { endedPushes, isStaleSubscription } from '../web/logic.ts'
 
 const ORIGIN = 'https://my-mac.example.ts.net:8443'
 
@@ -31,6 +31,24 @@ test('a subscription goes only if the server does not know it or has another key
   for (const [name, server, key, expected] of cases) {
     assert.equal(isStaleSubscription(server, 'own', key), expected, name)
   }
+})
+
+test('the app closes the pushes of notifications that ended or are read', () => {
+  const shown = (...tags: string[]) => tags.map((tag) => ({ tag }))
+  const list = (...ids: number[]) => ids.map((id) => ({ id, readAt: id % 2 === 0 ? '2030-01-01' : null }))
+  const tagsOf = (tags: string[], ...ids: number[]) => endedPushes(shown(...tags), list(...ids)).map(({ tag }) => tag)
+  assert.deepEqual(tagsOf(['n9', 'n8', 'n7', 'n6', 'n1'], 9, 8, 7), ['n8', 'n6', 'n1'])
+  assert.deepEqual(tagsOf(['n1']), ['n1'])
+  assert.deepEqual(tagsOf([], 1), [])
+  // A push with a broken message has no tag.
+  assert.deepEqual(tagsOf(['', 'n', 'nine', 'n1x', 'question-1'], 9), [])
+
+  // A full list tells nothing about the notifications before its last one.
+  const full = Array.from({ length: LIMITS.notifications }, (_, index) => 2 * (LIMITS.notifications - index) + 101)
+  const oldest = full.at(-1)!
+  const tags = [oldest + 1, oldest, oldest - 1, 1].map((id) => `n${id}`)
+  assert.deepEqual(tagsOf(tags, ...full), [`n${oldest + 1}`])
+  assert.deepEqual(tagsOf(tags, ...full.slice(1)), [`n${oldest + 1}`, `n${oldest - 1}`, 'n1'])
 })
 
 /** Safari before version 17. */

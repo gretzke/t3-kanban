@@ -7,17 +7,9 @@
 }
 .task-list h2,
 .task-list h2 .task-others {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  font-size: 16px;
+  margin: 0;
   color: var(--text);
   flex: 1;
-}
-.task-list h2 span {
-  font-weight: 500;
-  color: var(--muted);
-  margin-left: -3px;
 }
 .task-list button {
   font-size: 14px;
@@ -59,11 +51,9 @@
   }
   .task-list header {
     min-height: 44px;
+    margin-bottom: 8px;
   }
   .task-list h2 .task-others {
-    color: var(--text);
-    font-weight: inherit;
-    letter-spacing: inherit;
     justify-content: flex-start;
   }
   .task-list h2 .task-others svg:last-child {
@@ -133,7 +123,6 @@
   display: flex;
   flex-wrap: wrap;
   gap: 4px 16px;
-  font-variant-numeric: tabular-nums;
   color: var(--muted);
   font-size: 13px;
 }
@@ -219,16 +208,13 @@
 .standing-link span {
   min-width: 0;
 }
-.standing-page .page-head {
-  padding-right: 14px;
-  gap: 8px;
+@media (min-width: 371px) and (max-width: 849px) {
+  .standing-page .page-head {
+    padding-right: 16px;
+  }
 }
 .standing-page .page-head button:not(.primary) {
   padding: 0 6px;
-}
-.standing-page .primary,
-.task-buttons .primary {
-  border-radius: 24px;
 }
 .task-meta {
   display: flex;
@@ -563,17 +549,17 @@ dialog .task-form {
   }
   .task-list {
     position: relative;
-    padding-top: 34px;
+    padding-top: 44px;
   }
   .task-list header {
     position: absolute;
-    top: 2px;
+    top: 0;
     left: 0;
   }
   .task-columns {
     display: grid;
     position: absolute;
-    inset: 4px 0 auto;
+    inset: 6px 0 auto;
     color: var(--muted);
     font-size: 13px;
   }
@@ -619,38 +605,12 @@ dialog .task-form {
   }
 }
 @media (min-width: 850px) {
-  .page.standing-page {
-    max-width: 1200px;
-    background: none;
-    box-shadow: none;
-    margin-top: 18px;
-  }
-  .standing-page .page-head {
-    border: 0;
-    background: var(--bg);
-    padding: 10px 0;
-    gap: 16px;
-  }
   .standing-page .content {
     padding: 0;
     display: grid;
     grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
     align-items: start;
     gap: 24px;
-  }
-  .standing-page .content > section,
-  .standing-page .task-side > section,
-  .standing-page > .task-form {
-    margin: 0;
-    background: var(--paper);
-    box-shadow: var(--edge);
-    padding: 26px 32px;
-    border-radius: 22px;
-  }
-  .standing-page > .task-form,
-  .standing-page:has(> .task-form) {
-    max-width: 740px;
-    margin-inline: auto;
   }
   .task-rule h1 {
     font-size: 34px;
@@ -684,11 +644,11 @@ dialog .task-form {
 }
 .task-notice {
   position: sticky;
-  top: calc(var(--bar-top) + 57px);
+  top: calc(var(--bar-top) + var(--header-height));
   z-index: 1;
 }
 @media (min-width: 850px) {
   .task-notice {
-    top: calc(132px + var(--pan));
+    top: calc(68px + var(--header-height) + var(--pan));
   }
 }

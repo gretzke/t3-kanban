@@ -4,7 +4,7 @@ import { now } from './db.ts'
 import { AppError, badRequest, conflict, notFound } from './errors.ts'
 import { checkOptions } from './input.ts'
 import { assignMedia, mediaOf, removeFilesAfterCommit, toMedia } from './media.ts'
-import { notifyQuestion, readQuestionNotification } from './notifications.ts'
+import { notifyQuestion, endQuestionNotification } from './notifications.ts'
 import { addAnswerMessage, deliveryOfQuestion } from './outbox.ts'
 import { projectLabel, projectOfThread, threadRef, type ProjectRow } from './projects.ts'
 import { standingKey, standingName } from './standing.ts'
@@ -186,7 +186,7 @@ export function answerQuestion(
     )
     if (row.standing_id === null) addAnswerMessage(app, row.project_id, row.number)
     else addAnswerNews(app, row.standing_id, questionByNumber(app, row.number))
-    readQuestionNotification(app, row.number)
+    endQuestionNotification(app, row.number)
     reportChange(app, row)
     return toQuestion(app, actor, questionByNumber(app, row.number))
   })
@@ -232,7 +232,7 @@ function withdraw(app: App, row: QuestionRow, reason: string | null): void {
     now(),
     row.number,
   )
-  readQuestionNotification(app, row.number)
+  endQuestionNotification(app, row.number)
   reportChange(app, row)
 }
 

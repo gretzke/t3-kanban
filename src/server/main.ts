@@ -2,6 +2,7 @@ import { chmodSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { themeHead } from '../shared/theme.ts'
+import { dayOf } from '../shared/time.ts'
 import { createAgentWatch } from './agents.ts'
 import type { App } from './app.ts'
 import { archiveDue } from './archive.ts'
@@ -15,6 +16,7 @@ import { takeLock } from './lock.ts'
 import { createLog } from './log.ts'
 import { resumePreviews, stopPreviews, sweepMedia } from './media.ts'
 import { shellWord } from './messages.ts'
+import { endStandingLimits } from './notifications.ts'
 import { createOutboxWorker } from './outbox.ts'
 import { refreshProjects } from './projects.ts'
 import { createPush, requestPush } from './push.ts'
@@ -98,6 +100,8 @@ async function main(): Promise<void> {
     })
   }
   archiveDue(app, new Date())
+  // Before the first push, so that no push that waited since yesterday tells about an old limit.
+  endStandingLimits(app, dayOf(new Date()))
   outbox.recover()
   void runner.recover()
   const schedule = createSchedule(app)
