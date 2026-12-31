@@ -48,6 +48,32 @@ A second chat can take over only with `kanban orchestrator register --replace`, 
 
 Without an orchestrator chat, tickets and comments wait on the board. They go out when a chat registers. The board starts a chat itself in one case only: a ticket with a [start time](#start-later) is due and the project has no orchestrator chat, or only an archived or deleted one.
 
+## Dispatcher
+
+Each message of the board starts a turn in the orchestrator chat, also while you talk with it. A dispatcher prevents that. It is a background agent below the orchestrator chat that gets the messages of the board in place of the chat. Then only you start turns in the chat. The only exception is a message that the dispatcher is lost. A dispatcher is optional.
+
+T3 Code wakes an agent when an agent that it started ends a turn. So the dispatcher must not be directly below the chat. An agent between them, the buffer, takes these wakes and does nothing else:
+
+```
+orchestrator chat > buffer > dispatcher > agents that do the work
+```
+
+The chat starts the buffer, the buffer starts the dispatcher, and the dispatcher runs `kanban dispatcher register`. The board refuses a thread that is directly below the chat or not below it. Another dispatcher takes over with `--replace`. `kanban dispatcher remove` sends the messages to the chat again. If another orchestrator chat takes over, the project has no dispatcher until one registers.
+
+| Message | Receiver with a dispatcher |
+|---|---|
+| Ticket in Todo, urgent ticket, comment, ticket with a start time | Dispatcher |
+| [Stalled agent](#agents) | Dispatcher |
+| Answer to a question of the chat, or of a dispatcher of the project | Dispatcher |
+| Answer to a question of another agent | That agent |
+| Loss of the dispatcher | Orchestrator chat |
+
+The chat tells the dispatcher what you decided with `kanban dispatcher send`. `kanban dispatcher` shows the dispatcher and the last 10 of these messages, so a new dispatcher can read what the chat told the one before.
+
+A dispatcher is lost if its thread is archived or deleted, if its last turn failed and nothing starts for 10 minutes, or if it [stalled](#agents). The board then keeps its messages and shows `Dispatcher lost`. After 10 minutes the chat gets one message about the loss. The messages go out when the dispatcher works again, when another one registers, or after `kanban dispatcher remove`. A message of the chat also goes to a lost dispatcher that still exists, because it can start that agent again.
+
+This depends on how T3 Code wakes agents. T3 Code does not document that, and an update can change it.
+
 ## Other devices
 
 The server listens only on 127.0.0.1. Tailscale Serve makes it available in your tailnet with HTTPS.
@@ -110,7 +136,7 @@ launchctl kickstart -k gui/$(id -u)/io.github.t3-kanban
 | `workerCommand` | `claude -p` with only the approved permissions | Program and arguments of the worker of a new [standing task](#standing-tasks), as a list of texts. `{model}`, `{tools}`, `{settings}` and `{schema}` are replaced at each start |
 | `workerModel` | `sonnet` | Model of the worker |
 | `workerEnv` | `{}` | Environment of the check and of the worker, for example `CLAUDE_CONFIG_DIR`. Without a `PATH` the board uses the usual folders for programs |
-| `timing` | `{}` | Intervals in milliseconds. You can change the values that start with `agent`, see [Agents](#agents). All others are only for tests |
+| `timing` | `{}` | Intervals in milliseconds. You can change `dispatcherLostMs` (10 minutes, see [Dispatcher](#dispatcher)) and the values that start with `agent`, see [Agents](#agents). All others are only for tests |
 
 ## How a ticket reaches an agent
 
@@ -257,7 +283,7 @@ kanban edit DEMO-13 --parent none
 
 ## Agents
 
-An orchestrator chat starts other threads, and these can start more. `kanban agents` shows the ones below the orchestrator chat of the project, at all levels: first each agent that works or waits, then the ones that ended in the last 24 hours. Of the ended ones it shows each agent that lost its background task, and the last 10 others that the chat itself started. The last line tells how many more there are. `--all` shows all of them.
+An orchestrator chat starts other threads, and these can start more. `kanban agents` shows the ones below the orchestrator chat of the project, at all levels: first each agent that works or waits, then the ones that ended in the last 24 hours. Of the ended ones it shows each agent that lost its background task, and the last 10 others that the chat or its [dispatcher](#dispatcher) started. It always shows the dispatcher and never a buffer. The last line tells how many more there are. `--all` shows all of them.
 
 ```
 running  Fix the login  claude-opus-5-6  active 3 min ago  124k of 1000k tokens (12%)  cache warm for 41 min  <thread id>
@@ -270,7 +296,7 @@ completed  Owner: search  claude-opus-5-6  active 2 h ago  310k of 1000k tokens 
 - The tokens are the size of its context. `compacts at` is the size at which the provider makes the context shorter.
 - A warm cache means that the next message to the agent costs less. `unknown` means that T3 Code does not have the value.
 
-Once a minute the board looks for agents that stalled, and tells the orchestrator chat. An agent stalled if one of these times passed without activity:
+Once a minute the board looks for agents that stalled, and tells the orchestrator chat or its dispatcher. An agent stalled if one of these times passed without activity:
 
 | Name in `timing` | Default | The agent |
 |---|---|---|
@@ -281,7 +307,7 @@ Once a minute the board looks for agents that stalled, and tells the orchestrato
 
 `agentCheckMs` is the time between two checks. An agent that waits for the user or for the end of a usage limit has not stalled. After a sleep of the Mac all times start again.
 
-The chat gets one message for each stall. If the agent works again before the send, there is no message. The board sends no notification to you, and it never stops or restarts an agent. If the board cannot read the T3 Code database, the message waits.
+The chat or the dispatcher gets one message for each stall. A buffer never stalls. A dispatcher that does not start or shows no activity is lost, see [Dispatcher](#dispatcher). If the agent works again before the send, there is no message. The board sends no notification to you, and it never stops or restarts an agent. If the board cannot read the T3 Code database, the message waits.
 
 If a T3 Code update changes the database, the board stops the search for stalls until its next start and writes the line `agents.off` to the log. `kanban agents` then ends with an error. All other parts of the board continue to work.
 
@@ -347,7 +373,7 @@ A person who can put a ticket into Todo gives instructions to an agent with full
 - The local port and the tailnet port are separate. A request from another device cannot use the rules of the local port.
 - The tailnet port accepts only the logins in `allowedLogins`. Tailscale Serve removes a forged `Tailscale-User-Login` header and sets the real one. Without a configured login the port refuses all requests.
 - Other websites in your browser cannot use the board. The server checks `Host`, `Origin` and the fetch metadata, and a change needs a custom header.
-- The `kanban` command uses the socket. The socket has no route to answer a question, to send a message to a thread, or to change a notification or a setting. There are two exceptions. The server sends a ticket with a start time to the orchestrator chat when it is due, and it sends a ticket from a standing task that you started.
+- The `kanban` command uses the socket. The socket has no route to answer a question, to send a message to a thread, or to change a notification or a setting. There are three exceptions. The server sends a ticket with a start time to the orchestrator chat when it is due. It sends a ticket from a standing task that you started. The orchestrator chat can send a message to its own dispatcher. The thread id comes from the caller, also when a chat or a dispatcher registers. So each process of your user on this Mac can give another one.
 - The board runs commands of a standing task only after you approved that version in the web app. The check has the full access of your user. The worker of Claude Code has only the permissions that you approved, and it does not load your settings, hooks, plugins and `CLAUDE.md` files.
 - The worker gets the output of a check as data and not as instructions. The board marks a ticket or a question of a worker, because its text can come from other people.
 - A due ticket with a start time can start a chat with full access to your Mac, also if an agent set the time. The board starts no chat for another reason.
@@ -397,6 +423,10 @@ kanban projects
 kanban agents [--all]
 kanban orchestrator
 kanban orchestrator register [--replace]
+kanban dispatcher
+kanban dispatcher register [--replace]
+kanban dispatcher remove
+kanban dispatcher send TEXT|-
 kanban question ask QUESTION --option TEXT --option TEXT [...] [--recommend N] [--context TEXT|-]
                     [--ticket KEY] [--blocking] [--attach FILE]...
 kanban question list [--all] [--status open|answered|withdrawn]
@@ -461,6 +491,7 @@ git pull
 - The board runs on one Mac. While the Mac sleeps, the board is offline and sends nothing. A ticket whose start time passes starts after the wake, and a standing task makes one check after it.
 - The board depends on the output of the `t3` command and on the internal T3 Code database. Both can change with a T3 Code update.
 - The board finds a stalled agent only below the registered orchestrator chat of a project.
+- The board does not start a lost dispatcher again. It only tells the orchestrator chat.
 
 ## Development
 
