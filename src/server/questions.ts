@@ -7,7 +7,7 @@ import { assignMedia, mediaOf, removeFilesAfterCommit, toMedia } from './media.t
 import { notifyQuestion, endQuestionNotification } from './notifications.ts'
 import { addAnswerMessage, deliveryOfQuestion } from './outbox.ts'
 import { projectLabel, projectOfThread, threadRef, type ProjectRow } from './projects.ts'
-import { standingKey, standingName } from './standing.ts'
+import { checkEndNotReached, standingById, standingKey, standingName } from './standing.ts'
 import { reportTicket, ticketById, ticketByKey } from './tickets.ts'
 
 export interface QuestionRow {
@@ -176,6 +176,8 @@ export function answerQuestion(
   return app.db.tx(() => {
     const row = questionByKey(app, key)
     if (row.status !== 'open') throw conflict(`Q-${row.number} is already ${row.status}`)
+    // No worker would read the answer.
+    if (row.standing_id !== null) checkEndNotReached(standingById(app, row.standing_id))
     if ('option' in answer && answer.option >= optionsOf(row).length) throw badRequest('This option does not exist')
     app.db.run(
       "UPDATE questions SET status = 'answered', answer_option = ?, answer_text = ?, closed_at = ? WHERE number = ?",

@@ -280,7 +280,7 @@ test('a standing task that started or ended has no notification', async (t) => {
     app.db.tx(() => {
       const task = world.row(key)
       pause(app, task.id, 'board', 'failures')
-      notifyStandingFailed(app, { ...task, name: 'Watch the shop' }, ++runId, 3)
+      notifyStandingFailed(app, { ...task, name: 'Watch the shop' }, ++runId, 3, 'Paused')
     })
   for (const finish of [(key: string) => void world.start(key), (key: string) => void endStanding(app, key)]) {
     const waiting = world.create()

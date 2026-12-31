@@ -3,6 +3,8 @@ import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { COMMANDS } from '../src/cli/commands.ts'
+import { standingLine, standingText } from '../src/cli/format.ts'
+import { localTime } from '../src/shared/time.ts'
 import type { AgentList, DispatcherInfo, DocSummary, HandOverInfo, Project, Question, SearchHit, StandingDetail, StandingSummary, TicketDetail } from '../src/shared/types.ts'
 import { runCli, type CliResult } from './cli-runner.ts'
 import { addDispatcherThread, DISPATCHER } from './dispatcher-app.ts'
@@ -418,6 +420,40 @@ test('standing tasks: the life of one, and its texts', async (t) => {
   assert.match(await text(['standing', 'list', '--ended']), /^S-1 {2}ended /)
 })
 
+test('standing tasks: the end of one', async (t) => {
+  const { board, text, json } = await cliBoard(t)
+  const file = join(board.home, 'check.sh')
+  writeFileSync(file, 'true')
+  const start = (version: number) => board.web('POST', '/api/standing/S-1/start', { version, showsEnd: true })
+  const show = () => text(['standing', 'show', 'S-1'])
+  const endOf = async (...options: string[]) => (await json<StandingDetail>(['standing', 'edit', 'S-1', ...options])).content.end
+  await text(['standing', 'create', 'Watch', '--instructions', 'B', '--check', file, '--for', '1d'])
+  assert.match(await show(), /^S-1 {2}draft [^\n]* {2}waits for the user\nVersion 1, not approved\n\nName: Watch\nInterval: 15 min\nEnd: 1 d after Start\n/)
+  assert.deepEqual(await endOf('--for', 'none'), null)
+  assert.match(await show(), /\nEnd: none\n/)
+  assert.deepEqual(await endOf('--end-at', '2099-01-04T10:00:30Z'), { kind: 'at', at: '2099-01-04T10:00:00.000Z' })
+  const at = localTime(new Date('2099-01-04T10:00:00Z'))
+  assert.ok((await show()).includes(`\nEnd: ${at}\n`))
+  assert.deepEqual(await endOf('--end-at', 'none'), null)
+  assert.deepEqual(await endOf('--for', '90m'), { kind: 'after', minutes: 90 })
+  await start(5)
+  const { endsAt } = await json<StandingDetail>(['standing', 'show', 'S-1'])
+  const ends = localTime(new Date(endsAt!))
+  assert.match(await text(['standing', 'list']), / {2}ends in 1 h$/)
+  assert.ok((await show()).includes(`\nVersion 5, approved\nEnds at ${ends}\n\nName: Watch\nInterval: 15 min\nEnd: 90 min after Start\n`))
+  const edited = await text(['standing', 'edit', 'S-1', '--for', '2h'])
+  assert.ok(edited.endsWith(`\nS-1 is paused until the user starts the new version. It still ends at ${ends}.`), edited)
+  await text(['standing', 'end', 'S-1', '--yes'])
+  assert.ok(!/ends in|ended by time/.test(await text(['standing', 'list', '--ended'])))
+  assert.ok(!/Ends at|Ended by/.test(await show()))
+
+  const task = await json<StandingDetail>(['standing', 'show', 'S-1'])
+  assert.match(standingLine({ ...task, state: 'active', isEnding: true }, Date.now()), / {2}is ending$/)
+  const byTime = { ...task, endedByTime: true }
+  assert.match(standingLine(byTime, Date.now()), / {2}ended by time$/)
+  assert.ok(standingText(byTime, Date.now()).includes(`\nEnded by time at ${ends}\n`))
+})
+
 test('standing tasks: the check for pull requests', async (t) => {
   const { board, text, json } = await cliBoard(t)
   const checkOf = async () => (await json<StandingDetail>(['standing', 'show', 'S-1'])).content.check
@@ -459,6 +495,9 @@ test('standing tasks: wrong usage', async (t) => {
     [[...create, '--allow', 'none', '--allow', 'Read'], /Use "--allow none" alone/],
     [[...create, '--prs', '--repo', 'acme/shop'], /Use --check or --prs, not both/],
     [[...create, '--repo', 'acme/shop'], /need --prs/],
+    [[...create, '--for', '1h', '--end-at', 'none'], /Use --for or --end-at, not both/],
+    [[...create, '--for', '24'], /--for needs a number with m, h or d/],
+    [[...create, '--end-at', 'soon'], /is not a date and time/],
     [['standing', 'edit', 'S-1', '--on', 'closed'], /need --prs/],
     [['standing', 'edit', 'S-1', '--prs'], /--prs needs --repo or --author/],
     [['standing', 'edit', 'S-1', '--prs', '--author', '@me', '--on', 'merge'], /--on must be one of approval, comments/],

@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { parse } from 'node:path'
 import type { ParseArgsConfig } from 'node:util'
 import { cutToLine } from '../server/input.ts'
-import { parseTime } from '../shared/time.ts'
+import { localTime, parseTime } from '../shared/time.ts'
 import {
   LIMITS,
   PR_EVENTS,
@@ -27,6 +27,7 @@ import {
   type SearchHit,
   type StandingCheck,
   type StandingDetail,
+  type StandingEnd,
   type StandingSummary,
   type Status,
   type Tag,
@@ -111,11 +112,13 @@ const CONTENT_OPTIONS = {
   'max-starts': text,
   'check-limit': text,
   'worker-limit': text,
+  for: text,
+  'end-at': text,
 }
 const PRS_USAGE = '--prs [--repo OWNER/NAME]... [--author LOGIN|@me] [--on EVENT]... [--with-bots]'
 const CONTENT_USAGE =
   '[--every TIME] [--allow RULE]... [--model M] [--env NAME=VALUE]... [--worker JSON] [--max-starts N] ' +
-  '[--check-limit TIME] [--worker-limit TIME]'
+  '[--check-limit TIME] [--worker-limit TIME] [--for TIME|none | --end-at WHEN|none]'
 const ONLY_THE_USER = 'Only the user can start it, on the board.'
 
 const ticketPath = (key: string) => `/agent/tickets/${encodeURIComponent(key)}`
@@ -574,7 +577,8 @@ export const COMMANDS: Record<string, Command> = {
       if (Object.keys(body).length === 0) throw usageError('Add an option with a new value')
       const task = await client.send<StandingDetail>('PATCH', standingPath(args[0]!), body)
       const waits = `${task.key} is paused until the user starts the new version.`
-      const note = task.needsApproval ? `\n${task.state === 'draft' ? ONLY_THE_USER : waits}` : ''
+      const ends = task.endsAt === null ? '' : ` It still ends at ${localTime(new Date(task.endsAt))}.`
+      const note = task.needsApproval ? `\n${task.state === 'draft' ? ONLY_THE_USER : waits}${ends}` : ''
       return { json: task, text: standingLine(task, Date.now()) + note }
     },
   },
@@ -678,6 +682,8 @@ async function standingContent(values: Values): Promise<EditStandingBody> {
   if (rules) body.permissions = rules
   if (variables) body.env = Object.fromEntries(variables.map(variableOf))
   if (instructions !== undefined) body.instructions = (await textOrInput(instructions))!
+  const end = endOf(values)
+  if (end !== undefined) body.end = end
   const prs = prCheckOf(values)
   if (file !== undefined && prs) throw usageError('Use --check or --prs, not both')
   if (file !== undefined) body.check = { kind: 'script', script: await textOfFile(file, LIMITS.checkScript) }
@@ -702,6 +708,16 @@ function prCheckOf(values: Values): StandingCheck | null {
     if (!PR_EVENTS.some((known) => known === event)) throw usageError(`--on must be one of ${PR_EVENTS.join(', ')}`)
   }
   return { kind: 'prs', repos, author, events: PR_EVENTS.filter((event) => events.length === 0 || events.includes(event)), withBots }
+}
+
+/** Undefined without the options. The word none removes the end. */
+function endOf(values: Values): StandingEnd | null | undefined {
+  const length = values.text('for')
+  const at = values.text('end-at')
+  if (length !== undefined && at !== undefined) throw usageError('Use --for or --end-at, not both')
+  if (isNone(length) || isNone(at)) return null
+  if (length !== undefined) return { kind: 'after', minutes: minutesOf('--for', length) }
+  return at === undefined ? undefined : { kind: 'at', at: startTimeOf(at) }
 }
 
 /** Null without the option. The word none alone is an empty list. */

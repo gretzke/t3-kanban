@@ -132,7 +132,7 @@ export class StandingApp {
   }
 
   start(key: string): StandingDetail {
-    return startStanding(this.app, HUMAN, key, this.task(key).version)
+    return startStanding(this.app, HUMAN, key, this.task(key).version, true)
   }
 
   /** A task that the user started. Its first check ran. */

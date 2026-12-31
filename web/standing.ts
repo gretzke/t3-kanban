@@ -4,11 +4,15 @@ import type {
   StandingContent,
   StandingSummary,
   StandingDetail,
+  StandingEnd,
   EditStandingBody,
   StandingRun,
 } from '../src/shared/types.ts'
-import { PR_EVENTS } from '../src/shared/types.ts'
+import { LIMITS, PR_EVENTS } from '../src/shared/types.ts'
+import { lengthText } from '../src/shared/time.ts'
 import { api, Failure } from './api.ts'
+import { formatDate } from './dates.ts'
+import { startChange, startInput } from './schedule.ts'
 
 // Markdown can hide link targets, definitions and fence metadata the worker reads.
 export function InstructionSource({ text }: { text: string }) {
@@ -17,7 +21,7 @@ export function InstructionSource({ text }: { text: string }) {
 
 type State = Pick<
   StandingSummary,
-  'pauseReason' | 'state' | 'pausedBy' | 'heldUntil' | 'waitsFor' | 'running' | 'needsApproval'
+  'pauseReason' | 'state' | 'pausedBy' | 'heldUntil' | 'waitsFor' | 'running' | 'needsApproval' | 'isEnding'
 >
 
 export function standingState(task: State) {
@@ -29,6 +33,7 @@ export function standingState(task: State) {
   if (task.heldUntil) return 'Worker paused'
   if (task.running) return task.running === 'check' ? 'Checking' : 'Worker running'
   if (task.waitsFor) return task.waitsFor === 'daily_limit' ? 'Daily limit' : 'Usage limit'
+  if (task.isEnding) return 'Ending'
   return 'Active'
 }
 
@@ -42,7 +47,8 @@ export function outcome(run: StandingRun) {
     nothing: 'No action',
     done: 'Done',
     ticket: 'Ticket created',
-    question: 'Question asked',
+    // After the end of the task a question goes only to the log.
+    question: run.questionKey ? 'Question asked' : 'Question logged',
     failed: 'Failed',
     stopped: 'Stopped',
     limited: 'Usage limit',
@@ -62,10 +68,20 @@ export function values(content: StandingContent) {
     'Starts per day': [String(content.maxStartsPerDay)],
     'Check time limit': [content.checkLimitMinutes + ' min'],
     'Worker time limit': [content.workerLimitMinutes + ' min'],
+    End: [endText(content.end)],
     Model: [content.model],
     'Worker command': content.workerCommand.map((arg) => JSON.stringify(arg)),
     Environment: Object.entries(content.env).map(([name, value]) => name + '=' + JSON.stringify(value)),
   }
+}
+
+function endText(end: StandingEnd | null) {
+  if (!end) return 'None'
+  return end.kind === 'after' ? lengthText(end.minutes) + ' after Start' : formatDate(new Date(end.at), 'exact')
+}
+
+export function hasPastEnd({ end }: StandingContent, now = Date.now()) {
+  return end?.kind === 'at' && Date.parse(end.at) <= now
 }
 
 // Keep each choice on its own line so the comparison shows exactly which
@@ -150,8 +166,62 @@ export function editFields(task: Pick<StandingDetail, 'version' | 'content'>) {
     maxStartsPerDay: String(c.maxStartsPerDay),
     checkLimitMinutes: String(c.checkLimitMinutes),
     workerLimitMinutes: String(c.workerLimitMinutes),
+    end: endFields(c.end) as EndDraft | null,
   }
 }
+
+const UNITS = { min: 1, h: 60, d: 1440 }
+export const endUnits = Object.keys(UNITS) as (keyof typeof UNITS)[]
+
+export interface EndDraft {
+  kind: 'none' | 'after' | 'at'
+  count: string
+  unit: keyof typeof UNITS
+  at: string
+  // The exact time and its text when the form opened. A repeated hour can denote two times.
+  stored: { at: string; text: string } | null
+}
+
+function endFields(end: StandingEnd | null): EndDraft {
+  const [count = '', unit = 'h'] = end?.kind === 'after' ? lengthText(end.minutes).split(' ') : []
+  const stored = end?.kind === 'at' ? { at: end.at, text: startInput(end.at) } : null
+  return { kind: end?.kind ?? 'none', count, unit: unit as EndDraft['unit'], at: stored?.text ?? '', stored }
+}
+
+function isEndDraft(end: EndDraft) {
+  const { kind, count, unit, at, stored } = end
+  return (
+    ['none', 'after', 'at'].includes(kind) &&
+    endUnits.includes(unit) &&
+    typeof count === 'string' &&
+    typeof at === 'string' &&
+    (stored === null || (typeof stored?.at === 'string' && typeof stored.text === 'string'))
+  )
+}
+
+// A draft can come from another time zone, where the text of the stored time was different.
+// A date that the user typed stays, and without the stored time it cannot match that by accident.
+function endInThisZone(end: EndDraft): EndDraft {
+  const { at, stored } = end
+  if (!stored) return end
+  const text = startInput(stored.at)
+  if (text === stored.text) return end
+  return at === stored.text ? { ...end, at: text, stored: { at: stored.at, text } } : { ...end, stored: null }
+}
+
+export const mostOf = (unit: EndDraft['unit']) => Math.floor(LIMITS.endMinutes / UNITS[unit])
+
+export function endError({ kind, at, stored }: EndDraft, now = Date.now()) {
+  return (kind === 'at' && startChange(at, stored?.text, now, 'end').error) || ''
+}
+
+function endBody({ kind, count, unit, at, stored }: EndDraft): StandingEnd | null {
+  if (kind === 'none') return null
+  if (kind === 'after') return { kind, minutes: Number(count) * UNITS[unit] }
+  if (stored && at === stored.text) return { kind, at: stored.at }
+  return { kind, at: startChange(at, '', 0).startAt! }
+}
+
 export type StandingDraft = ReturnType<typeof editFields>
 
 export type PullRequestDraft = NonNullable<StandingDraft['prs']>
@@ -190,6 +260,7 @@ export function readStandingDraft(
       if (task && task.version === data.baseVersion) {
         if ((data.script === null) !== (task.content.check.kind === 'prs')) return null
         data.prs ??= editFields(task).prs
+        data.end ??= editFields(task).end
       }
       const prs = data.prs
       if (
@@ -202,7 +273,8 @@ export function readStandingDraft(
           !prs.events.every((event: unknown) => PR_EVENTS.some((known) => known === event)))
       )
         return null
-      return { ...data, prs: prs ?? null }
+      if (data.end != null && !isEndDraft(data.end)) return null
+      return { ...data, prs: prs ?? null, end: data.end ? endInThisZone(data.end) : null }
     }
   } catch {
     /* An incomplete draft cannot be used. */
@@ -237,6 +309,7 @@ export function editBody(data: StandingDraft): EditStandingBody {
     maxStartsPerDay: Number(data.maxStartsPerDay),
     checkLimitMinutes: Number(data.checkLimitMinutes),
     workerLimitMinutes: Number(data.workerLimitMinutes),
+    ...(data.end && { end: endBody(data.end) }),
   }
 }
 
@@ -252,14 +325,18 @@ export function standingReview(live: StandingDetail, { reviewed, conflict, edito
   const ended = live.state === 'ended'
   const stale = !ended && live.version !== reviewed.version
   const task = stale ? reviewed : live
-  const editing = !ended && editor?.key === task.key && editor.version === task.version
+  const ending = !ended && live.isEnding
+  const editing = !ended && !ending && editor?.key === task.key && editor.version === task.version
   const current = !ended && !stale && !conflict
-  const canOpen = current && !editing
+  const canEnd = current && !editing
+  const canOpen = canEnd && !ending
   return {
     task,
     ended,
     stale,
+    ending,
     editing,
+    canEnd,
     canOpen,
     canStart: canOpen && (task.state !== 'active' || !!task.heldUntil),
     canSave: (baseVersion: number) => current && editing && baseVersion === task.version,
@@ -281,7 +358,7 @@ export async function approve(review: StandingDetail) {
   try {
     return { task: await api.startStanding(review.key, review.version), conflict: false }
   } catch (error) {
-    if (!(error instanceof Failure && error.status === 409)) throw error
+    if (!(error instanceof Failure && error.status === 409 && error.message.includes('has a newer version'))) throw error
     // The page refreshes its live copy after every action. Only Review may
     // switch the approval screen to that newer version.
     return { task: review, conflict: true }

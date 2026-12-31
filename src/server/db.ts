@@ -451,6 +451,11 @@ export const MIGRATIONS = [
       WHERE s.id = n.standing_id AND s.state <> 'ended')
     ELSE 0 END;
   `,
+  `
+  -- When the approved version ends. Set only by the start of the user.
+  ALTER TABLE standing_tasks ADD COLUMN ends_at TEXT;
+  ALTER TABLE standing_tasks ADD COLUMN ended_by_time INTEGER NOT NULL DEFAULT 0 CHECK (ended_by_time IN (0, 1));
+  `,
 ]
 
 export async function openDatabase(home: string, migrations: string[] = MIGRATIONS): Promise<Db> {

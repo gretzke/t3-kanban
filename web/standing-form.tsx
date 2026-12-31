@@ -1,3 +1,4 @@
+import type { Ref } from 'preact'
 import { useState, useLayoutEffect, useRef } from 'preact/hooks'
 import { Switch } from './common.tsx'
 import { Icon } from './icons.tsx'
@@ -5,8 +6,12 @@ import { LIMITS, PR_EVENTS, type StandingDetail } from '../src/shared/types.ts'
 import {
   clearStandingDraft,
   editFields,
+  endError,
+  endUnits,
+  mostOf,
   readStandingDraft,
   repositories,
+  type EndDraft,
   type PullRequestDraft,
   type StandingDraft,
 } from './standing.ts'
@@ -94,6 +99,66 @@ function PullRequestFields({
   )
 }
 
+function EndFields({
+  data,
+  at,
+  change,
+}: {
+  data: EndDraft
+  at: Ref<HTMLInputElement>
+  change: (fields: Partial<EndDraft>) => void
+}) {
+  return (
+    <div class="task-end">
+      <label>
+        End
+        <select value={data.kind} onChange={(e) => change({ kind: e.currentTarget.value as EndDraft['kind'] })}>
+          <option value="none">No end</option>
+          <option value="after">After</option>
+          <option value="at">At</option>
+        </select>
+        <Icon name="down" size={16} />
+      </label>
+      {data.kind === 'after' && (
+        <>
+          <input
+            type="number"
+            aria-label="Time after Start"
+            inputMode="numeric"
+            min={1}
+            max={mostOf(data.unit)}
+            required
+            value={data.count}
+            onInput={(e) => change({ count: e.currentTarget.value })}
+          />
+          <label>
+            <select
+              aria-label="Unit"
+              value={data.unit}
+              onChange={(e) => change({ unit: e.currentTarget.value as EndDraft['unit'] })}
+            >
+              {endUnits.map((unit) => (
+                <option value={unit}>{unit}</option>
+              ))}
+            </select>
+            <Icon name="down" size={16} />
+          </label>
+        </>
+      )}
+      {data.kind === 'at' && (
+        <input
+          ref={at}
+          type="datetime-local"
+          aria-label="Date and time"
+          required
+          value={data.at}
+          onInput={(e) => change({ at: e.currentTarget.value })}
+        />
+      )}
+    </div>
+  )
+}
+
 export function StandingForm({
   task,
   canSave,
@@ -110,10 +175,13 @@ export function StandingForm({
   const storage = 'standing:' + task.key
   const [data, setData] = useState(() => readStandingDraft(localStorage.getItem(storage), task) ?? editFields(task))
   const [dirty, setDirty] = useState(() => !!localStorage.getItem(storage))
+  const endAt = useRef<HTMLInputElement>(null)
+  const checkEnd = () => endAt.current?.setCustomValidity(data.end ? endError(data.end) : '')
+  useLayoutEffect(checkEnd, [data.end])
   useLayoutEffect(() => {
     if (dirty) localStorage.setItem(storage, JSON.stringify(data))
   }, [data, dirty])
-  function field(key: Exclude<keyof StandingDraft, 'baseVersion' | 'prs'>) {
+  function field(key: Exclude<keyof StandingDraft, 'baseVersion' | 'prs' | 'end'>) {
     return {
       value: data[key] ?? '',
       onInput: (event: Event) => {
@@ -128,6 +196,9 @@ export function StandingForm({
       class="task-form"
       onSubmit={(event) => {
         event.preventDefault()
+        // The time can pass while the form is open.
+        checkEnd()
+        if (!event.currentTarget.reportValidity()) return
         if (!busy && !stale) save(data, event.submitter?.getAttribute('value') === 'start')
       }}
     >
@@ -174,6 +245,16 @@ export function StandingForm({
             </label>
           ))}
         </div>
+        {data.end && (
+          <EndFields
+            data={data.end}
+            at={endAt}
+            change={(fields) => {
+              setData({ ...data, end: { ...data.end!, ...fields } })
+              setDirty(true)
+            }}
+          />
+        )}
         <label>
           Model
           <input {...field('model')} required maxLength={LIMITS.standingName} />

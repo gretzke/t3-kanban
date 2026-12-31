@@ -1,7 +1,7 @@
 // Rare states for the development: messages that did not arrive, a missing chat, stopped standing tasks, long lists.
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { HUMAN } from '../../src/server/app.ts'
+import { HUMAN, type App } from '../../src/server/app.ts'
 import { registerDispatcher } from '../../src/server/dispatcher.ts'
 import { addDoc, updateDoc } from '../../src/server/docs.ts'
 import { saveLoss } from '../../src/server/losses.ts'
@@ -11,12 +11,13 @@ import { projectById } from '../../src/server/projects.ts'
 import {
   createStanding,
   editStanding,
-  endStanding,
+  endByTime,
   pause,
   pauseStanding,
   startStanding,
 } from '../../src/server/standing.ts'
 import { addComment, createTicket, ticketByKey, type NewTicket } from '../../src/server/tickets.ts'
+import type { StandingEnd } from '../../src/shared/types.ts'
 import type { FakeT3 } from '../../tests/fake-t3-store.ts'
 import { FakeShop } from '../../tests/fake-shop.ts'
 import { agent, DAY, HOUR, setDelivery, type Player, type ProjectStory } from './player.ts'
@@ -93,6 +94,7 @@ export function tellStates(player: Player, fake: FakeT3): void {
     }
   }
   player.at(30, () => stoppedTasks(player))
+  tasksWithEnd(player)
 }
 
 /** A buffer and a dispatcher below the orchestrator chat. */
@@ -119,20 +121,39 @@ function fail({ app }: Player, key: string, state: 'failed' | 'uncertain'): void
   notifyNotDelivered(app, { messageId: message.id, retries: 0, projectId, ticketId, title: `${key} ${title}`, error })
 }
 
-// The workers only print invented data.
+// The worker only prints invented data.
+function createTask(app: App, name: string, instructions: string, end: StandingEnd | null = null): string {
+  return createStanding(app, agent('night-chat-1'), 'night', {
+    name,
+    instructions,
+    permissions: ['Read(logs/*)'],
+    check: { kind: 'script', script: "#!/bin/sh\necho 'New report'" },
+    workerCommand: ['/usr/bin/printf', '%s', JSON.stringify({ result: 'done', log: 'Read the report.' })],
+    model: 'demo',
+    end,
+  }).key
+}
+
+/** The first one ended at its time. The second one still runs. */
+function tasksWithEnd(player: Player): void {
+  const { app } = player
+  let ended = ''
+  player.at(3 * DAY, () => {
+    ended = createTask(app, 'Watch the beta', 'Report errors of the beta.', { kind: 'after', minutes: 2 * DAY })
+    startStanding(app, HUMAN, ended, 1, true)
+  })
+  player.at(DAY, () => endByTime(app, Number(ended.slice(2))))
+  player.at(HOUR, () => {
+    const end: StandingEnd = { kind: 'after', minutes: 3 * DAY }
+    startStanding(app, HUMAN, createTask(app, 'Watch the new sensor', 'Report each gap in the log.', end), 1, true)
+  })
+}
+
 function stoppedTasks({ app }: Player): void {
-  const create = (name: string, instructions: string) =>
-    createStanding(app, agent('night-chat-1'), 'night', {
-      name,
-      instructions,
-      permissions: ['Read(logs/*)'],
-      check: { kind: 'script', script: "#!/bin/sh\necho 'New report'" },
-      workerCommand: ['/usr/bin/printf', '%s', JSON.stringify({ result: 'done', log: 'Read the report.' })],
-      model: 'demo',
-    }).key
+  const create = (name: string, instructions: string) => createTask(app, name, instructions)
 
   const changed = create('Read the garden log', 'Read each log.\nReport missing temperatures.')
-  startStanding(app, HUMAN, changed, 1)
+  startStanding(app, HUMAN, changed, 1, true)
   editStanding(app, agent('night-chat-1'), changed, {
     permissions: ['Read(logs/*)', 'Read(sensors/*)'],
     intervalMinutes: 30,
@@ -140,7 +161,7 @@ function stoppedTasks({ app }: Player): void {
   })
 
   const failed = create('Read the weather', 'Report frost for the next night.')
-  startStanding(app, HUMAN, failed, 1)
+  startStanding(app, HUMAN, failed, 1, true)
   const id = Number(failed.slice(2))
   const error = 'The weather service did not answer.'
   app.db.tx(() => {
@@ -156,16 +177,13 @@ function stoppedTasks({ app }: Player): void {
         time,
         error,
       )
-      if (left === 0) notifyStandingFailed(app, { id, project_id: 'night', name: 'Read the weather' }, run, 3)
+      if (left === 0) notifyStandingFailed(app, { id, project_id: 'night', name: 'Read the weather' }, run, 3, 'Paused')
     }
   })
 
   const paused = create('Count the seeds', 'Tell me when a kind runs out.')
-  startStanding(app, HUMAN, paused, 1)
+  startStanding(app, HUMAN, paused, 1, true)
   pauseStanding(app, HUMAN, paused, undefined)
-  const ended = create('Watch the beta', 'Report errors of the beta.')
-  startStanding(app, HUMAN, ended, 1)
-  endStanding(app, ended)
 
   const shop = new FakeShop(join(app.home, 'fake-shop'))
   shop.comment(shop.open({ author: shop.settings.login }), 'Add a test for a cancelled order.')

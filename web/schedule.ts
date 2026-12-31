@@ -14,13 +14,13 @@ export function startInput(instant: string | null) {
 
 // Compare the displayed minutes before parsing. A repeated hour can denote two instants,
 // and an existing start can also include seconds that the control does not show.
-export function startChange(value: string, initial = '', now = Date.now()) {
+export function startChange(value: string, initial = '', now = Date.now(), what = 'start time') {
   if (value === initial) return {}
   if (!value) return { startAt: null }
   if (/^\d{5,}-/.test(value)) return { error: 'Use four digits for the year.' }
   const time = parseTime(value)
   if (!time) return { error: 'This time does not exist. Check the date and the clock change.' }
-  if (time.getTime() <= now) return { error: 'The start time must be in the future.' }
+  if (time.getTime() <= now) return { error: 'The ' + what + ' must be in the future.' }
   return { startAt: time.toISOString() }
 }
 

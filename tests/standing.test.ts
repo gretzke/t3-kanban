@@ -22,7 +22,7 @@ import {
   runStanding,
   startStanding,
 } from '../src/server/standing.ts'
-import type { PrCheck, StandingBody, StandingDetail } from '../src/shared/types.ts'
+import type { PrCheck, StandingBody, StandingDetail, StandingEnd } from '../src/shared/types.ts'
 import { Board, DEMO, errorOf, GARDEN, REPO, send, temporaryFolder } from './harness.ts'
 import { HOUR, until } from './schedule-app.ts'
 import { AGENT, gone, StandingApp } from './standing-app.ts'
@@ -113,6 +113,7 @@ const ACTIONS: Record<string, (world: StandingApp, key: string) => unknown> = {
   run: ({ app }, key) => runStanding(app, key),
   end: ({ app }, key) => endStanding(app, key),
 }
+const ORDERS = Object.keys(ACTIONS).filter((action) => action !== 'end')
 
 /** How a state is made, and the state after each action. An array is the reason in the error. */
 const NEVER_STARTED = [`was never started. ${ONLY_THE_USER}`]
@@ -121,6 +122,7 @@ const USER_PAUSED = [`The user paused S-1. ${ONLY_THE_USER}`]
 const FAILED = [`its runs failed. ${ONLY_THE_USER}`]
 const HELD = ['The user paused S-1 until']
 const ENDED = ['S-1 has ended']
+const REACHED = ['S-1 has reached its end']
 const RULES: Record<string, { path: string[]; is: string; after: Record<string, string | string[]> }> = {
   draft: {
     path: [],
@@ -262,6 +264,21 @@ const RULES: Record<string, { path: string[]; is: string; after: Record<string, 
       end: 'ended 1/1',
     },
   },
+  ending: {
+    path: ['start', 'pass'],
+    is: 'active 1/1',
+    after: { ...Object.fromEntries(ORDERS.map((action) => [action, REACHED])), end: 'ended 1/1' },
+  },
+  'ending while the user holds it': {
+    path: ['start', 'hold user', 'pass'],
+    is: 'active held by human 1/1',
+    after: { ...Object.fromEntries(ORDERS.map((action) => [action, REACHED])), end: 'ended 1/1' },
+  },
+  'paused and changed at its end': {
+    path: ['start', 'edit agent', 'pass'],
+    is: 'paused by agent (change) 2/1',
+    after: { ...Object.fromEntries(ORDERS.map((action) => [action, REACHED])), end: 'ended 2/1' },
+  },
   ended: {
     path: ['start', 'end'],
     is: 'ended 1/1',
@@ -289,7 +306,8 @@ test('each action by the user and by an agent in each state', async (t) => {
   const make = (path: string[]): string => {
     const key = world.create()
     for (const action of path) {
-      if (action !== 'fail') ACTIONS[action]!(world, key)
+      if (action === 'pass') app.db.run('UPDATE standing_tasks SET ends_at = ? WHERE id = ?', new Date().toISOString(), world.row(key).id)
+      else if (action !== 'fail') ACTIONS[action]!(world, key)
       else app.db.run("UPDATE standing_tasks SET state = 'paused', paused_by = 'board', pause_reason = 'failures' WHERE id = ?", world.row(key).id)
     }
     return key
@@ -323,12 +341,12 @@ test('the old content back does not bring back the approval, and the same conten
   editStanding(app, AGENT, key, { instructions: 'Merge all.' })
   assert.equal(shown(editStanding(app, AGENT, key, { instructions: 'Do it.' })), 'paused by agent (change) 3/1')
   errorIn(() => resumeStanding(app, key))
-  assert.match(errorIn(() => startStanding(app, HUMAN, key, 2)), /newer version/)
+  assert.match(errorIn(() => startStanding(app, HUMAN, key, 2, true)), /newer version/)
   assert.equal(shown(world.task(key)), 'paused by agent (change) 3/1')
   assert.match(errorIn(() => editStanding(app, HUMAN, key, { name: 'B', baseVersion: 2 })), /^S-1 changed since you opened it$/)
   const changed = editStanding(app, HUMAN, key, { name: 'B', baseVersion: 3 })
   assert.deepEqual([changed.version, changed.author, changed.approved!.content.instructions], [4, 'human', 'Do it.'])
-  assert.equal(shown(startStanding(app, HUMAN, key, 4)), 'active 4/4')
+  assert.equal(shown(startStanding(app, HUMAN, key, 4, true)), 'active 4/4')
 
   const first = getStanding(app, key, 1)
   assert.deepEqual([first.shown!.version, first.shown!.content.name, first.shown!.approvedAt !== null], [1, 'Watch the shop', true])
@@ -410,7 +428,7 @@ test('the list, the board and the end', async (t) => {
 test('an agent cannot start a task', async (t) => {
   const world = await StandingApp.open(t, false)
   const key = world.create()
-  assert.equal(errorIn(() => startStanding(world.app, AGENT, key, 1), 'forbidden'), 'Only the user can do this, on the board')
+  assert.equal(errorIn(() => startStanding(world.app, AGENT, key, 1, true), 'forbidden'), 'Only the user can do this, on the board')
   assert.equal(shown(world.task(key)), 'draft 1/null')
 })
 
@@ -512,6 +530,21 @@ test('a wrong field of a request is refused', async (t) => {
     { env: { A: 1 } },
     { env: { A: 'x'.repeat(2001) } },
     { model: '' },
+    ...[
+      'none',
+      1,
+      [],
+      {},
+      { kind: 'never' },
+      { kind: 'after' },
+      { kind: 'after', minutes: 0 },
+      { kind: 'after', minutes: 1.5 },
+      { kind: 'after', minutes: 525_601 },
+      { kind: 'at' },
+      { kind: 'at', at: '2099-01-04T10:00' },
+      { kind: 'at', at: 'soon' },
+      { kind: 'at', at: '2020-01-04T10:00Z' },
+    ].map((end) => ({ end })),
   ]
   for (const fields of wrong) {
     const response = await board.agentRaw('agent-1', 'POST', '/agent/standing', { ...good, ...fields })
@@ -591,7 +624,7 @@ test('no text of a task can hide or reorder something', () => {
   }
 })
 
-test('only startStanding writes the approval', () => {
+test('only startStanding writes the approval and the end, and only finish says that the time ended the task', () => {
   const folder = join(REPO, 'src/server')
   const writes = readdirSync(folder)
     .filter((name) => name.endsWith('.ts'))
@@ -600,12 +633,158 @@ test('only startStanding writes the approval', () => {
       return lines.flatMap((line, index) => {
         // Also a list of columns in an INSERT.
         const written = line.split(/\b(?:JOIN|WHERE)\b/)[0]!
-        if (!/approved_(version|at)\s*=[^=]|INSERT.*approved_/.test(written)) return []
+        const [column] = /(approved_version|approved_at|ends_at|ended_by_time)(?=\s*=[^=])/.exec(written) ?? /INSERT.*(approved_|ends_at|ended_by)/.exec(written) ?? []
+        if (column === undefined) return []
         const start = lines.slice(0, index).findLast((earlier) => /^(export )?(async )?function /.test(earlier))
-        return [`${name} ${/function (\w+)/.exec(start ?? '')?.[1]} ${/approved_(?:version|at)/.exec(line)![0]}`]
+        return [`${name} ${/function (\w+)/.exec(start ?? '')?.[1]} ${column}`]
       })
     })
-  assert.deepEqual(writes, ['standing.ts startStanding approved_at', 'standing.ts startStanding approved_version'])
+  assert.deepEqual(writes, [
+    'standing.ts startStanding approved_at',
+    'standing.ts startStanding approved_version',
+    'standing.ts startStanding ends_at',
+    'standing.ts finish ended_by_time',
+  ])
+})
+
+/* The end. What the runner does after it is in standing-end.test.ts. */
+
+const afterMinutes = (minutes: number): StandingEnd => ({ kind: 'after', minutes })
+const atTime = (ms: number): StandingEnd => ({ kind: 'at', at: new Date(Date.now() + ms).toISOString() })
+
+test('a database of version 11 keeps its standing tasks, and an old version has no end', async (t) => {
+  const home = temporaryFolder(t)
+  const old = await openDatabase(home, MIGRATIONS.slice(0, 11))
+  const { app } = await StandingApp.open(t, false)
+  const { end, ...content } = createStanding(app, AGENT, DEMO, {
+    name: 'Old', instructions: 'Do it.', check: { kind: 'script', script: 'true' },
+  }).content
+  assert.equal(end, null)
+  old.run("INSERT INTO projects (id, title, root, prefix, updated_at) VALUES ('demo', 'Demo', '/tmp/demo', 'DEMO', '')")
+  old.run(
+    `INSERT INTO standing_tasks (project_id, state, version, approved_version, next_check_at, created_at, updated_at)
+     VALUES ('demo', 'active', 1, 1, '2030-01-04T10:00:00.000Z', '', '')`,
+  )
+  old.run(
+    `INSERT INTO standing_versions (standing_id, version, content_json, author, created_at, approved_at)
+     VALUES (1, 1, ?, 'agent', '', '2020-01-04T10:00:00.000Z')`,
+    JSON.stringify(content),
+  )
+  const before = old.get<object>('SELECT * FROM standing_tasks')
+  old.close()
+
+  const db = await openDatabase(home)
+  t.after(() => db.close())
+  assert.deepEqual({ ...db.get<object>('SELECT * FROM standing_tasks') }, { ...before, ends_at: null, ended_by_time: 0 })
+  assert.deepEqual(db.all('PRAGMA integrity_check').map((row) => ({ ...(row as object) })), [{ integrity_check: 'ok' }])
+  assert.deepEqual(db.all('PRAGMA foreign_key_check'), [])
+  assert.throws(() => db.run('UPDATE standing_tasks SET ended_by_time = 2'), /CHECK constraint/)
+  const moved = { ...app, db }
+  assert.deepEqual([getStanding(moved, 'S-1', 1).shown!.content.end, readyContent(moved, 1)!.content.end], [null, null])
+  const same = editStanding(moved, AGENT, 'S-1', { name: 'Old', end: null })
+  assert.deepEqual([shown(same), same.content.end], ['active 1/1', null])
+  // A page from before the update can still start such a task.
+  assert.equal(shown(startStanding(moved, HUMAN, 'S-1', 1, false)), 'active 1/1')
+})
+
+test('only a new or changed end counts from the start of the user', async (t) => {
+  const world = await StandingApp.open(t, false)
+  const { app } = world
+  const pass = (ms: number) => world.world.advance(ms)
+  const inTime = (ms: number) => new Date(Date.now() + ms).toISOString()
+  const key = world.create({ end: afterMinutes(120) })
+  assert.equal(world.task(key).endsAt, null)
+  pass(HOUR)
+  world.start(key)
+  const first = inTime(2 * HOUR)
+  const endsAt = () => world.task(key).endsAt
+  assert.equal(endsAt(), first)
+  pass(1000)
+  pauseStanding(app, HUMAN, key, undefined)
+  world.start(key)
+  pauseStanding(app, AGENT, key, undefined)
+  resumeStanding(app, key)
+  pauseStanding(app, HUMAN, key, later())
+  editStanding(app, AGENT, key, { name: 'Look' })
+  world.start(key)
+  assert.equal(endsAt(), first)
+  editStanding(app, AGENT, key, { end: afterMinutes(60) })
+  assert.equal(endsAt(), first)
+  editStanding(app, AGENT, key, { end: afterMinutes(120) })
+  world.start(key)
+  assert.equal(endsAt(), first)
+
+  editStanding(app, HUMAN, key, { end: afterMinutes(60) })
+  world.start(key)
+  assert.equal(endsAt(), inTime(HOUR))
+  editStanding(app, HUMAN, key, { end: afterMinutes(120) })
+  pass(1000)
+  world.start(key)
+  assert.equal(endsAt(), inTime(2 * HOUR))
+  editStanding(app, HUMAN, key, { end: null })
+  assert.equal(endsAt(), inTime(2 * HOUR))
+  world.start(key)
+  assert.equal(endsAt(), null)
+  editStanding(app, HUMAN, key, { end: atTime(HOUR + 59_000) })
+  world.start(key)
+  const minute = `${inTime(HOUR + 59_000).slice(0, 16)}:00.000Z`
+  assert.deepEqual([endsAt(), world.task(key).content.end], [minute, { kind: 'at', at: minute }])
+})
+
+test('an end in the past', async (t) => {
+  const world = await StandingApp.open(t, false)
+  const { app } = world
+  assert.equal(errorIn(() => world.create({ end: atTime(0) }), 'bad_request'), 'The end is in the past')
+  const key = world.create({ end: atTime(HOUR) })
+  for (const actor of [AGENT, HUMAN]) {
+    assert.equal(errorIn(() => editStanding(app, actor, key, { end: atTime(-HOUR) }), 'bad_request'), 'The end is in the past')
+  }
+  world.world.advance(HOUR)
+  assert.equal(errorIn(() => world.start(key)), 'The end of S-1 is in the past. Change it first.')
+  // The old end is no reason to refuse another change.
+  assert.equal(shown(editStanding(app, AGENT, key, { name: 'Look' })), 'draft 2/null')
+  assert.deepEqual([world.task(key).endsAt, world.row(key).next_check_at], [null, null])
+  editStanding(app, HUMAN, key, { end: atTime(HOUR) })
+  assert.equal(shown(world.start(key)), 'active 3/3')
+})
+
+test('the end of the approved version counts while a newer one waits', async (t) => {
+  const world = await StandingApp.open(t)
+  for (const end of [afterMinutes(600), null]) {
+    const key = await world.started({ end: afterMinutes(60) })
+    const { endsAt } = world.task(key)
+    editStanding(world.app, AGENT, key, { end })
+    assert.equal(world.task(key).endsAt, endsAt)
+    await world.pass(HOUR)
+    const { state, endedByTime } = world.task(key)
+    assert.deepEqual([state, endedByTime], ['ended', true])
+  }
+})
+
+test('a page that does not show the end cannot start such a task, and an agent cannot set the time', async (t) => {
+  const board = await Board.create(t)
+  const body = { name: 'Watch', instructions: 'Do it.', check: { kind: 'script', script: 'true' }, end: afterMinutes(60) }
+  await board.agent('agent-1', 'POST', '/agent/standing', body)
+  const start = (version: number, fields: object = {}) => board.webRaw('POST', '/api/standing/S-1/start', { version, ...fields })
+  const refused = 'Load the board again. This page does not show the end of S-1.'
+  const task = () => board.agent<StandingDetail>(null, 'GET', '/agent/standing/S-1')
+  for (const fields of [{}, { showsEnd: false }]) {
+    const response = await start(1, fields)
+    assert.deepEqual([response.status, errorOf(response).message], [409, refused])
+  }
+  assert.equal(shown(await task()), 'draft 1/null')
+  assert.equal((await start(1, { showsEnd: true })).status, 200)
+  const { endsAt } = await task()
+  const patch = { endsAt: '2099-01-04T10:00:00.000Z', ends_at: '2099-01-04T10:00:00.000Z', endedByTime: true }
+  await board.agent('agent-1', 'PATCH', '/agent/standing/S-1', patch)
+  assert.deepEqual([shown(await task()), (await task()).endsAt], ['active 1/1', endsAt])
+
+  // The new version has no end, but the approved one has.
+  await board.agent('agent-1', 'PATCH', '/agent/standing/S-1', { end: null })
+  assert.equal(errorOf(await start(2)).message, refused)
+  assert.equal((await start(2, { showsEnd: true })).status, 200)
+  await board.agent('agent-1', 'PATCH', '/agent/standing/S-1', { name: 'Look' })
+  assert.equal((await start(3)).status, 200)
 })
 
 /* A changed version cannot run */
