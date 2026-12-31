@@ -1,4 +1,4 @@
-import { signal, computed, effect } from '@preact/signals'
+import { batch, signal, computed, effect } from '@preact/signals'
 import type { BoardState, StandingDetail, Doc, ChangeEvent, Question, Notification, TicketDetail, Status } from '../src/shared/types.ts'
 import type { ArchiveQuery, Draft, TicketSummary } from '../src/shared/types.ts'
 import { api, Failure } from './api.ts'
@@ -7,11 +7,12 @@ import { pruneAnswers, type Answers } from './answers.ts'
 import { settingsStore } from './settings.ts'
 import { resourceRequests } from './requests.ts'
 import {
+  type Area,
+  partOf,
   archivePages,
   boardRows,
   currentRequest,
   deleteQuestion,
-  filter,
   movedBoard,
   routePath,
   sameSubtickets,
@@ -34,15 +35,20 @@ export const drafts = signal<Draft[] | null>(null)
 export const questions = signal<Question[] | null>(null)
 export const question = signal<Question | { key: string; missing: true } | null>(null)
 export const notices = signal<Notification[] | null>(null)
-export const project = signal('')
+const selection = signal<Area>({ projectId: '' })
+export const project = computed(() => selection.value.projectId)
+export const selectedProject = computed(() => projects.value.find((p) => p.id === project.value))
+export const subProject = computed(() => partOf(selectedProject.value, selection.value.subProjectId))
 export const tag = signal('')
 export const boardSearch = signal('')
 /** What the board shows with its project, tag and search. */
 export const boardContent = computed(() => {
   const shown = new Set(boardProjects.value.map((p) => p.id))
   const inProjects = board.value?.tickets.filter((t) => shown.has(t.projectId)) ?? []
-  const tickets = filter(inProjects, project.value, '')
-  return { tickets, ...boardRows(tickets, questions.value ?? [], tag.value, boardSearch.value, project.value) }
+  return boardRows(inProjects, questions.value ?? [], tag.value, boardSearch.value, project.value, {
+    part: subProject.value,
+    projects: projects.value,
+  })
 })
 export const lastMove = signal<string | null>(null)
 export const grouped = signal(false)
@@ -51,9 +57,9 @@ export const offline = signal(false)
 /** Counts how often the live channel opened. */
 export const connections = signal(0)
 export const problem = signal('')
-export const chatProject = signal<string | null>(null)
+export const projectSheet = signal<(Area & { form?: 'new' | 'edit' }) | null>(null)
 export const preferences = settingsStore(api.saveSettings, refresh)
-export const archiveQuery = signal<ArchiveQuery>({})
+export const archiveQuery = signal<ArchiveQuery & { subProjectId?: string }>({})
 export const archived = signal<{ items: TicketSummary[]; more: boolean } | null>(null)
 export const loadingArchive = signal(false)
 export const moving = signal<{ key: string; held?: boolean } | null>(null)
@@ -68,9 +74,27 @@ effect(() => {
   if (key && board.value && !onBoard(key)) moving.value = null
 })
 
-export function selectProject(id: string) {
-  project.value = id
-  tag.value = ''
+// Resolve names and availability against the newest snapshot, including while a sheet is open.
+effect(() => {
+  if (!board.value) return
+  const current = selection.value
+  if (current.subProjectId && !subProject.value) setBoardView(current.projectId)
+  const sheet = projectSheet.value
+  if (sheet) {
+    const p = projects.value.find((p) => p.id === sheet.projectId)
+    if (!p || (sheet.subProjectId && !partOf(p, sheet.subProjectId))) projectSheet.value = null
+  }
+})
+
+export function setBoardView(projectId: string, subProjectId?: number) {
+  batch(() => {
+    selection.value = { projectId, subProjectId }
+    tag.value = ''
+  })
+}
+
+export function selectProject(id: string, subProjectId?: number) {
+  setBoardView(id, subProjectId)
   if (!id) return
   rememberProject(id)
   // Only the order of the projects depends on it, so a failure does not matter.
@@ -102,7 +126,7 @@ const archiveRequests = resourceRequests((message) => (archiveError.value = mess
 const beginAction = currentRequest()
 
 function navigate() {
-  chatProject.value = null
+  if (!projectSheet.value?.form) projectSheet.value = null
   doc.value = null
   standing.value = null
   path.value = routePath(location.pathname, location.search)

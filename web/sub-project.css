@@ -1,0 +1,54 @@
+.sub-project-form,
+.sub-project-form fieldset,
+.sub-project-form label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1em;
+}
+.sub-project-form label {
+  gap: 0.4em;
+  font-size: var(--action-size);
+  font-weight: 600;
+}
+.sub-project-form :is(input, textarea, select),
+.folder-picker input {
+  background: var(--field);
+  border-radius: var(--control-radius);
+  font-size: var(--input-size);
+  font-weight: 400;
+  padding: 0.65em 0.75em;
+  width: 100%;
+  min-height: var(--tap);
+}
+.sub-project-form textarea {
+  resize: vertical;
+  max-height: 36dvh;
+}
+.sub-project-form .primary {
+  flex: none;
+}
+.part-folders {
+  margin-block: -0.5em;
+}
+.part-folders .line {
+  padding-left: 0.4em;
+  border-bottom: 1px solid var(--line);
+}
+.chat-actions {
+  color: var(--accent);
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 0.45em;
+  margin-bottom: 0.45em;
+}
+.chat-actions .chat-status {
+  display: block;
+  padding: 0.55em 0.7em;
+}
+.chat-actions .chat-status:not(.failed) {
+  color: var(--muted);
+}
+dialog:has(.sub-project-form, .folder-picker) {
+  max-height: calc(var(--visible-height) - var(--top) - 1em);
+  bottom: var(--keyboard);
+  top: var(--pan);
+}

@@ -17,6 +17,9 @@ import {
   ticketsByKey,
   questions,
   project,
+  subProject,
+  selectedProject,
+  projectSheet,
   boardProjects,
   boardContent,
   selectProject,
@@ -31,7 +34,7 @@ import {
   problem,
   loadError,
 } from './state.ts'
-import { deliveryIssue, groups, tagsOf, place, openQuestions, openQuestionsByTicket } from './logic.ts'
+import { areaName, chatStatus, deliveryIssue, groups, tagsOf, place, openQuestions, openQuestionsByTicket } from './logic.ts'
 import { ProgressMark, Project, Sheet, Dial, Switch, useMediaQuery } from './common.tsx'
 import { api } from './api.ts'
 import { ignoreRepeat } from './answers.ts'
@@ -61,6 +64,8 @@ function Filters({ tickets, issues, search, setSearch, children }: FilterProps) 
   const [dialog, setDialog] = useState('')
   const [searching, setSearching] = useState(!!search)
   const close = () => setDialog('')
+  const part = subProject.value
+  const failed = part?.chatStart === 'failed' || !!part?.dispatcher?.lost
   return (
     <header class="filters">
       <div class="filter-controls">
@@ -68,6 +73,16 @@ function Filters({ tickets, issues, search, setSearch, children }: FilterProps) 
           <Mark size={26} />
         </a>
         <ProjectMenu selector />
+        {selectedProject.value && part && (
+          <button
+            class={failed ? 'manage-part failed' : 'manage-part'}
+            aria-label={'Manage ' + areaName(selectedProject.value, part)}
+            title={part.dispatcher?.lost ? 'Dispatcher lost' : chatStatus(part) || 'Manage sub-project'}
+            onClick={() => (projectSheet.value = { projectId: project.value, subProjectId: part.id })}
+          >
+            <Icon name={failed ? 'failed' : part.chatStart === 'starting' ? 'clock' : 'more'} />
+          </button>
+        )}
         <div class="grow" />
         <div class="tools">
           <button
@@ -270,7 +285,8 @@ function TicketCard({ item, sparse, moved, badge }: CardProps) {
     if (moved && card.current) enter(card.current, { transform: 'translateY(-10px)', opacity: 0.4 })
   }, [moved])
   const cover = item.cover
-  const issue = deliveryIssue(item.delivery)
+  const wait = item.delivery?.reason === 'no_orchestrator' && boardContent.value.cardWait(item)
+  const issue = wait ? null : deliveryIssue(item.delivery)
   const running = item.status === 'in_progress'
   const overview = running && !project.value
   return (
@@ -353,11 +369,15 @@ function TicketCard({ item, sparse, moved, badge }: CardProps) {
         </h3>
         <div class="meta">
           <StartLabel item={item} />
+          {wait && <span class="card-issue"><Icon name="clock" size={15} />{wait}</span>}
           {issue && (
             <span role="img" class={'card-issue ' + (item.delivery?.reason ? 'waiting' : 'failed')} aria-label={issue}>
               <Icon name="failed" size={15} />
               <span>{issue}</span>
             </span>
+          )}
+          {item.subProject && !subProject.value && (
+            <span class="card-part"><Icon name="sub-project" size={14} />{item.subProject.name}</span>
           )}
           <span>{item.key}</span>
           {!overview && item.tags.map((name) => <span class="tag">{name}</span>)}
@@ -893,12 +913,14 @@ export function Board() {
         {phone && question}
       </Filters>
       {phone && !grouped.value && statuses.size > 1 && <ColumnLinks tickets={visible} />}
-      <StandingList
-        phone={phone}
-        key={project.value}
-        tasks={board.value!.standing.filter((t) => !project.value || t.projectId === project.value)}
-        all={!project.value}
-      />
+      {!subProject.value && (
+        <StandingList
+          phone={phone}
+          key={project.value}
+          tasks={board.value!.standing.filter((t) => !project.value || t.projectId === project.value)}
+          all={!project.value}
+        />
+      )}
       {!visible.length && !current ? (
         <div class="empty board-empty">
           <span class="empty-mark">
@@ -931,10 +953,7 @@ export function Board() {
           )}
         </div>
       ) : (
-        <div
-          class={grouped.value ? 'workspace grouped' : 'workspace'}
-          data-sparse={sparse || undefined}
-        >
+        <div class={grouped.value ? 'workspace grouped' : 'workspace'} data-sparse={sparse || undefined}>
           {!phone && !sideQuestion && question}
           {sections.map((group) => {
             const column = (status: Status, measure = false) => {

@@ -1203,8 +1203,8 @@ dialog:has(.tag-list) [role='switch'] {
   .branch .meta:has(.start-label) {
     flex-basis: 100%;
   }
-  .branch .meta:not(:has(.has-question, .parts-count, .card-issue, .start-label)),
-  .branch .meta > :not(.has-question, .parts-count, .card-issue, .start-label),
+  .branch .meta:not(:has(.has-question, .parts-count, .card-issue, .card-part, .start-label)),
+  .branch .meta > :not(.has-question, .parts-count, .card-issue, .card-part, .start-label),
   .branch .card-issue span,
   .branch .elapsed,
   .branch .cover,
@@ -1511,4 +1511,13 @@ body.dragging .drop-shelf {
   right: 12px;
   pointer-events: none;
   color: var(--muted);
+}
+
+.meta .card-part {
+  min-width: 0;
+  max-width: 100%;
+  color: var(--accent);
+}
+.branch .meta:has(.card-part) {
+  flex-basis: 100%;
 }

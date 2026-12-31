@@ -3,7 +3,8 @@ import type { Draft } from '../src/shared/types.ts'
 import { Project, Time } from './common.tsx'
 import { deleteDraft } from './draft-session.ts'
 import { Icon } from './icons.tsx'
-import { drafts, refresh } from './state.ts'
+import { partOf } from './logic.ts'
+import { drafts, projects, refresh } from './state.ts'
 
 export function draftName({ title, description, files }: Pick<Draft, 'title' | 'description' | 'files'>) {
   const line = description.split('\n').find((text) => text.trim())
@@ -35,11 +36,12 @@ export function DraftList({ current, onOpen }: { current: string | null; onOpen:
     <ul ref={list} class="draft-list">
       {items.map((draft) => {
         const name = draftName(draft)
+        const part = partOf(projects.value.find((p) => p.id === draft.projectId), draft.subProjectId)
         return (
           <li key={draft.id} data-draft={draft.id}>
             <button class="row" aria-current={draft.id === current ? 'true' : undefined} onClick={() => onOpen(draft.id)}>
               <span class={draft.projectId ? 'draft-project' : 'draft-project absent'}>
-                <Project id={draft.projectId} />
+                <Project id={draft.projectId} part={part?.name} />
               </span>
               <strong>{name}</strong>{' '}
               <span class="draft-meta">

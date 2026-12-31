@@ -18,7 +18,7 @@ import { newWithTitle } from './draft-session.ts'
 import { isComposing } from './answers.ts'
 import { PriorityMark } from './priority.tsx'
 import { Icon } from './icons.tsx'
-import { deliveryIssue, parentChoices } from './logic.ts'
+import { chatWait, deliveryIssue, parentChoices } from './logic.ts'
 import { act, board, go, moving, projects, questions, refresh, ticket, path } from './state.ts'
 
 export function ParentLink({ parent }: { parent: TicketRef }) {
@@ -69,7 +69,8 @@ export function ParentPicker({ item, close }: { item: TicketDetail; close: () =>
 
 function PartRow({ item, archived, answerIssue }: { item: TicketSummary; archived: boolean; answerIssue?: string }) {
   const status = STATUS_LABELS[item.status]
-  const problem = deliveryIssue(item.delivery) ?? answerIssue
+  const wait = chatWait(item.delivery, projects.value.find((p) => p.id === item.projectId), item.subProject?.id)
+  const problem = (wait ? null : deliveryIssue(item.delivery)) ?? answerIssue
   return (
     <div class={'part-row' + (item.status === 'done' ? ' complete' : '')}>
       {archived ? (

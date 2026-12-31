@@ -80,7 +80,7 @@ const ignore = () => {}
 function keyOf(content: DraftContent, files: Media[]) {
   const { title, description, projectId, parentKey, status, priority, tags, tagInput } = content
   const ids = files.map((file) => file.id)
-  return JSON.stringify([title, description, projectId, parentKey, status, priority, content.startInput, tags, tagInput, ids])
+  return JSON.stringify([title, description, projectId, content.subProjectId, parentKey, status, priority, content.startInput, tags, tagInput, ids])
 }
 
 /** The drafts of one page. */
@@ -224,6 +224,7 @@ function oldDraft(text: string | null, parentKey: string | null, { id, now }: Dr
       title: source.title,
       description: string(source.description),
       projectId: string(source.projectId),
+      ...(Number.isSafeInteger(source.subProjectId) && { subProjectId: source.subProjectId }),
       parentKey: retry ? (retry.parentKey ?? null) : parentKey,
       status: STATUSES.includes(source.status) ? source.status : 'todo',
       priority: PRIORITIES.includes(source.priority) ? source.priority : 'medium',
@@ -687,5 +688,8 @@ export class DraftSync {
 
 function contentOf(draft: DraftContent): DraftContent {
   const { title, description, projectId, parentKey, status, priority, tags, tagInput } = draft
-  return { title, description, projectId, parentKey, status, priority, startInput: draft.startInput, tags, tagInput }
+  return {
+    title, description, projectId, parentKey, status, priority, startInput: draft.startInput, tags, tagInput,
+    ...(draft.subProjectId && { subProjectId: draft.subProjectId }),
+  }
 }

@@ -1,15 +1,21 @@
 import type { TargetedKeyboardEvent } from 'preact'
 import { useLayoutEffect, useRef, useState } from 'preact/hooks'
-import { ChatControls } from './chat.tsx'
+import { LIMITS, type Project as ProjectData, type SubProject } from '../src/shared/types.ts'
+import { areaName, chatStatus } from './logic.ts'
+import { ChatControls, ChatStatus } from './chat.tsx'
 import { Dial, Project, projectItems, Sheet, useKeptOrder, useMediaQuery } from './common.tsx'
 import { Icon } from './icons.tsx'
-import { boardProjects, go, path, project, selectProject } from './state.ts'
+import { boardProjects, projectSheet, go, path, project, selectProject, selectedProject, subProject } from './state.ts'
 import './project-menu.css'
 
 // Only the grid should move when a key brings another choice into view.
 function focusEntry(entry: HTMLElement | null | undefined) {
   if (!entry) return
   entry.focus({ preventScroll: true })
+  revealEntry(entry)
+}
+
+function revealEntry(entry: HTMLElement) {
   const grid = entry.closest<HTMLElement>('.project-grid')
   if (!grid) return
   const box = entry.getBoundingClientRect()
@@ -30,22 +36,76 @@ function navigate(event: TargetedKeyboardEvent<HTMLDivElement>) {
   if (index < 0) return
   event.preventDefault()
   const current = entries[index]
-  // The overview sits outside the scrolling grid.
-  const top = (entry: HTMLElement) => entry === entries[0] ? -1 : entry.offsetTop
+  // Groups in the same grid row can have different numbers of children.
+  const box = (el: HTMLElement) => el.getBoundingClientRect()
+  const { top, bottom, left } = box(current)
+  const rest = entries.slice(1)
   let next
   if (key === 'Home') next = entries[0]
   else if (key === 'End') next = entries.at(-1)
+  else if (!index) next = key === 'ArrowDown' ? rest[0] : null
   else if (key === 'ArrowLeft' || key === 'ArrowRight') {
-    const neighbor = entries[index + (key === 'ArrowLeft' ? -1 : 1)]
-    if (neighbor && top(neighbor) === top(current)) next = neighbor
+    const sign = key === 'ArrowLeft' ? -1 : 1
+    const others = rest.filter((el) => (box(el).left - left) * sign > 0 && box(el).top < bottom && box(el).bottom > top)
+    const distance = (el: HTMLElement) => Math.abs(box(el).left - left) + Math.abs(box(el).top - top)
+    next = others.sort((a, b) => distance(a) - distance(b))[0]
   } else {
-    const down = key === 'ArrowDown'
-    const candidates = down ? entries.slice(index + 1) : entries.slice(0, index).reverse()
-    const adjacent = candidates.filter((entry) => top(entry) !== top(current))
-    const line = adjacent.filter((entry) => top(entry) === top(adjacent[0]))
-    next = line.find((entry) => entry.offsetLeft === current.offsetLeft) ?? line[0]
+    const up = key === 'ArrowUp'
+    const others = rest.filter((el) => (up ? box(el).bottom <= top : box(el).top >= bottom))
+    const gap = (el: HTMLElement) => (up ? top - box(el).bottom : box(el).top - bottom)
+    const offset = (el: HTMLElement) => Math.abs(box(el).left - left)
+    next = others.sort((a, b) => gap(a) - gap(b) || offset(a) - offset(b))[0] ?? (up ? entries[0] : null)
   }
   focusEntry(next)
+}
+
+function Entry({
+  item,
+  part,
+  choose,
+  close,
+}: {
+  item: ProjectData
+  part?: SubProject
+  choose: (id: string, detail: number, part?: number) => void
+  close: () => void
+}) {
+  const name = areaName(item, part)
+  const area = part ?? item
+  const active = item.id === project.value && part?.id === subProject.value?.id
+  const count = area.counts.in_progress
+  const label = !part && item.subProjects.length ? item.label + ', whole project' : name
+  return (
+    <div class={part ? 'project-entry part-entry' : 'project-entry'}>
+      <button
+        class="project-choice"
+        aria-pressed={active}
+        aria-label={[
+          label,
+          count ? count + ' in progress' : '',
+          chatStatus(area),
+          area.dispatcher?.lost && 'Dispatcher lost',
+        ]
+          .filter(Boolean)
+          .join(', ')}
+        title={label}
+        onClick={(event) => choose(item.id, event.detail, part?.id)}
+      >
+        <span class="project-name">
+          {part ? <span>{part.name}</span> : <Project id={item.id} />}
+          <ChatStatus area={area} />
+        </span>
+        {active && <Icon name="check" size={16} />}
+        {!!count && (
+          <span class="project-count">
+            <Dial status="in_progress" />
+            {count}
+          </span>
+        )}
+      </button>
+      <ChatControls item={item} part={part} close={close} />
+    </div>
+  )
 }
 
 function ProjectList({ close }: { close: (restoreFocus?: boolean) => void }) {
@@ -53,22 +113,43 @@ function ProjectList({ close }: { close: (restoreFocus?: boolean) => void }) {
   // Browsers drop focus when they move the focused node in the DOM.
   const focused = useRef<HTMLElement | null>(null)
   const row = useRef<Element | null>(null)
+  const group = useRef<Element | null>(null)
   const overview = useRef<HTMLButtonElement>(null)
   const grid = useRef<HTMLDivElement>(null)
   const scroll = useRef(0)
+  const position = useRef(0)
+  function offset(entry: HTMLElement) {
+    return entry.getBoundingClientRect().top - grid.current!.getBoundingClientRect().top + grid.current!.scrollTop
+  }
   const listed = useKeptOrder(boardProjects.value)
   useLayoutEffect(() => {
+    if (!grid.current) return
+    grid.current.scrollTop = scroll.current
     if (document.activeElement === document.body && focused.current) {
       const target = focused.current.isConnected
         ? focused.current
-        : (row.current?.isConnected && row.current.querySelector<HTMLElement>('.project-choice')) || overview.current
-      target?.focus({ preventScroll: true })
+        : (row.current?.isConnected && row.current.querySelector<HTMLElement>('.project-choice')) ||
+          (group.current?.isConnected && group.current.querySelector<HTMLElement>('.project-choice')) ||
+          overview.current
+      focusEntry(target)
+    } else if (focused.current && document.activeElement === focused.current && grid.current.contains(focused.current)) {
+      // A keyed row can move without losing focus. Leave manual scrolling alone.
+      const next = offset(focused.current)
+      if (next !== position.current) revealEntry(focused.current)
+      position.current = next
     }
-    if (grid.current) grid.current.scrollTop = scroll.current
   })
-  function choose(id: string, detail: number) {
+  useLayoutEffect(() => {
+    // The sheet has to be visible before the browser can measure its rows.
+    const frame = requestAnimationFrame(() => {
+      const current = grid.current?.querySelector<HTMLElement>('.part-entry [aria-pressed=true]')
+      if (current && !scroll.current) revealEntry(current)
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [])
+  function choose(id: string, detail: number, part?: number) {
     close(detail === 0 && path.value === '/')
-    selectProject(id)
+    selectProject(id, part)
     if (path.value === '/') window.scrollTo(0, 0)
     else go('/')
   }
@@ -78,7 +159,9 @@ function ProjectList({ close }: { close: (restoreFocus?: boolean) => void }) {
       onKeyDown={navigate}
       onFocusIn={(event) => {
         focused.current = event.target as HTMLElement
+        position.current = offset(focused.current)
         row.current = focused.current.closest('.project-entry')
+        group.current = focused.current.closest('.project-group')
       }}
     >
       <button
@@ -91,34 +174,39 @@ function ProjectList({ close }: { close: (restoreFocus?: boolean) => void }) {
         Show overview
         {!project.value && <Icon name="check" size={17} />}
       </button>
-      <div
-        class="project-grid"
-        ref={grid}
-        onScroll={(event) => (scroll.current = event.currentTarget.scrollTop)}
-      >
-        {projectItems(listed, (p) => (
-          <div class="project-entry" key={p.id}>
-            <button
-              class="project-choice"
-              aria-pressed={p.id === project.value}
-              title={p.label}
-              onClick={(event) => choose(p.id, event.detail)}
+      <div class="project-grid" ref={grid} onScroll={(event) => (scroll.current = event.currentTarget.scrollTop)}>
+        {projectItems(listed, (p) => {
+          const canAdd =
+            !p.hidden &&
+            p.subProjects.length < LIMITS.subProjects &&
+            (p.subProjects.length > 0 || p.id === project.value)
+          const rows = 1 + p.subProjects.length + Number(canAdd)
+          return (
+            <div
+              class="project-group"
+              key={p.id}
+              style={{ '--rows': rows }}
+              data-many={p.subProjects.length >= 6 || undefined}
             >
-              <span class="project-name">
-                <Project id={p.id} />
-                {p.dispatcher?.lost && <span class="failed">Dispatcher lost</span>}
-              </span>
-              {p.id === project.value && <Icon name="check" size={16} />}
-              {!!p.counts.in_progress && (
-                <span class="project-count" aria-label={p.counts.in_progress + ' in progress'}>
-                  <Dial status="in_progress" />
-                  {p.counts.in_progress}
-                </span>
+              <Entry item={p} choose={choose} close={close} />
+              {p.subProjects.map((part) => (
+                <Entry key={part.id} item={p} part={part} choose={choose} close={close} />
+              ))}
+              {canAdd && (
+                <button
+                  class="project-choice add-sub-project"
+                  aria-label={'New sub-project in ' + p.label}
+                  onClick={() => {
+                    close()
+                    projectSheet.value = { projectId: p.id, form: 'new' }
+                  }}
+                >
+                  <Icon name="plus" size={17} /> New sub-project
+                </button>
               )}
-            </button>
-            <ChatControls item={p} close={close} />
-          </div>
-        ))}
+            </div>
+          )
+        })}
       </div>
     </div>
   )
@@ -182,7 +270,19 @@ export function ProjectMenu({ current, selector = false }: { current?: boolean; 
     }
   }, [mode, wide])
 
-  const title = selector && (project.value ? <Project id={project.value} /> : 'All projects')
+  const part = selector && subProject.value
+  const title =
+    selector &&
+    (part ? (
+      <span class="sub-project-title">
+        <Project id={project.value} />
+        <span>{part.name}</span>
+      </span>
+    ) : project.value ? (
+      <Project id={project.value} />
+    ) : (
+      'All projects'
+    ))
   if (selector && wide) return <h1 class="project-title">{title}</h1>
   return (
     <div
@@ -203,7 +303,13 @@ export function ProjectMenu({ current, selector = false }: { current?: boolean; 
       <button
         ref={trigger}
         class={selector ? 'project-menu' : 'board-button'}
-        aria-label={selector ? 'Choose project' : undefined}
+        aria-label={
+          selector
+            ? part && selectedProject.value
+              ? 'Choose project, ' + areaName(selectedProject.value, part)
+              : 'Choose project'
+            : undefined
+        }
         aria-current={current ? 'page' : undefined}
         aria-expanded={open}
         aria-haspopup="dialog"
@@ -220,7 +326,9 @@ export function ProjectMenu({ current, selector = false }: { current?: boolean; 
           }
         }}
       >
-        {selector ? title : (
+        {selector ? (
+          title
+        ) : (
           <>
             <Icon name="board" />
             Board

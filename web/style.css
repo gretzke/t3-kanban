@@ -10,6 +10,11 @@
   font-display: swap;
 }
 :root {
+  --tap: 44px;
+  --small: 13px;
+  --action-size: 14px;
+  --input-size: 16px;
+  --control-radius: 10px;
   --shadow: color-mix(in srgb, var(--ink) 10%, transparent);
   --shade: color-mix(in srgb, var(--ink) 24%, transparent);
   --edge: 0 0 0 1px color-mix(in srgb, var(--line) 65%, transparent);

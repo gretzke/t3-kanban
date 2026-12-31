@@ -8,8 +8,8 @@ import {
   type Progress,
   type Project as ProjectSummary,
 } from '../src/shared/types.ts'
-import { chatProject, act, board, ticket, back, moving, move, projects, ticketsByKey } from './state.ts'
-import { deliveryIssue, firstWithoutChat, keepOrder } from './logic.ts'
+import { projectSheet, act, board, ticket, back, moving, move, projects, ticketsByKey } from './state.ts'
+import { chatWait, deliveryIssue, firstWithoutChat, keepOrder } from './logic.ts'
 import { Icon, Mark, hasIcon } from './icons.tsx'
 import { formatDate } from './dates.ts'
 import { api } from './api.ts'
@@ -127,8 +127,8 @@ export function Sheet({
       tabIndex={-1}
       aria-label={title}
       onCancel={(event) => {
-        if (close) close()
-        else event.preventDefault()
+        event.preventDefault()
+        close?.()
       }}
       onKeyDown={(e) => {
         if (e.key !== 'Tab' || e.defaultPrevented) return
@@ -190,12 +190,12 @@ export function StandingLink({ task }: { task: { key: string; name: string } }) 
   )
 }
 
-export function Project({ id }: { id: string }) {
+export function Project({ id, part }: { id: string; part?: string }) {
   const p = projects.value.find((p) => p.id === id)
   // A move changes project counts but leaves the label and icon intact.
   return useMemo(
     () => (
-      <span class="project">
+      <span class="project" data-sub-project={part ? true : undefined}>
         {p?.icon?.kind === 'lucide' && hasIcon(p.icon.name) ? (
           <span class="glyph" data-color={p.icon.color}>
             <Icon name={p.icon.name} size={16} />
@@ -205,10 +205,10 @@ export function Project({ id }: { id: string }) {
             {p?.prefix[0] || '?'}
           </span>
         )}
-        <span>{p?.label || 'Hidden project'}</span>
+        <span>{p?.label || 'Hidden project'}{part && ' / ' + part}</span>
       </span>
     ),
-    [id, p?.label, p?.prefix, p?.icon?.kind, p?.icon?.name, p?.icon?.color],
+    [id, part, p?.label, p?.prefix, p?.icon?.kind, p?.icon?.name, p?.icon?.color],
   )
 }
 
@@ -363,25 +363,26 @@ function MoveOptions({ id: key, held }: { id: string; held?: boolean }) {
   )
 }
 
-export function DeliveryState({ item, projectId }: { item?: Delivery | null; projectId?: string }) {
+export function DeliveryState({ item, projectId, subProjectId }: { item?: Delivery | null; projectId?: string; subProjectId?: number }) {
   const issue = deliveryIssue(item)
   if (!item) return null
   if (!issue) {
     if (projectId) return null
     return <div class="delivery">{item.state[0].toUpperCase() + item.state.slice(1)}</div>
   }
+  const wait = chatWait(item, projects.value.find((p) => p.id === projectId), subProjectId)
   const unclear = item.state === 'uncertain'
   const missing = item.reason === 'no_orchestrator'
   if (item.reason === 'no_dispatcher') return <div class="delivery error">{issue}</div>
   return (
-    <div class="delivery error">
-      {issue}
-      {item.error && <p>{item.error}</p>}
+    <div class={wait ? 'delivery chat-wait' : 'delivery error'}>
+      {wait || issue}
+      {!wait && item.error && <p>{item.error}</p>}
       {/* Without a receiver a retry is not possible. */}
       {(!missing || projectId) && (
         <div class="actions">
           {missing ? (
-            <button onClick={() => (chatProject.value = projectId!)}>Choose chat</button>
+            <button onClick={() => (projectSheet.value = { projectId: projectId!, subProjectId })}>Choose chat</button>
           ) : (
             <>
               <button

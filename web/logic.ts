@@ -4,6 +4,8 @@ import {
   type BoardState,
   type ArchiveQuery,
   type Project,
+  type SubProject,
+  type OrchestratorState,
   type Question,
   type TicketSummary,
   type Delivery,
@@ -95,8 +97,62 @@ export function isStaleSubscription(state: PushState, hash: string, key: string 
   return state.available && state.publicKey !== null && key !== null && key !== state.publicKey
 }
 
-export function filter(tickets: TicketSummary[], project: string, tag: string) {
-  return tickets.filter((t) => (!project || t.projectId === project) && (!tag || t.tags.includes(tag)))
+export interface Area {
+  projectId: string
+  subProjectId?: number
+}
+
+export function partOf(project: Project | undefined, id?: number) {
+  return project?.subProjects.find((part) => part.id === id)
+}
+
+// Show the result of Create while a refresh is in flight. A live event may
+// already have supplied a newer name or registered the new chat.
+export function withCreatedPart(board: BoardState, id: string, created: SubProject): BoardState {
+  const project = board.projects.find((p) => p.id === id)
+  if (!project || partOf(project, created.id)) return board
+  const subProjects = [...project.subProjects, created].sort((a, b) => a.name.localeCompare(b.name))
+  return { ...board, projects: board.projects.map((p) => (p === project ? { ...p, subProjects } : p)) }
+}
+
+export function areaName(project: Project, part?: SubProject) {
+  return part ? project.label + ' / ' + part.name : project.label
+}
+
+export function chatStatus(area: OrchestratorState) {
+  if (area.chatStart === 'starting') return 'Starting chat…'
+  if (area.chatStart === 'failed') return 'Chat start failed'
+  if (area.inactiveOrchestrator?.reason === 'settled') return 'Chat settled'
+  if (area.inactiveOrchestrator?.reason === 'gone') return 'Chat archived or deleted'
+  return ''
+}
+
+/** A pending message can be waiting for either this chat or the main one. */
+export function chatWait(delivery: Delivery | null | undefined, project?: Project, id?: number) {
+  if (delivery?.state !== 'pending' || delivery.reason !== 'no_orchestrator' || !project) return null
+  const part = partOf(project, id)
+  // A new order takes precedence over the old chat. Otherwise the server
+  // reports the part's inactive chat before looking at the main chat.
+  if (part?.chatStart === 'starting') return 'Starting chat…'
+  if (part?.orchestrator) return null
+  if (project.chatStart === 'starting') return 'Starting chat…'
+  const area = part?.inactiveOrchestrator || part?.chatStart === 'failed' ? part : project
+  return area.chatStart !== 'failed' && area.inactiveOrchestrator?.reason === 'settled' ? 'Chat settled' : null
+}
+
+export function waitingForChat(tickets: TicketSummary[], projectId: string, part?: SubProject) {
+  return tickets.filter(
+    (t) => t.projectId === projectId && t.subProject?.id === part?.id && t.delivery?.reason === 'no_orchestrator',
+  ).length
+}
+
+export function filter(tickets: TicketSummary[], project: string, tag: string, part?: SubProject) {
+  return tickets.filter(
+    (t) =>
+      (!project || t.projectId === project) &&
+      (!part || t.subProject?.id === part.id) &&
+      (!tag || t.tags.includes(tag)),
+  )
 }
 
 function matches(ticket: TicketSummary, query: string) {
@@ -144,7 +200,15 @@ export function parentChoices(tickets: TicketSummary[], item: TicketSummary, sea
 }
 
 // Search the whole family, but keep the parent's position, status and tags on its card.
-export function boardRows(tickets: TicketSummary[], questions: Question[], tag: string, search: string, project = '') {
+export function boardRows(
+  all: TicketSummary[],
+  questions: Question[],
+  tag: string,
+  search: string,
+  project = '',
+  { part, projects = [] }: { part?: SubProject; projects?: Project[] } = {},
+) {
+  const tickets = filter(all, project, '', part)
   const query = search.trim().toLowerCase()
   const matching = new Set<string>()
   const parents = new Map<string, string>()
@@ -153,11 +217,32 @@ export function boardRows(tickets: TicketSummary[], questions: Question[], tag: 
     if ((!tag || t.tags.includes(tag)) && matches(t, query)) matching.add(t.parent?.key ?? t.key)
   }
   const family = tickets.filter((t) => matching.has(t.parent?.key ?? t.key))
+  // Tickets have already been scoped to the part. A question with no ticket follows its author.
+  const keys = new Set(tickets.map((t) => t.key))
+  function askedBy(q: Question, area: OrchestratorState) {
+    const id = q.thread?.id
+    return (
+      !!id &&
+      !q.standing &&
+      (id === area.dispatcher?.id || id === area.orchestrator?.id || id === area.inactiveOrchestrator?.id)
+    )
+  }
+  const inPart = (q: Question) => !part || (q.ticketKey ? keys.has(q.ticketKey) : askedBy(q, part))
   const matchesQuestion = (q: Question) =>
+    inPart(q) &&
     (!project || q.projectId === project) &&
     ((!tag && !query) || (!!q.ticketKey && matching.has(parents.get(q.ticketKey) ?? q.ticketKey)))
   const related = questions.filter(matchesQuestion)
-  const issues = [...family, ...related].filter((item) => deliveryIssue(item.delivery))
+  function waitOf(item: TicketSummary | Question) {
+    if (item.delivery?.reason !== 'no_orchestrator') return null
+    const owner = projects.find((p) => p.id === item.projectId)
+    if (!('ticketKey' in item)) return chatWait(item.delivery, owner, item.subProject?.id)
+    // The ticket scopes the question on the board, but the answer goes to the asker's area.
+    const asker = projects.find((p) => askedBy(item, p) || p.subProjects.some((area) => askedBy(item, area))) ?? owner
+    return chatWait(item.delivery, asker, asker?.subProjects.find((area) => askedBy(item, area))?.id)
+  }
+  const issueOf = (item: TicketSummary | Question) => !waitOf(item) && deliveryIssue(item.delivery)
+  const issues = [...family, ...related].filter(issueOf)
   const problems = new Map<string, Delivery>()
   for (const item of issues) {
     const key = 'ticketKey' in item ? item.ticketKey : item.key
@@ -167,9 +252,11 @@ export function boardRows(tickets: TicketSummary[], questions: Question[], tag: 
     .filter((t) => !t.parent)
     .map((t) => {
       const issue = problems.get(t.key)
-      return issue && !deliveryIssue(t.delivery) ? { ...t, delivery: issue } : t
+      return issue && !issueOf(t) ? { ...t, delivery: issue } : t
     })
-  return { visible, related, issues, family, matchesQuestion }
+  // A copied issue was already classified in its own area.
+  const cardWait = (item: TicketSummary) => (problems.has(item.key) ? null : waitOf(item))
+  return { tickets, visible, related, issues, family, matchesQuestion, cardWait }
 }
 
 export function tagsOf(tickets: TicketSummary[]) {
@@ -212,13 +299,27 @@ export function movedBoard(board: BoardState, moved: TicketSummary, before?: str
       tickets[index] = { ...parent, progress: { ...parent.progress, done: parent.progress.done + delta } }
     return { ...board, tickets }
   }
-  if (prior.status === moved.status) return { ...board, tickets }
+  const from = prior.subProject?.id
+  const to = moved.subProject?.id
+  if (prior.status === moved.status && from === to) return { ...board, tickets }
+  if (from !== to) {
+    for (const [i, child] of tickets.entries()) {
+      if (child.parent?.key === moved.key) tickets[i] = { ...child, subProject: moved.subProject }
+    }
+  }
   const projects = board.projects.map((project) => {
     if (project.id !== moved.projectId) return project
     const counts = { ...project.counts }
     counts[prior.status]--
     counts[moved.status]++
-    return { ...project, counts }
+    const subProjects = project.subProjects?.map((part) => {
+      if (part.id !== from && part.id !== to) return part
+      const counts = { ...part.counts }
+      if (part.id === from) counts[prior.status]--
+      if (part.id === to) counts[moved.status]++
+      return { ...part, counts }
+    })
+    return { ...project, counts, subProjects }
   })
   return { ...board, tickets, projects }
 }
@@ -231,19 +332,25 @@ export function visibleOnBoard(
   return !p.hidden || tickets.some((t) => t.projectId === p.id && t.status !== 'done')
 }
 
+type ChatGroup = Pick<Project, 'orchestrator'> & Partial<Pick<Project, 'subProjects'>>
+
+function hasChat(p: ChatGroup) {
+  return !!p.orchestrator || !!p.subProjects?.some((part) => part.orchestrator)
+}
+
 /**
  * Keeps the order that an open list had. The projects with a chat still come first, so one that gets or loses its chat
  * changes its group at once. New projects come last in their group, in the order of the server.
  */
-export function keepOrder<T extends Pick<Project, 'id' | 'orchestrator'>>(projects: T[], order: string[]): T[] {
+export function keepOrder<T extends Pick<Project, 'id'> & ChatGroup>(projects: T[], order: string[]): T[] {
   const places = new Map(order.map((id, index) => [id, index]))
   const placeOf = (p: T) => places.get(p.id) ?? order.length
-  return [...projects].sort((a, b) => Number(!a.orchestrator) - Number(!b.orchestrator) || placeOf(a) - placeOf(b))
+  return [...projects].sort((a, b) => Number(hasChat(b)) - Number(hasChat(a)) || placeOf(a) - placeOf(b))
 }
 
 /** Where the projects without a chat start, or -1 if one of the two groups is empty. Expects the order of the server. */
-export function firstWithoutChat(projects: Pick<Project, 'orchestrator'>[]) {
-  const index = projects.findIndex((p) => !p.orchestrator)
+export function firstWithoutChat(projects: ChatGroup[]) {
+  const index = projects.findIndex((p) => !hasChat(p))
   return index > 0 ? index : -1
 }
 

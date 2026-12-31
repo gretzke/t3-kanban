@@ -40,7 +40,7 @@ An agent that needs a decision asks on the board. It writes two to four answers 
 
 ## Write a ticket, and an agent starts
 
-Say what you want, add a photo and choose a priority. The board sends the ticket to the main chat of the project, and this chat gives it to an agent. An urgent ticket goes first. If you leave the form, your text stays as a draft, and you can finish it on another device. The comments tell you what the agent found and what it did.
+Say what you want, add a photo and choose a priority. If the ticket belongs to a sub-project with its own orchestrator, the board sends it there. Otherwise it goes to the main orchestrator. The orchestrator gives it to an agent. An urgent ticket goes first. If you leave the form, your text stays as a draft, and you can finish it on another device. The comments tell you what the agent found and what it did.
 
 <div align="center">
 <picture>
@@ -110,7 +110,7 @@ t3-kanban is a self-hosted kanban board for [T3 Code](https://t3.codes) projects
 
 If you are an agent and the user wants you to install the board, follow [skills/kanban/INSTALL.md](skills/kanban/INSTALL.md). If you want to use the board, follow [skills/kanban/SKILL.md](skills/kanban/SKILL.md).
 
-- Each project has one orchestrator chat in T3 Code. New Todo tickets and your comments go to that chat, and it decides who works on them.
+- A project can have a main orchestrator chat in T3 Code. New Todo tickets and your comments go to that chat, and it decides who works on them.
 - A large project can have [sub-projects](#sub-projects), and each one can have its own orchestrator chat.
 - Agents create, claim, tag and comment on tickets, and move them to Done.
 - Agents ask questions on the board. Your answer goes back to the thread that asked.
@@ -149,7 +149,7 @@ Then open http://127.0.0.1:4170 on your Mac.
 The board sends new work to one chat of the project, the orchestrator chat. If the project has [sub-projects](#sub-projects), each of them can have its own one. You decide which chat this is. There are two ways:
 
 - Tell a chat of the project that it is the orchestrator now. It then runs `kanban orchestrator register --user-asked`.
-- Open “Board” in the web app. Use the chat button next to the project to choose a chat, or the pencil to change it.
+- Open “Board” in the web app. Use the chat button next to the project or sub-project to choose a chat or start one with “New chat”. Use the pencil to change it.
 
 The option `--user-asked` states a fact: you said it in this chat. Without the option the command refuses, so that no chat becomes the orchestrator on its own. A chat that is registered already does not need it.
 
@@ -202,7 +202,11 @@ This depends on how T3 Code wakes agents. T3 Code does not document that, and an
 
 A sub-project is a part of a project, for example the web app of a large repository. It has a name, a responsibility and folders. It can have its own orchestrator chat with its own [dispatcher](#dispatcher) and agents. The rest of the project is the main part. A project can have 20 sub-projects, one level deep.
 
-Tell an orchestrator chat of the project to create one. A responsibility or a folder is necessary:
+In “Board”, select the project, open the list again and choose “New sub-project”. Enter a name, then describe its responsibility or add a folder. Choose an existing chat or keep “New chat” to start one. The board opens the new sub-project.
+
+Select a project to see the whole project, or a sub-project to see its tickets and questions. “New ticket” uses the selected sub-project. You can change it when you create or edit the ticket. To edit or delete a sub-project, open the menu next to its name on the board and choose “Edit sub-project”.
+
+You can also tell an orchestrator chat of the project to create one. A responsibility or a folder is necessary:
 
 ```sh
 kanban sub-project create Web --user-asked --responsible-for "All pages of the shop" --folder apps/web
@@ -658,7 +662,7 @@ kanban standing end S-KEY --yes
 
 A ticket key looks like `DEMO-12`, a question key like `Q-3`, a doc key like `D-7` and the key of a standing task like `S-1`. The statuses are `backlog`, `todo`, `in-progress`, `review` and `done`. The priorities are `urgent`, `high`, `medium` and `low`. A `-` as TEXT or FILE reads the standard input. WHEN is a date and time such as `2030-01-04T01:00`. Without an offset it is the local time of this Mac. TIME is a number with `m`, `h` or `d`, for example `15m`. PATH after `--folder` is relative to the folder of the project.
 
-The command finds the project from the T3 thread or from the current folder, also in a git worktree. `--project` selects another one by name, prefix, id or path. `kanban projects` lists the projects with an orchestrator chat first, and in both groups the project that you opened last in the web app is the first one. It also lists a project that is gone in T3 Code, as long as it has open tickets. You can select it, but not create tickets in it. `--json` prints the full object. `--thread` replaces the thread id from `T3CODE_THREAD_ID`.
+The command finds the project from the T3 thread or from the current folder, also in a git worktree. `--project` selects another one by name, prefix, id or path. `kanban projects` lists the projects with an active orchestrator chat in any part first, and in both groups the project that you opened last in the web app is the first one. It also lists a project that is gone in T3 Code, as long as it has open tickets. You can select it, but not create tickets in it. `--json` prints the full object. `--thread` replaces the thread id from `T3CODE_THREAD_ID`.
 
 | Exit code | Meaning |
 |---|---|

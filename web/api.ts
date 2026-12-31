@@ -2,6 +2,11 @@ import type {
   StandingDetail,
   EditStandingBody,
   ProjectThread,
+  CreateSubProjectBody,
+  EditSubProjectBody,
+  SubProject,
+  Project,
+  FolderList,
   ArchiveQuery,
   Settings,
   TicketSummary,
@@ -106,10 +111,19 @@ export const api = {
   edit: (key: string, body: EditTicketBody) => request<TicketDetail>('tickets/' + key, 'PATCH', body),
   tags: (key: string, tags: string[]) => request<TicketDetail>('tickets/' + key + '/tags', 'PUT', { tags }),
   move: (key: string, body: MoveTicketBody) => request<TicketDetail>('tickets/' + key + '/move', 'POST', body),
-  threads: (id: string) => request<ProjectThread[]>('projects/' + encodeURIComponent(id) + '/threads'),
+  threads: (id: string, part?: number) =>
+    request<ProjectThread[]>('projects/' + encodeURIComponent(id) + '/threads' + (part ? '?subProjectId=' + part : '')),
+  folders: (id: string, path: string) =>
+    request<FolderList>('projects/' + encodeURIComponent(id) + '/folders?path=' + encodeURIComponent(path)),
+  createPart: (id: string, body: CreateSubProjectBody) =>
+    request<SubProject>('projects/' + encodeURIComponent(id) + '/sub-projects', 'POST', body, { hasLimit: true }),
+  editPart: (id: number, body: EditSubProjectBody) => request<SubProject>('sub-projects/' + id, 'PATCH', body),
+  deletePart: (id: number) => request<void>('sub-projects/' + id, 'DELETE'),
   opened: (id: string) => request<void>('projects/' + encodeURIComponent(id) + '/opened', 'POST', {}),
-  orchestrator: (id: string, threadId: string | null) =>
-    request('projects/' + encodeURIComponent(id) + '/orchestrator', 'PUT', { threadId }),
+  orchestrator: (id: string, threadId: string | null, subProjectId?: number) =>
+    request<Project>('projects/' + encodeURIComponent(id) + '/orchestrator', 'PUT', { threadId, subProjectId }),
+  startChat: (id: string, subProjectId?: number) =>
+    request<Project>('projects/' + encodeURIComponent(id) + '/orchestrator/start', 'POST', { subProjectId }),
   attach: (key: string, mediaIds: string[]) => request('tickets/' + key + '/media', 'POST', { mediaIds }),
   comment: (key: string, body: CreateCommentBody) => request('tickets/' + key + '/comments', 'POST', body),
   answer: (key: string, body: AnswerBody) => request<Question>('questions/' + key + '/answer', 'POST', body),

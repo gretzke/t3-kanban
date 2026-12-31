@@ -58,12 +58,17 @@ function prepareFolder(): FakeT3 {
     rmSync(home, { recursive: true })
   }
   mkdirSync(folder, { recursive: true, mode: 0o700 })
+  // The folder picker can browse a real directory tree without leaving the demo home.
+  const root = join(home, 'projects', 'sideband')
+  if (!isForPictures) {
+    for (const path of ['apps/editor', 'apps/player', 'audio', 'docs']) mkdirSync(join(root, path), { recursive: true })
+  }
   const { t3 } = createFakeT3(
     folder,
     projects.map(({ id, title, icon, color }) => ({
       id,
       title,
-      root: `/home/you/projects/${id}`,
+      root: !isForPictures && id === 'sideband' ? root : `/home/you/projects/${id}`,
       icon: { kind: 'lucide', name: icon, color },
     })),
   )

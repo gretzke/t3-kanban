@@ -22,6 +22,8 @@ import {
   path,
   problem,
   project,
+  subProject,
+  setBoardView,
   projects,
   rememberProject,
   ticketsByKey,
@@ -34,7 +36,9 @@ import {
   availableProject,
   clearIntent,
   commentDraft,
+  editAssignment,
   editBaseline,
+  editChoice,
   postIntent,
   saveEdit,
   createRequest,
@@ -45,7 +49,7 @@ import { NoticeShown } from './draft-sync.ts'
 import { DraftList } from './drafts.tsx'
 import { enterAction, ignoreRepeat, isComposing, submitAction } from './answers.ts'
 import { moveFocus, touchOnly } from './device.ts'
-import { filter, tagsOf } from './logic.ts'
+import { filter, partOf, tagsOf } from './logic.ts'
 import { ParentLink, ParentPicker, Subtickets } from './subtickets.tsx'
 import { History, References, TicketQuestions } from './references.tsx'
 import { Markdown } from './markdown.ts'
@@ -248,7 +252,9 @@ function TicketForm({
   function withProject(content: DraftContent, fileCount: number) {
     if (content.projectId || !isEmptyDraft(content, fileCount)) return content
     const parent = content.parentKey === null ? undefined : ticketsByKey.value.get(content.parentKey)
-    return { ...content, projectId: parent?.projectId ?? fallback?.id ?? '' }
+    const projectId = parent?.projectId ?? fallback?.id ?? ''
+    const subProjectId = !content.parentKey && projectId === project.value ? subProject.value?.id : undefined
+    return { ...content, projectId, subProjectId }
   }
   const baseline = useRef(item && editBaseline(item))
   const [data, setData] = useState(() =>
@@ -291,6 +297,11 @@ function TicketForm({
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
   const projectId = item?.projectId ?? parent?.projectId ?? availableProject(data.projectId, available)
+  const selectedProject = projects.value.find((p) => p.id === projectId)
+  const parts = selectedProject?.subProjects ?? []
+  const [choice, setChoice] = useState<number | null>()
+  const assignment = item && editAssignment(selectedProject, item, choice)
+  const part = assignment ? assignment.part : partOf(selectedProject, data.subProjectId)
   const [startError, setStartError] = useState('')
   const locked = !!retry
   const canSubmit = (locked || !!(projectId && data.title.trim())) && !pending && !busy
@@ -341,6 +352,7 @@ function TicketForm({
     const dirty =
       base.uncertainText ||
       base.uncertainTags ||
+      assignment?.subProjectId !== undefined ||
       data.title !== base.title ||
       data.description !== base.description ||
       data.tagInput ||
@@ -384,7 +396,7 @@ function TicketForm({
       ? null
       : retry
         ? { request: retry }
-        : createRequest(data, projectId, parent?.key, files, badInput, clientId.current)
+        : createRequest({ ...data, subProjectId: part?.id }, projectId, parent?.key, files, badInput, clientId.current)
     if (intent && 'error' in intent) return setStartError(intent.error)
     setStartError('')
     sending.current = true
@@ -394,7 +406,7 @@ function TicketForm({
         const saved = await saveEdit(
           item!.key,
           baseline.current!,
-          data,
+          { ...data, subProjectId: assignment?.subProjectId },
           files,
           (message) => !!form.current && confirm(message),
         )
@@ -406,7 +418,7 @@ function TicketForm({
       const result = await create(intent.request)
       if (!result || !form.current?.isConnected) return
       if (projectId) rememberProject(projectId)
-      if (project.value) project.value = projectId
+      if (project.value && project.value !== projectId) setBoardView(projectId)
       leaveFocus()
       go('/t/' + result.key, true)
     }, undefined, data.startInput ? showCreateError : undefined)
@@ -414,6 +426,31 @@ function TicketForm({
     setBusy(false)
     setFailed(!success)
   }
+  const partField = !parentKey && !item?.parent && !item?.archivedAt && parts.length > 0 && (
+    <label class="ticket-part">
+      <Icon name="sub-project" size={17} />
+      <select
+        aria-label="Sub-project"
+        value={part?.id ?? ''}
+        onChange={(e) => {
+          const id = Number(e.currentTarget.value) || undefined
+          if (!item) return setData({ ...data, subProjectId: id })
+          const base = baseline.current!
+          const uncertain = base.uncertainText?.subProjectId !== undefined
+          if (!uncertain && assignment?.subProjectId === undefined) base.subProjectId = item.subProject?.id
+          setChoice(editChoice(base, item.subProject?.id, id))
+        }}
+      >
+        <option value="">No sub-project</option>
+        {parts.map((p) => (
+          <option key={p.id} value={p.id}>
+            {p.name}
+          </option>
+        ))}
+      </select>
+      <Icon name="down" size={16} />
+    </label>
+  )
   return (
     <form
       ref={form}
@@ -454,7 +491,7 @@ function TicketForm({
                     value={projectId}
                     onChange={(e) => {
                       rememberProject(e.currentTarget.value)
-                      setData({ ...data, projectId: e.currentTarget.value, tags: [], tagInput: '' })
+                      setData({ ...data, projectId: e.currentTarget.value, subProjectId: undefined, tags: [], tagInput: '' })
                     }}
                   >
                     {!projectId && (
@@ -469,6 +506,7 @@ function TicketForm({
                 )}
                 {!parent && <Icon name="down" size={16} />}
               </label>
+              {partField}
               <label>
                 <Dial status={data.status} />
                 <select
@@ -497,6 +535,7 @@ function TicketForm({
               />
             </div>
           )}
+          {item && partField}
           <textarea
             ref={titleField}
             rows={1}
@@ -798,7 +837,7 @@ export function Ticket({ item: t }: { item: TicketDetail }) {
           <section>
             <div class="ticket-head">
               <div class="ticket-project">
-                <Project id={t.projectId} />
+                <Project id={t.projectId} part={t.subProject?.name} />
                 <Thread compact url={t.thread?.link} title={t.thread?.title} />
               </div>
               {t.archivedAt ? (
@@ -844,7 +883,7 @@ export function Ticket({ item: t }: { item: TicketDetail }) {
               ))}
             </div>
             <TicketQuestions item={t} />
-            <DeliveryState item={t.delivery} projectId={t.projectId} />
+            <DeliveryState item={t.delivery} projectId={t.projectId} subProjectId={t.subProject?.id} />
             <Markdown text={t.description} />
             <div class={fresh ? 'fresh-actions' : undefined}>
               {fresh && !t.archivedAt && (
@@ -889,7 +928,7 @@ export function Ticket({ item: t }: { item: TicketDetail }) {
                   </div>
                   <Markdown text={c.body} />
                   <Gallery files={c.media} />
-                  <DeliveryState item={c.delivery} projectId={t.projectId} />
+                  <DeliveryState item={c.delivery} projectId={t.projectId} subProjectId={t.subProject?.id} />
                 </section>
               ))}
               <Composer id={t.key} hidden={editing} />

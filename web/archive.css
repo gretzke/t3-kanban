@@ -233,3 +233,7 @@
   gap: 8px;
   flex-wrap: wrap;
 }
+
+.archive-projects .row.archive-part {
+  padding-left: 2em;
+}

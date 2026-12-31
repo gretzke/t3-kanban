@@ -1412,3 +1412,27 @@ test('opening a draft waits up to 3 seconds for the page before a reload', async
     } else await assert.rejects(opened, { message: DELETED })
   }
 })
+
+test('an old draft can change just its sub-project, survive a reload and return to the main part', async (t) => {
+  const world = await openWorld(t)
+  const mac = world.device()
+  const page = mac.page()
+  const form = page.form().start()
+  form.type('Cut the clip')
+  await form.sync.flush()
+  const id = form.address!
+  assert.equal(world.drafts()[0].subProjectId, undefined)
+  form.sync.edit({ ...form.sync.content, subProjectId: 7 }, [])
+  assert.equal(JSON.parse(mac.storage.getItem(mac.entries()[0])!).content.subProjectId, 7)
+  page.leave()
+  const resumed = await mac.page().form().open(id)
+  assert.equal(resumed.sync.content.subProjectId, 7)
+  await resumed.sync.flush()
+  assert.equal(world.drafts()[0].subProjectId, 7)
+  const other = await world.device().page().form().open(id)
+  assert.equal(other.sync.content.subProjectId, 7)
+  other.sync.edit({ ...other.sync.content, subProjectId: undefined }, [])
+  await other.sync.flush()
+  assert.equal(world.drafts()[0].subProjectId, undefined)
+  assert.equal(world.drafts()[0].version, 3)
+})
