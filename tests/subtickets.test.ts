@@ -41,7 +41,9 @@ async function openApp(t: TestContext) {
   for (const [id, prefix] of [['demo', 'DEMO'], ['garden', 'GARD']] as const) {
     db.run('INSERT INTO projects (id, title, root, prefix, updated_at) VALUES (?, ?, ?, ?, ?)', id, prefix, `/tmp/${id}`, prefix, '')
   }
-  const app = { home, config: loadConfig(home).config, db, log: () => {} } as unknown as App
+  // T3 Code cannot be read, so the saved states of the chats stay.
+  const t3db = { chatStates: () => null }
+  const app = { home, config: loadConfig(home).config, db, t3db, log: () => {} } as unknown as App
   const create = (title: string, fields: Partial<NewTicket> = {}) =>
     createTicket(app, HUMAN, {
       clientId: null, projectId: 'demo', title, description: '', status: 'backlog', tags: [], mediaIds: [], claim: false, ...fields,
