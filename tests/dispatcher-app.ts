@@ -7,7 +7,7 @@ import { projectById } from '../src/server/projects.ts'
 import { answerQuestion, askQuestion } from '../src/server/questions.ts'
 import type { Delivery, DispatcherInfo, Project } from '../src/shared/types.ts'
 import type { FakeT3 } from './fake-t3-store.ts'
-import { Board, CHAT, DEMO, type Response } from './harness.ts'
+import { Board, CHAT, DEMO, waitFor, type Response } from './harness.ts'
 import { MINUTE, ScheduleApp } from './schedule-app.ts'
 
 export const DISPATCHER = 'dispatcher'
@@ -40,6 +40,8 @@ export async function dispatcherBoard(t: TestContext, timing: Partial<Timing> = 
   // Each turn ends at once, so that no dispatcher looks busy.
   board.t3.behave({ turn: { status: 'completed' } })
   await replaceDispatcher(board, DISPATCHER)
+  // The board asks T3 Code for the link after the registration. No later call is this one.
+  await waitFor('the link', async () => (await readDispatcher(board)).project.dispatcher!.link)
   return board
 }
 
