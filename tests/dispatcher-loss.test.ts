@@ -227,6 +227,36 @@ test('a loss message that waits is dropped if the dispatcher ran again and faile
   assert.match(app.messages(CHAT)[0]!, /^The dispatcher of Demo failed, and nothing started for 10 min\.\n/)
 })
 
+test('a loss message waits while the end of another failed run is not known', async (t) => {
+  const app = await DispatcherApp.open(t)
+  app.world.isOnline = false
+  app.addTurn('failed')
+  await app.pass(10)
+  const end = app.world.now()
+  app.addTurn('failed')
+  const setEnd = (at: string | null) =>
+    app.t3.agents.run('UPDATE orchestration_v2_projection_runs SET completed_at = ? WHERE thread_id = ? AND ordinal = 2', at, DISPATCHER)
+  setEnd(null)
+  app.world.isOnline = true
+  const lossStates = () =>
+    app.world.app.db.all<{ state: string }>("SELECT state FROM messages WHERE news = 'loss' ORDER BY id").map(({ state }) => state)
+  // First only the outbox, then also the watch.
+  app.world.advance(MINUTE)
+  await app.world.deliver()
+  assert.deepEqual(lossStates(), ['pending'])
+  await app.pass(3)
+  assert.deepEqual(lossStates(), ['pending'])
+  assert.deepEqual(app.messages(CHAT), [])
+
+  setEnd(end)
+  await app.pass(2)
+  assert.deepEqual(lossStates(), ['cancelled'])
+  assert.deepEqual(app.messages(CHAT), [])
+  await app.pass(10)
+  assert.deepEqual(lossStates(), ['cancelled', 'sent'])
+  assert.equal(app.messages(CHAT).length, 1)
+})
+
 test('a dispatcher that starts a new run while the watch reads is not lost', async (t) => {
   const app = await DispatcherApp.open(t)
   CASES.stalled.begin(app)
@@ -257,6 +287,17 @@ test('an answer to an earlier dispatcher of a hidden project goes to the present
   assert.match(app.messages('second')[0]!, /Which color\?/)
   assert.equal(app.messages(CHAT).length, 1)
   assert.deepEqual(app.messages(), [])
+})
+
+test('an answer to the former dispatcher of a hidden project without a dispatcher goes to it, not to the hidden chat', async (t) => {
+  const app = await DispatcherApp.open(t)
+  app.remove()
+  app.world.app.db.run('UPDATE projects SET hidden = 1')
+  app.answeredQuestion(DISPATCHER, 'Which color?')
+  await app.world.deliver()
+  assert.equal(app.messages().length, 1)
+  assert.match(app.messages()[0]!, /Which color\?/)
+  assert.deepEqual(app.messages(CHAT), [])
 })
 
 for (const attempts of [0, 4]) {

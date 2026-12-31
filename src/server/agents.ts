@@ -148,6 +148,7 @@ function checkDispatcher(app: App, project: WatchedProject, agents: T3Agent[] | 
   app.db.tx(() => {
     const loss = nextLoss(dispatcher, turn, stall, time, awakeSince, timing)
     if (loss === 'back') return endLoss(app, dispatcher)
+    if (loss === 'wait') return
     if (loss) saveLoss(app, dispatcher.thread_id, loss)
     tellLoss(app, project, time)
   })

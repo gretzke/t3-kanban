@@ -906,6 +906,10 @@ function isLossReady(app: App, message: MessageRow): boolean {
     return false
   }
   const loss = nextLoss(dispatcher, turn, null, Date.now(), app.agentWatch.awakeSince, app.config.timing)
+  if (loss === 'wait') {
+    holdBack(app, message, null)
+    return false
+  }
   if (loss === 'back') endLoss(app, dispatcher)
   else if (loss) saveLoss(app, dispatcher.thread_id, loss)
   // It can still be the message about this loss, with another reason.

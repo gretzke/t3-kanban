@@ -80,8 +80,9 @@ export function canStall(tree: DispatcherTree, threadId: string, kind: Stall['ki
 }
 
 /**
- * What changes for a dispatcher now: a loss to save, or 'back' if its loss ended. Null if all stays the same. The only
- * place that decides it. Somebody can have started a lost dispatcher again, and it failed again. That is a new loss.
+ * What changes for a dispatcher now: a loss to save, or 'back' if its loss ended. 'wait' if another run failed, but its
+ * end is not known yet. Null if all stays the same. The only place that decides it. Somebody can have started a lost
+ * dispatcher again, and it failed again. That is a new loss.
  */
 export function nextLoss(
   row: DispatcherRow,
@@ -90,13 +91,14 @@ export function nextLoss(
   time: number,
   awakeSince: number,
   timing: Timing,
-): Loss | 'back' | null {
+): Loss | 'back' | 'wait' | null {
   if (row.lost_reason === null) return lossOf(turn, stall, time, awakeSince, timing)
   if (hasRecovered(row, turn)) return 'back'
   if (turn.goneAt !== null) return row.lost_reason === 'gone' ? null : goneLoss(turn)
-  const since = failedSince(turn)
   const runId = turn.run?.id ?? null
-  return since === null || runId === row.lost_run_id ? null : { reason: 'failed', since, runId }
+  if (!isFailed(turn) || runId === row.lost_run_id) return null
+  const since = failedSince(turn)
+  return since === null ? 'wait' : { reason: 'failed', since, runId }
 }
 
 /** The turn is null if it cannot be read, but the thread is gone for certain. */
