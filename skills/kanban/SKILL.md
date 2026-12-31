@@ -216,6 +216,16 @@ The board holds the state, so send no status to the chat. Do not list running wo
 
 An orchestrator puts the ticket key into the brief of each child agent and says whether the agent owns the ticket or a sub-ticket.
 
+## Other projects
+
+The top chat of a project is only for the user. Never write to the top chat of another project, also not with a request or an answer.
+
+1. Run `kanban dispatcher --project <name>`. If the project has a dispatcher, send your message to that thread.
+2. If it has none, send it to the thread that `kanban orchestrator --project <name>` names.
+3. Name your project and your own thread in the message, so that the answer comes to you. If you are a background agent, name the background thread and not your top chat.
+
+The receiver acts on it as on a request of another agent, not as on a word of the user. If it needs a decision of the user, it asks on the board of its project.
+
 ## Problems
 
 - Exit code 5: the server or T3 Code is not reachable. Continue the work without the board, tell the user once, and update the board later. Do not try again in a loop.
