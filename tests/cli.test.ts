@@ -5,7 +5,7 @@ import { test, type TestContext } from 'node:test'
 import { COMMANDS } from '../src/cli/commands.ts'
 import { standingLine, standingText } from '../src/cli/format.ts'
 import { localTime } from '../src/shared/time.ts'
-import type { AgentList, DispatcherInfo, DocSummary, HandOverInfo, Project, Question, SearchHit, StandingDetail, StandingSummary, TicketDetail } from '../src/shared/types.ts'
+import type { AgentList, DispatcherInfo, DocSummary, HandOverInfo, Project, Question, SearchHit, StandingDetail, StandingSummary, SubProject, TicketDetail } from '../src/shared/types.ts'
 import { runCli, type CliResult } from './cli-runner.ts'
 import { addDispatcherThread, DISPATCHER } from './dispatcher-app.ts'
 import { minutesAgo } from './fake-agents.ts'
@@ -85,6 +85,10 @@ test('each command prints its object with --json', async (t) => {
     [['orchestrator'], (info) => [info.orchestrator, info.isThisThread], [null, false]],
     [['orchestrator', 'register', '--user-asked'], (info) => [info.orchestrator.id, info.isThisThread], [THREAD, true]],
     [['dispatcher'], (info) => [info.project.dispatcher, info.isThisThread], [null, false]],
+    [['sub-project', 'create', 'Web', '--user-asked', '--responsible-for', 'Pages', '--no-chat'], (part) => [part.name, part.orchestrator], ['Web', null]],
+    [['sub-project', 'list'], (parts) => parts.map((part: SubProject) => part.name), ['Web']],
+    [['sub-project', 'show', 'web'], (part) => part.responsibility, 'Pages'],
+    [['sub-project', 'edit', 'Web', '--name', 'Site'], (part) => part.name, 'Site'],
     [['question', 'ask', 'Ok?', '--option', 'Yes', '--option', 'No'], (question) => question.key, 'Q-1'],
     [['question', 'list'], (questions) => questions.map((question: Question) => question.status), ['open']],
     [['question', 'show', 'Q-1'], (question) => question.options, ['Yes', 'No']],
@@ -167,7 +171,7 @@ test('the orchestrator chat: show, register, replace', async (t) => {
   assert.equal((await second('--user-asked', '--replace')).code, 0)
   assert.equal(await text(['orchestrator']), 'Orchestrator chat of Demo: Second  https://app.example.com/threads/second')
   assert.equal((await run(['orchestrator', 'remove'])).code, 2)
-  assert.match(await text(['orchestrator', '--help']), /kanban orchestrator\n {2}kanban orchestrator register --user-asked \[--replace\]\n/)
+  assert.match(await text(['orchestrator', '--help']), /kanban orchestrator \[--sub-project NAME\|none\]\n {2}kanban orchestrator register --user-asked \[--replace\] /)
 })
 
 test('agents: text and JSON for each state', async (t) => {

@@ -6,6 +6,7 @@ import {
   STATUSES,
   STATUS_LABELS,
   type EditStandingBody,
+  type EditSubProjectBody,
   type EditTicketBody,
   type PrCheck,
   type Priority,
@@ -177,12 +178,40 @@ export function ticketChanges(fields: Fields): EditTicketBody {
   return changes
 }
 
+/** The web app names a sub-project by its id. Missing is undefined. */
+export function subProjectIdField(fields: Fields): number | undefined {
+  return fields.subProjectId === undefined ? undefined : versionField(fields, 'subProjectId')
+}
+
+/** An agent names it by its name. Null and none are the main part. */
+export function subProjectField(fields: Fields): string | null | undefined {
+  if (fields.subProject === undefined || fields.subProject === null) return fields.subProject
+  return lineField(fields, 'subProject', LIMITS.subProjectName)
+}
+
+/** The checks of the text only. sub-projects.ts knows the project folder. */
+export function subProjectChanges(fields: Fields): EditSubProjectBody {
+  const changes: EditSubProjectBody = {}
+  if (fields.name !== undefined) changes.name = lineField(fields, 'name', LIMITS.subProjectName)
+  if (fields.responsibility !== undefined) {
+    changes.responsibility = textField(fields, 'responsibility', LIMITS.responsibility)
+  }
+  if (fields.folders !== undefined) changes.folders = listField(fields, 'folders', LIMITS.folders)
+  return changes
+}
+
+export function newSubProjectFields(fields: Fields): { name: string; responsibility: string; folders: string[] } {
+  return { responsibility: '', folders: [], ...subProjectChanges(fields), name: lineField(fields, 'name', LIMITS.subProjectName) }
+}
+
 /** A draft can be incomplete, so nothing is trimmed, and nobody checks that the project, the parent or the tags exist. */
 export function draftFields(fields: Fields): SaveDraftBody {
+  const subProjectId = subProjectIdField(fields)
   return {
     title: textField(fields, 'title', LIMITS.title),
     description: textField(fields, 'description', LIMITS.description),
     projectId: textField(fields, 'projectId', 200),
+    ...(subProjectId === undefined ? {} : { subProjectId }),
     parentKey: fields.parentKey === null ? null : textField(fields, 'parentKey', 100),
     status: statusValue(fields.status),
     priority: priorityValue(fields.priority),

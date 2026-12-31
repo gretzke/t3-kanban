@@ -262,7 +262,7 @@ export interface Role {
   folders: string[]
 }
 
-function roleText({ responsibility, folders }: Role): string {
+export function roleText({ responsibility, folders }: Pick<Role, 'responsibility' | 'folders'>): string {
   return [
     ...(responsibility === '' ? [] : [`Responsible for: ${responsibility}`]),
     ...(folders.length === 0 ? [] : [`Folders: ${folders.join(', ')}`]),

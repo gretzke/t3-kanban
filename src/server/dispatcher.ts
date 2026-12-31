@@ -34,7 +34,7 @@ export function dispatcherInfo(app: App, project: ProjectRow, threadId: string |
   // The user can have reopened or settled the chat a moment ago.
   refreshChats(app)
   const view = projectView(app, project.id)
-  const area = named ?? existing(app, areaOfCaller(app, project.id, threadId))
+  const area = named ?? currentArea(app, project.id, threadId)
   const subProject = subProjectIn(view, area.subProjectId)
   const { dispatcher: ref } = subProject ?? view
   const dispatcher = ref && currentDispatcher(app, ref.id)
@@ -47,9 +47,10 @@ export function dispatcherInfo(app: App, project: ProjectRow, threadId: string |
   }
 }
 
-/** The main part in place of a deleted sub-project. */
-function existing(app: App, area: Area): AreaId {
-  return isDeleted(app, area) ? mainPart(area.projectId) : area
+/** The area of the caller. The main part in place of a deleted sub-project. */
+export function currentArea(app: App, projectId: string, threadId: string | null): AreaId {
+  const area = areaOfCaller(app, projectId, threadId)
+  return isDeleted(app, area) ? mainPart(projectId) : area
 }
 
 /** The area of the chat, of the dispatcher or of one that handed over, in the transaction of the caller. */

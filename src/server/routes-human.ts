@@ -1,6 +1,6 @@
 import { LIMITS, type SubscribeBody } from '../shared/types.ts'
 import { HUMAN, type App } from './app.ts'
-import { archiveTicket, listArchive, restoreTicket, setSettings } from './archive.ts'
+import { archiveTicket, listArchive, restoreTicket, setSettings, type ArchiveFilter } from './archive.ts'
 import { deleteDoc, getDoc } from './docs.ts'
 import { deleteDraft, getDraft, listDrafts, saveDraft } from './drafts.ts'
 import { badRequest, notFound } from './errors.ts'
@@ -19,13 +19,17 @@ import {
   mediaIdsField,
   newPriorityField,
   newStatusField,
+  numberParameter,
   optionalIndex,
   optionalText,
   parentKeyField,
   questionStatus,
+  newSubProjectFields,
   requiredText,
   standingChanges,
   statusValue,
+  subProjectChanges,
+  subProjectIdField,
   textField,
   ticketChanges,
   timeField,
@@ -40,7 +44,8 @@ import {
   listNotifications,
   readNotifications,
 } from './notifications.ts'
-import { projectThreads, setOrchestrator } from './orchestrator.ts'
+import { listFolders } from './folders.ts'
+import { projectThreads, setOrchestrator, startOrchestrator } from './orchestrator.ts'
 import { resolveDelivery, retryDelivery } from './outbox.ts'
 import { openProject } from './projects.ts'
 import { answerQuestion, deleteQuestion, getQuestion, listQuestions } from './questions.ts'
@@ -48,6 +53,7 @@ import { MAX_ENDPOINT } from './push-endpoint.ts'
 import type { Push } from './push.ts'
 import { getSettings, settingsFields } from './settings.ts'
 import { editStanding, endStanding, getStanding, pauseStanding, runStanding, startStanding } from './standing.ts'
+import { createSubProject, deleteSubProject, editSubProject, subProjectArea } from './sub-projects.ts'
 import { isThreadId } from './t3-cli.ts'
 import { setTags } from './tags.ts'
 import {
@@ -80,6 +86,7 @@ export function humanRoutes(app: App, events: Events, push: Push): Route[] {
         createTicket(app, HUMAN, {
           clientId: clientIdField(fields),
           projectId: requiredText(fields, 'projectId', 200),
+          subProjectId: subProjectIdField(fields),
           parentKey: parentKeyField(fields) ?? null,
           title: lineField(fields, 'title', LIMITS.title),
           description: optionalText(fields, 'description', LIMITS.description) ?? '',
@@ -94,9 +101,12 @@ export function humanRoutes(app: App, events: Events, push: Push): Route[] {
       )
     }),
     route('GET', '/api/tickets/:key', ({ params }) => ok(getTicket(app, HUMAN, params[0]!))),
-    route('PATCH', '/api/tickets/:key', async ({ params, body }) =>
-      ok(editTicket(app, HUMAN, params[0]!, ticketChanges(await body()))),
-    ),
+    route('PATCH', '/api/tickets/:key', async ({ params, body }) => {
+      const fields = await body()
+      const subProjectId = fields.subProjectId === null ? null : subProjectIdField(fields)
+      const changes = { ...ticketChanges(fields), ...(subProjectId === undefined ? {} : { subProjectId }) }
+      return ok(editTicket(app, HUMAN, params[0]!, changes))
+    }),
     route('DELETE', '/api/tickets/:key', ({ params, query }) => {
       deleteTicket(app, HUMAN, params[0]!, deleteOptions(query))
       return noContent()
@@ -128,7 +138,7 @@ export function humanRoutes(app: App, events: Events, push: Push): Route[] {
     route('GET', '/api/archive', ({ query }) =>
       ok(
         listArchive(app, {
-          projectId: query.get('projectId') || null,
+          ...archivePart(query),
           tags: query.getAll('tag').filter((tag) => tag !== ''),
           text: query.get('q') ?? '',
           before: query.get('before') || null,
@@ -161,9 +171,31 @@ export function humanRoutes(app: App, events: Events, push: Push): Route[] {
       openProject(app, HUMAN, params[0]!)
       return noContent()
     }),
-    route('GET', '/api/projects/:id/threads', async ({ params }) => ok(await projectThreads(app, params[0]!))),
-    route('PUT', '/api/projects/:id/orchestrator', async ({ params, body }) =>
-      ok(await setOrchestrator(app, HUMAN, params[0]!, threadIdField(await body()))),
+    route('GET', '/api/projects/:id/threads', async ({ params, query }) =>
+      ok(await projectThreads(app, params[0]!, subProjectParameter(query) ?? null)),
+    ),
+    route('PUT', '/api/projects/:id/orchestrator', async ({ params, body }) => {
+      const fields = await body()
+      return ok(await setOrchestrator(app, HUMAN, params[0]!, threadIdField(fields), subProjectIdField(fields) ?? null))
+    }),
+    route('POST', '/api/projects/:id/orchestrator/start', async ({ params, body }) =>
+      ok(startOrchestrator(app, HUMAN, params[0]!, subProjectIdField(await body()) ?? null)),
+    ),
+
+    route('POST', '/api/projects/:id/sub-projects', async ({ params, body }) => {
+      const fields = await body()
+      const input = { ...newSubProjectFields(fields), clientId: clientIdField(fields), chat: chatField(fields), userAsked: true }
+      return created(await createSubProject(app, HUMAN, params[0]!, input))
+    }),
+    route('PATCH', '/api/sub-projects/:id', async (call) =>
+      ok(editSubProject(app, HUMAN, subProjectArea(app, numberParam(call)), subProjectChanges(await call.body()))),
+    ),
+    route('DELETE', '/api/sub-projects/:id', (call) => {
+      deleteSubProject(app, HUMAN, numberParam(call))
+      return noContent()
+    }),
+    route('GET', '/api/projects/:id/folders', ({ params, query }) =>
+      ok(listFolders(app, HUMAN, params[0]!, query.get('path') ?? '')),
     ),
 
     route('POST', '/api/media', async ({ req }) => created(await uploadMedia(app, HUMAN, req))),
@@ -235,6 +267,26 @@ function threadIdField(fields: Fields): string | null {
   const threadId = textField(fields, 'threadId', 1000)
   if (!isThreadId(threadId)) throw badRequest('This is not a T3 thread id')
   return threadId
+}
+
+/** The chat of a new sub-project. Missing means that the board starts one. */
+function chatField({ chat }: Fields): 'new' | { threadId: string } | null {
+  if (chat === undefined || chat === 'new') return 'new'
+  if (chat === null) return null
+  const threadId = typeof chat === 'object' ? threadIdField(chat as Fields) : null
+  if (threadId === null) throw badRequest('"chat" must be "new", null, or an object with a "threadId"')
+  return { threadId }
+}
+
+function subProjectParameter(query: URLSearchParams): number | undefined {
+  return numberParameter(query, 'subProjectId', Number.MAX_SAFE_INTEGER)
+}
+
+function archivePart(query: URLSearchParams): Pick<ArchiveFilter, 'projectId' | 'subProjectId'> {
+  const projectId = query.get('projectId') || null
+  if (!query.has('subProjectId')) return { projectId }
+  if (projectId === null) throw badRequest('Use subProjectId only together with projectId')
+  return { projectId, subProjectId: query.get('subProjectId') === 'none' ? null : subProjectParameter(query) }
 }
 
 function answerField(fields: Fields): { option: number } | { text: string } {
