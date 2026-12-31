@@ -424,7 +424,7 @@ export const MIGRATIONS = [
         AND n.dedupe_key = 'standing-approval:' || v.standing_id || ':' || v.version)
     WHEN n.dedupe_key GLOB 'standing-failed:*' THEN NOT EXISTS (SELECT 1 FROM standing_tasks s
       WHERE s.id = n.standing_id AND s.state = 'paused' AND s.pause_reason IN ('failures', 'change')
-        AND NOT EXISTS (SELECT 1 FROM standing_runs r WHERE r.standing_id = s.id AND r.kind = 'worker'
+        AND NOT EXISTS (SELECT 1 FROM standing_runs r WHERE r.standing_id = s.id
           AND r.id > CAST(substr(n.dedupe_key, 17) AS INTEGER)))
     WHEN n.dedupe_key GLOB 'standing-limit:*' THEN NOT EXISTS (SELECT 1 FROM standing_tasks s
       WHERE s.id = n.standing_id AND s.state <> 'ended')

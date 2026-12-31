@@ -362,7 +362,9 @@ const ROWS: Row[] = [
   ['the first round of failures', false, 'standing-failed:2', { task: 3 }],
   ['the last round of failures, before a change', true, 'standing-failed:3', { task: 3 }],
   ['the task is paused after failures', true, 'standing-failed:4', { task: 4 }],
-  ['the task ended after failures', false, 'standing-failed:6', { task: 5 }],
+  ['the task ended after failures', false, 'standing-failed:5', { task: 5 }],
+  ['the first round of failed checks', false, 'standing-failed:6', { task: 6 }],
+  ['the last round of failed checks', true, 'standing-failed:7', { task: 6 }],
   ['the limit of the day', true, 'standing-limit:1:2030-01-02', { task: 1 }],
   ['the limit of a task that ended', false, 'standing-limit:5:2030-01-02', { task: 5 }],
   ['a key that the server does not know', true, 'other:1', { ticket: 4 }],
@@ -403,6 +405,7 @@ function insertReasons(db: Db): void {
     ['paused', 2, 1, 'board', 'change'],
     ['paused', 1, 1, 'board', 'failures'],
     ['ended', 1, null, null, null],
+    ['paused', 1, 1, 'board', 'failures'],
   ]
   for (const [index, [state, version, approved, by, reason]] of tasks.entries()) {
     db.run(
@@ -419,7 +422,7 @@ function insertReasons(db: Db): void {
       db.run("INSERT INTO standing_versions VALUES (?, ?, '{}', 'agent', NULL, '', NULL)", index + 1, number)
     }
   }
-  const runs: [number, 'check' | 'worker'][] = [[1, 'worker'], [3, 'worker'], [3, 'worker'], [4, 'worker'], [4, 'check'], [5, 'worker']]
+  const runs: [number, 'check' | 'worker'][] = [[1, 'worker'], [3, 'worker'], [3, 'worker'], [4, 'worker'], [5, 'worker'], [6, 'check'], [6, 'check']]
   for (const [index, [task, kind]] of runs.entries()) {
     db.run("INSERT INTO standing_runs (id, standing_id, version, kind, started_at) VALUES (?, ?, 1, ?, '')", index + 1, task, kind)
   }
