@@ -2,7 +2,7 @@ import { effect, signal } from '@preact/signals'
 import type { PushState } from '../src/shared/types.ts'
 import { api, Failure } from './api.ts'
 import { deviceLabel, isIos } from './device.ts'
-import { currentRequest, isStaleSubscription } from './logic.ts'
+import { currentRequest, endedPushes, isStaleSubscription } from './logic.ts'
 import { act, board, go } from './state.ts'
 
 export const push = signal<PushState | null>(null)
@@ -33,7 +33,22 @@ export async function startPush() {
     return
   }
   registration = await navigator.serviceWorker.ready
+  effect(() => {
+    if (board.value) void closeEnded()
+  })
   await loadPush()
+}
+
+/** No push can remove an older one while the app is closed, so the open app closes those whose reason is over. */
+async function closeEnded() {
+  try {
+    // Before the list, so that a push that arrives in between is not missing in it.
+    const shown = await registration!.getNotifications()
+    if (shown.length === 0) return
+    for (const notification of endedPushes(shown, await api.notifications())) notification.close()
+  } catch {
+    // An older browser cannot list them, and after an error the next change tries again.
+  }
 }
 
 /** One change or check at a time, also over all tabs. Else a check removes a subscription that another tab still saves. */
