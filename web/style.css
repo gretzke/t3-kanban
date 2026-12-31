@@ -330,6 +330,9 @@ body:has(.composer) .alert {
   max-width: 94vw;
   z-index: 9;
 }
+:is(.alert, .connection) button:focus-visible {
+  outline-color: var(--paper);
+}
 body:has(dialog[open]) {
   overflow: hidden;
 }
@@ -479,7 +482,7 @@ dialog:focus {
     background: var(--active);
     color: var(--accent);
   }
-  .primary:hover {
+  .primary:not(:disabled):hover {
     background: var(--accent);
     color: var(--paper);
   }

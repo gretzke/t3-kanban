@@ -567,6 +567,9 @@ time,
   background: var(--active);
   box-shadow: inset 0 0 0 2px var(--accent);
 }
+.answer-body .options button[aria-pressed='true']:focus-visible {
+  outline-offset: -6px;
+}
 .options [aria-pressed='true'] i {
   border: 5px solid var(--accent);
 }
@@ -645,7 +648,7 @@ dialog .answer-scroll {
   outline-offset: -3px;
 }
 .answer-body .primary:focus-visible {
-  outline-color: var(--on-primary);
+  outline-color: currentColor;
 }
 .answer-actions .error {
   margin-bottom: 8px;
@@ -748,8 +751,11 @@ dialog .answer-body .gallery {
   color: var(--accent);
   flex: none;
 }
-.urgent {
-  background: color-mix(in srgb, var(--amber) 10%, var(--paper));
+@media (min-width: 621px) and (max-width: 849px) {
+  .question-row.urgent {
+    background: color-mix(in srgb, var(--amber) 10%, var(--paper));
+    color: var(--text);
+  }
 }
 .urgent .answer {
   background: var(--ink);
@@ -1261,7 +1267,8 @@ dialog .answer-body .gallery {
     padding: 8px 16px;
     background: var(--bg);
   }
-  .question-row.urgent {
+  .question-row.urgent,
+  .question-row.urgent:has(> a:active) {
     background: var(--yellow);
     color: var(--ink);
   }
@@ -1272,7 +1279,7 @@ dialog .answer-body .gallery {
   .question-row.urgent .answer:focus-visible {
     outline-color: var(--yellow);
   }
-  .question-row.urgent :is(.project, h3, .glyph, .waiting) {
+  .question-row.urgent :is(.project, h3, .glyph, .waiting, .failed) {
     color: inherit;
   }
   .question-row.urgent :is(.monogram, .waiting) {

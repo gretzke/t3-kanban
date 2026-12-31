@@ -196,6 +196,9 @@
   .archive-projects .row[aria-pressed='true'] :is(.project, .glyph, svg) {
     color: inherit;
   }
+  .archive-projects .row[aria-pressed='true'] .monogram {
+    background: transparent;
+  }
   .archive-rows {
     background: var(--paper);
     box-shadow: var(--edge);
