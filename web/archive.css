@@ -162,7 +162,8 @@
     flex-direction: column;
     gap: 10px;
     border: none;
-    padding: 0;
+    margin: -4px;
+    padding: 4px;
     background: transparent;
     max-height: calc(100dvh - 115px);
     overflow: auto;

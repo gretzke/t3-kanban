@@ -572,7 +572,6 @@ time,
 }
 .confirm {
   width: 100%;
-  min-height: 48px;
 }
 .closed-answer p {
   white-space: pre-wrap;
@@ -625,6 +624,21 @@ time,
 }
 .answer-body .markdown {
   margin: 12px 0;
+}
+.decision-pane .markdown {
+  margin: 0 0 8px;
+}
+.decision-pane .gallery {
+  margin: 8px 0 0;
+}
+@media (max-width: 849px) {
+  .answer-body .markdown,
+  .question-page .gallery {
+    margin: 8px 0;
+  }
+  .question-page .gallery {
+    margin-bottom: 0;
+  }
 }
 .answer-body .line {
   font-size: 13px;
@@ -784,18 +798,12 @@ dialog .answer-body .gallery {
   margin-top: 4px;
 }
 @media (max-width: 620px) {
-  .answer-body .gallery {
-    margin: 8px 0;
-  }
   .answer-body .options {
     margin: 6px 0;
     gap: 4px;
   }
   .options button {
     padding: 8px 12px;
-  }
-  .answer-body .markdown {
-    margin: 8px 0;
   }
   .answer-body h1 {
     font-size: 24px;
@@ -1112,12 +1120,6 @@ dialog .answer-body .gallery {
     font-size: 27px;
     text-wrap: pretty;
   }
-  .decision-pane .markdown {
-    margin: 0 0 8px;
-  }
-  .decision-pane .gallery {
-    margin: 8px 0 0;
-  }
   .stream h2 {
     padding: 0 0 16px;
     font-size: 21px;
@@ -1295,7 +1297,7 @@ dialog .answer-body .gallery {
     padding: 0 6px;
     gap: 3px;
   }
-  .page .answer-body {
+  .question-page .answer-body {
     padding-top: 6px;
   }
   .question-page .prompt > .line {
@@ -1483,9 +1485,16 @@ dialog .answer-body .gallery {
     font-size: 12px;
   }
 }
+@media (min-width: 621px) and (max-width: 849px) {
+  .question-page .options:not(:has(.long)) {
+    grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  }
+}
 @media (min-width: 621px) {
-  :is(.decision-pane, .question-page) .options:not(:has(.long)) {
+  :is(.decision-pane, .question-page) .options {
     margin-top: 6px;
+  }
+  .decision-pane .options:not(:has(.long)) {
     grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
   }
   :is(.decision-pane, .question-page) .options button {

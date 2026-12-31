@@ -469,7 +469,7 @@ dialog:focus {
     padding: 16px var(--gutter) 48px;
   }
   .filters,
-  .page-head,
+  .page .page-head,
   :is(.inbox, .archive).page > header {
     min-height: var(--header-height);
     padding: 8px 0;
@@ -587,10 +587,6 @@ dialog:focus {
       transform: translateY(12px);
     }
   }
-}
-
-body:has(.page) .mast {
-  background: var(--paper);
 }
 
 @media (min-width: 850px) and (max-width: 960px) {
