@@ -60,7 +60,7 @@ import {
   DeliveryState,
   Loading,
   Time,
-  Thread,
+  ChatLink,
   PageHeader,
   Dial,
   Sheet,
@@ -814,7 +814,7 @@ export function Ticket({ item: t }: { item: TicketDetail }) {
       {editing && <TicketForm item={t} cancel={() => setEditing(false)} />}
       <article hidden={editing} class={'page ticket' + (fresh ? ' fresh' : '')}>
         <PageHeader title={t.key} to={t.parent ? '/t/' + t.parent.key : t.archivedAt ? '/archive' : '/'}>
-          <Thread url={t.thread?.link} title={t.thread?.title} />
+          <ChatLink item={t} />
           <button class="ticket-menu" aria-label="Jump to comments" onClick={jumpToComments}>
             <Icon name="comment" size={19} />
           </button>
@@ -838,7 +838,7 @@ export function Ticket({ item: t }: { item: TicketDetail }) {
             <div class="ticket-head">
               <div class="ticket-project">
                 <Project id={t.projectId} part={t.subProject?.name} />
-                <Thread compact url={t.thread?.link} title={t.thread?.title} />
+                <ChatLink compact item={t} />
               </div>
               {t.archivedAt ? (
                 <>

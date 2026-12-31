@@ -1,5 +1,6 @@
 import { type Answer, type Question, type QuestionStatus } from '../shared/types.ts'
 import { requireHuman, requireThread, type Actor, type App } from './app.ts'
+import { subProjectOfThread } from './areas.ts'
 import { now } from './db.ts'
 import { AppError, badRequest, conflict, notFound } from './errors.ts'
 import { checkOptions } from './input.ts'
@@ -8,7 +9,7 @@ import { notifyQuestion, endQuestionNotification } from './notifications.ts'
 import { addAnswerMessage, deliveryOfQuestion } from './outbox.ts'
 import { projectLabel, projectOfThread, threadRef, type ProjectRow } from './projects.ts'
 import { checkEndNotReached, standingById, standingKey, standingName } from './standing.ts'
-import { reportTicket, ticketById, ticketByKey } from './tickets.ts'
+import { reportTicket, subProjectOf, ticketById, ticketByKey } from './tickets.ts'
 
 export interface QuestionRow {
   number: number
@@ -54,10 +55,12 @@ export function optionsOf(row: QuestionRow): string[] {
 }
 
 function toQuestion(app: App, actor: Actor, row: QuestionRow): Question {
+  const ticket = row.ticket_id === null ? null : ticketById(app, row.ticket_id)!
   return {
     key: `Q-${row.number}`,
     projectId: row.project_id,
-    ticketKey: row.ticket_id === null ? null : ticketById(app, row.ticket_id)!.key,
+    ticketKey: ticket?.key ?? null,
+    subProject: ticket ? subProjectOf(ticket) : subProjectOfThread(app, row.project_id, row.thread_id),
     thread: row.standing_id === null ? threadRef(app, row.thread_id) : null,
     standing: row.standing_id === null ? null : { key: standingKey(row.standing_id), name: standingName(app, row.standing_id) },
     question: row.question,
