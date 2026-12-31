@@ -65,6 +65,7 @@ test('normal delivery stays quiet and blocked or unclear messages stay visible',
   assert.equal(deliveryIssue(pending), null)
   assert.equal(deliveryIssue({ ...pending, state: 'sent' }), null)
   assert.equal(deliveryIssue({ ...pending, reason: 'no_orchestrator' }), 'No orchestrator')
+  assert.equal(deliveryIssue({ ...pending, reason: 'no_dispatcher' }), 'Dispatcher lost')
   assert.equal(deliveryIssue({ ...pending, reason: 'thread_input' }), 'Waiting for input in T3')
   assert.equal(deliveryIssue({ ...pending, state: 'uncertain' }), 'Delivery unknown')
   assert.equal(deliveryIssue({ ...pending, error: 'Offline' }), 'Not delivered')

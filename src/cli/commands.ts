@@ -13,6 +13,7 @@ import {
   type AddTagsResult,
   type AgentList,
   type Comment,
+  type DispatcherInfo,
   type Doc,
   type DocSummary,
   type EditStandingBody,
@@ -37,6 +38,7 @@ import {
   addedTags,
   agentList,
   commentText,
+  dispatcherText,
   docList,
   hitList,
   lookupText,
@@ -459,6 +461,41 @@ export const COMMANDS: Record<string, Command> = {
       return { json: info, text: orchestratorText(info) }
     },
   },
+  dispatcher: {
+    usage: 'dispatcher',
+    args: [0, 0],
+    async run({ client }) {
+      return dispatcherOutput(await client.get('/agent/dispatcher'))
+    },
+  },
+  'dispatcher register': {
+    usage: 'dispatcher register [--replace]',
+    options: { replace: flag },
+    args: [0, 0],
+    async run({ client, values }) {
+      return dispatcherOutput(await client.send('POST', '/agent/dispatcher', { replace: values.flag('replace') }))
+    },
+  },
+  'dispatcher remove': {
+    usage: 'dispatcher remove',
+    args: [0, 0],
+    async run({ client }) {
+      return dispatcherOutput(await client.send('DELETE', '/agent/dispatcher'))
+    },
+  },
+  'dispatcher send': {
+    usage: 'dispatcher send TEXT|-',
+    args: [1, 1],
+    async run({ client, args }) {
+      const body = { body: await textOrInput(args[0]) }
+      const info = await client.send<DispatcherInfo>('POST', '/agent/dispatcher/messages', body)
+      const isGone = info.project.dispatcher?.lost?.reason === 'gone'
+      const text = isGone
+        ? 'The dispatcher is archived or deleted. The board keeps the message for the next one.'
+        : 'The board sends it to the dispatcher.'
+      return { json: info, text }
+    },
+  },
   'question ask': {
     usage:
       'question ask QUESTION --option TEXT --option TEXT [...] [--recommend N] [--context TEXT|-] [--ticket KEY] [--blocking] [--attach FILE]...',
@@ -591,6 +628,10 @@ export const COMMANDS: Record<string, Command> = {
       return standingOutput(await client.send('POST', `${standingPath(key)}/end`))
     },
   },
+}
+
+function dispatcherOutput(info: DispatcherInfo): Output {
+  return { json: info, text: dispatcherText(info) }
 }
 
 function standingOutput(task: StandingDetail): Output {

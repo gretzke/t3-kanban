@@ -73,6 +73,7 @@ export function deliveryIssue(item?: Delivery | null) {
   if (item.state === 'failed') return 'Delivery failed'
   if (item.state !== 'pending') return null
   if (item.reason === 'no_orchestrator') return 'No orchestrator'
+  if (item.reason === 'no_dispatcher') return 'Dispatcher lost'
   if (item.reason === 'thread_input') return 'Waiting for input in T3'
   return item.error ? 'Not delivered' : null
 }

@@ -19,6 +19,7 @@ export function ChatRow({ item, close }: { item: Project; close: () => void }) {
           {chat?.title || (waiting ? waiting + ' waiting' : 'No orchestrator')}
         </span>
       )}
+      {item.dispatcher?.lost && <span class="blocked lost">Dispatcher lost</span>}
       <button
         aria-label={'Choose orchestrator for ' + item.label}
         onClick={() => {

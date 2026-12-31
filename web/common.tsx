@@ -357,6 +357,7 @@ export function DeliveryState({ item, projectId }: { item?: Delivery | null; pro
   }
   const unclear = item.state === 'uncertain'
   const missing = item.reason === 'no_orchestrator'
+  if (item.reason === 'no_dispatcher') return <div class="delivery error">{issue}</div>
   return (
     <div class="delivery error">
       {issue}

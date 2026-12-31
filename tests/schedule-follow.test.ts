@@ -571,7 +571,7 @@ test('three due tickets without a chat start one chat, and one message has all t
 Do nothing yet\\. The board sends the tickets in the next message\\. If you have the skills \`kanban\` and \`orchestrator\`, load them then\\.
 
 The kanban board sent this message for the user\\.
-End the turn without any text in the chat\\.
+End the turn with one short sentence\\.
 Reference: kb-[0-9a-f]{12}$`),
   )
   for (const key of keys) assert.ok(message.includes(`- ${key} `))
@@ -999,7 +999,7 @@ Comment from the user on ${due}:
 Please hurry
 
 Read a ticket with \`kanban show <KEY>\`. The kanban board sent this message for the user.
-Do the work and update the board. Then end the turn without any text in the chat.
+Do the work and update the board. Then end the turn with one short sentence. The board shows the rest.
 Reference: ${reference}`,
   )
   world.isOnline = true
