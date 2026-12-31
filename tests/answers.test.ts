@@ -66,7 +66,7 @@ test('only an answer to the orchestrator chat asks for a turn without text', asy
   for (const chat of chats) {
     assert.match(
       board.t3.messages(chat)[0]!,
-      /shows the same answer\.\nDo the work and update the board\. Then end the turn without any text in the chat\.\nReference: kb-[0-9a-f]{12}$/,
+      /shows the same answer\.\nDo the work and update the board\. Then end the turn with one short sentence\. The board shows the rest\.\nReference: kb-[0-9a-f]{12}$/,
     )
   }
 })

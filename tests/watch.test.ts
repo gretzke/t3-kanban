@@ -152,7 +152,7 @@ test('the text of each kind of stall', () => {
 Look at each one with \`kanban agents\` and read its thread. If it hangs, cancel it and start it again, or tell the agent that started it. If it lost its background task, send it a message to continue. If it works or has finished, do nothing. The board sends one message for each stall.
 
 The kanban board sent this message. The user did not write it.
-Do the work and update the board. Then end the turn without any text in the chat.
+Do the work and update the board. Then end the turn with one short sentence. The board shows the rest.
 Reference: kb-1`,
   )
 })
@@ -503,7 +503,7 @@ test('a database of version 4 keeps all messages, and none of them is about stal
   old.close()
 
   const db = await openDatabase(home)
-  assert.deepEqual(rows(db), before.map(({ is_start: isStart, ...row }) => ({ ...row, news: isStart ? 'starts' : 'tickets' })))
+  assert.deepEqual(rows(db), before.map(({ is_start: isStart, ...row }) => ({ ...row, news: isStart ? 'starts' : 'tickets', body: null })))
   assert.deepEqual(db.all('SELECT * FROM agent_stalls'), [])
   assert.match(readdirSync(`${home}/backups`).join(), /^kanban-v4-[^,]+\.db$/)
   assert.deepEqual({ ...db.get<object>('PRAGMA integrity_check') }, { integrity_check: 'ok' })

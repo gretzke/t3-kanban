@@ -107,7 +107,7 @@ for (const version of [4, 5]) test(`the update of a database of version ${versio
     db.all<Record<string, unknown>>(`SELECT * FROM ${table} ORDER BY id`).map((row) => ({ ...row }))
   const saved = {
     tickets: rowsOf(old, 'tickets').map((row) => ({ ...row, priority: 'medium', standing_id: null, standing_version: null })),
-    messages: rowsOf(old, 'messages').map(({ is_start: _, is_stall: isStall, ...row }) => ({ ...row, news: isStall ? 'stalls' : 'tickets' })),
+    messages: rowsOf(old, 'messages').map(({ is_start: _, is_stall: isStall, ...row }) => ({ ...row, news: isStall ? 'stalls' : 'tickets', body: null })),
     message_items: rowsOf(old, 'message_items').map((row) => ({ ...row, is_change: 0 })),
     agent_stalls: version === 5 ? rowsOf(old, 'agent_stalls') : [],
   }
@@ -155,7 +155,7 @@ Tickets in Todo:
 - DEMO-4 Ticket 4
 
 Read a ticket with \`${join(board.home, 'bin/kanban')} show <KEY>\`. The kanban board sent this message for the user.
-Do the work and update the board. Then end the turn without any text in the chat.
+Do the work and update the board. Then end the turn with one short sentence. The board shows the rest.
 Reference: kb-1`,
   )
   if (version === 5) assert.match(stall!, /^Agents without activity:\n- "Fix the login" shows no activity for 23 min\..+Reference: kb-2$/s)

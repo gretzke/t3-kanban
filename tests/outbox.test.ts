@@ -52,7 +52,7 @@ Attached files:
 - /data/b.jpg
 
 Read a ticket with \`kanban show <KEY>\`. The kanban board sent this message for the user.
-Do the work and update the board. Then end the turn without any text in the chat.
+Do the work and update the board. Then end the turn with one short sentence. The board shows the rest.
 Reference: kb-1`,
   )
   assert.doesNotMatch(boardMessage('kanban', 'Demo', { urgent: [], tickets: [], comments }, 'kb-1'), /Tickets in Todo/)

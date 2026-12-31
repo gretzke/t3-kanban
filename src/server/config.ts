@@ -29,6 +29,8 @@ const DEFAULT_TIMING = {
   agentBusyMs: 21_600_000,
   /** or it lost the background task for which it ended its turn. */
   agentLostMs: 300_000,
+  /** Time after the failed turn of a dispatcher until it counts as lost, and after a loss until the chat hears of it. */
+  dispatcherLostMs: 600_000,
   /** Between two looks at the standing tasks. */
   standingMs: 10_000,
   /** Wait before the one retry after a login problem of a check or a worker. */

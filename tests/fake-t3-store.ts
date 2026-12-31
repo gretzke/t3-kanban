@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
-import { FakeAgents } from './fake-agents.ts'
+import { FakeAgents, type NewFakeAgent } from './fake-agents.ts'
 
 /** State of the fake T3 Code: its threads, and the tables that the board reads from the T3 database. */
 
@@ -205,6 +205,12 @@ export class FakeT3 {
         .prepare("INSERT INTO orchestration_v2_projection_threads VALUES (?, ?, ?, ?, NULL, NULL, ?, ?, NULL)")
         .run(thread.id, thread.projectId, time, time, JSON.stringify({ lineage: { rootThreadId: thread.id } }), thread.title),
     )
+  }
+
+  /** An agent that can also get messages. */
+  addAgentThread({ projectId, ...agent }: NewFakeAgent & { projectId: string }): void {
+    this.addThread({ id: agent.id, projectId, title: agent.title ?? agent.id, delegated: true, unknown: true })
+    this.agents.add(agent)
   }
 
   /** Without it the start command fails, and the harness fails the test. */

@@ -1,18 +1,36 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { compareTickets } from '../shared/order.ts'
-import type { Delivery, DeliveryReason, DeliveryState, Priority, Status } from '../shared/types.ts'
+import type { Delivery, DeliveryReason, DeliveryState, DispatcherNote, Priority, Status } from '../shared/types.ts'
 import { requireHuman, type Actor, type App } from './app.ts'
 import { now } from './db.ts'
 import { conflict, messageOf, notFound } from './errors.ts'
 import { mediaOf, mediaPath } from './media.ts'
-import { answerMessage, boardMessage, newReference, stallMessage, type TicketStart } from './messages.ts'
+import {
+  canStall,
+  clearLoss,
+  hasRecovered,
+  isDispatcher,
+  saveLoss,
+  treeOf,
+  type DispatcherRow,
+} from './losses.ts'
+import {
+  answerMessage,
+  boardMessage,
+  lossMessage,
+  newReference,
+  noteMessage,
+  stallMessage,
+  type Receiver,
+  type TicketStart,
+} from './messages.ts'
 import {
   closeDeliveryNotifications,
   moveDeliveryNotifications,
   notifyNotDelivered,
   readDeliveryNotifications,
 } from './notifications.ts'
-import { projectById, projectLabel, showThread } from './projects.ts'
+import { projectById, projectLabel, showThread, threadRef } from './projects.ts'
 import { answerOf, questionByNumber } from './questions.ts'
 import { isAwake, isStillStalled, type StallRow } from './stalls.ts'
 import { MAX_SENDS, stepBeforeRepeat, type StartFacts, type Step } from './start-step.ts'
@@ -47,8 +65,16 @@ const CHAT_GONE = 'The orchestrator chat is archived or deleted.'
 const PROJECT_GONE = 'The project is archived or deleted in T3 Code.'
 const INTERNAL_ERROR = 'Internal error. See logs/server.log.'
 
-/** What a board message is about: tickets, tickets that were started by their time, or agents. The kinds never share a message. */
-type News = 'tickets' | 'starts' | 'stalls'
+/**
+ * What a board message is about: tickets, tickets that were started by their time, agents that stalled, a message of
+ * the chat to its dispatcher, or the loss of the dispatcher. The kinds never share a message.
+ */
+type News = 'tickets' | 'starts' | 'stalls' | 'notes' | 'loss'
+
+/** No screen shows these, so they never fail and never need the user. They wait until their arrival is certain. */
+const UNTIL_ARRIVAL: (News | null)[] = ['stalls', 'notes', 'loss']
+/** The Mac must be online before their send. */
+const NEEDS_CONNECTION: (News | null)[] = ['starts', 'loss']
 
 interface MessageRow {
   id: number
@@ -57,8 +83,12 @@ interface MessageRow {
   question_number: number | null
   /** Target of the last attempt. */
   thread_id: string | null
-  /** Target of the next attempt. Null if the project has no orchestrator chat. */
+  /** Target of the next attempt. Null if the project has no orchestrator chat, or for a note without a dispatcher. */
   target: string | null
+  /** The target is the dispatcher of a project now. */
+  to_dispatcher: number
+  /** The reason why this dispatcher is lost. */
+  target_loss: DispatcherRow['lost_reason']
   ref: string
   state: DeliveryState
   /** Sends since the user last ordered a retry. */
@@ -72,6 +102,8 @@ interface MessageRow {
   waits_for_input: number
   /** Null for an answer. */
   news: News | null
+  /** The text of a note. */
+  body: string | null
   /** It has a ticket item of an urgent ticket. Such a message has no quiet time and goes first. */
   is_urgent: number
   /** The earliest attempt, also if the clock jumped back. Never cleared. The message can have arrived since then. */
@@ -82,10 +114,27 @@ interface MessageRow {
   created_at: string
 }
 
-const SELECT_MESSAGE = `SELECT m.*, COALESCE(q.thread_id, p.orchestrator_thread_id) AS target,
-    EXISTS (SELECT 1 FROM message_items i JOIN tickets t ON t.id = i.ticket_id WHERE i.message_id = m.id
-      AND i.comment_id IS NULL AND t.priority = 'urgent' AND t.archived_at IS NULL) AS is_urgent
-  FROM messages m JOIN projects p ON p.id = m.project_id LEFT JOIN questions q ON q.number = m.question_number`
+/**
+ * An answer goes to the thread that asked. But if that is the chat of a project, or a thread that is or was its
+ * dispatcher, it goes to the thread that now gets the messages of this project. The question can be about another one.
+ */
+const SELECT_MESSAGE = `SELECT m.*, d.thread_id IS NOT NULL AS to_dispatcher, d.lost_reason AS target_loss
+  FROM (SELECT messages.*,
+      CASE WHEN question_number IS NOT NULL
+          THEN COALESCE(asking.dispatcher_thread_id, asking.orchestrator_thread_id, questions.thread_id)
+        WHEN news = 'notes' THEN p.dispatcher_thread_id
+        WHEN news = 'loss' THEN p.orchestrator_thread_id
+        ELSE COALESCE(p.dispatcher_thread_id, p.orchestrator_thread_id) END AS target,
+      EXISTS (SELECT 1 FROM message_items i JOIN tickets t ON t.id = i.ticket_id WHERE i.message_id = messages.id
+        AND i.comment_id IS NULL AND t.priority = 'urgent' AND t.archived_at IS NULL) AS is_urgent
+    FROM messages JOIN projects p ON p.id = messages.project_id
+      LEFT JOIN questions ON questions.number = question_number
+      LEFT JOIN projects asking ON asking.id = COALESCE(
+        (SELECT id FROM projects WHERE hidden = 0 AND orchestrator_thread_id = questions.thread_id),
+        (SELECT id FROM projects JOIN dispatchers ON project_id = id WHERE hidden = 0 AND thread_id = questions.thread_id))
+      ) m
+    LEFT JOIN dispatchers d ON d.thread_id = m.target
+      AND EXISTS (SELECT 1 FROM projects WHERE dispatcher_thread_id = d.thread_id)`
 
 /** The message still waits for its arrival, or its arrival is not certain. */
 const IS_LIVE = "state IN ('pending', 'sending', 'failed', 'uncertain')"
@@ -197,6 +246,38 @@ function lastAnnouncement(app: App, ticketId: number): number {
     `SELECT COALESCE(MAX(message_id), 0) AS id FROM message_items WHERE ticket_id = ? AND ${IS_ANNOUNCEMENT}`,
     ticketId,
   )!.id
+}
+
+/** The chat tells its dispatcher something. It is due at once. */
+export function addNote(app: App, projectId: string, body: string): void {
+  const id = insertMessage(app, 'board', projectId, null, 'notes')
+  app.db.run('UPDATE messages SET body = ? WHERE id = ?', body, id)
+}
+
+/** The newest notes of a project, oldest first. */
+export function lastNotes(app: App, projectId: string, count: number): DispatcherNote[] {
+  return app.db
+    .all<{ body: string; created_at: string; state: DeliveryState; attempt_at: string | null }>(
+      `SELECT body, created_at, state, attempt_at FROM messages WHERE project_id = ? AND news = 'notes'
+       ORDER BY id DESC LIMIT ?`,
+      projectId,
+      count,
+    )
+    .reverse()
+    .map((note) => ({
+      body: note.body,
+      createdAt: note.created_at,
+      state: note.state,
+      arrivedAt: note.state === 'sent' ? note.attempt_at : null,
+    }))
+}
+
+/** Tells the orchestrator chat that its dispatcher is lost, once for each loss. */
+export function addLoss(app: App, projectId: string, dispatcherId: string): void {
+  app.db.tx(() => {
+    const id = insertMessage(app, 'board', projectId, null, 'loss')
+    app.db.run('UPDATE dispatchers SET alert_id = ? WHERE thread_id = ?', id, dispatcherId)
+  })
 }
 
 /** Tells the orchestrator chat that an agent stalled. */
@@ -440,7 +521,7 @@ export function refreshWaitingStarts(app: App, projectId: string): boolean {
   })
 }
 
-/** A new orchestrator chat gets the waiting messages without a further wait. */
+/** A new receiver, or a dispatcher that is back, gets the waiting messages without a further wait. */
 export function makeBoardMessagesDue(app: App, projectId: string): void {
   app.db.run(
     `UPDATE messages SET next_try_at = :time, waits_for_input = 0, updated_at = :time
@@ -525,6 +606,7 @@ function toDelivery(message: MessageRow): Delivery {
 function reasonOf(message: MessageRow): DeliveryReason | null {
   if (message.state !== 'pending') return null
   if (message.target === null) return 'no_orchestrator'
+  if (isHeldByLoss(message)) return 'no_dispatcher'
   return message.waits_for_input ? 'thread_input' : null
 }
 
@@ -642,18 +724,36 @@ function openMessages(app: App): MessageRow[] {
 }
 
 /**
- * All waiting answers, all messages with started tickets or stalls, because one can wait long and holds back no other,
- * and the first open one of the other board messages of each project. Only if the project has a chat.
+ * All waiting answers, all messages with started tickets, stalls or a loss, because one can wait long and holds back
+ * no other. Of the messages with tickets and of the notes only the first open one of each project. Only if there is a
+ * thread that can get them.
  */
 function nextMessages(open: MessageRow[]): MessageRow[] {
-  const projects = new Set<string>()
+  const first = new Set<string>()
   return open.filter((message) => {
-    if (message.news === 'tickets') {
-      if (projects.has(message.project_id)) return false
-      projects.add(message.project_id)
+    if (message.news === 'tickets' || message.news === 'notes') {
+      const key = `${message.news} ${message.project_id}`
+      if (first.has(key)) return false
+      first.add(key)
     }
-    return message.state === 'pending' && message.target !== null
+    return message.state === 'pending' && message.target !== null && !isHeldByLoss(message)
   })
+}
+
+/** The board keeps the messages of a lost dispatcher. Only a note can start one again that still exists. */
+function isHeldByLoss({ news, target_loss: loss }: MessageRow): boolean {
+  return loss === 'gone' || (loss !== null && news !== 'notes')
+}
+
+/** Looks whether the target is a dispatcher that is gone, and saves that. Returns whether the message has to wait. */
+function isLost(app: App, message: MessageRow): boolean {
+  const { target, to_dispatcher: toDispatcher, target_loss: loss } = message
+  if (toDispatcher && loss !== 'gone' && app.t3db.chatState(target!) === 'gone') {
+    const turn = app.t3db.lastTurn(target!)
+    const gone = { reason: 'gone', since: turn?.goneAt ?? now(), runId: turn?.run?.id ?? null } as const
+    app.db.tx(() => saveLoss(app, target!, gone))
+  }
+  return isHeldByLoss(messageById(app, message.id)!)
 }
 
 /**
@@ -663,7 +763,7 @@ function nextMessages(open: MessageRow[]): MessageRow[] {
 function isHeldBack(message: MessageRow, open: MessageRow[]): boolean {
   const first = open.find((other) => {
     const canGoFirst = other.news !== 'starts' || Date.parse(other.next_try_at) <= Date.now()
-    const goesFirst = other.is_urgent && other.state === 'pending' && canGoFirst
+    const goesFirst = other.is_urgent && other.state === 'pending' && canGoFirst && !isHeldByLoss(other)
     return other.id === message.id || (goesFirst && other.target === message.target)
   })
   return first !== undefined && first.id !== message.id
@@ -686,27 +786,27 @@ async function checkAndSend(
   if (message.first_attempt_at !== null) {
     const arrived = hasArrived(app, message)
     if (arrived) return save(app, message, (current) => finish(app, current, 'sent', null))
-    if (arrived === null && message.news === 'stalls') return save(app, message, (current) => holdBack(app, current, UNCERTAIN))
+    if (arrived === null && UNTIL_ARRIVAL.includes(message.news)) return save(app, message, (current) => holdBack(app, current, UNCERTAIN))
     if (arrived === null && !message.send_anyway) {
       return save(app, message, (current) => finish(app, current, 'uncertain', UNCERTAIN))
     }
     if (!isStillNeeded(app, id)) return null
   }
 
-  if (message.news === 'stalls' && !app.db.tx(() => isStallReady(app, message))) return null
+  if (isLost(app, message) || !app.db.tx(() => isReportReady(app, message))) return null
   const problem = message.news === 'starts' ? startProblem(app, message) : null
   if (problem) return save(app, message, (current) => holdBack(app, current, problem))
   const shown = await showThread(app, threadId, t3)
   if (!shown.ok || shown.data.pendingRequestCount > 0) {
-    return save(app, message, (current) => {
+    return saveWait(app, message, (current) => {
       if (current.target !== threadId) return
       if (shown.ok) waitForInput(app, current)
       else postpone(app, current, shown.error)
     })
   }
 
-  if (message.news === 'starts' && !(await app.connection.isOnline())) {
-    return save(app, message, (current) => holdBack(app, current, OFFLINE))
+  if (NEEDS_CONNECTION.includes(message.news) && !(await app.connection.isOnline())) {
+    return saveWait(app, message, (current) => holdBack(app, current, OFFLINE))
   }
   const sending = beginSend(app, id, threadId)
   if (!sending) return null
@@ -738,13 +838,13 @@ function beginSend(
 ): { message: MessageRow; text: string; urgent: number[] } | null {
   return app.db.tx(() => {
     const checked = messageById(app, id)
-    if (!checked || isHeldBack(checked, openMessages(app))) return null
+    if (!checked || isLost(app, checked) || isHeldBack(checked, openMessages(app))) return null
     dropStaleItems(app, id, true)
     const message = messageById(app, id)
     if (message?.state !== 'pending' || message.target !== threadId) return null
     if (Date.parse(message.next_try_at) > Date.now()) return null
     if (message.news === 'starts' && !isStartReady(app, message)) return null
-    if (message.news === 'stalls' && !isStallReady(app, message)) return null
+    if (!isReportReady(app, message)) return null
     const text = textOf(app, message)
     const urgent = itemsOf(app, id).filter((item) => item.comment_id === null && item.priority === 'urgent')
     app.db.run(
@@ -784,6 +884,51 @@ function isStartReady(app: App, message: MessageRow): boolean {
   return messageById(app, message.id)!.state === 'pending'
 }
 
+/** Whether a message about agents is still true. All others are ready. In the transaction of the caller. */
+function isReportReady(app: App, message: MessageRow): boolean {
+  if (message.news === 'stalls') return isStallReady(app, message)
+  return message.news !== 'loss' || isLossReady(app, message)
+}
+
+/** A loss that ended or that has a newer message is not worth this one. If it is not ready, it waits or is cancelled. */
+function isLossReady(app: App, message: MessageRow): boolean {
+  const { hidden } = projectById(app, message.project_id)
+  const dispatcher = lossOfMessage(app, message)
+  if (!dispatcher || hidden || app.t3db.chatState(message.target!) === 'gone') {
+    cancelLossMessage(app, message.id)
+    return false
+  }
+  const turn = app.t3db.lastTurn(dispatcher.thread_id)
+  if (!turn) {
+    holdBack(app, message, UNREADABLE)
+    return false
+  }
+  if (!hasRecovered(dispatcher, turn)) return true
+  endLoss(app, dispatcher)
+  cancelLossMessage(app, message.id)
+  return false
+}
+
+function lossOfMessage(app: App, message: MessageRow): (DispatcherRow & { lost_since: string }) | undefined {
+  return app.db.get(
+    `SELECT d.* FROM dispatchers d JOIN projects p ON p.dispatcher_thread_id = d.thread_id
+     WHERE d.alert_id = ? AND d.lost_reason IS NOT NULL`,
+    message.id,
+  )
+}
+
+/** Later the watch can tell the same loss again, for example after the project is back. */
+function cancelLossMessage(app: App, id: number): void {
+  app.db.run('UPDATE dispatchers SET alert_id = NULL WHERE alert_id = ?', id)
+  cancelMessage(app, id)
+}
+
+/** The dispatcher works again, so it gets what the board kept. */
+export function endLoss(app: App, dispatcher: DispatcherRow): void {
+  clearLoss(app, dispatcher.thread_id)
+  makeBoardMessagesDue(app, dispatcher.project_id)
+}
+
 /**
  * The only check of a message with stalls before a send, in the transaction of the caller. Stalls that ended
  * leave it. If it is not ready, it waits or is cancelled.
@@ -793,8 +938,10 @@ function isStallReady(app: App, message: MessageRow): boolean {
     holdBack(app, message, UNREADABLE)
     return false
   }
-  const chat = app.t3db.chatState(message.target!)
-  if (projectById(app, message.project_id).hidden || chat === 'gone') {
+  // The chat is the root of the agents, also if its dispatcher gets the message.
+  const { orchestrator_thread_id: chatId, hidden } = projectById(app, message.project_id)
+  const chat = app.t3db.chatState(chatId!)
+  if (hidden || chat === 'gone') {
     cancelStallMessage(app, message.id)
     return false
   }
@@ -804,16 +951,18 @@ function isStallReady(app: App, message: MessageRow): boolean {
     holdBack(app, message, null)
     return false
   }
-  const agents = chat === null ? null : agentsForStalls(app, message, time)
+  const agents = chat === null ? null : agentsNow(app, chatId!, null, time)
   if (!agents) {
     if (messageById(app, message.id)!.state === 'pending') holdBack(app, message, UNREADABLE)
     return false
   }
   const { awakeSince } = app.agentWatch
+  const tree = treeOf(app, message.project_id)
   const stalls = stallsOf(app, message.id)
   const ended = stalls.filter(
     (stall) =>
-      stall.chat_id !== message.target ||
+      stall.chat_id !== chatId ||
+      !canStall(tree, stall.thread_id, stall.kind) ||
       !isStillStalled(stall, agents, time.getTime(), awakeSince, app.config.timing),
   )
   for (const { id } of ended) app.db.run('DELETE FROM agent_stalls WHERE id = ?', id)
@@ -822,10 +971,11 @@ function isStallReady(app: App, message: MessageRow): boolean {
   return false
 }
 
-/** Null if T3 Code cannot tell now what the agents do. */
-function agentsForStalls(app: App, message: MessageRow, time: Date): T3Agent[] | null {
+/** The agents below a chat, always with its dispatcher. Null if T3 Code cannot tell now what they do. */
+export function agentsNow(app: App, chatId: string, dispatcherId: string | null, time: Date): T3Agent[] | null {
+  if (app.agentWatch.isOff) return null
   try {
-    return app.t3db.readAgents(message.target!, agentsSince(time))
+    return app.t3db.readAgents(chatId, agentsSince(time), dispatcherId)
   } catch (error) {
     if (!(error instanceof SchemaError)) throw error
     turnOffWatch(app, error)
@@ -840,6 +990,10 @@ function stallsOf(app: App, messageId: number): StallRow[] {
 /** Without its rows a later check can find the same stall again. */
 function cancelStallMessage(app: App, id: number): void {
   app.db.run('DELETE FROM agent_stalls WHERE message_id = ?', id)
+  cancelMessage(app, id)
+}
+
+function cancelMessage(app: App, id: number): void {
   app.db.run(
     "UPDATE messages SET state = 'cancelled', error = NULL, waits_for_input = 0, updated_at = ? WHERE id = ?",
     now(),
@@ -878,11 +1032,32 @@ async function settleSend(app: App, message: MessageRow, error: string, urgent: 
   }
   save(app, message, (current) => {
     if (arrived) finishSend(app, current, urgent)
-    else if (current.news === 'stalls') postpone(app, current, arrived === null ? UNCERTAIN : error)
+    else if (arrived === false && wasSentToGoneDispatcher(app, current)) takeBack(app, current)
+    else if (UNTIL_ARRIVAL.includes(current.news)) postpone(app, current, arrived === null ? UNCERTAIN : error)
     else if (arrived === null) finish(app, current, 'uncertain', UNCERTAIN)
     else if (current.attempts >= MAX_ATTEMPTS || isLastSend(app, current)) finish(app, current, 'failed', error)
     else postpone(app, current, error)
   })
+}
+
+/** The message did not arrive in a dispatcher that is gone, and it waits for another thread or goes to one. */
+function wasSentToGoneDispatcher(app: App, message: MessageRow): boolean {
+  const threadId = message.thread_id!
+  if (!isDispatcher(app, threadId) || app.t3db.chatState(threadId) !== 'gone') return false
+  return message.target !== threadId || isLost(app, message)
+}
+
+/** The send does not count, so that the loss of a dispatcher never uses up the last one. */
+function takeBack(app: App, message: MessageRow): void {
+  app.db.run(
+    `UPDATE messages SET state = 'pending', attempts = attempts - 1, waits_for_input = 0, error = NULL,
+       next_try_at = :time, updated_at = :time WHERE id = :id`,
+    { time: now(), id: message.id },
+  )
+  if (message.news === 'starts') countSend(app, message.id, -1)
+  dropStaleItems(app, message.id)
+  reportChange(app, message)
+  app.log('info', 'message.taken-back', { id: message.id })
 }
 
 function isLastSend(app: App, message: MessageRow): boolean {
@@ -902,6 +1077,13 @@ function save(app: App, message: MessageRow, write: (current: MessageRow) => voi
     if (current?.state === message.state) write(current)
   })
   return null
+}
+
+/** Saves why a message waits, except if its dispatcher was lost in the meantime. Then this is the reason. */
+function saveWait(app: App, message: MessageRow, write: (current: MessageRow) => void): null {
+  return save(app, message, (current) => {
+    if (!isLost(app, current)) write(current)
+  })
 }
 
 /** The next try first looks whether the message arrived, so this is also safe after a send. */
@@ -924,7 +1106,7 @@ function waitForInput(app: App, message: MessageRow): void {
   app.log('info', 'message.waits-for-input', { id: message.id })
 }
 
-/** A message with started tickets or stalls waits. This is no failure. */
+/** A message with started tickets, stalls or a loss waits. This is no failure. */
 function holdBack(app: App, message: MessageRow, reason: string | null): void {
   app.db.run(
     'UPDATE messages SET waits_for_input = 0, next_try_at = ?, error = ?, updated_at = ? WHERE id = ?',
@@ -952,7 +1134,9 @@ function postpone(app: App, message: MessageRow, error: string): void {
     message.id,
   )
   dropStaleItems(app, message.id)
-  if (failures === FAILURES_BEFORE_NOTIFICATION && message.news !== 'stalls') notifyUser(app, message.id)
+  if (failures === FAILURES_BEFORE_NOTIFICATION && !UNTIL_ARRIVAL.includes(message.news)) {
+    notifyUser(app, message.id)
+  }
   reportChange(app, message)
   app.log('info', 'message.pending', { id: message.id, kind: message.kind, error })
 }
@@ -1043,25 +1227,40 @@ function itemsOf(app: App, messageId: number): ItemRow[] {
   )
 }
 
+/** Null if it is neither a chat nor a dispatcher. */
+function receiverOf(app: App, message: MessageRow): Receiver | null {
+  if (message.to_dispatcher) return 'dispatcher'
+  return message.kind === 'board' || isOrchestratorChat(app, message.target!) ? 'chat' : null
+}
+
 /** A question can be about another project than the one of the chat. */
 function isOrchestratorChat(app: App, threadId: string): boolean {
   return app.db.get('SELECT 1 FROM projects WHERE hidden = 0 AND orchestrator_thread_id = ?', threadId) !== undefined
 }
 
 function textOf(app: App, message: MessageRow): string {
+  const receiver = receiverOf(app, message)
+  const label = projectLabel(app, message.project_id)
   if (message.question_number !== null) {
     const question = questionByNumber(app, message.question_number)
     const answer = answerOf(question)!
+    const asker = isOrchestratorChat(app, question.thread_id) ? 'chat' : 'dispatcher'
     return answerMessage(
       app.command,
       `Q-${question.number}`,
       question.question,
       { text: answer.text, ownWords: answer.option === null },
-      isOrchestratorChat(app, message.target!),
+      question.thread_id === message.target ? null : asker,
+      receiver,
       message.ref,
     )
   }
-  if (message.news === 'stalls') return stallMessage(app.command, stallsOf(app, message.id), Date.now(), message.ref)
+  if (message.news === 'stalls') {
+    const dispatcherId = message.to_dispatcher ? message.target : null
+    return stallMessage(app.command, stallsOf(app, message.id), Date.now(), message.ref, dispatcherId)
+  }
+  if (message.news === 'notes') return noteMessage(label, message.body!, message.ref)
+  if (message.news === 'loss') return textOfLoss(app, message, label)
   const items = itemsOf(app, message.id)
   const starts = new Map(startsOfMessage(app, message.id).map((start) => [start.ticket_id, start]))
   const startOf = (ticketId: number): TicketStart | null => {
@@ -1098,5 +1297,11 @@ function textOf(app: App, message: MessageRow): string {
         paths: mediaOf(app, 'comment_id', item.comment_id!).map((file) => mediaPath(app, file)),
       })),
   }
-  return boardMessage(app.command, projectLabel(app, message.project_id), news, message.ref)
+  return boardMessage(app.command, label, news, message.ref, receiver ?? 'chat')
+}
+
+function textOfLoss(app: App, message: MessageRow, label: string): string {
+  const { thread_id: id, lost_reason: reason, lost_since: since } = lossOfMessage(app, message)!
+  const loss = { reason: reason!, since, thread: threadRef(app, id).link ?? id }
+  return lossMessage(app.command, label, loss, Date.now(), message.ref)
 }

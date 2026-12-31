@@ -3,8 +3,9 @@ import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { COMMANDS } from '../src/cli/commands.ts'
-import type { AgentList, DocSummary, Project, Question, SearchHit, StandingDetail, StandingSummary, TicketDetail } from '../src/shared/types.ts'
+import type { AgentList, DispatcherInfo, DocSummary, Project, Question, SearchHit, StandingDetail, StandingSummary, TicketDetail } from '../src/shared/types.ts'
 import { runCli, type CliResult } from './cli-runner.ts'
+import { addDispatcherThread, DISPATCHER } from './dispatcher-app.ts'
 import { minutesAgo } from './fake-agents.ts'
 import { GitRepo } from './git-repo.ts'
 import { Board, DEMO, temporaryFolder, waitFor } from './harness.ts'
@@ -81,6 +82,7 @@ test('each command prints its object with --json', async (t) => {
     [['projects'], (projects) => projects.map((project: Project) => project.prefix), ['DEMO', 'GP']],
     [['orchestrator'], (info) => [info.orchestrator, info.isThisThread], [null, false]],
     [['orchestrator', 'register'], (info) => [info.orchestrator.id, info.isThisThread], [THREAD, true]],
+    [['dispatcher'], (info) => [info.project.dispatcher, info.isThisThread], [null, false]],
     [['question', 'ask', 'Ok?', '--option', 'Yes', '--option', 'No'], (question) => question.key, 'Q-1'],
     [['question', 'list'], (questions) => questions.map((question: Question) => question.status), ['open']],
     [['question', 'show', 'Q-1'], (question) => question.options, ['Yes', 'No']],
@@ -109,6 +111,15 @@ test('each command prints its object with --json', async (t) => {
   }
   const nameOf = ([first, second]: string[]) => (COMMANDS[`${first} ${second}`] ? `${first} ${second}` : first!)
 
+  // The caller is another thread.
+  addDispatcherThread(board.t3, DISPATCHER, THREAD)
+  const registered = await json<DispatcherInfo>(['dispatcher', 'register', '--thread', DISPATCHER])
+  assert.deepEqual([registered.project.dispatcher!.id, registered.isThisThread], [DISPATCHER, true])
+  const sent = await json<DispatcherInfo>(['dispatcher', 'send', 'Hello'])
+  assert.deepEqual(sent.messages.map(({ body }) => body), ['Hello'])
+  assert.equal((await json<DispatcherInfo>(['dispatcher', 'remove'])).project.dispatcher, null)
+  const ofDispatcher = ['dispatcher register', 'dispatcher send', 'dispatcher remove']
+
   // These need a start by the user.
   writeFileSync(file, 'true')
   await json(['standing', 'create', 'Watch', '--instructions', 'Do it.', '--check', file])
@@ -121,7 +132,7 @@ test('each command prints its object with --json', async (t) => {
     assert.deepEqual([task.key, task.state, task.pausedBy, task.content.name], ['S-2', state, pausedBy, 'Watch'], action)
     started.push(`standing ${action}`)
   }
-  const tested = ['create', ...started, ...checks.map(([args]) => nameOf(args))]
+  const tested = ['create', ...started, ...ofDispatcher, ...checks.map(([args]) => nameOf(args))]
   assert.deepEqual(tested.sort(), Object.keys(COMMANDS).sort())
 })
 
@@ -208,6 +219,7 @@ test('agents: text and JSON for each state', async (t) => {
     threadId: 'a-running',
     title: 'Fix the login',
     parent: null,
+    isDispatcher: false,
     model: 'demo-model',
     state: 'running',
     waitsFor: null,
