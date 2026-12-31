@@ -403,6 +403,27 @@ export const MIGRATIONS = [
   ALTER TABLE tickets ADD COLUMN draft_id TEXT;
   CREATE INDEX tickets_draft ON tickets(draft_id) WHERE draft_id IS NOT NULL;
   `,
+  `
+  -- A dispatcher can also hand over. SQLite cannot change the check of a column.
+  CREATE TABLE new_dispatchers (
+    thread_id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id),
+    -- The threads between the orchestrator chat and the dispatcher.
+    buffers_json TEXT NOT NULL,
+    registered_at TEXT NOT NULL,
+    lost_reason TEXT CHECK (lost_reason IN ('gone', 'failed', 'stalled', 'handed_over')),
+    lost_since TEXT,
+    lost_run_id TEXT,
+    -- The message to the chat about this loss.
+    alert_id INTEGER REFERENCES messages(id) ON DELETE SET NULL
+  );
+  INSERT INTO new_dispatchers (thread_id, project_id, buffers_json, registered_at, lost_reason, lost_since, lost_run_id, alert_id)
+    SELECT thread_id, project_id, buffers_json, registered_at, lost_reason, lost_since, lost_run_id, alert_id FROM dispatchers;
+  DROP TABLE dispatchers;
+  ALTER TABLE new_dispatchers RENAME TO dispatchers;
+  -- A note of the dispatcher before, not of the orchestrator chat.
+  ALTER TABLE messages ADD COLUMN from_dispatcher INTEGER NOT NULL DEFAULT 0 CHECK (from_dispatcher IN (0, 1));
+  `,
 ]
 
 export async function openDatabase(home: string, migrations: string[] = MIGRATIONS): Promise<Db> {

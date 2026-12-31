@@ -55,6 +55,10 @@ export interface Config {
   maxUploadMB: number
   /** Only for tests: a delegated thread can be the orchestrator chat. */
   allowChildOrchestrator: boolean
+  /** With offer the board asks each orchestrator chat that never had a dispatcher to set one up. */
+  dispatcher: 'off' | 'offer'
+  /** Size of the context at which the board asks a dispatcher to hand over. */
+  dispatcherMaxTokens: number
   /** Asked before a due ticket goes out. One answer means that the Mac is online. Empty: always online. */
   connectionChecks: string[]
   /** For new standing tasks. A version keeps the values that it got. */
@@ -157,6 +161,10 @@ function boolean(value: unknown): boolean {
   return typeof value === 'boolean' ? value : fail('must be true or false')
 }
 
+function offer(value: unknown): Config['dispatcher'] {
+  return value === 'off' || value === 'offer' ? value : fail('must be "off" or "offer"')
+}
+
 function timing(value: unknown): Timing {
   if (!isRecord(value)) fail('must be an object')
   const result = { ...DEFAULT_TIMING }
@@ -178,6 +186,9 @@ const READERS: { [K in keyof Config]: Reader<Config[K]> } = {
   macPreferences: path,
   maxUploadMB: integer(1, 1_000_000),
   allowChildOrchestrator: boolean,
+  dispatcher: offer,
+  // A fresh dispatcher can have 75000 after one small ticket. A smaller limit would replace each one at once.
+  dispatcherMaxTokens: integer(80_000, 10_000_000),
   connectionChecks: webUrls,
   workerCommand: command,
   workerModel: text,
@@ -197,6 +208,8 @@ export const DEFAULT_CONFIG = {
   macPreferences: '~/Library/Preferences/.GlobalPreferences.plist',
   maxUploadMB: 4096,
   allowChildOrchestrator: false,
+  dispatcher: 'off',
+  dispatcherMaxTokens: 100_000,
   connectionChecks: ['http://captive.apple.com/hotspot-detect.html', 'http://www.gstatic.com/generate_204'],
   workerCommand: [
     ...['claude', '-p', '--safe-mode', '--restricted', '--strict-mcp-config', '--no-session-persistence'],

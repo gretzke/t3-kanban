@@ -14,6 +14,7 @@ If the command does not exist and the user wants the board, follow `INSTALL.md` 
 Find your role first.
 
 - **Orchestrator**: the one chat that the user made the orchestrator of the project. The user did this in the web app of the board, or said it in this chat, or the board started this chat for the project. `kanban orchestrator` marks it with `(this chat)`. It owns the board of the project.
+- **Dispatcher**: a background agent that runs the project in the place of the orchestrator chat. `kanban dispatcher` marks it with `(this thread)`. All rules for the orchestrator are valid for it, except the ones about the chat.
 - **Other chat**: each other top-level chat, also if the project has no orchestrator chat. Do the task of the user. Do not register, do not rename the chat and do not run the board. Create or change a ticket only if the user asks for it.
 - **Child agent**: an agent that got its task from another agent. Read "Child agents" and ignore the rest, unless your brief says otherwise.
 

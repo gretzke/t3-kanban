@@ -17,6 +17,7 @@ import {
   type Doc,
   type DocSummary,
   type EditStandingBody,
+  type HandOverInfo,
   type LookupBody,
   type LookupResult,
   type OrchestratorInfo,
@@ -483,17 +484,21 @@ export const COMMANDS: Record<string, Command> = {
       return dispatcherOutput(await client.send('DELETE', '/agent/dispatcher'))
     },
   },
+  'dispatcher hand-over': {
+    usage: 'dispatcher hand-over',
+    args: [0, 0],
+    async run({ client }) {
+      const info = await client.send<HandOverInfo>('POST', '/agent/dispatcher/hand-over')
+      return { json: info, text: info.instructions }
+    },
+  },
   'dispatcher send': {
     usage: 'dispatcher send TEXT|-',
     args: [1, 1],
     async run({ client, args }) {
       const body = { body: await textOrInput(args[0]) }
       const info = await client.send<DispatcherInfo>('POST', '/agent/dispatcher/messages', body)
-      const isGone = info.project.dispatcher?.lost?.reason === 'gone'
-      const text = isGone
-        ? 'The dispatcher is archived or deleted. The board keeps the message for the next one.'
-        : 'The board sends it to the dispatcher.'
-      return { json: info, text }
+      return { json: info, text: noteText(info) }
     },
   },
   'question ask': {
@@ -632,6 +637,18 @@ export const COMMANDS: Record<string, Command> = {
 
 function dispatcherOutput(info: DispatcherInfo): Output {
   return { json: info, text: dispatcherText(info) }
+}
+
+function noteText({ project, handedOverAt }: DispatcherInfo): string {
+  if (handedOverAt !== null) return 'The dispatcher handed over. The board keeps the message for the next one.'
+  if (!project.dispatcher) {
+    return project.orchestrator
+      ? 'The board sends it to the orchestrator chat.'
+      : `${project.label} has no orchestrator chat. The board keeps the message for the next one.`
+  }
+  return project.dispatcher.lost?.reason === 'gone'
+    ? 'The dispatcher is archived or deleted. The board keeps the message for the next one.'
+    : 'The board sends it to the dispatcher.'
 }
 
 function standingOutput(task: StandingDetail): Output {
