@@ -125,6 +125,7 @@ test('the context and the open work of one thread', (t) => {
   assert.equal(db.contextOfThread('agent'), null)
   assert.equal(db.contextOfThread('unknown'), null)
   const idle = { hasBackgroundTask: false, hasQueuedRun: false }
+  assert.equal(db.openWorkOf('unknown'), null)
   assert.deepEqual(db.openWorkOf('agent'), idle)
   agents.addTurn('agent', { usedTokens: 120_000, maxTokens: 1_000_000 })
   agents.addTurn('agent', { usedTokens: 40_000, maxTokens: 200_000 })

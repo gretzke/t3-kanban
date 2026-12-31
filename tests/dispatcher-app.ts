@@ -124,9 +124,9 @@ export class DispatcherApp {
   }
 
   /** A question of the thread that the user answers now. */
-  answeredQuestion(threadId: string, question: string): string {
+  answeredQuestion(threadId: string, question: string, ticketKey: string | null = null): string {
     const { app } = this.world
-    const fields = { question, options: ['Red', 'Blue'], context: '', recommended: null, ticketKey: null, blocking: false, mediaIds: [] }
+    const fields = { question, options: ['Red', 'Blue'], context: '', recommended: null, ticketKey, blocking: false, mediaIds: [] }
     const { key } = askQuestion(app, agent(threadId), projectById(app, DEMO), fields)
     answerQuestion(app, { type: 'human' }, key, { option: 0 })
     return key

@@ -182,7 +182,8 @@ export function saveLoss(app: App, threadId: string, loss: Loss): void {
     )
   }
   reportLoss(app)
-  app.log('warn', 'dispatcher.lost', { thread: threadId, reason: loss.reason })
+  if (loss.reason === 'handed_over') app.log('info', 'dispatcher.handed-over', { thread: threadId })
+  else app.log('warn', 'dispatcher.lost', { thread: threadId, reason: loss.reason })
 }
 
 /** The caller also calls makeBoardMessagesDue. */

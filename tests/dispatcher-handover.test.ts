@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { localTime } from '../src/shared/time.ts'
+import { deliveryOfQuestion, retryDelivery } from '../src/server/outbox.ts'
+import { saveOrchestrator } from '../src/server/orchestrator.ts'
 import type { HandOverInfo } from '../src/shared/types.ts'
 import { runCli } from './cli-runner.ts'
 import {
@@ -16,8 +18,8 @@ import {
   replaceDispatcher,
 } from './dispatcher-app.ts'
 import { minutesAgo } from './fake-agents.ts'
-import { type Board, CHAT, DEMO, errorOf, waitFor, type Response } from './harness.ts'
-import { MINUTE } from './schedule-app.ts'
+import { type Board, CHAT, DEMO, errorOf, GARDEN, waitFor, type Response } from './harness.ts'
+import { MINUTE, until } from './schedule-app.ts'
 import { hideT3 } from './watch-board.ts'
 
 /** A dispatcher with a large context ends its work, and the board keeps the messages until the next one registers. */
@@ -76,6 +78,17 @@ for (const [name, usage, line] of [
   })
 }
 
+test('the limit comes from the config', async (t) => {
+  const app = await DispatcherApp.open(t)
+  app.world.app.config.dispatcherMaxTokens = 200_000
+  for (const [usedTokens, line] of [[199_999, LAST_LINE], [200_000, full('200k')]] as const) {
+    app.t3.agents.addTurn(DISPATCHER, { usedTokens, maxTokens: 1_000_000 })
+    app.world.create('Fix the login')
+    await app.world.deliver()
+    assert.equal(app.messages().at(-1)!.split('\n').at(-2), line)
+  }
+})
+
 test('a chat with a large context does not hear of a handover', async (t) => {
   const app = await DispatcherApp.open(t)
   app.remove()
@@ -108,7 +121,9 @@ test('only the present dispatcher can hand over, and a second time changes nothi
   // Also with an agent that works again.
   board.t3.agents.addRunning({ id: 'late', parent: 'second' }, minutesAgo(1))
   await sleep(20)
+  const bringBackAgain = hideT3(board)
   const again = read(await handOverRaw(board, 'second'))
+  bringBackAgain()
   assert.deepEqual([again.instructions, again.handedOverAt], [first.instructions, first.handedOverAt])
   await board.agent(CHAT, 'DELETE', '/agent/dispatcher')
   assert.deepEqual(refusal(await handOverRaw(board, 'second')), [403, 'Only the dispatcher of Demo can hand over.'])
@@ -147,6 +162,17 @@ test('a dispatcher whose agents work or wait cannot hand over', async (t) => {
   await refused('"Builds"')
   agents.setTasks('builds', [], minutesAgo(3))
 
+  // After a week a limit can still end, but T3 Code can have forgotten to close an old task.
+  const days = (count: number) => minutesAgo(count * 24 * 60)
+  agents.add({ id: 'week', parent: 'second', title: 'Weekly limit' })
+  const week = agents.addRun('week', { status: 'failed', startedAt: days(6.1), completedAt: days(6) })
+  agents.setTasks('week', ['build'], days(6))
+  agents.setLimit('week', week, days(-1))
+  await refused('"Weekly limit"')
+  agents.setLimit('week', week, minutesAgo(1))
+  agents.add({ id: 'ended', parent: 'week', title: 'Ended' })
+  agents.addRun('ended', { status: 'completed', startedAt: days(5.1), completedAt: days(5) })
+
   const request = agents.addRequest('builds')
   await refused('"Builds"')
   agents.closeRequest(request)
@@ -176,6 +202,18 @@ test('a dispatcher cannot hand over while a message is on its way, except if onl
   bringBack()
   assert.equal((await handOverRaw(board)).status, 200)
   assert.equal((await board.ticket(key)).delivery!.state, 'uncertain')
+})
+
+test('a message on its way to another thread does not refuse the handover', async (t) => {
+  const board = await dispatcherBoard(t)
+  board.t3.addThread({ id: 'worker', projectId: DEMO, title: 'Worker' })
+  const { key } = await board.agent<{ key: string }>('worker', 'POST', '/agent/questions', { question: 'Which color?', options: ['Red', 'Blue'] })
+  board.t3.behave({ send: { isHeld: true }, turn: { status: 'completed' } })
+  await board.web('POST', `/api/questions/${key}/answer`, { option: 0 })
+  await waitFor('send', () => board.t3.calls('send').length === 1)
+  assert.equal((await handOverRaw(board)).status, 200)
+  board.t3.behave({ turn: { status: 'completed' } })
+  await board.messages(1, 'worker')
 })
 
 test('a comment that T3 Code puts into the queue of a busy dispatcher arrives once before the handover', async (t) => {
@@ -315,6 +353,95 @@ Reference: REF`,
   })
 }
 
+test('the chat hears of a handover also if the board cannot read the last turn of the dispatcher', async (t) => {
+  const app = await DispatcherApp.open(t)
+  app.handOver()
+  app.t3.agents.run('DELETE FROM orchestration_v2_projection_threads WHERE thread_id = ?', DISPATCHER)
+  assert.equal(app.world.app.t3db.lastTurn(DISPATCHER), null)
+  await app.pass(9)
+  assert.deepEqual(app.messages(CHAT), [])
+  await app.pass(15)
+  assert.equal(app.messages(CHAT).length, 1)
+  assert.match(app.messages(CHAT)[0]!, HANDED_OVER)
+  const events = app.world.logs.filter(({ event }) => event.startsWith('dispatcher.') && event !== 'dispatcher.changed')
+  assert.deepEqual(events, [{ event: 'dispatcher.handed-over', fields: { thread: DISPATCHER } }])
+})
+
+test('an old error and its retry are not shown while a message waits only for the next dispatcher', async (t) => {
+  const app = await DispatcherApp.open(t)
+  const { world } = app
+  app.t3.behave({ send: { fail: 'before' }, turn: { status: 'completed' } })
+  const key = world.create('Waits')
+  await world.deliver()
+  const { id, error } = app.delivery(key)
+  assert.notEqual(error, null)
+  app.t3.behave({ turn: { status: 'completed' } })
+  app.handOver()
+  assert.deepEqual(app.delivery(key), { id, state: 'pending', reason: null, error: null })
+  assert.throws(() => retryDelivery(world.app, { type: 'human' }, id), /there is nothing to try again/)
+  assert.equal(world.app.db.get<{ error: string }>('SELECT error FROM messages')!.error, error)
+  await app.pass(10)
+  assert.deepEqual(app.delivery(key), { id, state: 'pending', reason: 'no_dispatcher', error })
+})
+
+const bodiesOf = (texts: string[]) => texts.map((text) => text.split('\n\n')[1])
+
+for (const [change, chat] of [['the dispatcher is removed', CHAT], ['the chat changes', 'new-chat']] as const) {
+  for (const isDuring of [true, false]) {
+    test(`${change} ${isDuring ? 'during' : 'after'} a handover: the chat gets what waits, except for the notes of the chat`, async (t) => {
+      const app = await DispatcherApp.open(t)
+      const { world } = app
+      app.handOver()
+      if (!isDuring) app.register('second', false)
+      app.note('From the chat')
+      app.note('From the one before', DISPATCHER)
+      const question = app.answeredQuestion(DISPATCHER, 'Which color?')
+      // After the handover the change comes before the first send.
+      if (isDuring) await app.pass(1)
+      assert.deepEqual(['second', DISPATCHER, CHAT].map((id) => app.messages(id)), [[], [], []])
+
+      if (chat === CHAT) app.remove()
+      else world.registerChat(chat)
+      assert.throws(() => app.note('Nobody', chat), /Demo has no dispatcher\./)
+      app.note('Later', DISPATCHER)
+      await app.pass(3)
+      const texts = app.messages(chat)
+      assert.equal(texts.length, 3)
+      assert.ok(texts.some((text) => text.includes(`question ${question} on`) && text.includes('An earlier dispatcher asked this question.')))
+      const notes = texts.filter((text) => !text.includes('question'))
+      assert.deepEqual(bodiesOf(notes), ['From the one before', 'Later'])
+      assert.equal(
+        notes[0]!.replace(/kb-[0-9a-f]{12}$/, 'REF'),
+        `Message from an earlier dispatcher of Demo, which handed over.\n\nFrom the one before\n\n${CHAT_LINE}\nReference: REF`,
+      )
+      assert.deepEqual([app.messages(), app.messages('second')], [[], []])
+
+      app.register('third', false)
+      await app.pass(1)
+      assert.deepEqual(bodiesOf(app.messages('third')), ['From the chat'])
+      assert.equal(app.messages(chat).length, 3)
+      assert.deepEqual(world.notifications().filter(({ isRead }) => !isRead), [])
+    })
+  }
+}
+
+test('without a chat the notes and the answers of a dispatcher that handed over wait for the next chat', async (t) => {
+  const app = await DispatcherApp.open(t)
+  const { app: server } = app.world
+  app.handOver()
+  server.db.tx(() => saveOrchestrator(server, DEMO, null))
+  app.note('From the one before', DISPATCHER)
+  const question = app.answeredQuestion(DISPATCHER, 'Which color?')
+  await app.pass(2)
+  assert.deepEqual(app.messages(), [])
+  const { state, reason } = deliveryOfQuestion(server, Number(question.slice(2)))!
+  assert.deepEqual({ state, reason }, { state: 'pending', reason: 'no_orchestrator' })
+  app.world.registerChat('new-chat')
+  await app.pass(2)
+  assert.equal(app.messages('new-chat').length, 2)
+  assert.deepEqual([app.messages(), app.messages(CHAT)], [[], []])
+})
+
 test('the board state changes at the moment when the chat hears of the handover', async (t) => {
   const board = await dispatcherBoard(t, { agentCheckMs: 100, dispatcherLostMs: 1000 })
   assert.equal((await handOverRaw(board)).status, 200)
@@ -369,7 +496,6 @@ Reference: REF`,
   assert.deepEqual(messages.map(({ body }) => body), ['From the chat', 'Last'])
   assert.throws(() => app.note('No', DISPATCHER), forbidden)
   app.remove()
-  assert.throws(() => app.note('Nobody', 'second'), /Demo has no dispatcher\./)
   // One that registers again is no earlier one any more.
   app.register('second')
   assert.throws(() => app.note('No', 'second'), forbidden)
@@ -394,6 +520,14 @@ test('the texts of the command during a handover', async (t) => {
   await registerSecond(board)
   await board.messages(2, 'second')
   assert.equal(await run(['dispatcher', 'send', 'Again'], DISPATCHER), 'The board sends it to the dispatcher.')
+  await run(['dispatcher', 'remove'])
+  assert.equal(await run(['dispatcher', 'send', 'For the chat'], DISPATCHER), 'The board sends it to the orchestrator chat.')
+  assert.match(await run(['dispatcher', 'send', 'From the chat']), /Demo has no dispatcher\./)
+  await board.web('PUT', `/api/projects/${DEMO}/orchestrator`, { threadId: null })
+  assert.equal(
+    await run(['dispatcher', 'send', 'For the next chat'], DISPATCHER),
+    'Demo has no orchestrator chat. The board keeps the message for the next one.',
+  )
 })
 
 /* The offer. */
@@ -465,6 +599,20 @@ test('a project that has or had a dispatcher gets no offer', async (t) => {
   // The loss, the ticket and the answer.
   assert.deepEqual(offers(app.messages(CHAT)), [false, false, false])
 })
+
+for (const withDispatcher of [DEMO, GARDEN]) {
+  test(`the offer in an answer about another project counts for the chat, with a former dispatcher of ${withDispatcher}`, async (t) => {
+    const app = await offerApp(t)
+    const { app: server } = app.world
+    server.db.run("INSERT INTO dispatchers (thread_id, project_id, buffers_json, registered_at) VALUES ('old', ?, '[]', '')", withDispatcher)
+    const ticketKey = app.world.create('Seeds', { projectId: GARDEN, status: 'backlog' })
+    app.answeredQuestion(CHAT, 'Which color?', ticketKey)
+    const saved = () => server.db.get<{ state: string; project_id: string }>('SELECT state, project_id FROM messages')!
+    await until('the answer', () => saved().state === 'sent')
+    assert.equal(saved().project_id, GARDEN)
+    assert.deepEqual(offers(app.messages(CHAT)), [withDispatcher === GARDEN])
+  })
+}
 
 test('the first message of a new chat has no offer, the next one has it', async (t) => {
   const app = await offerApp(t)

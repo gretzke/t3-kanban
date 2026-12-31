@@ -141,7 +141,8 @@ export function sendNote(app: App, actor: Actor, project: ProjectRow, body: stri
     if (isFromDispatcher && !hasHandedOver(app, project.id, threadId)) {
       throw forbidden(`Only the orchestrator chat of ${label} can send a message to the dispatcher.`)
     }
-    if (registered === null) throw conflict(`${label} has no dispatcher.`)
+    // The note of a dispatcher that handed over then goes to the chat.
+    if (registered === null && !isFromDispatcher) throw conflict(`${label} has no dispatcher.`)
     addNote(app, project.id, body, isFromDispatcher)
     // The change event wakes the outbox.
     app.db.changed('projects')

@@ -259,16 +259,17 @@ export class T3Db {
   contextOfThread(threadId: string): T3Agent['context'] {
     return this.#useThreads((database) => {
       const id = providerThreadOf(database, threadId)
-      const turn = id === null ? undefined : database.prepare(PROVIDER_QUERIES.lastTurn).get(id)
+      const turn = !id ? undefined : database.prepare(PROVIDER_QUERIES.lastTurn).get(id)
       return turn ? contextOf(turn as Row) : null
     }, PROVIDER_QUERIES)
   }
 
-  /** What still keeps a thread itself from its end, without the agents below it. Null if it cannot be read. */
+  /** What still keeps a thread itself from its end, without the agents below it. Null if it cannot be read or is not there. */
   openWorkOf(threadId: string): { hasBackgroundTask: boolean; hasQueuedRun: boolean } | null {
     return this.#useThreads(
       (database) => {
         const id = providerThreadOf(database, threadId)
+        if (id === undefined) return null
         const provider = id === null ? undefined : database.prepare(PROVIDER_QUERIES.thread).get(id)
         return {
           hasBackgroundTask: provider !== undefined && hasTasks(provider as Row),
@@ -320,9 +321,9 @@ export class T3Db {
   }
 }
 
-function providerThreadOf(database: DatabaseSync, threadId: string): string | null {
-  const row = database.prepare(PROVIDER_QUERIES.current).get(threadId) as { id: string | null } | undefined
-  return row?.id ?? null
+/** Undefined if the thread is not in the database, null if it has no provider yet. */
+function providerThreadOf(database: DatabaseSync, threadId: string): string | null | undefined {
+  return (database.prepare(PROVIDER_QUERIES.current).get(threadId) as { id: string | null } | undefined)?.id
 }
 
 /** T3 Code continues a turn itself after a restart and after a usage limit. */

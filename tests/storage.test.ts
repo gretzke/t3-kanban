@@ -142,7 +142,7 @@ test('wrong values in config.json', (t) => {
     ['{"allowChildOrchestrator":"yes"}', /"allowChildOrchestrator" must be true or false/],
     ['{"dispatcher":true}', /"dispatcher" must be "off" or "offer"/],
     ['{"dispatcher":"on"}', /"dispatcher" must be "off" or "offer"/],
-    ['{"dispatcherMaxTokens":49999}', /"dispatcherMaxTokens" must be a whole number from 50000 to 10000000/],
+    ['{"dispatcherMaxTokens":79999}', /"dispatcherMaxTokens" must be a whole number from 80000 to 10000000/],
     ['{"dispatcherMaxTokens":10000001}', /"dispatcherMaxTokens" must be a whole number/],
     ['{"timing":{"nope":1}}', /"timing" has an unknown interval "nope"/],
   ]

@@ -179,7 +179,7 @@ function minutesSince(since: string, time: number): string {
   return `${Math.floor((time - Date.parse(since)) / 60_000)} min`
 }
 
-/** A note of the orchestrator chat to its dispatcher, or of the dispatcher before to the present one. */
+/** A note of the orchestrator chat to its dispatcher, or of one that handed over to the present one or to the chat. */
 export function noteMessage(
   cmd: string,
   projectLabel: string,
@@ -187,10 +187,12 @@ export function noteMessage(
   ref: string,
   end: End,
 ): string {
-  const first = note.fromDispatcher
-    ? 'Message from the dispatcher before you, which handed over.'
-    : `Message from the orchestrator chat of ${projectLabel}, for you as the dispatcher. The chat talks with the user.`
-  return `${first}
+  const ofDispatcher =
+    end.receiver === 'chat'
+      ? `Message from an earlier dispatcher of ${projectLabel}, which handed over.`
+      : 'Message from the dispatcher before you, which handed over.'
+  const ofChat = `Message from the orchestrator chat of ${projectLabel}, for you as the dispatcher. The chat talks with the user.`
+  return `${note.fromDispatcher ? ofDispatcher : ofChat}
 
 ${note.body}
 

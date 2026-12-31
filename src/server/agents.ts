@@ -20,6 +20,8 @@ import { agentsSince } from './t3-db.ts'
 
 const MAX_TITLE = 100
 const MAX_ENDED = 10
+/** Longer than the longest usage limit, which is one week. */
+const LIMIT_MS = 8 * 24 * 3_600_000
 const KEPT_STALLS_MS = 30 * 24 * 3_600_000
 
 /** Without all, only the agents that matter now and the last ended ones of the chat and of its dispatchers. */
@@ -60,8 +62,13 @@ function readableAgents(app: App, rootId: string, endedSince: string, keptId: st
 
 /** The titles of all agents below a thread that still work or will work again. Null if T3 Code cannot be read. */
 export function busyAgentsBelow(app: App, threadId: string, time: Date): string[] | null {
-  const agents = readableAgents(app, threadId, agentsSince(time), null)
-  return agents && agents.filter((agent) => isBusy(agent, time.getTime())).map(({ title }) => cutToLine(title, MAX_TITLE))
+  const agents = readableAgents(app, threadId, new Date(time.getTime() - LIMIT_MS).toISOString(), null)
+  const recent = readableAgents(app, threadId, agentsSince(time), null)
+  if (!agents || !recent) return null
+  const busy = new Set(recent.filter((agent) => isBusy(agent, time.getTime())).map((agent) => agent.threadId))
+  return agents
+    .filter((agent) => busy.has(agent.threadId) || waitsForLimit(agent, time.getTime()))
+    .map(({ title }) => cutToLine(title, MAX_TITLE))
 }
 
 /** It works now, or it waits for something that starts it again. */
@@ -102,9 +109,13 @@ function toAgent(agent: T3Agent, tree: DispatcherTree, time: number): Agent | nu
   }
 }
 
+function waitsForLimit({ limitResetAt }: T3Agent, time: number): boolean {
+  return limitResetAt !== null && Date.parse(limitResetAt) > time
+}
+
 function reasonToWait(agent: T3Agent, time: number): Agent['waitsFor'] {
   if (agent.hasRequest || agent.run.status === 'waiting') return 'user'
-  if (agent.limitResetAt !== null && Date.parse(agent.limitResetAt) > time) return 'limit'
+  if (waitsForLimit(agent, time)) return 'limit'
   if (ACTIVE_STATUSES.includes(agent.run.status)) return null
   if (agent.isRecent && agent.hasBackgroundTask) return 'background'
   return agent.isActiveBelow ? 'agents' : null
@@ -153,7 +164,10 @@ function watchedProjects(app: App): WatchedProject[] {
 /** Also without the agents, if the watch for stalls is off. */
 function checkDispatcher(app: App, project: WatchedProject, agents: T3Agent[] | null, time: number): void {
   const dispatcher = project.dispatcher === null ? undefined : currentDispatcher(app, project.dispatcher)
-  const turn = dispatcher && app.t3db.lastTurn(dispatcher.thread_id)
+  if (!dispatcher) return
+  // No turn ends a handover, so it does not matter whether the board can read the last one.
+  if (dispatcher.lost_reason === 'handed_over') return app.db.tx(() => tellLoss(app, project, time))
+  const turn = app.t3db.lastTurn(dispatcher.thread_id)
   if (!turn) return
   const agent = agents?.find(({ threadId }) => threadId === dispatcher.thread_id)
   const { awakeSince } = app.agentWatch

@@ -641,7 +641,12 @@ function dispatcherOutput(info: DispatcherInfo): Output {
 
 function noteText({ project, handedOverAt }: DispatcherInfo): string {
   if (handedOverAt !== null) return 'The dispatcher handed over. The board keeps the message for the next one.'
-  return project.dispatcher?.lost?.reason === 'gone'
+  if (!project.dispatcher) {
+    return project.orchestrator
+      ? 'The board sends it to the orchestrator chat.'
+      : `${project.label} has no orchestrator chat. The board keeps the message for the next one.`
+  }
+  return project.dispatcher.lost?.reason === 'gone'
     ? 'The dispatcher is archived or deleted. The board keeps the message for the next one.'
     : 'The board sends it to the dispatcher.'
 }

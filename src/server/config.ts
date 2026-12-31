@@ -187,8 +187,8 @@ const READERS: { [K in keyof Config]: Reader<Config[K]> } = {
   maxUploadMB: integer(1, 1_000_000),
   allowChildOrchestrator: boolean,
   dispatcher: offer,
-  // A new dispatcher needs up to about 30000.
-  dispatcherMaxTokens: integer(50_000, 10_000_000),
+  // A fresh dispatcher can have 75000 after one small ticket. A smaller limit would replace each one at once.
+  dispatcherMaxTokens: integer(80_000, 10_000_000),
   connectionChecks: webUrls,
   workerCommand: command,
   workerModel: text,

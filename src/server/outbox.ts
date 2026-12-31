@@ -87,7 +87,7 @@ interface MessageRow {
   question_number: number | null
   /** Target of the last attempt. */
   thread_id: string | null
-  /** Target of the next attempt. Null if the project has no orchestrator chat, or for a note without a dispatcher. */
+  /** Target of the next attempt. Null if the project has no orchestrator chat, or for a note of the chat without a dispatcher. */
   target: string | null
   /** The target is the dispatcher of a project now. */
   to_dispatcher: number
@@ -125,21 +125,24 @@ interface MessageRow {
 /**
  * An answer goes to the thread that asked. But if that is the chat of a project, or a thread that is or was its
  * dispatcher, it goes to the thread that now gets the messages of this project. The question can be about another one.
- * The chat of a hidden project does not count.
+ * The chat of a hidden project does not count. Without a receiver the answer goes to the thread that asked, except if
+ * that one handed over, because it does no work any more. A note of such a dispatcher can also go to the chat.
  */
 const SELECT_MESSAGE = `SELECT m.*, d.thread_id IS NOT NULL AS to_dispatcher, d.lost_reason AS target_loss,
     d.alert_id AS target_alert
   FROM (SELECT messages.*,
       CASE WHEN question_number IS NOT NULL
           THEN COALESCE(asking.dispatcher_thread_id,
-            CASE WHEN asking.hidden = 0 THEN asking.orchestrator_thread_id END, questions.thread_id)
-        WHEN news = 'notes' THEN p.dispatcher_thread_id
+            CASE WHEN asking.hidden = 0 THEN asking.orchestrator_thread_id END,
+            CASE WHEN asker.lost_reason IS NOT 'handed_over' THEN questions.thread_id END)
+        WHEN news = 'notes' AND from_dispatcher = 0 THEN p.dispatcher_thread_id
         WHEN news = 'loss' THEN p.orchestrator_thread_id
         ELSE COALESCE(p.dispatcher_thread_id, p.orchestrator_thread_id) END AS target,
       EXISTS (SELECT 1 FROM message_items i JOIN tickets t ON t.id = i.ticket_id WHERE i.message_id = messages.id
         AND i.comment_id IS NULL AND t.priority = 'urgent' AND t.archived_at IS NULL) AS is_urgent
     FROM messages JOIN projects p ON p.id = messages.project_id
       LEFT JOIN questions ON questions.number = question_number
+      LEFT JOIN dispatchers asker ON asker.thread_id = questions.thread_id
       LEFT JOIN projects asking ON asking.id = COALESCE(
         (SELECT id FROM projects WHERE hidden = 0 AND orchestrator_thread_id = questions.thread_id),
         (SELECT id FROM projects JOIN dispatchers ON project_id = id WHERE thread_id = questions.thread_id))
@@ -618,13 +621,20 @@ function deliveryWhere(app: App, condition: string, id: number): Delivery | null
 }
 
 function toDelivery(message: MessageRow): Delivery {
-  return { id: message.id, state: message.state, reason: reasonOf(message), error: message.error }
+  const error = waitsForNext(message) ? null : message.error
+  return { id: message.id, state: message.state, reason: reasonOf(message), error }
+}
+
+/** It waits only because the next dispatcher did not register yet. That is no problem, so the board shows none. */
+function waitsForNext(message: MessageRow): boolean {
+  return message.state === 'pending' && isHeldByLoss(message) && !isShown(message.target_loss, message.target_alert)
 }
 
 function reasonOf(message: MessageRow): DeliveryReason | null {
   if (message.state !== 'pending') return null
   if (message.target === null) return 'no_orchestrator'
-  if (isHeldByLoss(message)) return isShown(message.target_loss, message.target_alert) ? 'no_dispatcher' : null
+  if (waitsForNext(message)) return null
+  if (isHeldByLoss(message)) return 'no_dispatcher'
   return message.waits_for_input ? 'thread_input' : null
 }
 
@@ -651,7 +661,8 @@ export function retryDelivery(app: App, actor: Actor, id: number): Delivery {
   requireHuman(actor)
   return app.db.tx(() => {
     const message = requestedMessage(app, id)
-    const isStuck = message.state === 'pending' && (message.error !== null || message.waits_for_input === 1)
+    const hasProblem = message.error !== null || message.waits_for_input === 1
+    const isStuck = message.state === 'pending' && hasProblem && !waitsForNext(message)
     if (!isStuck && message.state !== 'failed' && message.state !== 'uncertain') {
       throw conflict(`The message is ${message.state}, so there is nothing to try again`)
     }
@@ -743,14 +754,14 @@ function openMessages(app: App): MessageRow[] {
 
 /**
  * All waiting answers, all messages with started tickets, stalls or a loss, because one can wait long and holds back
- * no other. Of the messages with tickets and of the notes only the first open one of each project. Only if there is a
- * thread that can get them.
+ * no other. Of the messages with tickets and of the notes only the first open one of each project and receiver. Only if
+ * there is a thread that can get them.
  */
 function nextMessages(open: MessageRow[]): MessageRow[] {
   const first = new Set<string>()
   return open.filter((message) => {
     if (message.news === 'tickets' || message.news === 'notes') {
-      const key = `${message.news} ${message.project_id}`
+      const key = `${message.news} ${message.project_id} ${message.target}`
       if (first.has(key)) return false
       first.add(key)
     }
@@ -915,6 +926,8 @@ function isLossReady(app: App, message: MessageRow): boolean {
     cancelLossMessage(app, message.id)
     return false
   }
+  // Only a registration ends a handover, so its last turn does not matter.
+  if (dispatcher.lost_reason === 'handed_over') return true
   const turn = app.t3db.lastTurn(dispatcher.thread_id)
   if (!turn) {
     holdBack(app, message, UNREADABLE)
