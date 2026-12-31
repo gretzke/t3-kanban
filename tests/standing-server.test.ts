@@ -85,10 +85,10 @@ test('SIGKILL of the server between a result and its save, and after it', async 
   assert.deepEqual([await tickets(), worker.calls.length], [1, 2])
 })
 
-/** While the server is off. Its clock is the real one, so the end moves and not the time. */
-function endIn(board: Board, ms: number): void {
+/** While the server is off. Its clock is the real one, so the times of the task move. */
+function setTime(board: Board, column: 'ends_at' | 'next_check_at', ms: number): void {
   const database = new DatabaseSync(join(board.home, 'kanban.db'))
-  database.prepare('UPDATE standing_tasks SET ends_at = ?').run(new Date(Date.now() + ms).toISOString())
+  database.prepare(`UPDATE standing_tasks SET ${column} = ?`).run(new Date(Date.now() + ms).toISOString())
   database.close()
 }
 
@@ -99,7 +99,7 @@ test('the end passes after a SIGKILL of the server', async (t) => {
   await start()
   await waitFor('the check', async () => (await task()).lastCheckAt !== null)
   await board.kill()
-  endIn(board, 0)
+  setTime(board, 'ends_at', 0)
   await board.start()
   await waitFor('the end', async () => (await task()).endedByTime)
   assert.deepEqual([worker.checks, worker.calls.length, (await task()).runs], [1, 0, []])
@@ -112,7 +112,8 @@ test('the end passes after a SIGKILL of the server during a worker', async (t) =
   await start()
   await waitFor('the worker', () => worker.calls[0])
   await board.kill()
-  endIn(board, 0)
+  setTime(board, 'ends_at', 0)
+  setTime(board, 'next_check_at', -1000)
   worker.answer({ result: DONE })
   await board.start()
   await waitFor('the end', async () => (await task()).endedByTime)
@@ -128,7 +129,7 @@ test('SIGKILL of the server during the last worker after the end', async (t) => 
   await start()
   await waitFor('the worker', () => worker.calls[0])
   await board.kill()
-  endIn(board, 0)
+  setTime(board, 'ends_at', 0)
   await board.start()
   await waitFor('the last worker', () => worker.calls[1])
   assert.equal((await task()).isEnding, true)
