@@ -326,6 +326,8 @@ mv new "$KANBAN_STATE"
 
 A worker ends with one result: `nothing`, `done`, `ticket` or `question`. A ticket goes to the orchestrator chat, with the priority `medium` or one that your instructions declare as in the example. Your answer to a question goes to the next worker. `kanban standing pause S-1 --until 2030-01-04T08:00` lets the checks go on, and at that time one worker gets all news.
 
+A task can end by itself. `--for 24h` ends it 24 hours after you start it, and `--end-at 2030-01-04T10:00` ends it at that time. The end is a part of the version that you approve. A pause does not move it. A new version with the same end keeps the time that already runs, and a new version with another end sets the time again when you start it. After the end no check starts, and you cannot start the task again. A check or a worker that already runs still finishes. News that waits gets one last worker, which knows that it is the last one, so your instructions can ask it for a summary. If no news waits at the end, no last worker starts. A task that is paused at its end gets no last worker either.
+
 After 1 and 2 failures in a row the board tries again after 5 and 30 minutes, and after 3 it pauses the task and sends you a notification. A missing login gets one more try after a minute. At a usage limit the news waits until the reset. By default a task starts at most 20 workers in a day.
 
 The worker is Claude Code by default. A new version takes `workerCommand`, `workerModel` and `workerEnv` from the [config](#config) and keeps them, so a later change of the config does not change the task. For another agent, use a small script with `--worker` that reads the prompt from the standard input and prints the result as JSON. Such a script has no limits from the permissions, except the ones that it sets itself.
@@ -575,6 +577,7 @@ kanban standing create NAME --instructions TEXT|- (--check FILE|- | --prs [--rep
                        [--on EVENT]... [--with-bots]) [--every TIME] [--allow RULE]...
                        [--model M] [--env NAME=VALUE]... [--worker JSON] [--max-starts N]
                        [--check-limit TIME] [--worker-limit TIME]
+                       [--for TIME|none | --end-at WHEN|none]
 kanban standing edit S-KEY [--name NAME] [the options of create]
 kanban standing list [--all] [--ended]
 kanban standing show S-KEY [--version N]
