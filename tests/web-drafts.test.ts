@@ -7,7 +7,7 @@ import { deleteDraft, getDraft, listDrafts, saveDraft } from '../src/server/draf
 import { AppError } from '../src/server/errors.ts'
 import { createTicket } from '../src/server/tickets.ts'
 import type { Draft, DraftContent, Media } from '../src/shared/types.ts'
-import { Failure } from '../web/api.ts'
+import { api, Failure } from '../web/api.ts'
 import { createDraftSync, NoticeShown, type DraftEffects, type DraftSync } from '../web/draft-sync.ts'
 import { blankContent } from '../web/forms.ts'
 import { temporaryFolder } from './harness.ts'
@@ -991,4 +991,27 @@ test('discard after an uncertain creation deletes what is left', async (t) => {
   await assert.rejects(form.create(), TypeError)
   await form.sync.discard()
   assert.deepEqual([world.texts(), world.tickets(), mac.entries()], [[], [], []])
+})
+
+test('a save and a delete outlive the page unless the body is too large for it', async (t) => {
+  const requests: [method: string, keepalive: boolean][] = []
+  t.mock.method(globalThis, 'fetch', async (_: string, { method, keepalive }: { method: string; keepalive: boolean }) => {
+    requests.push([method, keepalive])
+    return Response.json({})
+  })
+  const save = (description: string) =>
+    api.saveDraft('a', { ...blankContent('demo'), description, baseVersion: 0, writer: 'b', mediaIds: [] })
+  await save('Flour')
+  await save('x'.repeat(59_000))
+  await save('x'.repeat(60_000))
+  // The limit counts bytes.
+  await save('ü'.repeat(30_000))
+  await api.deleteDraft('a', 1, 'b')
+  assert.deepEqual(requests, [
+    ['PUT', true],
+    ['PUT', true],
+    ['PUT', false],
+    ['PUT', false],
+    ['DELETE', true],
+  ])
 })
