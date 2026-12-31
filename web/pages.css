@@ -1332,9 +1332,12 @@ dialog .answer-body .gallery {
 .push .hint {
   color: var(--muted);
 }
+.push .blocked,
+.push .error {
+  color: var(--bad);
+}
 .push .error {
   font-size: 13px;
-  color: var(--bad);
   margin: 2px 0;
 }
 .push > .error {
