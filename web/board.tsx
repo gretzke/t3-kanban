@@ -19,7 +19,7 @@ import {
   project,
   subProject,
   selectedProject,
-  chatProject,
+  projectSheet,
   boardProjects,
   boardContent,
   selectProject,
@@ -78,7 +78,7 @@ function Filters({ tickets, issues, search, setSearch, children }: FilterProps) 
             class={failed ? 'manage-part failed' : 'manage-part'}
             aria-label={'Manage ' + areaName(selectedProject.value, part)}
             title={part.dispatcher?.lost ? 'Dispatcher lost' : chatStatus(part) || 'Manage sub-project'}
-            onClick={() => (chatProject.value = { projectId: project.value, subProjectId: part.id })}
+            onClick={() => (projectSheet.value = { projectId: project.value, subProjectId: part.id })}
           >
             <Icon name={failed ? 'failed' : part.chatStart === 'starting' ? 'clock' : 'more'} />
           </button>
@@ -383,7 +383,7 @@ function TicketCard({ item, sparse, moved, badge }: CardProps) {
             </span>
           )}
           {item.subProject && !subProject.value && (
-            <span class="card-part"><Icon name="parts" size={14} />{item.subProject.name}</span>
+            <span class="card-part"><Icon name="sub-project" size={14} />{item.subProject.name}</span>
           )}
           <span>{item.key}</span>
           {!overview && item.tags.map((name) => <span class="tag">{name}</span>)}

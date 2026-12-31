@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import {
   LIMITS,
+  type CreateSubProjectBody,
   type EditSubProjectBody,
   type Project,
   type ProjectThread,
@@ -8,9 +9,10 @@ import {
 } from '../src/shared/types.ts'
 import { api } from './api.ts'
 import { Sheet } from './common.tsx'
+import { needsExactRetry } from './forms.ts'
 import { Icon } from './icons.tsx'
 import { areaName, withCreatedPart } from './logic.ts'
-import { board, boardSearch, chatProject, go, path, refresh, selectProject } from './state.ts'
+import { board, boardSearch, projectSheet, go, path, refresh, selectProject } from './state.ts'
 import './sub-project.css'
 
 // The list for a new part is the main list minus the main orchestrator.
@@ -42,18 +44,28 @@ export function useThreads(item: Project, part?: SubProject, creating = false) {
   return { threads: threads?.filter((t) => !taken(t.id)), loadingError, retry: () => retry(attempt + 1) }
 }
 
-function ChatField({ item, value, choose }: { item: Project; value: string; choose: (id: string) => void }) {
+function ChatField({
+  item,
+  value,
+  choose,
+  locked,
+}: {
+  item: Project
+  value?: ProjectThread
+  choose: (thread?: ProjectThread) => void
+  locked: boolean
+}) {
   const { threads, loadingError, retry } = useThreads(item, undefined, true)
-  const missing = value && !threads?.some((t) => t.id === value)
+  const missing = value && !threads?.some((t) => t.id === value.id)
   return (
     <>
       <label>
         Orchestrator
-        <select value={value} onChange={(e) => choose(e.currentTarget.value)}>
+        <select value={value?.id ?? ''} onChange={(e) => choose(threads?.find((t) => t.id === e.currentTarget.value))}>
           <option value="">New chat</option>
           {missing && (
-            <option value={value} disabled>
-              Chat unavailable
+            <option value={value.id} disabled>
+              {locked ? value.title || 'Untitled chat' : 'Chat unavailable'}
             </option>
           )}
           {threads?.map((t) => (
@@ -63,7 +75,7 @@ function ChatField({ item, value, choose }: { item: Project; value: string; choo
           ))}
         </select>
       </label>
-      {loadingError && (
+      {!locked && loadingError && (
         <div class="error" role="alert">
           {loadingError}
           <button type="button" onClick={retry}>
@@ -153,10 +165,11 @@ function FolderPicker({ item, add, close }: { item: Project; add: (folder: strin
 
 export function PartForm({ item, part }: { item: Project; part?: SubProject }) {
   const [changes, setChanges] = useState<EditSubProjectBody>({})
-  const [thread, choose] = useState('')
+  const [thread, choose] = useState<ProjectThread>()
   const [picker, setPicker] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [retry, setRetry] = useState<CreateSubProjectBody>()
   const [clientId] = useState(() => crypto.randomUUID())
   const name = changes.name ?? part?.name ?? ''
   const responsibility = changes.responsibility ?? part?.responsibility ?? ''
@@ -175,7 +188,7 @@ export function PartForm({ item, part }: { item: Project; part?: SubProject }) {
     return () => window.removeEventListener('beforeunload', warn)
   }, [dirty])
   function close() {
-    if (!dirty || confirm('Discard changes to this sub-project?')) chatProject.value = null
+    if (!dirty || confirm('Discard changes to this sub-project?')) projectSheet.value = null
   }
   async function submit(remove = false) {
     if (busy) return
@@ -184,16 +197,7 @@ export function PartForm({ item, part }: { item: Project; part?: SubProject }) {
       return
     }
     if (remove && !confirm('Delete ' + areaName(item, part) + '? Its tickets stay in ' + item.label + '.')) return
-    if (
-      !part &&
-      !confirm(
-        thread
-          ? 'Create ' + name + ' and send its responsibility to the selected chat?'
-          : 'Create ' + name + ' and start a new orchestrator chat with full access?',
-      )
-    )
-      return
-    const target = chatProject.value
+    const target = projectSheet.value
     setBusy(true)
     setError('')
     try {
@@ -202,24 +206,30 @@ export function PartForm({ item, part }: { item: Project; part?: SubProject }) {
         if (remove) await api.deletePart(part.id)
         else await api.editPart(part.id, changes)
       } else {
-        created = await api.createPart(item.id, {
+        const request: CreateSubProjectBody = retry ?? {
           clientId,
           name,
           responsibility,
           folders,
-          chat: thread ? { threadId: thread } : 'new',
-        })
+          chat: thread ? { threadId: thread.id } : 'new',
+        }
+        try {
+          created = await api.createPart(item.id, request)
+        } catch (error) {
+          setRetry(needsExactRetry(error, !!retry) ? request : undefined)
+          throw error
+        }
       }
-      if (created && chatProject.value === target && board.value) {
+      if (created && projectSheet.value === target && board.value) {
         board.value = withCreatedPart(board.value, item.id, created)
-        chatProject.value = null
+        projectSheet.value = null
         boardSearch.value = ''
         selectProject(item.id, created.id)
         if (path.value !== '/') return go('/')
         window.scrollTo(0, 0)
       }
       await refresh()
-      if (chatProject.value === target) chatProject.value = null
+      if (projectSheet.value === target) projectSheet.value = null
     } catch (error) {
       setError((error as Error).message)
     } finally {
@@ -238,7 +248,7 @@ export function PartForm({ item, part }: { item: Project; part?: SubProject }) {
           void submit()
         }}
       >
-        <fieldset disabled={busy}>
+        <fieldset disabled={busy || !!retry}>
           <label>
             Name
             <input
@@ -277,24 +287,28 @@ export function PartForm({ item, part }: { item: Project; part?: SubProject }) {
               </button>
             )}
           </div>
-          {!part && !item.hidden && <ChatField item={item} value={thread} choose={choose} />}
-          {error && (
-            <div class="error" role="alert">
-              {error}
-            </div>
-          )}
-          <div class="line">
-            {part && (
-              <button class="failed" type="button" onClick={() => void submit(true)}>
-                Delete sub-project
-              </button>
-            )}
-            <span class="grow" />
-            <button class="primary" type="submit" disabled={!name.trim() || (part ? !dirty : item.hidden)}>
-              {busy ? 'Saving…' : part ? 'Save changes' : 'Create'}
-            </button>
-          </div>
+          {!part && !item.hidden && <ChatField item={item} value={thread} choose={choose} locked={busy || !!retry} />}
         </fieldset>
+        {error && (
+          <div class="error" role="alert">
+            {retry ? 'Could not confirm creation.' : error}
+          </div>
+        )}
+        <div class="line">
+          {part && (
+            <button class="failed" type="button" disabled={busy} onClick={() => void submit(true)}>
+              Delete sub-project
+            </button>
+          )}
+          <span class="grow" />
+          <button
+            class="primary"
+            type="submit"
+            disabled={busy || !name.trim() || (part ? !dirty : item.hidden && !retry)}
+          >
+            {busy ? 'Saving…' : part ? 'Save changes' : retry ? 'Retry' : 'Create'}
+          </button>
+        </div>
       </form>
       {picker && (
         <FolderPicker

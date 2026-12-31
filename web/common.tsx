@@ -8,7 +8,7 @@ import {
   type Progress,
   type Project as ProjectSummary,
 } from '../src/shared/types.ts'
-import { chatProject, act, board, ticket, back, moving, move, projects, ticketsByKey } from './state.ts'
+import { projectSheet, act, board, ticket, back, moving, move, projects, ticketsByKey } from './state.ts'
 import { chatWait, deliveryIssue, firstWithoutChat, keepOrder } from './logic.ts'
 import { Icon, Mark, hasIcon } from './icons.tsx'
 import { formatDate } from './dates.ts'
@@ -195,7 +195,7 @@ export function Project({ id, part }: { id: string; part?: string }) {
   // A move changes project counts but leaves the label and icon intact.
   return useMemo(
     () => (
-      <span class="project">
+      <span class="project" data-sub-project={part ? true : undefined}>
         {p?.icon?.kind === 'lucide' && hasIcon(p.icon.name) ? (
           <span class="glyph" data-color={p.icon.color}>
             <Icon name={p.icon.name} size={16} />
@@ -382,7 +382,7 @@ export function DeliveryState({ item, projectId, subProjectId }: { item?: Delive
       {(!missing || projectId) && (
         <div class="actions">
           {missing ? (
-            <button onClick={() => (chatProject.value = { projectId: projectId!, subProjectId })}>Choose chat</button>
+            <button onClick={() => (projectSheet.value = { projectId: projectId!, subProjectId })}>Choose chat</button>
           ) : (
             <>
               <button

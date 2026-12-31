@@ -205,28 +205,28 @@ dialog .project-list {
 .part-entry .project-choice::after {
   bottom: 0;
 }
-.project-choice.add-part {
+.project-choice.add-sub-project {
   padding-left: calc(var(--tap) / 2 - 0.6em);
   gap: 1em;
   font-size: var(--action-size);
   color: var(--accent);
 }
-.part-title {
+.sub-project-title {
   display: flex;
   align-items: center;
   min-width: 0;
   gap: 0.35em;
 }
-.part-title > span:last-child {
+.sub-project-title > span:last-child {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.project-title .part-title .project {
+.project-title .sub-project-title .project {
   color: var(--muted);
 }
-.project-title .part-title .project::after {
+.project-title .sub-project-title .project::after {
   content: '/';
   font-weight: 400;
   margin-left: 0.15em;
@@ -234,19 +234,19 @@ dialog .project-list {
 .manage-part:not(.failed) {
   color: var(--muted);
 }
-.project-menu .part-title {
+.project-menu .sub-project-title {
   display: grid;
   text-align: left;
   gap: 0;
   line-height: 1.2;
 }
-.project-menu .part-title .project {
+.project-menu .sub-project-title .project {
   color: var(--muted);
   font-size: var(--small);
   font-weight: 500;
   letter-spacing: normal;
 }
-.project-menu .part-title .glyph {
+.project-menu .sub-project-title .glyph {
   display: none;
 }
 

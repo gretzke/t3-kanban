@@ -131,10 +131,13 @@ export function chatStatus(area: OrchestratorState) {
 export function chatWait(delivery: Delivery | null | undefined, project?: Project, id?: number) {
   if (delivery?.state !== 'pending' || delivery.reason !== 'no_orchestrator' || !project) return null
   const part = partOf(project, id)
-  if (part?.chatStart === 'starting' || project.chatStart === 'starting') return 'Starting chat…'
-  if (part?.inactiveOrchestrator?.reason === 'settled' || project.inactiveOrchestrator?.reason === 'settled')
-    return 'Chat settled'
-  return null
+  // A new order takes precedence over the old chat. Otherwise the server
+  // reports the part's inactive chat before looking at the main chat.
+  if (part?.chatStart === 'starting') return 'Starting chat…'
+  if (part?.orchestrator) return null
+  if (project.chatStart === 'starting') return 'Starting chat…'
+  const area = part?.inactiveOrchestrator || part?.chatStart === 'failed' ? part : project
+  return area.chatStart !== 'failed' && area.inactiveOrchestrator?.reason === 'settled' ? 'Chat settled' : null
 }
 
 export function waitingForChat(tickets: TicketSummary[], projectId: string, part?: SubProject) {
@@ -215,33 +218,32 @@ export function boardRows(
   }
   const family = tickets.filter((t) => matching.has(t.parent?.key ?? t.key))
   // Tickets have already been scoped to the part. A question with no ticket follows its author.
-  const keys = new Set(tickets.map((t) => t.key))
-  const inPart = (q: Question) => {
-    if (!part) return true
-    if (q.ticketKey) return keys.has(q.ticketKey)
+  const byKey = new Map(tickets.map((t) => [t.key, t]))
+  function askedBy(q: Question, area: SubProject) {
     const id = q.thread?.id
     return (
       !!id &&
       !q.standing &&
-      (id === part.dispatcher?.id || id === part.orchestrator?.id || id === part.inactiveOrchestrator?.id)
+      (id === area.dispatcher?.id || id === area.orchestrator?.id || id === area.inactiveOrchestrator?.id)
     )
   }
+  const inPart = (q: Question) => !part || (q.ticketKey ? byKey.has(q.ticketKey) : askedBy(q, part))
   const matchesQuestion = (q: Question) =>
     inPart(q) &&
     (!project || q.projectId === project) &&
     ((!tag && !query) || (!!q.ticketKey && matching.has(parents.get(q.ticketKey) ?? q.ticketKey)))
   const related = questions.filter(matchesQuestion)
   function issueOf(item: TicketSummary | Question) {
-    if (
-      item.delivery?.reason === 'no_orchestrator' &&
-      'subProject' in item &&
-      chatWait(
-        item.delivery,
-        projects.find((p) => p.id === item.projectId),
-        item.subProject?.id,
-      )
-    )
-      return null
+    if (item.delivery?.reason === 'no_orchestrator') {
+      const owner = projects.find((p) => p.id === item.projectId)
+      const id =
+        'ticketKey' in item
+          ? item.ticketKey
+            ? byKey.get(item.ticketKey)?.subProject?.id
+            : owner?.subProjects.find((area) => askedBy(item, area))?.id
+          : item.subProject?.id
+      if (chatWait(item.delivery, owner, id)) return null
+    }
     return deliveryIssue(item.delivery)
   }
   const issues = [...family, ...related].filter(issueOf)

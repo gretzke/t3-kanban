@@ -36,6 +36,7 @@ import {
   availableProject,
   clearIntent,
   commentDraft,
+  editAssignment,
   editBaseline,
   postIntent,
   saveEdit,
@@ -297,19 +298,9 @@ function TicketForm({
   const projectId = item?.projectId ?? parent?.projectId ?? availableProject(data.projectId, available)
   const selectedProject = projects.value.find((p) => p.id === projectId)
   const parts = selectedProject?.subProjects ?? []
-  const part = partOf(selectedProject, data.subProjectId)
-  useLayoutEffect(() => {
-    if (!selectedProject) return
-    // An untouched edit follows other devices. If a pending choice disappears,
-    // keep the ticket's live assignment. A draft has no ticket to fall back to.
-    const base = baseline.current
-    if (base?.uncertainText?.subProjectId !== undefined) return
-    const untouched = base && base.subProjectId === data.subProjectId
-    if (!untouched && (!data.subProjectId || part)) return
-    const live = partOf(selectedProject, item?.subProject?.id)?.id
-    if (base) base.subProjectId = live
-    if (live !== data.subProjectId) setData({ ...data, subProjectId: live })
-  }, [selectedProject, data.subProjectId, item?.subProject?.id])
+  const [choice, setChoice] = useState<number | null>()
+  const assignment = item && editAssignment(selectedProject, item, choice)
+  const part = assignment ? assignment.part : partOf(selectedProject, data.subProjectId)
   const [startError, setStartError] = useState('')
   const locked = !!retry
   const canSubmit = (locked || !!(projectId && data.title.trim())) && !pending && !busy
@@ -360,7 +351,7 @@ function TicketForm({
     const dirty =
       base.uncertainText ||
       base.uncertainTags ||
-      data.subProjectId !== base.subProjectId ||
+      assignment?.subProjectId !== undefined ||
       data.title !== base.title ||
       data.description !== base.description ||
       data.tagInput ||
@@ -404,7 +395,7 @@ function TicketForm({
       ? null
       : retry
         ? { request: retry }
-        : createRequest(data, projectId, parent?.key, files, badInput, clientId.current)
+        : createRequest({ ...data, subProjectId: part?.id }, projectId, parent?.key, files, badInput, clientId.current)
     if (intent && 'error' in intent) return setStartError(intent.error)
     setStartError('')
     sending.current = true
@@ -414,7 +405,7 @@ function TicketForm({
         const saved = await saveEdit(
           item!.key,
           baseline.current!,
-          data,
+          { ...data, subProjectId: assignment?.subProjectId },
           files,
           (message) => !!form.current && confirm(message),
         )
@@ -434,13 +425,20 @@ function TicketForm({
     setBusy(false)
     setFailed(!success)
   }
-  const partField = !parentKey && !item?.parent && parts.length > 0 && (
+  const partField = !parentKey && !item?.parent && !item?.archivedAt && parts.length > 0 && (
     <label class="ticket-part">
-      <Icon name="parts" size={17} />
+      <Icon name="sub-project" size={17} />
       <select
         aria-label="Sub-project"
         value={part?.id ?? ''}
-        onChange={(e) => setData({ ...data, subProjectId: Number(e.currentTarget.value) || undefined })}
+        onChange={(e) => {
+          const id = Number(e.currentTarget.value) || undefined
+          if (!item) return setData({ ...data, subProjectId: id })
+          const base = baseline.current!
+          const uncertain = base.uncertainText?.subProjectId !== undefined
+          if (!uncertain && assignment?.subProjectId === undefined) base.subProjectId = item.subProject?.id
+          setChoice(!uncertain && id === item.subProject?.id ? undefined : (id ?? null))
+        }}
       >
         <option value="">No sub-project</option>
         {parts.map((p) => (

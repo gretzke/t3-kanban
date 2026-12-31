@@ -7,7 +7,7 @@ import {
   type SubProject,
 } from '../src/shared/types.ts'
 import { api } from './api.ts'
-import { board, chatProject, projects, refresh } from './state.ts'
+import { board, projectSheet, projects, refresh } from './state.ts'
 import { Sheet, Time } from './common.tsx'
 import { areaName, chatStatus, partOf, waitingForChat } from './logic.ts'
 import { isWebLink, outsideLink } from './links.ts'
@@ -49,7 +49,7 @@ export function ChatControls({ item, part, close }: Props & { close: () => void 
         title={action}
         onClick={() => {
           close()
-          chatProject.value = { projectId: item.id, subProjectId: part?.id }
+          projectSheet.value = { projectId: item.id, subProjectId: part?.id }
         }}
       >
         {chat ? (
@@ -66,7 +66,7 @@ export function ChatControls({ item, part, close }: Props & { close: () => void 
 }
 
 export function ChatPicker() {
-  const target = chatProject.value
+  const target = projectSheet.value
   const item = projects.value.find((p) => p.id === target?.projectId)
   if (!target || !item) return null
   const part = partOf(item, target.subProjectId)
@@ -83,7 +83,7 @@ function Chooser({ item, part }: Props) {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const starting = area.chatStart === 'starting'
-  const close = () => (chatProject.value = null)
+  const close = () => (projectSheet.value = null)
   async function save(next: ProjectThread | 'new' | null) {
     if (busy || starting) return
     const question =
@@ -93,14 +93,14 @@ function Chooser({ item, part }: Props) {
           ? 'Send Todo tickets and comments for ' + name + ' to “' + (next.title || 'Untitled chat') + '”?'
           : 'Clear the orchestrator chat for ' + name + '?'
     if (!confirm(question)) return
-    const target = chatProject.value
+    const target = projectSheet.value
     setBusy(true)
     setError('')
     try {
       if (next === 'new') await api.startChat(item.id, part?.id)
       else await api.orchestrator(item.id, next?.id ?? null, part?.id)
       await refresh()
-      if (chatProject.value === target) close()
+      if (projectSheet.value === target) close()
     } catch (error) {
       setError((error as Error).message)
     } finally {
@@ -114,7 +114,7 @@ function Chooser({ item, part }: Props) {
           <button
             class="row"
             disabled={busy}
-            onClick={() => (chatProject.value = { projectId: item.id, subProjectId: part.id, form: 'edit' })}
+            onClick={() => (projectSheet.value = { projectId: item.id, subProjectId: part.id, form: 'edit' })}
           >
             <Icon name="edit" size={17} /> Edit sub-project
           </button>
@@ -124,7 +124,7 @@ function Chooser({ item, part }: Props) {
             <button
               class="row"
               disabled={busy}
-              onClick={() => (chatProject.value = { projectId: item.id, form: 'new' })}
+              onClick={() => (projectSheet.value = { projectId: item.id, form: 'new' })}
             >
               <Icon name="plus" size={17} /> New sub-project
             </button>

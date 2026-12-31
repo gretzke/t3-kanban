@@ -102,7 +102,7 @@ function Filters() {
                 aria-pressed={part.id === active?.id}
                 onClick={() => choose(p.id, part.id)}
               >
-                <Icon name="parts" size={16} /> {part.name}
+                <Icon name="sub-project" size={16} /> {part.name}
               </button>
             ))}
           </div>

@@ -57,7 +57,7 @@ export const offline = signal(false)
 /** Counts how often the live channel opened. */
 export const connections = signal(0)
 export const problem = signal('')
-export const chatProject = signal<(Area & { form?: 'new' | 'edit' }) | null>(null)
+export const projectSheet = signal<(Area & { form?: 'new' | 'edit' }) | null>(null)
 export const preferences = settingsStore(api.saveSettings, refresh)
 export const archiveQuery = signal<ArchiveQuery & { subProjectId?: string }>({})
 export const archived = signal<{ items: TicketSummary[]; more: boolean } | null>(null)
@@ -79,10 +79,10 @@ effect(() => {
   if (!board.value) return
   const current = selection.value
   if (current.subProjectId && !subProject.value) setBoardView(current.projectId)
-  const sheet = chatProject.value
+  const sheet = projectSheet.value
   if (sheet) {
     const p = projects.value.find((p) => p.id === sheet.projectId)
-    if (!p || (sheet.subProjectId && !partOf(p, sheet.subProjectId))) chatProject.value = null
+    if (!p || (sheet.subProjectId && !partOf(p, sheet.subProjectId))) projectSheet.value = null
   }
 })
 
@@ -126,7 +126,7 @@ const archiveRequests = resourceRequests((message) => (archiveError.value = mess
 const beginAction = currentRequest()
 
 function navigate() {
-  if (!chatProject.value?.form) chatProject.value = null
+  if (!projectSheet.value?.form) projectSheet.value = null
   doc.value = null
   standing.value = null
   path.value = routePath(location.pathname, location.search)

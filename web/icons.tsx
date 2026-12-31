@@ -5,6 +5,7 @@ const paths: Record<string, string> = {
   route: 'M8 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0h10a3.5 3.5 0 1 1 0 7H6a3.5 3.5 0 1 0 0 7h10a3 3 0 1 0 6 0 3 3 0 1 0-6 0',
   device: 'M7 2h10q2 0 2 2v16q0 2-2 2H7q-2 0-2-2V4q0-2 2-2ZM11 18h2',
   detach: 'M5 3v4h7M13 4h7v6h-7zM13 15h7v6h-7zM3 15l6 6m0-6-6 6',
+  'sub-project': 'M12 3 2 8l10 5 10-5z M2 12l10 5 10-5 M2 16l10 5 10-5',
   parts: 'M5 3v12q0 3 3 3h4M5 7h7M13 4h7v6h-7zM13 15h7v6h-7z',
   next: 'm9 5 7 7-7 7',
   prev: 'm15 5-7 7 7 7',

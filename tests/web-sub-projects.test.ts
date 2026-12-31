@@ -9,7 +9,7 @@ import type {
   TicketDetail,
   TicketSummary,
 } from '../src/shared/types.ts'
-import { blankContent, createRequest, editBaseline, saveEdit } from '../web/forms.ts'
+import { blankContent, createRequest, editAssignment, editBaseline, saveEdit } from '../web/forms.ts'
 import {
   boardRows,
   chatStatus,
@@ -133,8 +133,36 @@ test('pending starts and settled chats are neutral, a handover is not a lost dis
   assert.equal(chatStatus({ ...settled, chatStart: 'failed' }), 'Chat start failed')
   const starting = { ...project, chatStart: 'starting' as const }
   assert.equal(chatWait(pending, starting, player.id), 'Starting chat…')
+  assert.equal(chatWait(pending, starting, editor.id), null)
   assert.deepEqual(boardRows([other], [], '', '', project.id, { part: player, projects: [starting] }).issues, [])
   assert.deepEqual(boardRows([other], [], '', '', project.id, { part: player, projects: [project] }).issues, [other])
+})
+
+test('a failed or gone sub-project chat takes precedence over a settled main chat for tickets and answers', () => {
+  const settled = { ...thread, reason: 'settled' as const }
+  const gone = { ...thread, reason: 'gone' as const }
+  const answer = { projectId: project.id, ticketKey: child.key, delivery: pending } as Question
+  const parent = { ...first, delivery: null }
+  const sub = { ...child, delivery: null }
+  for (const [part, wait] of [
+    [{ ...editor, inactiveOrchestrator: gone }, null],
+    [{ ...editor, chatStart: 'failed' }, null],
+    [{ ...editor, chatStart: 'starting' }, 'Starting chat…'],
+    [{ ...editor, inactiveOrchestrator: settled }, 'Chat settled'],
+    [{ ...editor }, 'Chat settled'],
+  ] as const) {
+    const owner = {
+      ...project,
+      inactiveOrchestrator: settled,
+      subProjects: [{ ...part, orchestrator: null, dispatcher: null }],
+    }
+    assert.equal(chatWait(pending, owner, editor.id), wait)
+    const rows = boardRows([parent, sub], [answer], '', '', owner.id, { projects: [owner] })
+    assert.deepEqual(rows.issues, wait ? [] : [answer])
+    assert.equal(rows.visible[0].delivery, wait ? null : pending)
+  }
+  const owner = { ...project, inactiveOrchestrator: gone, subProjects: [{ ...player, inactiveOrchestrator: settled }] }
+  assert.equal(chatWait(pending, owner, player.id), 'Chat settled')
 })
 
 test('a renamed part resolves by id, a deleted one falls back to the whole project', () => {
@@ -156,17 +184,19 @@ test('create sends only the selected part of a top-level ticket in the same proj
   assert.ok(!('subProjectId' in body('other')))
 })
 
+const detail: TicketDetail = {
+  ...first,
+  description: '',
+  media: [],
+  subtickets: [],
+  comments: [],
+  docs: [],
+  commits: [],
+  questions: [],
+}
+
 test('an edit sends only a changed membership, including explicit null, and checks for conflicts', async () => {
-  const original: TicketDetail = {
-    ...first,
-    description: '',
-    media: [],
-    subtickets: [],
-    comments: [],
-    docs: [],
-    commits: [],
-    questions: [],
-  }
+  const original = detail
   const patches: EditTicketBody[] = []
   let live = original
   const client = {
@@ -178,7 +208,7 @@ test('an edit sends only a changed membership, including explicit null, and chec
     tags: async () => assert.fail(),
     attach: async () => assert.fail(),
   }
-  const edit = (subProjectId?: number) =>
+  const edit = (subProjectId?: number | null) =>
     saveEdit(
       first.key,
       editBaseline(original),
@@ -188,15 +218,18 @@ test('an edit sends only a changed membership, including explicit null, and chec
       client,
     )
   assert.equal(await edit(player.id), true)
-  assert.equal(await edit(), true)
+  assert.equal(await edit(null), true)
   live = { ...original, subProject: player }
-  assert.equal(await edit(editor.id), true)
-  assert.equal(await edit(), false)
+  assert.equal(await edit(), true)
+  assert.equal(await edit(null), false)
+  live = { ...original, archivedAt: '2027-01-01' }
+  assert.equal(await edit(player.id), true)
   live = { ...original, parent: { key: 'A-5', title: 'Group' } }
   assert.equal(await edit(player.id), true)
   assert.deepEqual(patches, [
     { title: 'Change', subProjectId: player.id },
     { title: 'Change', subProjectId: null },
+    { title: 'Change' },
     { title: 'Change' },
     { title: 'Change' },
   ])
@@ -209,4 +242,64 @@ test('creation can precede the board refresh and never replaces a newer chat', (
   const late = { ...editor, orchestrator: null, chatStart: 'starting' as const }
   assert.equal(withCreatedPart(created, project.id, late), created)
   assert.deepEqual(initial.projects[0].subProjects, [player])
+})
+
+test('an untouched edit follows a ticket move during the read and sends only the title', async () => {
+  const item = detail
+  const base = editBaseline(item)
+  const read = Promise.withResolvers<TicketDetail>()
+  const patches: EditTicketBody[] = []
+  const moved = { ...item, subProject: player }
+  const choice = editAssignment(project, item)
+  const save = saveEdit(
+    item.key,
+    base,
+    { ...item, title: 'Cut', tagInput: '', subProjectId: choice.subProjectId },
+    [],
+    () => assert.fail('no conflict'),
+    {
+      ticket: () => read.promise,
+      edit: async (_key, body) => {
+        patches.push(body)
+        return moved
+      },
+      tags: async () => assert.fail(),
+      attach: async () => assert.fail(),
+    },
+  )
+  assert.deepEqual(editAssignment(project, moved), { part: player, subProjectId: undefined })
+  read.resolve(moved)
+  assert.ok(await save)
+  assert.deepEqual(patches, [{ title: 'Cut' }])
+})
+
+test('deleting a choice after an uncertain edit leaves other fields editable', async () => {
+  const item = detail
+  const base = editBaseline(item)
+  const patches: EditTicketBody[] = []
+  const save = (owner: Project) => {
+    const { subProjectId } = editAssignment(owner, item, player.id)
+    return saveEdit(
+      item.key,
+      base,
+      { ...item, title: 'Cut', tagInput: '', subProjectId },
+      [],
+      () => assert.fail('no conflict'),
+      {
+        ticket: async () => item,
+        edit: async (_key, body) => {
+          patches.push(body)
+          if (patches.length === 1) throw new TypeError('Lost response')
+          return item
+        },
+        tags: async () => assert.fail(),
+        attach: async () => assert.fail(),
+      },
+    )
+  }
+  await assert.rejects(save(project), TypeError)
+  const after = { ...project, subProjects: [editor] }
+  assert.deepEqual(editAssignment(after, item, player.id), { part: editor, subProjectId: undefined })
+  assert.ok(await save(after))
+  assert.deepEqual(patches, [{ title: 'Cut', subProjectId: player.id }, { title: 'Cut' }])
 })

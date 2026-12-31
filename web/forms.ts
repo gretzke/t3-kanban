@@ -9,6 +9,7 @@ import type {
   TicketDetail,
 } from '../src/shared/types.ts'
 import { incompleteStart, startChange } from './schedule.ts'
+import { partOf } from './logic.ts'
 import { api, Failure } from './api.ts'
 import { normalizedTag } from '../src/shared/tags.ts'
 
@@ -181,22 +182,32 @@ export function editBaseline(item: Fields & Partial<Pick<TicketDetail, 'subProje
   }
 }
 
+// Undefined follows the live ticket. Null is an explicit choice of the main project.
+// A missing choice may only be outside the current board snapshot.
+export function editAssignment(project: Project | undefined, item: TicketDetail, choice?: number | null) {
+  const part = partOf(project, choice ?? undefined)
+  if (item.parent || item.archivedAt || (choice !== null && !part)) {
+    return { part: partOf(project, item.subProject?.id), subProjectId: undefined }
+  }
+  return { part, subProjectId: choice }
+}
+
 // Advance only the local fields that each completed request covered. A retry can then
 // distinguish a reverted edit from a field the user never touched.
 export async function saveEdit(
   key: string,
   base: EditBaseline,
-  data: Fields & Pick<DraftContent, 'tagInput' | 'subProjectId'>,
+  data: Fields & Pick<DraftContent, 'tagInput'> & Pick<EditTicketBody, 'subProjectId'>,
   files: Media[],
   confirmChange: (message: string) => boolean,
   client: Pick<typeof api, 'ticket' | 'edit' | 'tags' | 'attach'> = api,
 ) {
   let live = await client.ticket(key)
   const { patch, conflicts } = textChanges(base, data, live)
-  const part = data.subProjectId ?? null
+  const part = data.subProjectId
   const current = live.subProject?.id ?? null
   const attempted = base.uncertainText?.subProjectId
-  if (!live.parent && part !== current && (data.subProjectId !== base.subProjectId || attempted !== undefined)) {
+  if (!live.parent && !live.archivedAt && part !== undefined && part !== current) {
     patch.subProjectId = part
     if (live.subProject?.id !== base.subProjectId && current !== attempted) conflicts.push('sub-project')
   }
@@ -217,7 +228,7 @@ export async function saveEdit(
     }
   }
   delete base.uncertainText
-  base.subProjectId = data.subProjectId
+  if (part !== undefined) base.subProjectId = part ?? undefined
   base.title = data.title
   base.description = data.description
 

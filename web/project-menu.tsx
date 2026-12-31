@@ -5,7 +5,7 @@ import { areaName, chatStatus } from './logic.ts'
 import { ChatControls, ChatStatus } from './chat.tsx'
 import { Dial, Project, projectItems, Sheet, useKeptOrder, useMediaQuery } from './common.tsx'
 import { Icon } from './icons.tsx'
-import { boardProjects, chatProject, go, path, project, selectProject, selectedProject, subProject } from './state.ts'
+import { boardProjects, projectSheet, go, path, project, selectProject, selectedProject, subProject } from './state.ts'
 import './project-menu.css'
 
 // Only the grid should move when a key brings another choice into view.
@@ -117,17 +117,27 @@ function ProjectList({ close }: { close: (restoreFocus?: boolean) => void }) {
   const overview = useRef<HTMLButtonElement>(null)
   const grid = useRef<HTMLDivElement>(null)
   const scroll = useRef(0)
+  const position = useRef(0)
+  function offset(entry: HTMLElement) {
+    return entry.getBoundingClientRect().top - grid.current!.getBoundingClientRect().top + grid.current!.scrollTop
+  }
   const listed = useKeptOrder(boardProjects.value)
   useLayoutEffect(() => {
+    if (!grid.current) return
+    grid.current.scrollTop = scroll.current
     if (document.activeElement === document.body && focused.current) {
       const target = focused.current.isConnected
         ? focused.current
         : (row.current?.isConnected && row.current.querySelector<HTMLElement>('.project-choice')) ||
-          group.current?.querySelector<HTMLElement>('.project-choice') ||
+          (group.current?.isConnected && group.current.querySelector<HTMLElement>('.project-choice')) ||
           overview.current
-      target?.focus({ preventScroll: true })
+      focusEntry(target)
+    } else if (focused.current && document.activeElement === focused.current && grid.current.contains(focused.current)) {
+      // A keyed row can move without losing focus. Leave manual scrolling alone.
+      const next = offset(focused.current)
+      if (next !== position.current) revealEntry(focused.current)
+      position.current = next
     }
-    if (grid.current) grid.current.scrollTop = scroll.current
   })
   useLayoutEffect(() => {
     // The sheet has to be visible before the browser can measure its rows.
@@ -149,6 +159,7 @@ function ProjectList({ close }: { close: (restoreFocus?: boolean) => void }) {
       onKeyDown={navigate}
       onFocusIn={(event) => {
         focused.current = event.target as HTMLElement
+        position.current = offset(focused.current)
         row.current = focused.current.closest('.project-entry')
         group.current = focused.current.closest('.project-group')
       }}
@@ -183,11 +194,11 @@ function ProjectList({ close }: { close: (restoreFocus?: boolean) => void }) {
               ))}
               {canAdd && (
                 <button
-                  class="project-choice add-part"
+                  class="project-choice add-sub-project"
                   aria-label={'New sub-project in ' + p.label}
                   onClick={() => {
                     close()
-                    chatProject.value = { projectId: p.id, form: 'new' }
+                    projectSheet.value = { projectId: p.id, form: 'new' }
                   }}
                 >
                   <Icon name="plus" size={17} /> New sub-project
@@ -263,7 +274,7 @@ export function ProjectMenu({ current, selector = false }: { current?: boolean; 
   const title =
     selector &&
     (part ? (
-      <span class="part-title">
+      <span class="sub-project-title">
         <Project id={project.value} />
         <span>{part.name}</span>
       </span>

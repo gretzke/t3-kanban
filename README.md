@@ -40,7 +40,7 @@ An agent that needs a decision asks on the board. It writes two to four answers 
 
 ## Write a ticket, and an agent starts
 
-Say what you want, add a photo and choose a priority. The board sends the ticket to the main chat of the project, and this chat gives it to an agent. An urgent ticket goes first. If you leave the form, your text stays as a draft, and you can finish it on another device. The comments tell you what the agent found and what it did.
+Say what you want, add a photo and choose a priority. If the ticket belongs to a sub-project with its own orchestrator, the board sends it there. Otherwise it goes to the main orchestrator. The orchestrator gives it to an agent. An urgent ticket goes first. If you leave the form, your text stays as a draft, and you can finish it on another device. The comments tell you what the agent found and what it did.
 
 <div align="center">
 <picture>
