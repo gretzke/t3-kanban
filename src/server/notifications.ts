@@ -1,10 +1,8 @@
-import type { Counts, Notification, NotificationKind } from '../shared/types.ts'
+import { LIMITS, type Counts, type Notification, type NotificationKind } from '../shared/types.ts'
 import { requireHuman, type Actor, type App } from './app.ts'
 import { now } from './db.ts'
 import { notFound } from './errors.ts'
 import type { TicketRow } from './tickets.ts'
-
-const MAX_LISTED = 200
 
 interface NotificationRow {
   id: number
@@ -58,7 +56,29 @@ function notify(
   app.db.changed('notifications')
 }
 
+/** Hides the notifications whose reason is over. The key stays, so it still stops a second one for the same event. */
+function end(app: App, keys: string): void {
+  const changed = app.db.run(
+    'UPDATE notifications SET deleted_at = ? WHERE dedupe_key GLOB ? AND deleted_at IS NULL',
+    now(),
+    keys,
+  )
+  if (changed > 0) app.db.changed('notifications')
+}
+
+/** Hides them too, but the same event can cause a new one. */
+function endAndRelease(app: App, keys: string): void {
+  const changed = app.db.run(
+    "UPDATE notifications SET deleted_at = COALESCE(deleted_at, ?), dedupe_key = 'ended:' || id WHERE dedupe_key GLOB ?",
+    now(),
+    keys,
+  )
+  if (changed > 0) app.db.changed('notifications')
+}
+
+/** A restored ticket keeps the time of its status, so its old notification must release the key first. */
 export function notifyReview(app: App, ticket: TicketRow): void {
+  endAndRelease(app, `review:${ticket.id}:*`)
   notify(app, {
     kind: 'review',
     dedupeKey: `review:${ticket.id}:${ticket.status_changed_at}`,
@@ -67,6 +87,11 @@ export function notifyReview(app: App, ticket: TicketRow): void {
     title: `${ticket.key} ${ticket.title}`,
     body: 'Ready for review',
   })
+}
+
+/** The ticket left Review or is archived. */
+export function endReviewNotification(app: App, ticketId: number): void {
+  end(app, `review:${ticketId}:*`)
 }
 
 export function notifyNotDelivered(
@@ -91,23 +116,13 @@ export function notifyNotDelivered(
 }
 
 /** The message arrived after all, or nothing is left to send. */
-export function readDeliveryNotifications(app: App, messageId: number): void {
-  const changed = app.db.run(
-    'UPDATE notifications SET read_at = ? WHERE dedupe_key GLOB ? AND read_at IS NULL',
-    now(),
-    `delivery:${messageId}:*`,
-  )
-  if (changed > 0) app.db.changed('notifications')
+export function endDeliveryNotifications(app: App, messageId: number): void {
+  end(app, `delivery:${messageId}:*`)
 }
 
 /** Only archived tickets are left in the message. After a restore the same message can cause a new notification. */
-export function closeDeliveryNotifications(app: App, messageId: number): void {
-  const changed = app.db.run(
-    `UPDATE notifications SET read_at = COALESCE(read_at, ?), dedupe_key = 'archived:' || id WHERE dedupe_key GLOB ?`,
-    now(),
-    `delivery:${messageId}:*`,
-  )
-  if (changed > 0) app.db.changed('notifications')
+export function releaseDeliveryNotifications(app: App, messageId: number): void {
+  endAndRelease(app, `delivery:${messageId}:*`)
 }
 
 /** A ticket with a start time that nobody took in time. */
@@ -133,13 +148,8 @@ export function notifyNotStarted(
 }
 
 /** Somebody took the ticket. */
-export function readStartNotification(app: App, ticketId: number): void {
-  const changed = app.db.run(
-    'UPDATE notifications SET read_at = ? WHERE dedupe_key GLOB ? AND read_at IS NULL',
-    now(),
-    `start:${ticketId}:*`,
-  )
-  if (changed > 0) app.db.changed('notifications')
+export function endStartNotification(app: App, ticketId: number): void {
+  end(app, `start:${ticketId}:*`)
 }
 
 /** A notification about a ticket that is no longer news in the message changes to the given ticket. */
@@ -178,9 +188,8 @@ export function notifyQuestion(
   })
 }
 
-export function readQuestionNotification(app: App, number: number): void {
-  app.db.run('UPDATE notifications SET read_at = ? WHERE question_number = ? AND read_at IS NULL', now(), number)
-  app.db.changed('notifications')
+export function endQuestionNotification(app: App, number: number): void {
+  end(app, `question:${number}`)
 }
 
 interface StandingRef {
@@ -231,9 +240,24 @@ export function notifyStandingLimit(app: App, task: StandingRef, starts: number,
   })
 }
 
-export function readStandingNotifications(app: App, id: number): void {
-  const changed = app.db.run('UPDATE notifications SET read_at = ? WHERE standing_id = ? AND read_at IS NULL', now(), id)
+/** The user started the task, or it ended. The keys stay, so the limit is not told again on the same day. */
+export function endStandingNotifications(app: App, id: number): void {
+  const changed = app.db.run(
+    'UPDATE notifications SET deleted_at = ? WHERE standing_id = ? AND deleted_at IS NULL',
+    now(),
+    id,
+  )
   if (changed > 0) app.db.changed('notifications')
+}
+
+/** A limit counts only for its day. The runner calls this at each look, so it reads first. */
+export function endStandingLimits(app: App, today: string): void {
+  const isOver = "dedupe_key GLOB 'standing-limit:*' AND substr(dedupe_key, -10) < ? AND deleted_at IS NULL"
+  if (!app.db.get(`SELECT 1 FROM notifications WHERE ${isOver}`, today)) return
+  app.db.tx(() => {
+    app.db.run(`UPDATE notifications SET deleted_at = ? WHERE ${isOver}`, now(), today)
+    app.db.changed('notifications')
+  })
 }
 
 export function listNotifications(app: App): Notification[] {
@@ -245,7 +269,7 @@ export function listNotifications(app: App): Notification[] {
      LEFT JOIN projects p ON p.id = t.project_id
      WHERE n.deleted_at IS NULL
      ORDER BY n.id DESC LIMIT ?`,
-    MAX_LISTED,
+    LIMITS.notifications,
   )
   return rows.map((row) => ({
     id: row.id,
@@ -283,14 +307,16 @@ export function readNotifications(app: App, actor: Actor, ids: number[] | 'all')
   })
 }
 
-/** A deleted row stays hidden, so that its dedupe key still stops a second notification for the same event. */
+/**
+ * A deleted row stays hidden, so that its dedupe key still stops a second notification for the same event.
+ * The reason can end just before the tap of the user, so a hidden one is no error.
+ */
 export function deleteNotification(app: App, actor: Actor, id: number): Counts {
   requireHuman(actor)
   return app.db.tx(() => {
-    if (app.db.run('UPDATE notifications SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL', now(), id) === 0) {
-      throw notFound('This notification does not exist')
-    }
-    app.db.changed('notifications')
+    if (!app.db.get('SELECT 1 FROM notifications WHERE id = ?', id)) throw notFound('This notification does not exist')
+    const changed = app.db.run('UPDATE notifications SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL', now(), id)
+    if (changed > 0) app.db.changed('notifications')
     return boardCounts(app)
   })
 }

@@ -99,8 +99,8 @@ Reference: REF`,
       assert.equal(all.split(part).length, 2, part)
     }
     assert.equal(app.messages(CHAT).length, 1)
-    // Only the one of the question, which the answer closed.
-    assert.deepEqual(world.notifications().map(({ isRead }) => isRead), [true])
+    // The answer ended the one of the question.
+    assert.deepEqual(world.notifications(), [])
   })
 }
 

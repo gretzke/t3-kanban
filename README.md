@@ -100,7 +100,9 @@ The app from the Mac App Store has no `tailscale` command on the PATH. In that c
 
 ## Push notifications
 
-The board can send a push to your devices for each new question, each review and each failed delivery. A review is a ticket without a parent that an agent moves to Review. A sub-ticket that moves to Review sends no push, and your own moves send none. Turn on "Push" on the notifications screen of each device. A tap on the push opens the question or the ticket.
+The board can send a push to your devices for each new question, each review and each failed delivery. A review is a ticket without a parent that an agent moves to Review, or a ticket in Review that an agent restores from the archive. A sub-ticket sends no push for a review, and your own moves and restores send none. Turn on "Push" on the notifications screen of each device. A tap on the push opens the question or the ticket.
+
+A notification goes away when its reason is over, for example when the ticket leaves Review or the question is answered. A push that already arrived stays on the device at least until you open the app there, because iOS allows no push without a visible notification. The badge of the icon also changes only then or with the next push.
 
 An iPhone or iPad needs iOS 16.4 or newer and the web app on the home screen:
 

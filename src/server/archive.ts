@@ -2,6 +2,7 @@ import { LIMITS, type Settings, type TicketDetail, type TicketSummary } from '..
 import { HUMAN, requireHuman, type Actor, type App } from './app.ts'
 import { now } from './db.ts'
 import { conflict } from './errors.ts'
+import { endReviewNotification, notifyReview } from './notifications.ts'
 import { addTicketItem, dropTicketItem, wasAnnounced } from './outbox.ts'
 import { SEARCH_TEXTS, wordsOf } from './search.ts'
 import { getSettings, writeSettings } from './settings.ts'
@@ -61,6 +62,7 @@ function setArchived(app: App, ticket: TicketRow, time: string): void {
   for (const row of [ticket, ...subticketsOf(app, ticket.id)]) {
     app.db.run('UPDATE tickets SET archived_at = ?, start_at = NULL WHERE id = ?', time, row.id)
     endStart(app, row.id)
+    endReviewNotification(app, row.id)
     dropTicketItem(app, row.id)
     reportMove(app, row)
   }
@@ -90,6 +92,8 @@ function restoreInTransaction(app: App, actor: Actor, ticket: TicketRow): void {
   const isFree = ticket.status === 'todo' && ticket.thread_id === null
   // The ticket is no longer in a message that was never attempted or that did not arrive.
   if (actor.type === 'human' && isFree && !wasAnnounced(app, ticket)) addTicketItem(app, ticket)
+  // The archive ended the notification of the review.
+  if (actor.type === 'agent' && ticket.status === 'review' && ticket.parent_id === null) notifyReview(app, ticket)
   reportMove(app, ticket)
 }
 

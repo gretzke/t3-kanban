@@ -16,7 +16,7 @@ import { requireHuman, type Actor, type App } from './app.ts'
 import { environmentProblem, expandHome } from './config.ts'
 import { now } from './db.ts'
 import { badRequest, conflict, notFound } from './errors.ts'
-import { notifyStandingApproval, readStandingNotifications } from './notifications.ts'
+import { notifyStandingApproval, endStandingNotifications } from './notifications.ts'
 import { projectById, threadRef } from './projects.ts'
 import { withdrawStandingQuestions } from './questions.ts'
 
@@ -260,7 +260,7 @@ export function startStanding(app: App, actor: Actor, key: string, version: numb
        WHERE id = :id`,
       { ends: Number(endsHold), time, id: row.id },
     )
-    readStandingNotifications(app, row.id)
+    endStandingNotifications(app, row.id)
     reportStanding(app, row.id)
     return standingDetail(app, row.id)
   })
@@ -347,7 +347,7 @@ export function endStanding(app: App, key: string): StandingDetail {
     )
     app.db.run('DELETE FROM standing_news WHERE standing_id = ?', row.id)
     withdrawStandingQuestions(app, row.id, `${standingKey(row.id)} ended`)
-    readStandingNotifications(app, row.id)
+    endStandingNotifications(app, row.id)
     reportStanding(app, row.id)
     return standingDetail(app, row.id)
   })

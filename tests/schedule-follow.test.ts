@@ -398,7 +398,7 @@ test('a chat whose turns always fail gets 5 messages, and the user one notificat
   assert.match(notification!.body, /^Not started since \d{1,2} [A-Z][a-z]+ \d{4}, \d\d:\d\d$/)
   assert.equal(notification!.isRead, false)
   world.claim(key)
-  assert.equal(world.notifications()[0]!.isRead, true)
+  assert.deepEqual(world.notifications(), [])
   assert.equal(world.ticket(key).lateSince, null)
 })
 
@@ -526,7 +526,7 @@ test('24 hours of online time: offline time, sleep and a restart do not count', 
   await pass(40)
   assert.equal(world.notifications().length, 2)
   world.claim(keys[0]!)
-  assert.deepEqual(world.notifications().map(({ ticketKey, isRead }) => [ticketKey, isRead]).sort(), [[keys[0], true], [keys[1], false]])
+  assert.deepEqual(world.notifications().map(({ ticketKey, isRead }) => [ticketKey, isRead]), [[keys[1], false]])
   assert.equal(world.sends, 1)
 })
 

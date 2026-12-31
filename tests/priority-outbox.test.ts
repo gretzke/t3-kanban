@@ -215,7 +215,7 @@ test('a change message failed 5 times, and the ticket goes back to Todo: only th
   assert.equal(newsOf(message!), announcementOf(key, `${key} Moved (urgent)`))
   // Its text made the failed message needless, also its notification.
   assert.equal(count(board, `id = ${id} AND state = 'cancelled'`), 1)
-  assert.ok((await board.notifications()).every(({ readAt }) => readAt !== null))
+  assert.deepEqual(await board.notifications(), [])
   assert.equal((await board.ticket(key)).delivery!.state, 'sent')
 })
 

@@ -49,6 +49,8 @@ export const LIMITS = {
   /** Tickets in one answer of GET /api/archive. Fewer mean that it is the last page. */
   archivePage: 50,
   archiveDays: 3650,
+  /** The newest ones in the list of the user. */
+  notifications: 200,
   standingName: 100,
   instructions: 20_000,
   checkScript: 100_000,

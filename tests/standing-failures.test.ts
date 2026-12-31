@@ -149,10 +149,10 @@ test('the limit of the day', async (t) => {
   // The day can have 23 or 25 hours.
   const next = new Date(midnight.getFullYear(), midnight.getMonth(), midnight.getDate() + 1)
   await world.pass(next.getTime() - Date.now() - 1000)
-  assert.equal(worker.calls.length, 2)
+  assert.deepEqual([worker.calls.length, world.notes().length], [2, 1])
   await world.pass(1000)
   assert.equal(worker.calls.length, 3)
-  assert.equal(world.notes().length, 1)
+  assert.deepEqual(world.notes(), [])
 })
 
 test('an effect that fails changes nothing, and the news waits', async (t) => {

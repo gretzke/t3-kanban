@@ -424,6 +424,33 @@ export const MIGRATIONS = [
   -- A note of the dispatcher before, not of the orchestrator chat.
   ALTER TABLE messages ADD COLUMN from_dispatcher INTEGER NOT NULL DEFAULT 0 CHECK (from_dispatcher IN (0, 1));
   `,
+  `
+  -- The reason of these notifications is over.
+  UPDATE notifications AS n SET deleted_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+  WHERE deleted_at IS NULL AND CASE
+    WHEN n.dedupe_key GLOB 'review:*' THEN NOT EXISTS (SELECT 1 FROM tickets t
+      WHERE t.id = n.ticket_id AND t.status = 'review' AND t.archived_at IS NULL
+        AND n.dedupe_key = 'review:' || t.id || ':' || t.status_changed_at)
+    WHEN n.dedupe_key GLOB 'question:*' THEN NOT EXISTS (SELECT 1 FROM questions q
+      WHERE q.number = n.question_number AND q.status = 'open')
+    WHEN n.dedupe_key GLOB 'delivery:*' THEN NOT EXISTS (SELECT 1 FROM messages m
+      WHERE m.id = CAST(substr(n.dedupe_key, 10) AS INTEGER) AND m.state NOT IN ('sent', 'cancelled'))
+    WHEN n.dedupe_key GLOB 'archived:*' THEN 1
+    WHEN n.dedupe_key GLOB 'start:*' THEN NOT EXISTS (SELECT 1 FROM starts s
+      WHERE s.ticket_id = n.ticket_id AND n.dedupe_key = 'start:' || s.ticket_id || ':' || s.due_at)
+    WHEN n.dedupe_key GLOB 'standing-approval:*' THEN NOT EXISTS (SELECT 1 FROM standing_tasks s
+        JOIN standing_versions v ON v.standing_id = s.id
+      WHERE s.id = n.standing_id AND s.state IN ('draft', 'paused')
+        AND v.version > COALESCE(s.approved_version, 0)
+        AND n.dedupe_key = 'standing-approval:' || v.standing_id || ':' || v.version)
+    WHEN n.dedupe_key GLOB 'standing-failed:*' THEN NOT EXISTS (SELECT 1 FROM standing_tasks s
+      WHERE s.id = n.standing_id AND s.state = 'paused' AND s.pause_reason IN ('failures', 'change')
+        AND NOT EXISTS (SELECT 1 FROM standing_runs r WHERE r.standing_id = s.id
+          AND r.id > CAST(substr(n.dedupe_key, 17) AS INTEGER)))
+    WHEN n.dedupe_key GLOB 'standing-limit:*' THEN NOT EXISTS (SELECT 1 FROM standing_tasks s
+      WHERE s.id = n.standing_id AND s.state <> 'ended')
+    ELSE 0 END;
+  `,
 ]
 
 export async function openDatabase(home: string, migrations: string[] = MIGRATIONS): Promise<Db> {
