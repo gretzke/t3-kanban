@@ -705,6 +705,8 @@ function requestedMessage(app: App, id: number): MessageRow {
 /** For an uncertain message this can send it a second time. */
 export function retryDelivery(app: App, actor: Actor, id: number): Delivery {
   requireHuman(actor)
+  // The user can have settled or reopened the chat a moment ago. Not in the transaction, because a conflict undoes that.
+  refreshChats(app)
   return app.db.tx(() => {
     const message = requestedMessage(app, id)
     const hasProblem = message.error !== null || message.waits_for_input === 1 || message.target === null
@@ -1131,12 +1133,12 @@ async function settleSend(app: App, message: MessageRow, error: string, urgent: 
 }
 
 /**
- * The message did not arrive in a chat that does not count now or in a dispatcher that is gone, and it waits for another
- * thread or goes to one.
+ * The message did not arrive in a chat that does not count now, in the dispatcher of a settled chat or in a dispatcher
+ * that is gone, and it waits for another thread or goes to one.
  */
 function wasSentToLostReceiver(app: App, message: MessageRow): boolean {
   const threadId = message.thread_id!
-  if (message.target !== threadId && isInactiveChat(app, threadId)) return true
+  if (message.target !== threadId && (message.chat_state === 'settled' || isInactiveChat(app, threadId))) return true
   if (!isDispatcher(app, threadId) || app.t3db.chatState(threadId) !== 'gone') return false
   return message.target !== threadId || holdIfGone(app, message)
 }

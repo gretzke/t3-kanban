@@ -9,6 +9,7 @@ const register = (board: Board, thread: string | null, body: object = {}, projec
   board.agentRaw(thread, 'POST', '/agent/orchestrator', { userAsked: true, ...body }, project)
 const choose = (board: Board, threadId: string | null, projectId = DEMO) =>
   board.webRaw('PUT', `/api/projects/${projectId}/orchestrator`, { threadId })
+const demo = async (board: Board) => (await board.state()).projects.find(({ id }) => id === DEMO)!
 const linkOf = (id: string) => `https://app.example.com/threads/${id}`
 
 test('a chat registers, a second one needs replace, and the own chat can repeat it', async (t) => {
@@ -174,7 +175,22 @@ test('a chat that the user reopened a moment ago is not replaced without replace
   assert.equal((await read(board)).orchestrator, null)
   board.t3.settle(CHAT, false)
   assert.equal((await register(board, 'second')).status, 409)
+  // The board state shows the saved state and reads nothing. The conflict keeps what the registration read.
+  assert.equal((await demo(board)).orchestrator!.id, CHAT)
+  const bringBack = hideT3(board)
+  assert.equal((await register(board, 'second')).status, 409)
+  bringBack()
   assert.equal((await read(board)).orchestrator!.id, CHAT)
+})
+
+test('the user reopens the registered chat and chooses it again: the answer shows it as live', async (t) => {
+  const board = await Board.create(t, NO_TIMER)
+  await board.registerChat()
+  board.t3.settle(CHAT)
+  assert.equal((await read(board)).orchestrator, null)
+  board.t3.settle(CHAT, false)
+  const { orchestrator, inactiveOrchestrator } = await board.web<Project>('PUT', `/api/projects/${DEMO}/orchestrator`, { threadId: CHAT })
+  assert.deepEqual([orchestrator?.id, inactiveOrchestrator], [CHAT, null])
 })
 
 test('the registered chat gets its normal output without the word of the user, also when it is settled', async (t) => {

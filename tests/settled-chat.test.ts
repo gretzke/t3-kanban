@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import type { Delivery, OrchestratorInfo, Project, Question } from '../src/shared/types.ts'
-import { Board, CHAT, DEMO, errorOf, GARDEN, settle, waitFor } from './harness.ts'
+import { DISPATCHER, dispatcherBoard } from './dispatcher-app.ts'
+import { Board, CHAT, DEMO, errorOf, GARDEN, settle, waitFor, type Response } from './harness.ts'
 
 /** A chat that is settled, archived or deleted in T3 Code gets nothing, and each message goes out once after the reopen. */
 
@@ -199,4 +200,57 @@ test('the user settles the chat during the last send and chooses another one: th
   await board.messages(1, 'second')
   await board.messages(0)
   assert.deepEqual(await board.notifications(), [])
+})
+
+test('the chat is settled during the fifth send to its dispatcher, and it does not arrive: the attempt does not count', async (t) => {
+  const board = await dispatcherBoard(t)
+  board.t3.behave({ send: { isHeld: true, fail: 'before' } })
+  const { key } = await board.createTicket('Last try')
+  await waitFor('the send', () => board.t3.calls('send').length === 1)
+  change(board, 'UPDATE messages SET attempts = 5')
+  board.t3.settle(CHAT)
+  board.t3.behave({ turn: { status: 'completed' } })
+  await board.ticketDelivery(key, 'waits or failed', ({ state }) => state === 'pending' || state === 'failed')
+  await settle()
+  assert.ok(waitsFor(SETTLED)((await board.ticket(key)).delivery!))
+  assert.deepEqual([board.t3.calls('send').length, facts(board)], [1, { state: 'pending', attempts: 4, failures: 0 }])
+  assert.deepEqual(await board.notifications(), [])
+  board.t3.settle(CHAT, false)
+  await board.messages(1, DISPATCHER)
+  await board.ticketState(key, 'sent')
+  await board.messages(0)
+})
+
+/** A ticket whose five sends failed. The board reads the state of the chat only when something happens. */
+async function failedTicket(t: TestContext): Promise<{ board: Board; key: string; retry: () => Promise<Response> }> {
+  const board = await Board.create(t, { timing: NO_TIMER })
+  await board.registerChat()
+  board.t3.behave({ send: { isHeld: true, fail: 'before' } })
+  const { key } = await board.createTicket('Try again')
+  await waitFor('the send', () => board.t3.calls('send').length === 1)
+  change(board, 'UPDATE messages SET attempts = 5')
+  board.t3.behave({})
+  const { id } = await board.ticketState(key, 'failed')
+  return { board, key, retry: () => board.webRaw('POST', `/api/deliveries/${id}/retry`) }
+}
+
+test('a Retry directly after the settle is refused with the reason', async (t) => {
+  const { board, key, retry } = await failedTicket(t)
+  board.t3.settle(CHAT)
+  const refused = await retry()
+  assert.deepEqual([refused.status, errorOf(refused).message], [409, ENDS.settled.retry])
+  assert.equal((await board.ticket(key)).delivery!.state, 'failed')
+  // The refusal keeps the state that it read.
+  assert.equal((await board.state()).projects.find(({ id }) => id === DEMO)!.inactiveOrchestrator!.reason, 'settled')
+  await board.messages(0)
+})
+
+test('a Retry directly after the reopen sends the message', async (t) => {
+  const { board, key, retry } = await failedTicket(t)
+  board.t3.settle(CHAT)
+  await look(board)
+  board.t3.settle(CHAT, false)
+  assert.equal((await retry()).status, 200)
+  await board.messages(1)
+  await board.ticketState(key, 'sent')
 })

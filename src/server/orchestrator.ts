@@ -38,9 +38,9 @@ export async function registerOrchestrator(
     )
   }
   await checkOrchestrator(app, project, threadId)
+  // The user can have reopened the registered chat a moment ago. Not in the transaction, because a conflict undoes that.
+  refreshChats(app)
   app.db.tx(() => {
-    // The user can have reopened the registered chat a moment ago.
-    refreshChats(app)
     const { orchestrator_thread_id: registered } = projectById(app, project.id)
     const isNeeded = registered !== null && savedState(app, registered) === 'live'
     if (isNeeded && registered !== threadId && !replace) {
@@ -64,6 +64,8 @@ export async function setOrchestrator(
   requireHuman(actor)
   const project = projectById(app, projectId)
   if (threadId !== null) await checkOrchestrator(app, project, threadId)
+  // The registered chat can be the chosen one, and the user can have reopened it a moment ago.
+  refreshChats(app)
   app.db.tx(() => (threadId === null ? saveOrchestrator(app, project.id, null) : chooseChat(app, project.id, threadId)))
   return projectView(app, project.id)
 }
