@@ -1,14 +1,15 @@
-.part-form fieldset,
-.part-form label {
+.sub-project-form fieldset,
+.sub-project-form label {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1em;
 }
-.part-form label {
+.sub-project-form label {
   gap: 0.4em;
   font-size: var(--action-size);
   font-weight: 600;
 }
-.part-form :is(input, textarea, select),
+.sub-project-form :is(input, textarea, select),
 .folder-picker input {
   background: var(--field);
   border-radius: var(--control-radius);
@@ -18,11 +19,11 @@
   width: 100%;
   min-height: var(--tap);
 }
-.part-form textarea {
+.sub-project-form textarea {
   resize: vertical;
   max-height: 36dvh;
 }
-.part-form .primary {
+.sub-project-form .primary {
   flex: none;
 }
 .part-folders {
@@ -30,6 +31,7 @@
 }
 .part-folders .line {
   padding-left: 0.4em;
+  border-bottom: 1px solid var(--line);
 }
 .chat-actions {
   color: var(--accent);
@@ -44,7 +46,7 @@
 .chat-actions .chat-status:not(.failed) {
   color: var(--muted);
 }
-dialog:has(.part-form, .folder-picker) {
+dialog:has(.sub-project-form, .folder-picker) {
   max-height: calc(var(--visible-height) - var(--top) - 1em);
   bottom: var(--keyboard);
   top: var(--pan);

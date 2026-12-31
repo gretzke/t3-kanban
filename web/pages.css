@@ -2016,22 +2016,33 @@ dialog .draft-list {
   display: flex;
   align-items: center;
   position: relative;
-  margin-top: 0.5em;
 }
-.ticket-part svg {
+.ticket-part > svg,
+.selects .ticket-part > svg {
   position: absolute;
   pointer-events: none;
-  left: 0.75em;
-}
-.ticket-part svg:last-child {
-  left: auto;
   right: 0.75em;
+  top: auto;
+}
+.ticket-part svg:first-child {
+  left: 0.75em;
+  right: auto;
 }
 .editor .ticket-part select {
   padding-inline: 2.25em;
   appearance: none;
   text-overflow: ellipsis;
 }
-.archive-projects .row.archive-part {
-  padding-left: 2em;
+.selects .ticket-part {
+  grid-column: 1;
+  grid-row: 2;
+}
+.selects:has(.ticket-part) .start-field {
+  grid-column: 2 / -1;
+}
+@media (max-width: 620px) {
+  .selects .ticket-part,
+  .selects:has(.ticket-part) .start-field {
+    grid-column: 1 / -1;
+  }
 }

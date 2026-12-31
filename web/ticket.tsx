@@ -428,6 +428,17 @@ function TicketForm({
     setBusy(false)
     setFailed(!success)
   }
+  const partField = !parentKey && !item?.parent && parts.length > 0 && (
+            <label class="ticket-part">
+              <Icon name="parts" size={17} />
+              <select aria-label="Sub-project" value={part?.id ?? ''}
+                onChange={(e) => setData({ ...data, subProjectId: Number(e.currentTarget.value) || undefined })}>
+                <option value="">No sub-project</option>
+                {parts.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </select>
+              <Icon name="down" size={16} />
+            </label>
+          )
   return (
     <form
       ref={form}
@@ -483,6 +494,7 @@ function TicketForm({
                 )}
                 {!parent && <Icon name="down" size={16} />}
               </label>
+              {partField}
               <label>
                 <Dial status={data.status} />
                 <select
@@ -511,17 +523,7 @@ function TicketForm({
               />
             </div>
           )}
-          {!parentKey && !item?.parent && parts.length > 0 && (
-            <label class="ticket-part">
-              <Icon name="parts" size={17} />
-              <select aria-label="Sub-project" value={part?.id ?? ''}
-                onChange={(e) => setData({ ...data, subProjectId: Number(e.currentTarget.value) || undefined })}>
-                <option value="">No sub-project</option>
-                {parts.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-              </select>
-              <Icon name="down" size={16} />
-            </label>
-          )}
+          {item && partField}
           <textarea
             ref={titleField}
             rows={1}

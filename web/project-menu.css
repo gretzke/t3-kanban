@@ -41,11 +41,6 @@
   min-width: 0;
   gap: 2px;
 }
-.project-name .failed {
-  padding-left: 34px;
-  font-size: 13px;
-  overflow-wrap: anywhere;
-}
 .project-choice .project {
   font-size: 15px;
   font-weight: 610;
@@ -168,7 +163,9 @@ dialog .project-list {
 
 .project-group {
   min-width: 0;
-  align-self: start;
+  display: grid;
+  grid-template-rows: subgrid;
+  grid-template-columns: minmax(0, 1fr);
 }
 .project-group .project-choice {
   position: relative;
@@ -196,7 +193,7 @@ dialog .project-list {
   position: absolute;
   left: calc(var(--tap) / 2);
   width: 0.8em;
-  height: 50%;
+  height: calc(50% + 1px);
   border-left: 1px solid var(--line);
 }
 .part-entry .project-choice::before {
@@ -227,7 +224,6 @@ dialog .project-list {
 }
 .project-title .part-title .project {
   color: var(--muted);
-  max-width: 50%;
 }
 .project-title .part-title .project::after {
   content: '/';

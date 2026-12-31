@@ -154,7 +154,7 @@ export function PartForm({ item, part }: { item: Project; part?: SubProject }) {
   }
   return (
     <Sheet title={part ? 'Edit ' + areaName(item, part) : 'New sub-project in ' + item.label} close={busy ? undefined : close}>
-      <form class="part-form" onSubmit={(e) => { e.preventDefault(); void submit() }}>
+      <form class="sub-project-form" onSubmit={(e) => { e.preventDefault(); void submit() }}>
         <fieldset disabled={busy}>
           <label>
             Name
