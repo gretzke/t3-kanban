@@ -8,10 +8,12 @@ import { archiveTicket } from '../src/server/archive.ts'
 import { addCommits } from '../src/server/commits.ts'
 import { addDoc, updateDoc } from '../src/server/docs.ts'
 import { defaultHome, loadConfig } from '../src/server/config.ts'
+import { registerDispatcher } from '../src/server/dispatcher.ts'
 import { createConnection } from '../src/server/connection.ts'
 import { openDatabase } from '../src/server/db.ts'
 import { takeLock } from '../src/server/lock.ts'
 import { createLog } from '../src/server/log.ts'
+import { saveLoss } from '../src/server/losses.ts'
 import { uploadMedia } from '../src/server/media.ts'
 import { notifyStandingFailed, notifyNotDelivered, readNotifications } from '../src/server/notifications.ts'
 import { setOrchestrator } from '../src/server/orchestrator.ts'
@@ -163,6 +165,15 @@ async function upload(file: string, name = basename(file)): Promise<string> {
   return (await uploadMedia(app, HUMAN, request)).id
 }
 
+/** A buffer and a dispatcher below the orchestrator chat. */
+function addDispatcher(projectId: string): string {
+  const [buffer, dispatcher] = [`${projectId}-buffer`, `${projectId}-dispatcher`]
+  fake.agents.add({ id: buffer, parent: `${projectId}-chat-1`, title: 'Buffer' })
+  fake.addAgentThread({ id: dispatcher, parent: buffer, projectId, title: 'Dispatcher' })
+  registerDispatcher(app, agent(dispatcher), projectById(app, projectId), false)
+  return dispatcher
+}
+
 function comment(key: string, actor: Actor, body: string, mediaIds: string[] = []): Comment {
   return addComment(app, actor, key, { clientId: null, body, mediaIds })
 }
@@ -244,6 +255,7 @@ async function seedSideband() {
   const id = 'sideband'
   const chat = chatOf(id)
   await setOrchestrator(app, HUMAN, id, id + '-chat-1')
+  addDispatcher(id)
   const loop = todo(id, 'Snap loop handles to zero crossings', 'sent', {
     description:
       'Dragging the end of a loop can leave a click at the seam. Snap to the closest crossing on release. Keep the playhead moving while I adjust the range.',
@@ -441,6 +453,10 @@ async function seedRoutes() {
   age(route, 47 / 60)
   ticket(id, 'Mark water stops along a route', { tags: ['map'], priority: 'low' })
   ticket(id, 'Fix elevation gain on round trips', { status: 'done', tags: ['routing'] })
+  const dispatcher = addDispatcher(id)
+  ticket(id, 'Show the wind along a route', { status: 'todo', tags: ['map'] })
+  fake.endThread(dispatcher, 'archived_at')
+  saveLoss(app, dispatcher, { reason: 'gone', since: new Date().toISOString(), runId: null })
 }
 
 function seedLibrary() {

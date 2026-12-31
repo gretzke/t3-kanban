@@ -81,10 +81,12 @@
   font-size: 13px;
 }
 .chat-row button,
+.chat-row .lost,
 .thread-choice time {
   flex: none;
 }
 .chat-row button {
+  margin-left: auto;
   color: var(--accent);
   padding: 0 5px;
 }
