@@ -115,6 +115,11 @@ function checkOldVersion(home: string): void {
 const OLD_CONFIG = '{"localPort":4175}'
 const MARKER = 'update-running'
 const hasLeftovers = (home: string) => readdirSync(home).some((name) => name === MARKER || name.endsWith('.old'))
+/** The server of a test never reads the storage of the user. */
+const storageIn = (folder: string) => ({
+  t3DesktopStorage: join(folder, 't3-desktop'),
+  macPreferences: join(folder, 'mac.plist'),
+})
 const readConfig = (home: string) => JSON.parse(readFileSync(join(home, 'config.json'), 'utf8'))
 
 test('install twice, use the installed command, uninstall', async (t) => {
@@ -129,6 +134,8 @@ test('install twice, use the installed command, uninstall', async (t) => {
   assert.match(first.stdout, /1\. Allow your Tailscale login:\n {3}\.\/install\.sh --allow-login you@example\.com\n2\. Share/)
   assert.match(first.stdout, /tailscale serve --bg --https=8443 http:\/\/127\.0\.0\.1:4171\n3\. Open https:/)
 
+  assert.match(readFileSync(join(home, 'app/dist/licenses/t3code.txt'), 'utf8'), /^MIT License/)
+
   const plist = join(agents, 'io.github.t3-kanban.plist')
   execFileSync('/usr/bin/plutil', ['-lint', plist])
   const program = JSON.parse(execFileSync('/usr/bin/plutil', ['-convert', 'json', '-o', '-', plist], { encoding: 'utf8' }))
@@ -142,7 +149,8 @@ test('install twice, use the installed command, uninstall', async (t) => {
 
   const { command, t3 } = createFakeT3(join(folder, 'fake-t3'), [{ id: DEMO, title: 'Demo', root: '/tmp/demo' }])
   const [localPort, tailnetPort] = await freePorts(2)
-  const config = { ...readConfig(home), localPort, tailnetPort, t3Command: command, t3Database: t3.t3Database, own: 1 }
+  const t3Files = { t3Command: command, t3Database: t3.t3Database, ...storageIn(folder) }
+  const config = { ...readConfig(home), localPort, tailnetPort, ...t3Files, own: 1 }
   writeFileSync(join(home, 'config.json'), JSON.stringify(config))
   writeFileSync(join(home, 'media/data'), 'stays')
 
@@ -192,7 +200,7 @@ test('a new version that does not start is replaced by the old one', async (t) =
   const { folder, repo, home, bin, run } = setUp(t, { FAKE_BOOTOUT_EXIT: '1' })
   const { command, t3 } = createFakeT3(join(folder, 'fake-t3'), [{ id: DEMO, title: 'Demo', root: '/tmp/demo' }])
   const [localPort, tailnetPort] = await freePorts(2)
-  const config = { localPort, tailnetPort, t3Command: command, t3Database: t3.t3Database }
+  const config = { localPort, tailnetPort, t3Command: command, t3Database: t3.t3Database, ...storageIn(folder) }
   mkdirSync(home)
   writeFileSync(join(home, 'config.json'), JSON.stringify(config))
   const projects = () => spawnSync(join(bin, 'kanban'), ['projects'], { encoding: 'utf8', cwd: '/' }).stdout

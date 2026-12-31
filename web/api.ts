@@ -70,7 +70,7 @@ export const api = {
   archiveTicket: (key: string, action: 'archive' | 'restore') =>
     request<TicketDetail>('tickets/' + key + '/' + action, 'POST', {}),
   settings: () => request<Settings>('settings'),
-  saveSettings: (settings: Settings) => request<Settings>('settings', 'PUT', settings),
+  saveSettings: (settings: Partial<Settings>) => request<Settings>('settings', 'PUT', settings),
   doc: (key: string, version: string | null) =>
     request<Doc>('docs/' + key + (version === null ? '' : '?version=' + encodeURIComponent(version))),
   deleteDoc: (key: string) => request('docs/' + key, 'DELETE'),

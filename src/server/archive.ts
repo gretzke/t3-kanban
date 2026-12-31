@@ -1,10 +1,10 @@
 import { LIMITS, type Settings, type TicketDetail, type TicketSummary } from '../shared/types.ts'
 import { HUMAN, requireHuman, type Actor, type App } from './app.ts'
 import { now } from './db.ts'
-import { badRequest, conflict } from './errors.ts'
-import type { Fields } from './input.ts'
+import { conflict } from './errors.ts'
 import { addTicketItem, dropTicketItem, wasAnnounced } from './outbox.ts'
 import { SEARCH_TEXTS, wordsOf } from './search.ts'
+import { getSettings, writeSettings } from './settings.ts'
 import { endStart } from './starts.ts'
 import { normalizeTag } from './tags.ts'
 import {
@@ -26,8 +26,6 @@ import {
  */
 
 const DAY_MS = 24 * 3_600_000
-const DEFAULT_DAYS = 7
-const NEVER = 'never'
 
 export function archiveTicket(app: App, actor: Actor, key: string): TicketDetail {
   return app.db.tx(() => {
@@ -128,33 +126,12 @@ export function listArchive(app: App, filter: ArchiveFilter): TicketSummary[] {
   return rows.map(({ id }) => ticketSummary(app, HUMAN, ticketById(app, id)!))
 }
 
-/* The setting. Only the user sees and changes it. */
-
-export function getSettings(app: App): Settings {
-  const saved = app.db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'archiveDoneDays'")
-  if (saved?.value === NEVER) return { archiveDoneDays: null }
-  return { archiveDoneDays: saved ? Number(saved.value) : DEFAULT_DAYS }
-}
-
-export function setSettings(app: App, actor: Actor, { archiveDoneDays: days }: Settings): Settings {
+/** Only the user changes the settings. */
+export function setSettings(app: App, actor: Actor, change: Partial<Settings>): Settings {
   requireHuman(actor)
   return app.db.tx(() => {
-    app.db.run(
-      `INSERT INTO settings (key, value) VALUES ('archiveDoneDays', ?)
-       ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
-      days === null ? NEVER : String(days),
-    )
-    app.db.changed('settings')
-    archiveDue(app, new Date())
+    writeSettings(app, change)
+    if (change.archiveDoneDays !== undefined) archiveDue(app, new Date())
     return getSettings(app)
   })
-}
-
-export function settingsFields(fields: Fields): Settings {
-  const days = fields.archiveDoneDays
-  if (days === null) return { archiveDoneDays: null }
-  if (typeof days !== 'number' || !Number.isInteger(days) || days < 1 || days > LIMITS.archiveDays) {
-    throw badRequest(`"archiveDoneDays" must be a whole number from 1 to ${LIMITS.archiveDays}, or null for never`)
-  }
-  return { archiveDoneDays: days }
 }

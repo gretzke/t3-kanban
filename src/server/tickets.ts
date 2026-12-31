@@ -39,6 +39,7 @@ import { questionsOfTicket } from './questions.ts'
 import { standingKey, standingSummaries } from './standing.ts'
 import { endStart, insertStart } from './starts.ts'
 import { deleteUnusedTags, insertTags, normalizeTag, tagsOfTicket } from './tags.ts'
+import { boardTheme } from './theme.ts'
 
 const MIN_GAP = 1e-6
 const MAX_NAMED = 5
@@ -201,6 +202,7 @@ export function boardState(app: App, actor: Actor): BoardState {
     standing: standingSummaries(app),
     counts: boardCounts(app),
     maxUploadBytes: app.config.maxUploadMB * 1024 * 1024,
+    theme: boardTheme(app),
   }
 }
 

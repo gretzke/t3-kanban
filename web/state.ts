@@ -1,9 +1,10 @@
 import { signal, computed, effect } from '@preact/signals'
 import type { BoardState, StandingDetail, Doc, ChangeEvent, Question, Notification, TicketDetail, Status } from '../src/shared/types.ts'
-import type { ArchiveQuery, Draft, TicketSummary, Settings } from '../src/shared/types.ts'
+import type { ArchiveQuery, Draft, TicketSummary } from '../src/shared/types.ts'
 import { api, Failure } from './api.ts'
 import { prepareGallery } from './media-size.ts'
 import { pruneAnswers, type Answers } from './answers.ts'
+import { settingsStore } from './settings.ts'
 import { resourceRequests } from './requests.ts'
 import {
   archivePages,
@@ -51,7 +52,7 @@ export const offline = signal(false)
 export const connections = signal(0)
 export const problem = signal('')
 export const chatProject = signal<string | null>(null)
-export const settings = signal<Settings | null>(null)
+export const preferences = settingsStore(api.saveSettings, refresh)
 export const archiveQuery = signal<ArchiveQuery>({})
 export const archived = signal<{ items: TicketSummary[]; more: boolean } | null>(null)
 export const loadingArchive = signal(false)
@@ -166,10 +167,9 @@ export async function refresh(change?: ChangeEvent) {
     )
   if (route.startsWith('/s/') && (standing.value?.key !== key || changed('standing', change?.standingKeys)))
     work.push(requests.load(api.standing(key), standing))
-  if (route === '/archive') {
-    if (!change || change.topics.includes('settings')) work.push(requests.load(api.settings(), settings))
-    if (changed('tickets') || changed('questions')) work.push(loadArchive())
-  }
+  if ((route === '/' || route === '/archive') && (!change || change.topics.includes('settings')))
+    work.push(requests.load(api.settings(), preferences.settings, undefined, { clearOn404: false }))
+  if (route === '/archive' && (changed('tickets') || changed('questions'))) work.push(loadArchive())
   if (route.startsWith('/d/') && shouldLoadDoc(doc.value?.ticketKey, change)) {
     work.push(requests.load(api.doc(key, new URLSearchParams(search).get('version')), doc))
   }

@@ -194,6 +194,8 @@ export class Board {
       tailnetPort,
       t3Command: command,
       t3Database: t3.t3Database,
+      t3DesktopStorage: join(home, 't3-desktop'),
+      macPreferences: join(home, 'mac.plist'),
       connectionChecks: [],
       timing: { ...FAST_TIMING, ...options.timing },
       ...options.config,

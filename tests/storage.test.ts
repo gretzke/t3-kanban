@@ -82,7 +82,12 @@ test('a busy port ends the server with the config key', async (t) => {
   const board = await Board.create(t)
   const home = temporaryFolder(t)
   const [free] = await freePorts(1)
-  writeFileSync(join(home, 'config.json'), JSON.stringify({ localPort: free, tailnetPort: board.tailnetPort }))
+  writeFileSync(join(home, 'config.json'), JSON.stringify({
+    localPort: free,
+    tailnetPort: board.tailnetPort,
+    t3DesktopStorage: join(home, 't3-desktop'),
+    macPreferences: join(home, 'mac.plist'),
+  }))
   const { status, stderr } = startServer(home)
   assert.equal(status, 1)
   assert.equal(

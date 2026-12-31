@@ -10,7 +10,7 @@ import {
 } from '../src/shared/types.ts'
 import { chatProject, act, board, ticket, back, moving, move, projects, ticketsByKey } from './state.ts'
 import { deliveryIssue, firstWithoutChat } from './logic.ts'
-import { Icon, hasIcon } from './icons.tsx'
+import { Icon, Mark, hasIcon } from './icons.tsx'
 import { api } from './api.ts'
 import { outsideLink } from './links.ts'
 
@@ -167,7 +167,7 @@ function monogramColor(id: string) {
 export function Loading() {
   return (
     <div class="loading-page" role="status" aria-label="Loading">
-      <img src="/icon.svg" width={36} height={36} alt="" />
+      <Mark size={36} />
     </div>
   )
 }

@@ -1,6 +1,7 @@
 import { chmodSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { themeHead } from '../shared/theme.ts'
 import { createAgentWatch } from './agents.ts'
 import type { App } from './app.ts'
 import { archiveDue } from './archive.ts'
@@ -9,7 +10,7 @@ import { createConnection } from './connection.ts'
 import { openDatabase } from './db.ts'
 import { messageOf, StartupError } from './errors.ts'
 import { Events } from './events.ts'
-import { listen } from './http.ts'
+import { listen, type Rewrites } from './http.ts'
 import { takeLock } from './lock.ts'
 import { createLog } from './log.ts'
 import { resumePreviews, stopPreviews, sweepMedia } from './media.ts'
@@ -24,6 +25,7 @@ import { newWatchState } from './stalls.ts'
 import { createStandingRunner } from './standing-runs.ts'
 import { T3Cli } from './t3-cli.ts'
 import { T3Db } from './t3-db.ts'
+import { boardTheme, createThemeWatch } from './theme.ts'
 
 const MAX_SOCKET_PATH_BYTES = 100
 const PROJECTS_INTERVAL_MS = 60_000
@@ -73,6 +75,7 @@ async function main(): Promise<void> {
   const listeners = await listen({
     config,
     webFolder: webFolder(),
+    rewrites: themeRewrites(app),
     socketPath,
     humanRoutes: humanRoutes(app, events, push),
     agentRoutes: agentRoutes(app),
@@ -108,6 +111,8 @@ async function main(): Promise<void> {
   checkAgents()
   push.tick()
   resumePreviews(app)
+  const themeWatch = createThemeWatch(app)
+  void themeWatch.check()
   const sweep = () => void sweepMedia(app).catch((error) => log('error', 'media.sweep', { error: messageOf(error) }))
   sweep()
   const timers = [
@@ -118,6 +123,7 @@ async function main(): Promise<void> {
     setInterval(() => void schedule.check(new Date()), config.timing.startCheckMs),
     setInterval(checkAgents, config.timing.agentCheckMs),
     setInterval(() => runner.tick(new Date()), config.timing.standingMs),
+    setInterval(() => void themeWatch.check(), config.timing.themeCheckMs),
   ]
   log('info', 'server.started', { localPort: config.localPort, tailnetPort: config.tailnetPort })
   console.log(`kanban runs on http://127.0.0.1:${config.localPort}`)
@@ -137,6 +143,21 @@ async function main(): Promise<void> {
   }
   process.once('SIGTERM', stop)
   process.once('SIGINT', stop)
+}
+
+/** The page comes with its colors, so that it never shows a wrong theme first. */
+function themeRewrites(app: App): Rewrites {
+  return new Map([
+    // A function, because $ has a meaning in a replacement text.
+    ['/index.html', (html) => html.replace('</head>', () => `${themeHead(boardTheme(app))}</head>`)],
+    [
+      '/manifest.webmanifest',
+      (manifest) => {
+        const color = boardTheme(app).light.colors.bg
+        return JSON.stringify({ ...JSON.parse(manifest), background_color: color, theme_color: color })
+      },
+    ],
+  ])
 }
 
 /** The build puts the web app next to the bundled server. */
