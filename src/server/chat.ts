@@ -49,8 +49,11 @@ async function followStart(app: App, id: number): Promise<void> {
   const state = stateNow(app, start)
   if (start.state === 'starting') {
     if (state === 'live') return endStart(app, start, 'started')
-    if (area.hidden || state === null) return
+    const isOrder = isOrdered(app, start)
+    // An order must not stay open in a hidden project, because its sub-project could not be deleted.
+    if (area.hidden ? !isOrder : state === null) return
     await app.t3.waitForOldStart(start.project_id, start.title, start.attempt_at)
+    if (isOrder && areaOfStart(app, start).hidden) return endStart(app, start, 'dropped')
     return settle(app, start)
   }
   if (area.hidden || state === 'live') return endStart(app, start, 'dropped')
@@ -252,10 +255,15 @@ async function adoptThread(app: App, start: ChatStart): Promise<'settled' | 'mis
   return 'settled'
 }
 
+/** The user chose the thread of the start for another area in the meantime. */
+function isChatElsewhere(app: App, start: ChatStart, threadId: string): boolean {
+  const other = areaOfOrchestrator(app, threadId)
+  return other?.chat === threadId && !isSameArea(other, areaOfStart(app, start))
+}
+
 /** The user did not settle the thread, and it is not the chat of another area. Null if it is not known. */
 function canAdopt(app: App, start: ChatStart, threadId: string): boolean | null {
-  const other = areaOfOrchestrator(app, threadId)
-  if (other?.chat === threadId && !isSameArea(other, areaOfStart(app, start))) return false
+  if (isChatElsewhere(app, start, threadId)) return false
   const state = app.t3db.chatState(threadId)
   return state && state === 'live'
 }
@@ -272,7 +280,9 @@ function register(app: App, start: ChatStart, threadId: string): boolean {
     const state = stateNow(app, current)
     if (state === null) return false
     endStart(app, current, 'started')
-    if (state === 'gone') saveOrchestrator(app, current.project_id, threadId, current.sub_project_id)
+    // A chat is the orchestrator of one area only. For an area that still needs one, the next check starts another.
+    const isFree = state === 'gone' && !isChatElsewhere(app, current, threadId)
+    if (isFree) saveOrchestrator(app, current.project_id, threadId, current.sub_project_id)
     return true
   })
   app.log('info', isSettled ? 'chat.started' : 'chat.not-registered', { ...logOf(start), thread: threadId })

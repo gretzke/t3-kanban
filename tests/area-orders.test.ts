@@ -173,6 +173,43 @@ for (const [name, change, isAdopted] of [
   })
 }
 
+test('the late thread of a due start is the chat of a sub-project now: main gets another one', async (t) => {
+  const a = await open(t, [])
+  a.t3.behave({ start: { fail: 'before' } })
+  a.create(null, { startAt: a.world.now(MINUTE) })
+  await a.run(MINUTE)
+  assert.deepEqual(states(a), ['failed'])
+  a.t3.behave({})
+  const late = a.t3.startThread(DEMO, 'Orchestrator', `Reference: ${rows(a)[0]!.ref}`)
+  a.register('Web', late)
+  await a.run(MINUTE)
+  assert.deepEqual([a.area(null).chat, a.area('Web').chat], [null, late])
+  await a.run(HOUR)
+  await a.run(MINUTE)
+  const [chat] = started(a).filter((id) => id !== late)
+  assert.deepEqual([a.area(null).chat, a.area('Web').chat, states(a)], [chat, late, ['started', 'started']])
+  assert.deepEqual(keysOf(a, chat!), ['+DEMO-1'])
+})
+
+test('a start that a killed server left open ends if the project is hidden now, so the sub-project can be deleted', async (t) => {
+  const a = await open(t)
+  const ref = 'kb-200000000000'
+  a.app.db.run(
+    `INSERT INTO chat_starts (project_id, sub_project_id, ref, title, state, origin, attempt_at)
+     VALUES (?, ?, ?, 'Left', 'starting', 'user', ?)`,
+    DEMO,
+    a.id('Web'),
+    ref,
+    a.world.now(),
+  )
+  a.t3.startThread(DEMO, 'Left', `Reference: ${ref}`)
+  a.app.db.run('UPDATE projects SET hidden = 1 WHERE id = ?', DEMO)
+  await a.run()
+  assert.deepEqual([states(a), a.area('Web').chat, a.world.starts], [['dropped'], null, 0])
+  a.delete('Web')
+  assert.deepEqual(a.app.db.all<{ name: string }>('SELECT name FROM sub_projects WHERE deleted_at IS NULL').map(({ name }) => name), ['Api'])
+})
+
 test('two orders at once start one chat', async (t) => {
   const a = await open(t)
   order(a, 'Web')
