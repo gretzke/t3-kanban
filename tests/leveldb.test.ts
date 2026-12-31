@@ -405,8 +405,11 @@ async function measure(folder: string): Promise<{ total: number; longest: number
     if (isRunning) setImmediate(turn)
   }
   setImmediate(turn)
-  assert.equal(await read(folder), 'one')
-  isRunning = false
+  try {
+    assert.equal(await read(folder), 'one')
+  } finally {
+    isRunning = false
+  }
   return { total: cpuTime() - start, longest }
 }
 
