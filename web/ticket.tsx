@@ -188,6 +188,7 @@ export function NewTicket() {
         <div>
           <div class="draft-preview" inert />
           <div class="editor page">
+            <PageHeader title="New ticket" to="/" />
             <Loading />
           </div>
         </div>
