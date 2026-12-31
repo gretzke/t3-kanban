@@ -36,6 +36,14 @@ export function enterAction(
   return event.repeat ? 'ignore' : 'send'
 }
 
+/** What Enter with Command or Control does in a form with several fields. */
+export function submitAction(
+  event: Parameters<typeof enterAction>[0] & Pick<KeyboardEvent, 'metaKey' | 'ctrlKey' | 'altKey'>,
+): 'send' | 'ignore' | 'default' {
+  if ((!event.metaKey && !event.ctrlKey) || event.altKey) return 'default'
+  return enterAction(event, false)
+}
+
 /** A browser clicks a focused button again and again while Enter is held. */
 export function ignoreRepeat(event: KeyboardEvent) {
   if (event.key === 'Enter' && event.repeat) event.preventDefault()
