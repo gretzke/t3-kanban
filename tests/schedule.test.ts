@@ -101,7 +101,7 @@ test('the update of a database of version 3 keeps all rows, and the database gua
   assert.equal(tickets!.length, 20)
   assert.ok(tickets!.every(({ start_at: startAt }) => startAt === null))
   assert.ok(projects!.every(({ dispatcher_thread_id: dispatcher }) => dispatcher === null))
-  assert.ok(messages!.every(({ news, body }) => news === 'tickets' && body === null))
+  assert.ok(messages!.every((row) => row.news === 'tickets' && row.body === null && row.from_dispatcher === 0))
   assert.ok(tickets!.every(({ priority }) => priority === 'medium'))
   assert.ok(items!.every(({ is_change: isChange }) => isChange === 0))
   assert.ok(tickets!.every(({ standing_id: id, standing_version: version }) => id === null && version === null))
@@ -111,7 +111,7 @@ test('the update of a database of version 3 keeps all rows, and the database gua
     [
       without('dispatcher_thread_id', projects!),
       oldTickets,
-      without('body', without('news', messages!)),
+      ['news', 'body', 'from_dispatcher'].reduce((list, key) => without(key, list), messages!),
       without('is_change', items!),
     ],
     before,

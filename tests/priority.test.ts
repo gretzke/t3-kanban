@@ -107,7 +107,7 @@ for (const version of [4, 5]) test(`the update of a database of version ${versio
     db.all<Record<string, unknown>>(`SELECT * FROM ${table} ORDER BY id`).map((row) => ({ ...row }))
   const saved = {
     tickets: rowsOf(old, 'tickets').map((row) => ({ ...row, priority: 'medium', standing_id: null, standing_version: null })),
-    messages: rowsOf(old, 'messages').map(({ is_start: _, is_stall: isStall, ...row }) => ({ ...row, news: isStall ? 'stalls' : 'tickets', body: null })),
+    messages: rowsOf(old, 'messages').map(({ is_start: _, is_stall: isStall, ...row }) => ({ ...row, news: isStall ? 'stalls' : 'tickets', body: null, from_dispatcher: 0 })),
     message_items: rowsOf(old, 'message_items').map((row) => ({ ...row, is_change: 0 })),
     agent_stalls: version === 5 ? rowsOf(old, 'agent_stalls') : [],
   }
