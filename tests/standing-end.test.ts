@@ -310,6 +310,31 @@ test('a question of a worker that ends after the time goes to the log', async (t
   assert.equal(app.db.all('SELECT number FROM questions').length, 0)
 })
 
+test('a check that finishes after the end and before the next tick withdraws the questions', async (t) => {
+  const world = await StandingApp.open(t)
+  const { app, worker } = world
+  const go = join(worker.folder, 'go')
+  const key = world.create({ end, ...script(`while [ ! -f '${go}' ]; do sleep 0.05; done; echo v1`) })
+  world.start(key)
+  const question = ask(world, key)
+  pauseStanding(app, HUMAN, key, inTime(3 * HOUR))
+  await until('a running check', () => world.row(key).run_group !== null)
+  let reports = 0
+  const { onChange } = app.db
+  app.db.onChange = (event) => {
+    if (event.standingKeys) reports++
+    onChange(event)
+  }
+  world.world.advance(HOUR)
+  writeFileSync(go, '')
+  await world.idle()
+  const { state, isEnding, lastCheckAt } = world.task(key)
+  assert.deepEqual([state, isEnding, lastCheckAt, world.waiting(key)], ['active', true, inTime(0), ['v1']])
+  assert.deepEqual([getQuestion(app, HUMAN, question).status, world.row(key).next_check_at], ['withdrawn', null])
+  await world.pass(MINUTE)
+  assert.equal(reports, 1)
+})
+
 test('the board reports the end once', async (t) => {
   const world = await StandingApp.open(t)
   const { app, worker } = world

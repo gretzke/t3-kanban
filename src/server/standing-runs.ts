@@ -522,16 +522,16 @@ function saveCheck(app: App, run: Run, result: CommandResult, time: Date): void 
       saveRun(app, rowId, { outcome, error: end.error }, time)
       return
     }
-    // A new time after the end would report the end again.
-    const isLast = hasReachedEnd(standingById(app, run.id), time.toISOString())
     // The state and the news in one transaction, so that no news gets lost.
     app.db.run(
       'UPDATE standing_tasks SET check_state = ?, last_check_at = ?, next_check_at = ? WHERE id = ?',
       end.state,
       time.toISOString(),
-      isLast ? null : after(time, run.content.intervalMinutes * MINUTE_MS),
+      after(time, run.content.intervalMinutes * MINUTE_MS),
       run.id,
     )
+    // In the same transaction, so that the board reports the end once.
+    if (hasReachedEnd(standingById(app, run.id), time.toISOString())) endChecks(app, run.id)
     if (end.news !== '') {
       app.db.run(
         'INSERT INTO standing_news (standing_id, body, created_at) VALUES (?, ?, ?)',
