@@ -86,8 +86,10 @@ export function isShown(app: App, { lost_reason: reason, wakes, wake_id: wakeId 
 }
 
 /** The user ordered a start of the lost dispatcher, and it can still work. */
-export function isRepairing(app: App, { alert_id: alertId, wakes, wake_id: wakeId }: DispatcherRow, time: number): boolean {
-  return isStarting(app, alertId, time) || (wakes > MAX_WAKES && isStarting(app, wakeId, time))
+export function isRepairing(app: App, row: DispatcherRow, time: number): boolean {
+  // A wake cannot start one that was archived since then.
+  const isWoken = row.lost_reason === 'failed' && row.wakes > MAX_WAKES && isStarting(app, row.wake_id, time)
+  return isStarting(app, row.alert_id, time) || isWoken
 }
 
 /** The time in which somebody else can start the dispatcher, or the next one can register. It does not pass in a sleep. */
