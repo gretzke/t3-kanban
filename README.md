@@ -62,10 +62,12 @@ An agent can split a ticket into sub-tickets, so you see how much is done. The c
 
 Agents save their design docs and commits with the ticket. Months later, `kanban lookup` takes a file or a commit and lists the tickets, the docs and your answers that explain it.
 
+<div align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/doc-dark.webp">
-  <img src="docs/images/doc-light.webp" alt="A design doc with a decision, a table and a code example.">
+  <img src="docs/images/doc-light.webp" width="720" alt="A design doc with a table. A menu shows its version, and a link goes to its ticket.">
 </picture>
+</div>
 
 ## Work that starts without you
 

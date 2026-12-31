@@ -194,7 +194,7 @@ function tellLoafLetter(player: Player): void {
   order.part(137, 'List for the counter').claim(64, 'loaf-chat-2')
 
   const letter = project.ticket(20 * HOUR, 'Send the spring letter', {
-    description: 'Send it when people have breakfast. The list has 640 readers.',
+    description: 'Send it at breakfast time to all 640 readers.',
     tags: ['letter'],
     priority: 'high',
     status: 'backlog',

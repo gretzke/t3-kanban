@@ -102,10 +102,11 @@ async function jobsFor(appearance) {
   })
 
   save('doc', async () => {
-    const size = { width: 1180, height: 820 }
+    // A doc has a fixed width. Below this width the top bar gets tight.
+    const size = { width: 964, height: 790 }
     const { docs } = await api(`/api/tickets/${await ticketKey('Loops click at the seam')}`)
     const image = await mac((page) => page.goto(`/d/${docs[0].key}`), size)
-    return { width: 1222, height: 910, items: [window(image, { x: 20, y: 14 }, size)] }
+    return { width: 1006, height: 880, items: [window(image, { x: 20, y: 14 }, size)] }
   })
 
   save('later', async () => {
@@ -123,8 +124,8 @@ async function jobsFor(appearance) {
 /** Each theme in light and dark, so this picture is the same for both. */
 async function takeThemes() {
   if (!isWanted('themes')) return
-  // From 850 pixels the board has its wide layout.
-  const size = { width: 960, height: 594 }
+  // Below 961 pixels the top bar gets tight.
+  const size = { width: 964, height: 596 }
   const items = []
   for (const [index, theme] of THEMES.entries()) {
     await setTheme(theme)
@@ -132,7 +133,7 @@ async function takeThemes() {
       await screen({ size, appearance: 'light' }, (page) => page.goto('/')),
       await screen({ size, appearance: 'dark' }, (page) => page.goto('/')),
     ]
-    const place = { x: 1 + (index % 3) * 500, y: 1 + Math.floor(index / 3) * 318, scale: 0.4988 }
+    const place = { x: 1 + (index % 3) * 500, y: 1 + Math.floor(index / 3) * 318, scale: 0.4967 }
     items.push({ frame: 'card', screen: light, second: dark, screenWidth: size.width, ...place })
   }
   await setTheme(THEME)
