@@ -92,8 +92,8 @@ export class DispatcherApp {
   static async open(t: TestContext, driver: string | null = null): Promise<DispatcherApp> {
     const world = await ScheduleApp.open(t)
     world.registerChat()
-    world.t3.behave({ turn: { status: 'completed' } })
     const app = new DispatcherApp(world, driver)
+    app.completeTurns()
     app.register()
     return app
   }
@@ -148,8 +148,19 @@ export class DispatcherApp {
     this.t3.behave({ turn: { status: 'failed', endedAt: this.world.now(offset) } })
   }
 
+  /** From now on each turn of a message completes. */
   completeTurns(): void {
     this.t3.behave({ turn: { status: 'completed' } })
+    this.#endTurnsAfter(0)
+  }
+
+  /**
+   * A completed turn ends a moment after the send for the given clock. Without this it ends in its future, and that
+   * would be after each later wake too.
+   */
+  #endTurnsAfter(offset: number): void {
+    const { turn, ...others } = this.t3.behaviors
+    if (turn?.status === 'completed') this.t3.behave({ ...others, turn: { ...turn, endedAt: this.world.now(offset + 1000) } })
   }
 
   /** What the board sent to start a dispatcher, oldest first. */
@@ -164,6 +175,7 @@ export class DispatcherApp {
   /** One check of everything each minute, as if the Mac is awake. */
   async pass(minutes: number): Promise<void> {
     for (let minute = 0; minute < minutes; minute++) {
+      this.#endTurnsAfter(MINUTE)
       this.world.advance(MINUTE)
       this.#watch.check(new Date())
       await this.world.schedule.check(new Date())
@@ -217,6 +229,11 @@ export class DispatcherApp {
 
   messages(id = DISPATCHER): string[] {
     return this.t3.messages(id)
+  }
+
+  /** How many wakes since the last turn that completed. */
+  get wakeCount(): number {
+    return this.world.app.db.get<{ wakes: number }>('SELECT wakes FROM dispatchers WHERE thread_id = ?', DISPATCHER)!.wakes
   }
 
   delivery(key: string): Delivery {

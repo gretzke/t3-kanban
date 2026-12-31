@@ -296,6 +296,72 @@ test('a renewal that had little effect: the board asks again only after the paus
   assertQuietChat(world)
 })
 
+test('a dispatcher that works again renews itself although a wake for its failure waits', async (t) => {
+  for (const driver of ['claudeAgent', null]) {
+    await t.test(driver ?? 'another provider', async (t) => {
+      const app = await DispatcherApp.open(t, driver)
+      const { world } = app
+      world.isOnline = false
+      app.addTurn('failed')
+      await app.pass(12)
+      app.addTurn('running', { endedAt: null })
+      const cancelled = { news: 'wake', body: 'failed', state: 'cancelled' }
+      if (driver === null) {
+        assert.match(app.handOver(), /end your turn with exactly this text: REPLACE/)
+        assert.deepEqual(app.wakes, [cancelled])
+        return
+      }
+      const renewal = [
+        { news: 'clear', body: '/clear', state: 'pending' },
+        { news: 'wake', body: 'renewed', state: 'pending' },
+      ]
+      for (let call = 0; call < 2; call++) {
+        assert.equal(app.handOver(), RENEW_TEXT)
+        assert.deepEqual(app.wakes, [cancelled, ...renewal])
+      }
+    })
+  }
+})
+
+test('a wake for the failure that is on its way: no renewal yet', async (t) => {
+  const app = await DispatcherApp.open(t, 'claudeAgent')
+  const { world } = app
+  app.addTurn('failed')
+  await app.pass(9)
+  app.t3.behave({ send: { isHeld: true }, ...COMPLETED })
+  const passed = app.pass(1)
+  await until('the wake', () => world.sends === 1)
+  assert.throws(() => app.handOver(), /One more message is on its way to you\./)
+  assert.deepEqual(app.wakes, [{ news: 'wake', body: 'failed', state: 'sending' }])
+  app.completeTurns()
+  await passed
+})
+
+test('while the board cannot read the provider, it neither renews nor takes a handover', async (t) => {
+  const app = await DispatcherApp.open(t, 'claudeAgent')
+  const { world } = app
+  const { t3db } = world.app
+  const driverOf = t3db.driverOf.bind(t3db)
+  t3db.driverOf = () => undefined
+  assert.throws(() => app.handOver(), { code: 'unavailable' })
+  assert.deepEqual([app.wakes, app.project.dispatcher!.hasHandedOver], [[], undefined])
+  setContext(app, 132_400)
+  world.create('Large')
+  await world.deliver()
+  assert.equal(lineBeforeRef(app.messages()[0]!), LAST_LINE)
+
+  // One that handed over before.
+  t3db.driverOf = () => null
+  app.handOver()
+  t3db.driverOf = () => undefined
+  await app.pass(12)
+  assert.deepEqual([app.wakes, app.project.dispatcher!.hasHandedOver], [[], true])
+  t3db.driverOf = driverOf
+  await app.pass(1)
+  assert.deepEqual(app.wakes.map(({ news, body }) => [news, body]), [['clear', '/clear'], ['wake', 'no_successor']])
+  assertQuietChat(world)
+})
+
 /* A renewal that cannot go out. */
 
 const OFFLINE = 'This Mac has no internet connection. The board sends the message when it is back.'

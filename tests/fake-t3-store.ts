@@ -170,9 +170,12 @@ export class FakeT3 {
     renameSync(`${path}.new`, path)
   }
 
+  get behaviors(): Behaviors {
+    return JSON.parse(readFileSync(join(this.folder, 'behavior.json'), 'utf8')) as Behaviors
+  }
+
   behavior(command: string): Behavior {
-    const behaviors = JSON.parse(readFileSync(join(this.folder, 'behavior.json'), 'utf8')) as Record<string, Behavior>
-    return behaviors[command] ?? {}
+    return (this.behaviors as Record<string, Behavior>)[command] ?? {}
   }
 
   recordCall(args: string[]): void {

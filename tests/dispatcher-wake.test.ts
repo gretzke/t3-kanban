@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { deliveryOfQuestion } from '../src/server/outbox.ts'
+import { deliveryOfQuestion, retryDelivery, WAKE_QUERIES } from '../src/server/outbox.ts'
 import { HUMAN } from '../src/server/app.ts'
 import { removeDispatcher, renewOrHandOver, repairDispatcher, repairOfDelivery } from '../src/server/dispatcher.ts'
 import { projectById, projectView } from '../src/server/projects.ts'
+import { boardState } from '../src/server/tickets.ts'
 import { agentIn, AreaApp } from './area-app.ts'
 import { agent, assertQuietChat, DISPATCHER, DispatcherApp } from './dispatcher-app.ts'
 import { CHAT, DEMO } from './harness.ts'
@@ -19,8 +20,6 @@ const deliveryOf = (app: DispatcherApp, key: string) => {
   const { state, reason, error } = app.delivery(key)
   return { state, reason, error }
 }
-const wakesOf = (app: DispatcherApp) =>
-  app.world.app.db.get<{ wakes: number }>('SELECT wakes FROM dispatchers WHERE thread_id = ?', DISPATCHER)!.wakes
 
 test('a failed turn: two wakes with their time between them, and only then the board shows the loss', async (t) => {
   const app = await DispatcherApp.open(t, 'claudeAgent')
@@ -54,15 +53,75 @@ test('a completed turn after a wake: the dispatcher is back, and the next failur
   const { world } = app
   app.addTurn('failed')
   await app.passFailing(10)
-  assert.equal(wakesOf(app), 1)
+  assert.equal(app.wakeCount, 1)
   await app.passFailing(9)
   app.completeTurns()
   const key = world.create('Waits')
   await app.pass(3)
-  assert.deepEqual([app.loss, wakesOf(app), world.sends], [null, 0, 3])
+  assert.deepEqual([app.loss, app.wakeCount, world.sends], [null, 0, 3])
   assert.match(app.messages()[2]!, new RegExp(`- ${key} Waits`))
   await app.failForGood()
-  assert.deepEqual([app.loss, wakesOf(app), world.sends], ['failed', 2, 5])
+  assert.deepEqual([app.loss, app.wakeCount, world.sends], ['failed', 2, 5])
+  assertQuietChat(world)
+})
+
+test('a turn that completed and one that failed between two checks: the failure is a new one', async (t) => {
+  const app = await DispatcherApp.open(t)
+  const { world } = app
+  await app.failForGood()
+  app.t3.addTurn(DISPATCHER, { status: 'completed', endedAt: world.now(1000) })
+  app.t3.addTurn(DISPATCHER, { status: 'failed', endedAt: world.now(2000) })
+  await app.passFailing(1)
+  assert.deepEqual([app.loss, app.wakeCount, world.sends], [null, 0, 2])
+  await app.failForGood()
+  assert.deepEqual([app.loss, app.wakeCount, world.sends], ['failed', 2, 4])
+  assertQuietChat(world)
+})
+
+test('while the board cannot read whether a turn completed, it sends no more wakes', async (t) => {
+  const app = await DispatcherApp.open(t)
+  const { world } = app
+  app.addTurn('failed')
+  await app.passFailing(10)
+  const { t3db } = world.app
+  const hasCompletedSince = t3db.hasCompletedSince.bind(t3db)
+  t3db.hasCompletedSince = () => null
+  await app.passFailing(30)
+  assert.deepEqual([app.loss, app.wakeCount, world.sends], [null, 1, 1])
+  t3db.hasCompletedSince = hasCompletedSince
+  await app.passFailing(1)
+  assert.deepEqual([app.loss, app.wakeCount, world.sends], [null, 2, 2])
+  assertQuietChat(world)
+})
+
+test('a new failure while a wake waits: the wake goes out only after the time for that failure', async (t) => {
+  const app = await DispatcherApp.open(t)
+  const { world } = app
+  world.isOnline = false
+  app.addTurn('failed')
+  await app.pass(12)
+  assert.deepEqual(app.wakes, [{ news: 'wake', body: 'failed', state: 'pending' }])
+  app.addTurn('failed', { resetAt: world.now(5 * MINUTE) })
+  world.isOnline = true
+  const key = world.create('Waits')
+  await app.passFailing(14)
+  assert.deepEqual([world.sends, app.loss, deliveryOf(app, key)], [0, null, waits])
+  await app.passFailing(2)
+  assert.deepEqual([world.sends, app.wakes.length], [1, 1])
+  assertQuietChat(world)
+})
+
+test('the wake that the user ordered goes out at once, also after a new failure', async (t) => {
+  const app = await DispatcherApp.open(t)
+  const { world } = app
+  await app.failForGood()
+  world.isOnline = false
+  app.repair()
+  await app.pass(1)
+  app.addTurn('failed')
+  world.isOnline = true
+  await app.passFailing(1)
+  assert.equal(world.sends, 3)
   assertQuietChat(world)
 })
 
@@ -102,7 +161,7 @@ for (const by of ['the outbox', 'the watch']) {
     assert.deepEqual(app.wakes, [{ news: 'wake', body: 'failed', state: 'cancelled' }])
     assert.equal(app.messages().length, 1)
     assert.match(app.messages()[0]!, new RegExp(`- ${key} Waits`))
-    assert.deepEqual([app.loss, wakesOf(app)], [null, 0])
+    assert.deepEqual([app.loss, app.wakeCount], [null, 0])
     assertQuietChat(world)
   })
 }
@@ -187,9 +246,73 @@ test('the first click helps: the dispatcher gets what waited, and the chat hears
   const delivery = app.repairAt(key)
   assert.deepEqual([delivery.state, delivery.reason], ['pending', 'no_dispatcher'])
   await app.pass(2)
-  assert.deepEqual([app.loss, wakesOf(app), app.delivery(key).state], [null, 0, 'sent'])
+  assert.deepEqual([app.loss, app.wakeCount, app.delivery(key).state], [null, 0, 'sent'])
   assert.throws(() => app.repairAt(key), { code: 'conflict', message: 'The dispatcher works.' })
   assertQuietChat(world)
+})
+
+test('archived after the first click: the button asks the chat at once', async (t) => {
+  const app = await DispatcherApp.open(t)
+  await app.failForGood()
+  app.repair()
+  await app.passFailing(1)
+  app.archive()
+  await app.pass(1)
+  assert.deepEqual([app.loss, app.project.dispatcher!.lost!.isRepairing], ['gone', false])
+  app.repair()
+  await app.world.deliver()
+  assert.deepEqual([app.messages().length, app.messages(CHAT).length], [3, 1])
+})
+
+for (const [name, problem] of Object.entries({
+  'the thread waits for an answer of the user': { reason: 'thread_input', error: null },
+  'the Mac is offline': { reason: null, error: OFFLINE },
+})) {
+  test(`after the click, ${name}: the ticket shows why the wake waits, and a retry sends it`, async (t) => {
+    const app = await DispatcherApp.open(t)
+    const { world } = app
+    await app.failForGood()
+    const key = world.create('Waits')
+    const block = (isBlocked: boolean) => {
+      if (problem.error === null) app.t3.setPending(DISPATCHER, isBlocked)
+      else world.isOnline = !isBlocked
+    }
+    assert.equal(app.delivery(key).reason, 'no_dispatcher')
+    block(true)
+    const { id } = app.repairAt(key)
+    await world.deliver()
+    assert.equal(app.loss, 'failed')
+    assert.deepEqual(deliveryOf(app, key), { state: 'pending', ...problem })
+    block(false)
+    app.completeTurns()
+    await world.deliver()
+    assert.equal(world.sends, 2)
+    retryDelivery(world.app, HUMAN, id)
+    await world.deliver()
+    assert.match(app.messages()[2]!, FAILED)
+    await app.pass(1)
+    assert.equal(app.delivery(key).state, 'sent')
+    assertQuietChat(world)
+  })
+}
+
+test('a list reads the wake of a dispatcher only once', async (t) => {
+  const app = await DispatcherApp.open(t)
+  const { world } = app
+  world.isOnline = false
+  app.addTurn('failed')
+  await app.pass(12)
+  for (const title of ['One', 'Two', 'Three']) world.create(title)
+  const { db } = world.app
+  const get = db.get.bind(db)
+  let reads = 0
+  db.get = ((query: string, ...values: []) => {
+    if (query === WAKE_QUERIES.openWake) reads++
+    return get(query, ...values)
+  }) as typeof db.get
+  const { tickets } = boardState(world.app, HUMAN)
+  assert.deepEqual(tickets.map(({ delivery }) => delivery!.error), [OFFLINE, OFFLINE, OFFLINE])
+  assert.equal(reads, 1)
 })
 
 test('the button cannot ask a chat that does not work, and there must be a loss that the board shows', async (t) => {
@@ -246,6 +369,36 @@ test('the button at a ticket of a sub-project and at an answer starts the dispat
       assert.match(a.t3.messages('main')[0]!, /The dispatcher of Demo is archived or deleted\./)
     })
   }
+})
+
+test('the button at an answer starts the dispatcher of the sub-project that asked, not the one of the main part', async (t) => {
+  const a = await AreaApp.open(t, ['Web'])
+  a.addDispatcher('Web')
+  a.end('web')
+  a.t3.addTurn('web-d', { status: 'failed', endedAt: a.world.now() })
+  await a.minutesFailing(31)
+  a.answer('web-d')
+  const { id, reason } = deliveryOfQuestion(a.app, 1)!
+  assert.equal(reason, 'no_dispatcher')
+  repairOfDelivery(a.app, HUMAN, id)
+  await a.deliver()
+  assert.equal(a.t3.messages('web-d').filter((message) => message.startsWith('You are the dispatcher of Demo / Web.')).length, 3)
+})
+
+test('the button at a ticket of a sub-project works at once after the user reopened its chat', async (t) => {
+  const a = await AreaApp.open(t, [null, 'Web'])
+  a.addDispatcher(null)
+  a.addDispatcher('Web')
+  a.end('web-d')
+  a.end('web')
+  await a.minutes(1)
+  const key = a.create('Web')
+  const { id } = a.delivery(key)!
+  a.end('web', false)
+  assert.equal(repairOfDelivery(a.app, HUMAN, id).reason, 'no_dispatcher')
+  await a.deliver()
+  assert.match(a.t3.messages('web')[0]!, /The dispatcher of Demo \/ Web is archived or deleted\./)
+  assert.deepEqual(a.t3.messages('main'), [])
 })
 
 test('the button at a message to another thread does nothing', async (t) => {

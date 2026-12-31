@@ -5,7 +5,8 @@ import { test, type TestContext } from 'node:test'
 import type { App } from '../src/server/app.ts'
 import { loadConfig } from '../src/server/config.ts'
 import { openDatabase } from '../src/server/db.ts'
-import { hasRecovered, isRepairing, isShown, keepsAll, lossOf, nextLoss, type DispatcherRow } from '../src/server/losses.ts'
+import { CANCEL_WAKES, hasRecovered, isRepairing, isShown, keepsAll, lossOf, nextLoss, type DispatcherRow } from '../src/server/losses.ts'
+import { WAKE_QUERIES } from '../src/server/outbox.ts'
 import type { Stall } from '../src/server/stalls.ts'
 import { DRIVER_QUERIES, MESSAGE_QUERIES, PROVIDER_QUERIES, T3Db, renewalCommand, THREAD_QUERIES, type LastTurn } from '../src/server/t3-db.ts'
 import { minutesAgo } from './fake-agents.ts'
@@ -116,7 +117,11 @@ test('isShown and isRepairing: a failure counts only after the wakes of the boar
     const row = rowWith(fields)
     return [isShown(app, row, NOW), isRepairing(app, row, NOW)]
   }
-  for (const reason of ['gone', 'stalled'] as const) assert.deepEqual(check({ lost_reason: reason }), [true, false], reason)
+  for (const reason of ['gone', 'stalled'] as const) {
+    assert.deepEqual(check({ lost_reason: reason }), [true, false], reason)
+    // The wake of the user was for the failure before that.
+    assert.deepEqual(check({ lost_reason: reason, wakes: 3, wake_id: fresh }), [true, false], reason)
+  }
   for (const reason of ['handed_over', null] as const) assert.deepEqual(check({ lost_reason: reason, wakes: 3 }), [false, false], String(reason))
   for (const wakes of [0, 1]) assert.deepEqual(check({ wakes, wake_id: old }), [false, false], String(wakes))
   for (const id of [pending, sending, fresh]) {
@@ -149,7 +154,20 @@ test('the driver, the first task and a command in a thread', (t) => {
   assert.equal(db.hasCommand(CHAT, '/compact', new Date(Date.now() + 1000).toISOString()), false)
   assert.equal(db.firstTask(CHAT), 'Do /compact')
   const away = new T3Db('/tmp/no-such-folder/t3.sqlite', () => {})
-  assert.deepEqual([away.driverOf(CHAT), away.firstTask(CHAT), away.hasCommand(CHAT, '/compact', start)], [null, null, null])
+  // A provider that nobody can read is not the same as one that the board does not know.
+  assert.deepEqual([away.driverOf(CHAT), away.firstTask(CHAT), away.hasCommand(CHAT, '/compact', start)], [undefined, null, null])
+})
+
+test('hasCompletedSince: only a completed turn that ended after the time, whatever came after it', (t) => {
+  const { t3, db } = openThreads(t)
+  assert.equal(db.hasCompletedSince(CHAT, ''), false)
+  t3.addTurn(CHAT, { status: 'failed', endedAt: at(6) })
+  assert.equal(db.hasCompletedSince(CHAT, ''), false)
+  t3.addTurn(CHAT, { status: 'completed', endedAt: at(5) })
+  t3.addTurn(CHAT, { status: 'failed', endedAt: at(4) })
+  assert.deepEqual(['', at(6), at(5), at(4)].map((since) => db.hasCompletedSince(CHAT, since)), [true, true, false, false])
+  assert.equal(db.hasCompletedSince('other', ''), false)
+  assert.equal(new T3Db('/tmp/no-such-folder/t3.sqlite', () => {}).hasCompletedSince(CHAT, ''), null)
 })
 
 function openThreads(t: TestContext) {
@@ -246,6 +264,17 @@ for (const [name, sql] of Object.entries({
     if (name === 'a missing index') assert.equal(db.threadsAbove('agent', CHAT), null)
   })
 }
+
+test('no query about the wakes reads the whole table of messages', async (t) => {
+  const home = temporaryFolder(t)
+  const db = await openDatabase(home)
+  t.after(() => db.close())
+  for (const [name, query] of Object.entries({ ...WAKE_QUERIES, cancelFailedWake: CANCEL_WAKES.failed, cancelWakes: CANCEL_WAKES.all })) {
+    const details = db.all<{ detail: string }>(`EXPLAIN QUERY PLAN ${query}`).map(({ detail }) => detail).join('\n')
+    assert.match(details, name === 'lastRenewal' ? /messages_wakes \(thread_id=\?\)/ : /messages_open \(project_id=\?\)/, `${name}: ${details}`)
+    assert.doesNotMatch(details, /SCAN/, `${name}: ${details}`)
+  }
+})
 
 test('no query about one thread reads a whole table', (t) => {
   const { t3 } = openThreads(t)
