@@ -712,7 +712,9 @@ export function retryDelivery(app: App, actor: Actor, id: number): Delivery {
     if (!isStuck && message.state !== 'failed' && message.state !== 'uncertain') {
       throw conflict(`The message is ${message.state}, so there is nothing to try again`)
     }
-    if (message.target === null) throw conflict(noTargetText(message))
+    // For a started ticket the board replaces a chat that is gone with a new one.
+    const canStartChat = message.news === 'starts' && message.chat_state === 'gone' && message.state !== 'pending'
+    if (message.target === null && !canStartChat) throw conflict(noTargetText(message))
     app.db.run(
       `UPDATE messages SET state = 'pending', attempts = 0, failures = 0, retries = retries + 1, send_anyway = ?,
          waits_for_input = 0, next_try_at = ?, error = NULL, updated_at = ?
