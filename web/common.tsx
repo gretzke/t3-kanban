@@ -7,9 +7,11 @@ import {
   type Delivery,
   type Progress,
   type Project as ProjectSummary,
+  type Question,
+  type TicketSummary,
 } from '../src/shared/types.ts'
 import { projectSheet, act, board, ticket, back, moving, move, projects, ticketsByKey } from './state.ts'
-import { chatWait, deliveryIssue, firstWithoutChat, keepOrder } from './logic.ts'
+import { chatWait, deliveryIssue, firstWithoutChat, keepOrder, linkedChat } from './logic.ts'
 import { Icon, Mark, hasIcon } from './icons.tsx'
 import { formatDate } from './dates.ts'
 import { api } from './api.ts'
@@ -251,22 +253,16 @@ export function PageHeader({
   )
 }
 
-export function Thread({
-  url,
-  title,
-  compact = false,
-}: {
-  url?: string | null
-  title?: string | null
-  compact?: boolean
-}) {
-  if (!isWebLink(url)) return null
+export function ChatLink({ item, compact = false }: { item: TicketSummary | Question; compact?: boolean }) {
+  const chat = board.value && linkedChat(item, board.value.projects)
+  if (!chat || !isWebLink(chat.link)) return null
+  const { link, title } = chat
   return (
     <a
       class={compact ? 'action thread chat-link' : 'action thread'}
       aria-label={compact ? (title ? 'Chat, ' + title : 'Chat') : title || 'Thread'}
       title={title || 'Thread'}
-      {...outsideLink(url)}
+      {...outsideLink(link)}
     >
       <span>{compact ? 'Chat' : title || 'Thread'}</span>
       <Icon name="link" size={16} />

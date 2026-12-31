@@ -10,6 +10,7 @@ import {
   type Priority,
   type Progress,
   type Status,
+  type SubProjectRef,
   type TicketDetail,
   type TicketRef,
   type TicketSummary,
@@ -130,6 +131,10 @@ export function parentOf(row: Pick<TicketRow, 'parent_key' | 'parent_title'>): T
   return row.parent_key === null ? null : { key: row.parent_key, title: row.parent_title! }
 }
 
+export function subProjectOf(row: Pick<TicketRow, 'area_id' | 'area_name'>): SubProjectRef | null {
+  return row.area_id === null ? null : { id: row.area_id, name: row.area_name! }
+}
+
 export function standingOf(
   row: Pick<TicketRow, 'standing_id' | 'standing_version' | 'standing_name'>,
 ): TicketSummary['standing'] {
@@ -158,7 +163,7 @@ export function ticketSummary(app: App, actor: Actor, row: TicketRow, wakes?: Op
   return {
     key: row.key,
     projectId: row.project_id,
-    subProject: row.area_id === null ? null : { id: row.area_id, name: row.area_name! },
+    subProject: subProjectOf(row),
     parent: parentOf(row),
     progress: progressOf(app, row.id),
     title: row.title,
@@ -518,11 +523,13 @@ export function changeArea(app: App, actor: Actor, ticket: Pick<TicketRow, 'id'>
     receiver: receiverOfTicket(app, id),
   }))
   write()
-  for (const { id, area, receiver } of before) {
-    if (isSameArea(area, areaOfTicket(app, id))) continue
+  const moved = before.filter(({ id, area }) => !isSameArea(area, areaOfTicket(app, id)))
+  for (const { id, receiver } of moved) {
     tellNewArea(app, actor, id, receiver)
     reportMove(app, ticketById(app, id)!)
   }
+  // A question shows the sub-project of its ticket.
+  if (moved.length > 0) app.db.changed('questions')
 }
 
 /** Returns false if the ticket already has this start time. */

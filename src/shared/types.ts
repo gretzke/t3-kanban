@@ -281,6 +281,8 @@ export interface Question {
   key: string
   projectId: string
   ticketKey: string | null
+  /** Of its ticket. Without a ticket the one whose chat or dispatcher asked, also a former one. Null for the main part. */
+  subProject: SubProjectRef | null
   /** Null for a question of a standing task. */
   thread: ThreadRef | null
   /** The standing task whose worker asked. Its next worker gets the answer. */
