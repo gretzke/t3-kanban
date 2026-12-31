@@ -31,25 +31,27 @@ test('the update of a database of version 7 keeps what each message is about, an
     )
   const expected = new Map<number, string | null>()
   for (const [index, state] of STATES.entries()) {
-    // Without a thread, only the pending ones can go out.
-    if (state === 'sending') continue
     old.run(
       `INSERT INTO questions (number, project_id, thread_id, question, context, options_json, blocking, status, answer_option, created_at)
        VALUES (?, ?, 'asker', 'Which?', '', '["A","B"]', 0, 'answered', 0, '')`,
       index + 1,
       DEMO,
     )
-    expected.set(insert('answer', null, state === 'pending' ? 'sent' : state, index + 1, `kb-answer-${index}`), null)
+    expected.set(insert('answer', null, state, index + 1, `kb-answer-${index}`), null)
     for (const news of ['tickets', 'starts', 'stalls']) {
-      if (state !== 'pending' || news !== 'tickets') expected.set(insert('board', news, state), news)
+      expected.set(insert('board', news, state), news)
     }
   }
   const idOf = (news: string) => old.get<{ id: number }>('SELECT id FROM messages WHERE ref = ?', `kb-${news}-pending`)!.id
-  const ticket = old.insert(
-    `INSERT INTO tickets (project_id, number, title, status, position, created_by, created_at, updated_at, status_changed_at)
-     VALUES (?, 1, 'Due', 'todo', 0, 'human', ?, ?, ?)`,
-    DEMO, OLD, OLD, OLD,
-  )
+  const insertTicket = (number: number, title: string) =>
+    old.insert(
+      `INSERT INTO tickets (project_id, number, title, status, position, created_by, created_at, updated_at, status_changed_at)
+       VALUES (?, ?, ?, 'todo', ?, 'human', ?, ?, ?)`,
+      DEMO, number, title, number, OLD, OLD, OLD,
+    )
+  const ticket = insertTicket(1, 'Due')
+  const plain = insertTicket(2, 'Plain')
+  old.run('INSERT INTO message_items (message_id, ticket_id) VALUES (?, ?)', idOf('tickets'), plain)
   old.run('INSERT INTO starts (ticket_id, due_at) VALUES (?, ?)', ticket, OLD)
   old.run('INSERT INTO message_items (message_id, ticket_id) VALUES (?, ?)', idOf('starts'), ticket)
   old.run(
@@ -68,10 +70,15 @@ test('the update of a database of version 7 keeps what each message is about, an
   }
   assert.deepEqual({ ...updated.get<object>('PRAGMA integrity_check') }, { integrity_check: 'ok' })
   assert.deepEqual(updated.all('PRAGMA foreign_key_check'), [])
+  // No command of the old server runs, so nothing can tell what became of these sends.
+  updated.run("DELETE FROM messages WHERE state = 'sending'")
   updated.close()
 
+  board.t3.addThread({ id: 'asker', projectId: DEMO, title: 'Asks' })
   await board.start()
-  const messages = await board.messages(2)
+  const messages = await board.messages(3)
+  assert.match((await board.messages(1, 'asker'))[0]!, /^The user answered question Q-1 /)
+  assert.ok(messages.some((message) => message.includes('Tickets in Todo:\n- DEMO-2 Plain\n')))
   assert.ok(messages.some((message) => message.includes('- DEMO-1 Due (start time ')))
   assert.ok(messages.some((message) => message.includes('- "Fix the login" shows no activity for ')))
   assert.equal((await board.state()).projects[0]!.dispatcher, null)
