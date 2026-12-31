@@ -69,6 +69,7 @@ test('parent search excludes the ticket itself, sub-tickets, archives and other 
   assert.deepEqual(parentChoices(candidates, top, ''), [])
   assert.deepEqual(parentChoices(candidates, child, 'a-4'), [tickets[3]])
   assert.equal(routePath('/new', '?parent=a-1'), '/new?parent=A-1')
+  assert.equal(routePath('/new', '?draft=0a-1&parent=a-1'), '/new?draft=0a-1')
 })
 
 test('delete confirmation covers only the same sub-ticket keys, including same-count replacements', () => {

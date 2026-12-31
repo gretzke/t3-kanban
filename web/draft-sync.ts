@@ -9,7 +9,7 @@ import {
   type SaveDraftBody,
 } from '../src/shared/types.ts'
 import { Failure } from './api.ts'
-import { needsExactRetry } from './forms.ts'
+import { blankContent, needsExactRetry } from './forms.ts'
 import { startInput } from './schedule.ts'
 
 const ENTRY = 'unsaved-draft:'
@@ -63,20 +63,6 @@ export class NoticeShown extends Error {}
 const isDraftConflict = (error: unknown): error is Failure => error instanceof Failure && error.code === 'draft_conflict'
 const isLost = (error: unknown) => !(error instanceof Failure) || error.status >= 500
 const ignore = () => {}
-
-export function blankContent(projectId = '', parentKey: string | null = null): DraftContent {
-  return {
-    title: '',
-    description: '',
-    projectId,
-    parentKey,
-    status: 'todo',
-    priority: 'medium',
-    startInput: '',
-    tags: [],
-    tagInput: '',
-  }
-}
 
 function keyOf(content: DraftContent, files: Media[]) {
   const { title, description, projectId, parentKey, status, priority, tags, tagInput } = content
@@ -270,6 +256,11 @@ export class DraftSync {
 
   get isClosed() {
     return !this.#view
+  }
+
+  /** Nobody knows whether the ticket was made. */
+  get isUncertain() {
+    return this.#isUncertain
   }
 
   /** The draft goes away or becomes a ticket. */

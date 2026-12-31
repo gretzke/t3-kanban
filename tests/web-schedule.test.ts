@@ -2,37 +2,20 @@ import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
 import { STATUSES } from '../src/shared/types.ts'
 import { Failure } from '../web/api.ts'
-import { chooseColumn, chooseStart, createRequest, draft, needsExactRetry } from '../web/forms.ts'
+import { blankContent, chooseColumn, chooseStart, createRequest, needsExactRetry } from '../web/forms.ts'
 import { editStart, incompleteStart, isStartError, shortStart, startChange, startInput } from '../web/schedule.ts'
 
 const summer = '2030-07-08T14:15'
 const winter = Date.parse('2030-01-05T07:00Z')
 
 test('a time selects Backlog, leaving Backlog clears it, and removal does not move the ticket', () => {
-  const empty = draft('A', null)
+  const empty = blankContent('A')
   for (const status of STATUSES) {
     const scheduled = chooseStart(chooseColumn(empty, status), summer)
     assert.equal(scheduled.status, 'backlog')
     assert.equal(chooseColumn(scheduled, status).startInput, status === 'backlog' ? summer : '')
     assert.deepEqual(chooseStart(scheduled, ''), chooseColumn(empty, 'backlog'))
   }
-})
-
-test('draft keeps local input and a locked retry keeps the original instant and client id', () => {
-  const data = chooseStart(draft('A', null), summer)
-  assert.equal(draft('A', JSON.stringify(data)).startInput, summer)
-  const retry = {
-    clientId: data.clientId,
-    projectId: 'A',
-    title: 'Send',
-    status: 'backlog',
-    startAt: '2030-07-08T12:15:00.000Z',
-  }
-  const restored = draft('B', JSON.stringify({ ...data, retry }))
-  assert.equal(restored.clientId, data.clientId)
-  assert.deepEqual(restored.retry, retry)
-  assert.equal(draft('A', JSON.stringify({ ...data, startInput: undefined })).startInput, '')
-  assert.equal(draft('A', JSON.stringify({ ...data, status: 'todo' })).startInput, '')
 })
 
 test('local dates use the offset of that day and reject skipped and past times', (t) => {
@@ -78,26 +61,18 @@ function inBerlin(t: TestContext) {
   })
 }
 
-test('a locked draft shows the new local time and sends the exact request even after the time passed', (t) => {
+test('a creation sends the instant of the local time', (t) => {
   inBerlin(t)
-  const data = chooseStart({ ...draft('A', null), title: 'Send' }, summer)
-  const intent = createRequest(data, 'A', 'A-1', [], false, winter)
+  const data = chooseStart({ ...blankContent('A'), title: 'Send' }, summer)
+  const intent = createRequest(data, 'A', 'A-1', [], false, 'client', winter)
   assert.ok('request' in intent)
   assert.equal(intent.request.startAt, '2030-07-08T12:15:00.000Z')
-  const saved = JSON.stringify({ ...data, retry: intent.request })
-  process.env.TZ = 'America/New_York'
-  const restored = draft('B', saved)
-  assert.equal(restored.startInput, '2030-07-08T08:15')
-  const later = Date.parse('2030-07-09T12:15:00Z')
-  const retry = createRequest(restored, 'B', undefined, [], false, later)
-  assert.ok('request' in retry)
-  assert.equal(retry.request, restored.retry)
-  assert.equal(JSON.stringify(retry.request), JSON.stringify(intent.request))
+  assert.equal(intent.request.clientId, 'client')
 })
 
 test('incomplete input cannot create a ticket, remove a start or close the sheet as unchanged', () => {
-  const data = draft('A', null)
-  assert.deepEqual(createRequest(data, 'A', undefined, [], true), { error: incompleteStart })
+  const data = blankContent('A')
+  assert.deepEqual(createRequest(data, 'A', undefined, [], true, 'client'), { error: incompleteStart })
   for (const original of [null, '2030-07-08T12:15:00.000Z']) {
     const state = { original, initial: startInput(original), live: original, uncertain: false, badInput: true }
     assert.deepEqual(editStart('', state), { error: incompleteStart })

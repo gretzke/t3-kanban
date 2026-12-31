@@ -1,6 +1,6 @@
 import { signal, computed, effect } from '@preact/signals'
 import type { BoardState, StandingDetail, Doc, ChangeEvent, Question, Notification, TicketDetail, Status } from '../src/shared/types.ts'
-import type { ArchiveQuery, TicketSummary, Settings } from '../src/shared/types.ts'
+import type { ArchiveQuery, Draft, TicketSummary, Settings } from '../src/shared/types.ts'
 import { api, Failure } from './api.ts'
 import { prepareGallery } from './media-size.ts'
 import { pruneAnswers, type Answers } from './answers.ts'
@@ -27,7 +27,9 @@ export const boardProjects = computed(() => projects.value.filter((p) => visible
 export const doc = signal<Doc | null>(null)
 export const standing = signal<StandingDetail | null>(null)
 export const ticket = signal<TicketDetail | null>(null)
-export const drafts = signal<Answers>(new Map())
+export const answerDrafts = signal<Answers>(new Map())
+/** Drafts of new tickets. Null outside the form for a new ticket. */
+export const drafts = signal<Draft[] | null>(null)
 export const questions = signal<Question[] | null>(null)
 export const question = signal<Question | { key: string; missing: true } | null>(null)
 export const notices = signal<Notification[] | null>(null)
@@ -45,6 +47,8 @@ export const lastMove = signal<string | null>(null)
 export const grouped = signal(false)
 export const loadError = signal('')
 export const offline = signal(false)
+/** Counts how often the live channel opened. */
+export const connections = signal(0)
 export const problem = signal('')
 export const chatProject = signal<string | null>(null)
 export const settings = signal<Settings | null>(null)
@@ -66,7 +70,15 @@ effect(() => {
 export function selectProject(id: string) {
   project.value = id
   tag.value = ''
-  if (id) localStorage.setItem('project', id)
+  if (id) rememberProject(id)
+}
+
+export function rememberProject(id: string) {
+  try {
+    localStorage.setItem('project', id)
+  } catch {
+    /* A full or blocked storage must not stop the choice. */
+  }
 }
 
 export function go(url: string, replace = false) {
@@ -121,7 +133,7 @@ export function changeArchive(key: string, action: 'restore' | 'archive') {
 
 function loadQuestions() {
   return requests.load(api.questions(), questions, (list) => {
-    drafts.value = pruneAnswers(drafts.peek(), list)
+    answerDrafts.value = pruneAnswers(answerDrafts.peek(), list)
   })
 }
 
@@ -131,7 +143,14 @@ export async function refresh(change?: ChangeEvent) {
   const key = encodeURIComponent(page.split('/')[2] ?? '')
   const changed = (type: 'tickets' | 'questions' | 'standing', keys?: string[]) =>
     !change || (change.topics.includes(type) && (!keys || keys.includes(key)))
-  const work = [requests.load(api.state(), board)]
+  const work: Promise<void>[] = []
+  if (route.startsWith('/new') && (!change || change.topics.includes('drafts')))
+    work.push(requests.load(api.drafts(), drafts))
+  if (change?.topics.every((topic) => topic === 'drafts')) {
+    await Promise.all(work)
+    return
+  }
+  work.push(requests.load(api.state(), board))
   if (
     route.startsWith('/t/') &&
     (ticket.value?.key !== key ||
@@ -183,6 +202,7 @@ function openChannel() {
   events.onopen = () => {
     if (channel !== events) return
     offline.value = false
+    connections.value++
     void refresh()
   }
   events.onerror = () => {

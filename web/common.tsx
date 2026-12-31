@@ -164,6 +164,14 @@ function monogramColor(id: string) {
   return monogramColors[hash % monogramColors.length]
 }
 
+export function Loading() {
+  return (
+    <div class="loading-page" role="status" aria-label="Loading">
+      <img src="/icon.svg" width={36} height={36} alt="" />
+    </div>
+  )
+}
+
 export function StandingLink({ task }: { task: { key: string; name: string } }) {
   return (
     <a class="standing-link" href={'/s/' + task.key}>

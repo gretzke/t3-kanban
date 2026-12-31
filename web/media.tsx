@@ -199,7 +199,7 @@ export function useFiles(initial: Media[] = []) {
       ))}
     </div>
   )
-  return { files, picker, list, pending: !!tasks.length, clear: () => setFiles([]) }
+  return { files, picker, list, pending: !!tasks.length, replace: setFiles, clear: () => setFiles([]) }
 }
 
 function UploadPreview({ file }: { file: Media }) {

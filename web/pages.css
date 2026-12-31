@@ -1876,3 +1876,60 @@ dialog .answer-body .gallery {
   width: 100%;
   justify-content: space-between;
 }
+
+.drafts-button {
+  gap: 5px;
+}
+.draft-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding-left: 12px;
+  background: var(--active);
+  border-radius: 10px;
+}
+.draft-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.draft-list li {
+  display: flex;
+  align-items: center;
+}
+.draft-list .row {
+  flex: 1;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+}
+.draft-list strong {
+  width: 100%;
+}
+.draft-list [aria-current] {
+  background: var(--active);
+}
+.draft-list .remove-draft {
+  flex: none;
+  color: var(--muted);
+}
+@media (min-width: 1080px) {
+  main:has(> .drafts) {
+    flex-direction: row;
+    align-items: flex-start;
+    gap: 24px;
+    padding-inline: 24px;
+  }
+  main:has(> .drafts) .page.editor {
+    flex: 0 1 760px;
+    margin-inline: 0;
+  }
+  .drafts {
+    flex: 0 0 300px;
+    margin: 32px 0;
+    padding: 8px;
+    background: var(--paper);
+    border-radius: 24px;
+  }
+}

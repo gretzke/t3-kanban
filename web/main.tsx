@@ -23,8 +23,9 @@ import { Archive } from './archive.tsx'
 import { StandingPage } from './standing-page.tsx'
 import { Board } from './board.tsx'
 import { ChatPicker } from './chat.tsx'
-import { MoveSheet } from './common.tsx'
-import { Ticket, TicketForm } from './ticket.tsx'
+import { Loading, MoveSheet } from './common.tsx'
+import { startDrafts } from './draft-session.ts'
+import { NewTicket, Ticket } from './ticket.tsx'
 import { Questions, QuestionPage, Notifications, useQuestionView } from './inbox.tsx'
 import { startPush } from './push.ts'
 import { Icon } from './icons.tsx'
@@ -74,14 +75,6 @@ function Navigation() {
   )
 }
 
-function Loading() {
-  return (
-    <div class="loading-page" role="status" aria-label="Loading">
-      <img src="/icon.svg" width={36} height={36} alt="" />
-    </div>
-  )
-}
-
 function Content() {
   const route = path.value
   const key = route.startsWith('/q/') ? route.slice(3) : ''
@@ -94,11 +87,7 @@ function Content() {
   if (!loadError.value && (waitingForQuestions || waitingForNotices)) return <Loading />
   if (route === '/') return <Board />
   if (route === '/archive') return <Archive />
-  if (route === '/new') return <TicketForm key={route} />
-  if (route.startsWith('/new?parent=')) {
-    const parentKey = decodeURIComponent(route.slice('/new?parent='.length))
-    return <TicketForm key={route} parentKey={parentKey} />
-  }
+  if (route.startsWith('/new')) return <NewTicket />
   if (route === '/q') return <Questions />
   if (route === '/n') return <Notifications />
   if (doc.value && route.startsWith('/d/')) return <DocumentPage item={doc.value} />
@@ -123,7 +112,9 @@ function App() {
   const previous = useRef(route)
   const main = useRef<HTMLElement>(null)
   useLayoutEffect(() => {
-    if (previous.current !== route && ['/', '/q', '/n', '/archive', '/new'].includes(route)) {
+    // The address of the form changes while the user types.
+    const isSameForm = route.startsWith('/new') && previous.current.startsWith('/new')
+    if (previous.current !== route && !isSameForm && ['/', '/q', '/n', '/archive', '/new'].includes(route)) {
       enter(main.current!, { opacity: 0.4 })
     }
     previous.current = route
@@ -184,6 +175,7 @@ if (viewport) {
   viewport.addEventListener('scroll', inset)
   inset()
 }
+startDrafts()
 connect()
 void startPush()
 render(<App />, document.getElementById('app')!)
