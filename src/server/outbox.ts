@@ -439,10 +439,10 @@ function openWake(app: App, threadId: string): MessageRow | undefined {
   return open.map(({ id }) => messageById(app, id)!).find(({ target }) => target === threadId)
 }
 
-/** Such a message to the present dispatcher of the area did not go out yet, or it is not clear yet whether it arrived. */
-export function hasOpenWake(app: App, { projectId, subProjectId }: AreaId, dispatcherId: string): boolean {
+/** A renewal of the present dispatcher of the area did not go out yet, or it is not clear yet whether it arrived. */
+export function hasOpenRenewal(app: App, { projectId, subProjectId }: AreaId, dispatcherId: string): boolean {
   const open = app.db.get(
-    `SELECT 1 FROM messages WHERE project_id = ? AND sub_project_id IS ? AND news IN ('clear', 'wake')
+    `SELECT 1 FROM messages WHERE project_id = ? AND sub_project_id IS ? AND (news = 'clear' OR (news = 'wake' AND body <> 'failed'))
        AND (state = 'pending' OR (state = 'sending' AND thread_id = ?))`,
     projectId,
     subProjectId,

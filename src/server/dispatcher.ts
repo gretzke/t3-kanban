@@ -18,6 +18,7 @@ import {
 import { now } from './db.ts'
 import { AppError, conflict } from './errors.ts'
 import {
+  cancelFailedWake,
   cancelWakes,
   countWake,
   currentDispatcher,
@@ -35,7 +36,7 @@ import {
   addNote,
   addWake,
   deliveryOf,
-  hasOpenWake,
+  hasOpenRenewal,
   isSendingTo,
   lastNotes,
   makeBoardMessagesDue,
@@ -171,9 +172,11 @@ export function renewOrHandOver(app: App, actor: Actor, project: ProjectRow): Ha
     const area = ownArea(app, project, threadId)
     if (area.dispatcher !== threadId) throw forbidden(`Only the dispatcher of ${areaLabel(app, area)} can hand over.`)
     if (hasHandedOver(app, area, threadId)) return handOverText(app.command)
-    if (hasOpenWake(app, area, threadId)) return renewText()
+    if (hasOpenRenewal(app, area, threadId)) return renewText()
     const driver = app.t3db.driverOf(threadId)
     if (driver === undefined) throw new AppError('unavailable', UNREADABLE)
+    // The dispatcher works again.
+    cancelFailedWake(app, area)
     const command = renewalCommand(driver)
     if (command === null) {
       handOver(app, threadId)
