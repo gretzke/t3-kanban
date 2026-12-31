@@ -189,7 +189,7 @@ export function ProjectMenu({ current, selector = false }: { current?: boolean; 
           class="project-panel"
           role="dialog"
           aria-label="Projects"
-          style={{ '--columns': Math.max(1, Math.min(5, Math.ceil(boardProjects.value.length / 2))) }}
+          style={{ '--columns': Math.max(1, Math.min(5, Math.ceil(boardProjects.value.length / 3))) }}
         >
           <ProjectList close={close} />
         </div>
