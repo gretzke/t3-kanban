@@ -406,8 +406,8 @@ const columnOrder: Status[] = ['todo', 'in_progress', 'review', 'backlog', 'done
 // Give each lower section the height of its own predecessor, so a long
 // Todo list does not push Done away from Review.
 function laneHeight(element: HTMLElement | null) {
-  const grid = element?.parentElement
-  if (!element || !grid?.classList.contains('columns')) return
+  if (!element) return
+  const grid = element.parentElement!
   const property = element.classList.contains('todo') ? '--todo-height' : '--decisions-height'
   const observer = new ResizeObserver(([entry]) => {
     grid.style.setProperty(property, entry.borderBoxSize[0].blockSize + 'px')
@@ -450,10 +450,12 @@ function Column({
   status,
   tickets,
   sparse = false,
+  measure = false,
 }: {
   status: Status
   tickets: TicketSummary[]
   sparse?: boolean
+  measure?: boolean
 }) {
   const [hover, setHover] = useState<{ target: string; after: boolean } | null>(null)
   const running = status === 'in_progress' && !project.value && !sparse
@@ -465,7 +467,7 @@ function Column({
   }
   return (
     <section
-      ref={status === 'todo' ? laneHeight : undefined}
+      ref={measure ? laneHeight : undefined}
       class={'column ' + status + (hover ? ' drop' : '')}
       onDragOver={(e) => {
         if (!e.dataTransfer?.types.includes('application/x-ticket')) return
@@ -838,6 +840,7 @@ function Decisions({
 export function Board() {
   // Put the question ahead of Review in the phone's reading and tab order.
   const phone = useMediaQuery('(max-width: 759px)')
+  const wide = useMediaQuery('(min-width: 1080px)')
   const search = boardSearch.value
   const setSearch = (value: string) => {
     boardSearch.value = value
@@ -932,14 +935,16 @@ export function Board() {
         >
           {!phone && !sections.length && question}
           {sections.map((group, index) => {
-            const column = (status: Status) => {
+            const column = (status: Status, measure = false) => {
               const tickets = group.tickets.filter((t) => t.status === status)
-              return tickets.length ? <Column key={status} status={status} tickets={tickets} sparse={sparse} /> : null
+              return tickets.length ? (
+                <Column key={status} status={status} tickets={tickets} sparse={sparse} measure={measure} />
+              ) : null
             }
-            const todo = column('todo')
+            const backlog = column('backlog')
+            const todo = column('todo', wide && !!backlog)
             const running = column('in_progress')
             const review = column('review')
-            const backlog = column('backlog')
             const done = column('done')
             const decisions = !phone && index === 0 && question
             const lanes = [todo || backlog, running, decisions || review || done || hasHistory].filter(Boolean).length
@@ -955,7 +960,7 @@ export function Board() {
                   {todo}
                   {running}
                   {(decisions || review) && (
-                    <div ref={laneHeight} class="decisions">
+                    <div ref={wide && (done || hasHistory) ? laneHeight : undefined} class="decisions">
                       {decisions}
                       {review}
                     </div>
