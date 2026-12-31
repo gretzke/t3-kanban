@@ -47,7 +47,8 @@ export function outcome(run: StandingRun) {
     nothing: 'No action',
     done: 'Done',
     ticket: 'Ticket created',
-    question: 'Question asked',
+    // After the end of the task a question goes only to the log.
+    question: run.questionKey ? 'Question asked' : 'Question logged',
     failed: 'Failed',
     stopped: 'Stopped',
     limited: 'Usage limit',
@@ -198,6 +199,16 @@ function isEndDraft(end: EndDraft) {
   )
 }
 
+// A draft can come from another time zone, where the text of the stored time was different.
+// A date that the user typed stays, and without the stored time it cannot match that by accident.
+function endInThisZone(end: EndDraft): EndDraft {
+  const { at, stored } = end
+  if (!stored) return end
+  const text = startInput(stored.at)
+  if (text === stored.text) return end
+  return at === stored.text ? { ...end, at: text, stored: { at: stored.at, text } } : { ...end, stored: null }
+}
+
 export const mostOf = (unit: EndDraft['unit']) => Math.floor(LIMITS.endMinutes / UNITS[unit])
 
 export function endError({ kind, at, stored }: EndDraft, now = Date.now()) {
@@ -263,7 +274,7 @@ export function readStandingDraft(
       )
         return null
       if (data.end != null && !isEndDraft(data.end)) return null
-      return { ...data, prs: prs ?? null, end: data.end ?? null }
+      return { ...data, prs: prs ?? null, end: data.end ? endInThisZone(data.end) : null }
     }
   } catch {
     /* An incomplete draft cannot be used. */

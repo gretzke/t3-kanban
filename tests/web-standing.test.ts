@@ -1,9 +1,15 @@
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import { decodeHTMLStrict } from 'entities'
 import { h } from 'preact'
 import { render } from 'preact-render-to-string'
 import assert from 'node:assert/strict'
-import { STANDING_DEFAULTS, type StandingContent, type StandingDetail, type StandingEnd } from '../src/shared/types.ts'
+import {
+  STANDING_DEFAULTS,
+  type StandingContent,
+  type StandingDetail,
+  type StandingEnd,
+  type StandingRun,
+} from '../src/shared/types.ts'
 import { api, Failure } from '../web/api.ts'
 import { formatDate } from '../web/dates.ts'
 import { routePath } from '../web/logic.ts'
@@ -19,6 +25,7 @@ import {
   hasPastEnd,
   mostOf,
   needsReview,
+  outcome,
   readStandingDraft,
   standingState,
   standingReview,
@@ -73,6 +80,13 @@ test('the state says why a worker waits and identifies decisions', () => {
   const failed = { ...paused, pauseReason: 'failures' as const, pausedBy: 'board' as const }
   assert.deepEqual([draft, changed, failed].map(standingState), ['Draft', 'Changed', 'Paused after failures'])
   assert.deepEqual([base, paused, draft, changed, failed].map(needsReview), [false, false, true, true, true])
+})
+
+test('a question that only the log has was not asked', () => {
+  const run = { outcome: 'question', questionKey: null } as StandingRun
+  assert.equal(outcome(run), 'Question logged')
+  assert.equal(outcome({ ...run, questionKey: 'Q-1' }), 'Question asked')
+  assert.equal(outcome({ ...run, outcome: 'done' }), 'Done')
 })
 
 test('a change shows every field, including argument boundaries and embedded newlines', () => {
@@ -319,6 +333,50 @@ test('a draft holds the end, and an old one takes it only from the same version'
   assert.ok(!('end' in editBody(other)))
   for (const wrong of ['none', { ...end, kind: 'soon' }, { ...end, unit: 'w' }, { ...end, count: 1 }, { ...end, stored: {} }])
     assert.equal(readStandingDraft(JSON.stringify({ ...old, end: wrong }), task), null)
+})
+
+function restoreZone(t: TestContext): void {
+  const { TZ } = process.env
+  t.after(() => {
+    if (TZ === undefined) delete process.env.TZ
+    else process.env.TZ = TZ
+  })
+}
+
+test('a draft from another time zone shows the time that it sends', (t) => {
+  restoreZone(t)
+  // The second 01:30 of the night, which its text alone does not tell.
+  const exact = '2035-11-04T06:30:00.000Z'
+  const task = withEnd({ kind: 'at', at: exact })
+  process.env.TZ = 'America/New_York'
+  const saved = editFields(task)
+  assert.equal(saved.end!.at, '2035-11-04T01:30')
+  process.env.TZ = 'Asia/Kolkata'
+  const restored = readStandingDraft(JSON.stringify(saved), task)!
+  assert.equal(restored.end!.at, '2035-11-04T12:00')
+  assert.deepEqual(editBody(restored).end, { kind: 'at', at: exact })
+  const hidden = readStandingDraft(JSON.stringify({ ...saved, end: { ...saved.end!, kind: 'none' } }), task)!
+  assert.deepEqual([hidden.end!.kind, hidden.end!.at], ['none', '2035-11-04T12:00'])
+  process.env.TZ = 'America/New_York'
+  assert.deepEqual(readStandingDraft(JSON.stringify(restored), task), saved)
+})
+
+test('a changed date of a draft stays as typed in another time zone', (t) => {
+  restoreZone(t)
+  const task = withEnd({ kind: 'at', at })
+  process.env.TZ = 'UTC'
+  const saved = editFields(task)
+  const typed = { ...saved, end: { ...saved.end!, at: '2035-10-10T13:30' } }
+  assert.deepEqual(readStandingDraft(JSON.stringify(typed), task), typed)
+  process.env.TZ = 'Asia/Kolkata'
+  const restored = readStandingDraft(JSON.stringify(typed), task)!
+  assert.equal(restored.end!.at, '2035-10-10T13:30')
+  // The old text now means another time.
+  const again = { ...restored, end: { ...restored.end!, at: '2035-10-10T08:00' } }
+  assert.deepEqual(editBody(again).end, { kind: 'at', at: '2035-10-10T02:30:00.000Z' })
+  // In India the typed text was also the one of the stored time.
+  process.env.TZ = 'UTC'
+  assert.equal(readStandingDraft(JSON.stringify(restored), task)!.end!.at, '2035-10-10T13:30')
 })
 
 test('a version whose date has passed cannot start', () => {
