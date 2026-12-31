@@ -96,12 +96,15 @@ test('the update of a database of version 13 keeps all rows, and what waits goes
     tickets: { sub_project_id: null },
     messages: { sub_project_id: null, receiver_sub_project_id: null },
     message_items: { is_moved: 0, is_obsolete: 0 },
-    dispatchers: { sub_project_id: null },
+    dispatchers: { sub_project_id: null, wake_id: null, wakes: 0 },
     threads: { chat_sub_project_id: null },
     chat_starts: { sub_project_id: null, title: 'Orchestrator', origin: 'due' },
   }
   for (const table of tables) {
-    assert.deepEqual(rowsOf(updated, table), before.get(table)!.map((row) => ({ ...row, ...added[table] })), table)
+    // Version 15 cancels a message about a loss that waits.
+    const isOldLoss = ({ news, state }: Row) => table === 'messages' && news === 'loss' && (state === 'pending' || state === 'sending')
+    const expected = before.get(table)!.map((row) => ({ ...row, ...added[table], ...(isOldLoss(row) ? { state: 'cancelled' } : {}) }))
+    assert.deepEqual(rowsOf(updated, table), expected, table)
   }
   assert.deepEqual({ ...updated.get<object>('PRAGMA integrity_check') }, { integrity_check: 'ok' })
   assert.deepEqual(updated.all('PRAGMA foreign_key_check'), [])

@@ -433,7 +433,7 @@ function fillWithThreads(t3: FakeT3, count: number): void {
     ${numbers(count * 60)} INSERT INTO ${p}turn_items SELECT 'i' || i, 't' || (i % ${count} + 1), 'r' || (i % ${count} + 1),
       i, 'command_execution', 'completed', '${at(6)}', '{}' FROM n;
     ${numbers(count)} INSERT INTO ${p}provider_threads SELECT 'p' || i, 't' || i, '${at(4)}',
-      json_object('id', 'p' || i, 'pendingBackgroundTasks', json_array()) FROM n;
+      json_object('id', 'p' || i, 'pendingBackgroundTasks', json_array()), NULL FROM n;
     ${numbers(count)} INSERT INTO ${p}provider_turns SELECT 'v' || i, 'p' || i, 1,
       json_object('tokenUsage', json_object('usedTokens', 5, 'maxTokens', 10)) FROM n;
     COMMIT`)

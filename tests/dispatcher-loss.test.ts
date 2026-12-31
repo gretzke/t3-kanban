@@ -1,100 +1,128 @@
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { DISPATCHER, DispatcherApp, dispatcherBoard, note, readDispatcher, replaceDispatcher } from './dispatcher-app.ts'
+import {
+  assertQuietChat,
+  DISPATCHER,
+  DispatcherApp,
+  dispatcherBoard,
+  note,
+  readDispatcher,
+  repair,
+  replaceDispatcher,
+} from './dispatcher-app.ts'
 import { minutesAgo } from './fake-agents.ts'
-import { type Board, CHAT, waitFor } from './harness.ts'
+import { type Board, CHAT, errorOf, waitFor } from './harness.ts'
 import { MINUTE, until } from './schedule-app.ts'
 
-/** A dispatcher that does not work any more. The board keeps its messages, and the chat gets one message. */
+/** A dispatcher that does not work any more. The board keeps its messages, and the chat hears of it only if the user wants it. */
 
 const withoutRef = (message: string) => message.replace(/kb-[0-9a-f]{12}$/, 'REF')
+const START_NEW = 'Start a new dispatcher now, as the skill `orchestrator` says.'
 
 interface LossCase {
-  first: string
+  problem: string
   step: string
-  begin(app: DispatcherApp): void
+  /** Until the board shows the loss. */
+  begin(app: DispatcherApp): Promise<void>
+  /** The clicks before the one that asks the chat. */
+  tryFirst(app: DispatcherApp): Promise<void>
   end(app: DispatcherApp): void
-  /** Until the board shows the loss, and then until the chat hears of it. */
-  minutes: [number, number]
 }
 
 const CASES: Record<'gone' | 'failed' | 'stalled', LossCase> = {
   gone: {
-    first: 'The dispatcher of Demo is archived or deleted.',
-    step: 'Start a new dispatcher now, as the skill `orchestrator` says.',
-    begin: (app) => app.archive(),
+    problem: 'is archived or deleted.',
+    step: START_NEW,
+    begin: async (app) => {
+      app.archive()
+      assert.equal(app.loss, null)
+      await app.pass(1)
+    },
+    tryFirst: async () => {},
     end: (app) => app.archive(DISPATCHER, false),
-    minutes: [1, 9],
   },
   failed: {
-    first: 'The dispatcher of Demo failed, and nothing started for 10 min.',
-    step: 'Run `kanban dispatcher send "Continue your work."` once. If the dispatcher fails again, start a new one as the skill `orchestrator` says.',
-    begin: (app) => app.addTurn('failed'),
+    problem: 'failed, and nothing started for 10 min.',
+    step: START_NEW,
+    begin: async (app) => {
+      app.addTurn('failed')
+      await app.passFailing(29)
+      assert.equal(app.loss, null)
+      await app.passFailing(1)
+    },
+    tryFirst: async (app) => {
+      app.repair()
+      await app.passFailing(11)
+    },
     end: (app) => app.addTurn('completed'),
-    minutes: [10, 0],
   },
   stalled: {
-    first: 'The dispatcher of Demo shows no activity for 20 min.',
-    step: 'Read the end of its thread. If it works, do nothing. If it hangs, stop its turn and run `kanban dispatcher send "Continue your work."`.',
-    begin: (app) => {
-      const time = app.world.now()
-      app.t3.agents.addRun(DISPATCHER, { status: 'running', requestedAt: time, startedAt: time })
-      app.t3.agents.addItem(DISPATCHER, { at: time })
+    problem: 'shows no activity for 20 min.',
+    step: 'Read the end of its thread. If it works, do nothing. If it hangs, stop its turn and run `kanban dispatcher send "Continue your work."`. If it still does not work, start a new one as the skill `orchestrator` says.',
+    begin: async (app) => {
+      hang(app)
+      await app.pass(19)
+      assert.equal(app.loss, null)
+      await app.pass(1)
     },
+    tryFirst: async () => {},
     end: (app) => void app.t3.agents.addItem(DISPATCHER, { at: app.world.now() }),
-    minutes: [20, 0],
   },
 }
 
-for (const [reason, { first, step, begin, end, minutes }] of Object.entries(CASES)) {
-  test(`${reason}: the board keeps all messages, tells the chat once, and sends each one after the recovery`, async (t) => {
+function hang(app: DispatcherApp): void {
+  const time = app.world.now()
+  app.t3.agents.addRun(DISPATCHER, { status: 'running', requestedAt: time, startedAt: time })
+  app.t3.agents.addItem(DISPATCHER, { at: time })
+}
+
+for (const [reason, { problem, step, begin, tryFirst, end }] of Object.entries(CASES)) {
+  test(`${reason}: the board keeps all messages, tells the chat only after the click, and sends each one after the recovery`, async (t) => {
     const app = await DispatcherApp.open(t)
     const { world } = app
-    begin(app)
-    await app.pass(minutes[0] - 1)
-    assert.equal(app.loss, null)
-    await app.pass(1)
+    await begin(app)
     assert.equal(app.loss, reason)
 
     const ticket = world.create('Fix the login')
     const due = world.scheduled('Later')
     const question = app.answeredQuestion(CHAT, 'Which color?')
-    const start = world.now()
-    app.t3.agents.addRunning({ id: 'owner', parent: DISPATCHER, title: 'Owner: search' }, start)
-    if (minutes[1] > 0) {
-      await app.pass(minutes[1] - 1)
-      assert.deepEqual(app.messages(CHAT), [])
-      await app.pass(1)
-    }
+    app.t3.agents.addRunning({ id: 'owner', parent: DISPATCHER, title: 'Owner: search' }, world.now())
+    await tryFirst(app)
+    await world.deliver()
+    assertQuietChat(world)
+    app.repair()
     await world.deliver()
     const [message, ...others] = app.messages(CHAT)
     assert.deepEqual(others, [])
     assert.equal(
       withoutRef(message!),
-      `${first}
-Thread: ${DISPATCHER}
+      `The user pressed "Start again" on the kanban board. The dispatcher of Demo ${problem}
+Thread: ${reason === 'failed' ? `https://app.example.com/threads/${DISPATCHER}` : DISPATCHER}
 
 The board keeps its messages. ${step}
 
 \`kanban dispatcher remove\` sends the messages of the board to this chat again.
 
-The kanban board sent this message once for this loss. The user did not write it.
+The kanban board sent this message for the user.
 End the turn with one short sentence.
 Reference: REF`,
     )
+    const wakes = app.messages().length
+    assert.equal(wakes, reason === 'failed' ? 3 : 0)
     await app.pass(25)
     assert.equal(app.messages(CHAT).length, 1)
-    assert.deepEqual(app.messages(), [])
+    assert.equal(app.messages().length, wakes)
     for (const key of [ticket, due]) {
       assert.deepEqual({ ...app.delivery(key), id: 0 }, { id: 0, state: 'pending', reason: 'no_dispatcher', error: null })
     }
 
+    app.completeTurns()
     end(app)
     await app.pass(2)
     assert.equal(app.loss, null)
     const all = app.messages().join('\n')
-    assert.equal(app.messages().length, 4, all)
+    assert.equal(app.messages().length, wakes + 4, all)
     for (const part of [`- ${ticket} Fix the login`, `- ${due} Later`, `question ${question} on`, '- "Owner: search" shows no activity for ']) {
       assert.equal(all.split(part).length, 2, part)
     }
@@ -125,6 +153,8 @@ test('remove during a loss: each message goes once to the chat, and the waiting 
   const app = await DispatcherApp.open(t)
   app.world.isOnline = false
   app.archive()
+  await app.pass(1)
+  app.repair()
   await app.pass(12)
   const states = () =>
     app.world.app.db.all<{ news: string; state: string }>('SELECT news, state FROM messages ORDER BY id').map((row) => ({ ...row }))
@@ -143,6 +173,8 @@ test('offline, the loss message waits, and a loss that ends before the send tell
   const app = await DispatcherApp.open(t)
   app.world.isOnline = false
   app.archive()
+  await app.pass(1)
+  app.repair()
   await app.pass(15)
   assert.deepEqual(app.messages(CHAT), [])
   app.archive(DISPATCHER, false)
@@ -153,6 +185,8 @@ test('offline, the loss message waits, and a loss that ends before the send tell
 
   app.world.isOnline = false
   app.archive()
+  await app.pass(1)
+  app.repair()
   await app.pass(12)
   app.world.isOnline = true
   await app.pass(1)
@@ -162,80 +196,87 @@ test('offline, the loss message waits, and a loss that ends before the send tell
 
 test('a note starts a failed dispatcher, also next to an urgent ticket, and a failure between two checks is a new loss', async (t) => {
   const app = await DispatcherApp.open(t)
-  app.addTurn('failed')
-  await app.pass(10)
-  assert.equal(app.messages(CHAT).length, 1)
+  await app.failForGood()
+  assert.equal(app.loss, 'failed')
   const key = app.world.create('Now', { priority: 'urgent' })
   await app.world.deliver()
+  assert.equal(app.messages().length, 2)
   // The turn of the note fails too.
-  app.t3.behave({ turn: { status: 'failed', endedAt: app.world.now() } })
+  app.failTurns()
   app.note('Continue your work.')
   await app.world.deliver()
-  assert.equal(app.messages().length, 1)
-  await app.pass(9)
-  assert.equal(app.messages(CHAT).length, 1)
-  await app.pass(2)
-  assert.equal(app.messages(CHAT).length, 2)
+  assert.equal(app.messages().length, 3)
+  const since = () => app.project.dispatcher!.lost!.since
+  const before = since()
+  await app.pass(12)
   assert.equal(app.loss, 'failed')
+  assert.ok(since() > before)
+  assert.equal(app.messages().length, 3)
 
-  app.t3.behave({ turn: { status: 'completed' } })
+  app.completeTurns()
   app.note('Continue your work.')
   await app.world.deliver()
   await app.pass(2)
   assert.equal(app.loss, null)
-  assert.equal(app.messages().length, 3)
-  assert.match(app.messages()[2]!, new RegExp(`^Urgent: ${key}\\.`))
-  assert.equal(app.messages(CHAT).length, 2)
+  assert.equal(app.messages().length, 5)
+  assert.match(app.messages()[4]!, new RegExp(`^Urgent: ${key}\\.`))
+  assertQuietChat(app.world)
 })
 
 test('a loss message that waits tells that the dispatcher is now archived too', async (t) => {
   const app = await DispatcherApp.open(t)
+  hang(app)
+  await app.pass(20)
   app.world.isOnline = false
-  app.addTurn('failed')
-  await app.pass(10)
-  assert.equal(app.loss, 'failed')
+  app.repair()
+  await app.pass(1)
+  assert.equal(app.loss, 'stalled')
   app.archive()
   app.world.isOnline = true
   // Only the outbox runs, before the next check of the watch.
   app.world.advance(MINUTE)
   await app.world.deliver()
   assert.equal(app.loss, 'gone')
-  assert.match(app.messages(CHAT)[0]!, /^The dispatcher of Demo is archived or deleted\.\n/)
+  assert.match(app.messages(CHAT)[0]!, /The dispatcher of Demo is archived or deleted\.\n/)
   await app.pass(20)
   assert.equal(app.messages(CHAT).length, 1)
 })
 
 test('a loss message that waits is dropped if the dispatcher ran again and failed again', async (t) => {
   const app = await DispatcherApp.open(t)
+  await app.failAfterRepair()
   app.world.isOnline = false
-  app.addTurn('failed')
-  await app.pass(10)
-  app.t3.behave({ turn: { status: 'failed', endedAt: app.world.now() } })
+  app.repair()
+  await app.pass(1)
+  app.failTurns()
   app.note('Continue your work.')
   await app.world.deliver()
-  assert.equal(app.messages().length, 1)
   app.world.isOnline = true
   app.world.advance(MINUTE)
   await app.world.deliver()
+  await app.pass(20)
   assert.deepEqual(app.messages(CHAT), [])
   assert.equal(app.loss, 'failed')
-  // Its end is one minute ago.
-  await app.pass(8)
-  assert.deepEqual(app.messages(CHAT), [])
-  await app.pass(20)
+  app.repair()
+  await app.world.deliver()
   assert.equal(app.messages(CHAT).length, 1)
-  assert.match(app.messages(CHAT)[0]!, /^The dispatcher of Demo failed, and nothing started for 10 min\.\n/)
+  assert.match(app.messages(CHAT)[0]!, /The dispatcher of Demo failed, and nothing started for 21 min\.\n/)
 })
 
 test('a loss message waits while the end of another failed run is not known', async (t) => {
   const app = await DispatcherApp.open(t)
+  await app.failAfterRepair()
   app.world.isOnline = false
-  app.addTurn('failed')
-  await app.pass(10)
+  app.repair()
   const end = app.world.now()
   app.addTurn('failed')
   const setEnd = (at: string | null) =>
-    app.t3.agents.run('UPDATE orchestration_v2_projection_runs SET completed_at = ? WHERE thread_id = ? AND ordinal = 2', at, DISPATCHER)
+    app.t3.agents.run(
+      `UPDATE orchestration_v2_projection_runs SET completed_at = ?1 WHERE thread_id = ?2
+         AND ordinal = (SELECT MAX(ordinal) FROM orchestration_v2_projection_runs WHERE thread_id = ?2)`,
+      at,
+      DISPATCHER,
+    )
   setEnd(null)
   app.world.isOnline = true
   const lossStates = () =>
@@ -251,15 +292,15 @@ test('a loss message waits while the end of another failed run is not known', as
   setEnd(end)
   await app.pass(2)
   assert.deepEqual(lossStates(), ['cancelled'])
-  assert.deepEqual(app.messages(CHAT), [])
   await app.pass(10)
-  assert.deepEqual(lossStates(), ['cancelled', 'sent'])
-  assert.equal(app.messages(CHAT).length, 1)
+  assert.equal(app.loss, 'failed')
+  assert.deepEqual(lossStates(), ['cancelled'])
+  assert.deepEqual(app.messages(CHAT), [])
 })
 
 test('a dispatcher that starts a new run while the watch reads is not lost', async (t) => {
   const app = await DispatcherApp.open(t)
-  CASES.stalled.begin(app)
+  hang(app)
   await app.pass(19)
   const { t3db } = app.world.app
   const readAgents = t3db.readAgents.bind(t3db)
@@ -325,11 +366,15 @@ for (const attempts of [0, 4]) {
 
 test('a failed dispatcher that is then archived is still the same loss', async (t) => {
   const app = await DispatcherApp.open(t)
-  app.addTurn('failed')
-  await app.pass(10)
+  await app.failAfterRepair()
+  app.repair()
+  await app.world.deliver()
   app.archive()
-  await app.pass(30)
+  await app.pass(5)
   assert.equal(app.loss, 'gone')
+  // The chat still works on it.
+  assert.throws(() => app.repair(), /The board already starts the dispatcher\./)
+  await app.pass(25)
   assert.equal(app.messages(CHAT).length, 1)
 })
 
@@ -337,16 +382,20 @@ test('an unclear loss message of a replaced dispatcher does not stop the one abo
   const app = await DispatcherApp.open(t)
   app.t3.behave({ send: { fail: 'before' }, turn: { status: 'completed' } })
   app.archive()
-  await app.pass(11)
+  await app.pass(1)
+  app.repair()
+  await app.world.deliver()
   assert.ok(app.world.sends > 0)
   assert.deepEqual(app.messages(CHAT), [])
   app.register('second')
   app.archive('second')
-  app.t3.behave({ turn: { status: 'completed' } })
-  await app.pass(14)
+  app.completeTurns()
+  await app.pass(1)
+  app.repair()
+  await app.pass(3)
   const messages = app.messages(CHAT)
   assert.equal(messages.length, 1)
-  assert.match(messages[0]!, /^The dispatcher of Demo is archived or deleted\.\nThread: second\n/)
+  assert.match(messages[0]!, /The dispatcher of Demo is archived or deleted\.\nThread: second\n/)
 })
 
 for (const kind of ['ticket', 'due ticket']) {
@@ -464,22 +513,38 @@ const BEGIN: Record<string, (board: Board) => void> = {
 
 async function lostBoard(t: TestContext, begin: string, timing = SHORT): Promise<Board> {
   const board = await dispatcherBoard(t, timing)
+  if (begin === 'failed') board.t3.behave({ turn: { status: 'failed' } })
   BEGIN[begin]!(board)
   await lostWith(board, begin === 'archived' || begin === 'deleted' ? 'gone' : begin)
   return board
 }
 
 for (const begin of Object.keys(BEGIN)) {
-  test(`${begin}, on a real server: one message to the chat, also after a crash, and a ticket waits`, async (t) => {
+  test(`${begin}, on a real server: a ticket waits, and the chat gets one message after the click, also with a crash`, async (t) => {
     const board = await lostBoard(t, begin)
     const { key } = await board.createTicket('Waits')
-    await board.ticketDelivery(key, 'waits', ({ reason }) => reason === 'no_dispatcher')
+    const { id } = await board.ticketDelivery(key, 'waits', ({ reason }) => reason === 'no_dispatcher')
+    await board.kill()
+    await board.start()
+    await sleep(1500)
+    await board.messages(0)
+    const wakes = begin === 'failed' ? 3 : 0
+    if (wakes > 0) {
+      const { lost } = (await repair(board)).dispatcher!
+      assert.deepEqual([lost!.reason, lost!.isRepairing], ['failed', true])
+      await board.messages(wakes, DISPATCHER)
+      await waitFor('the end of the start', async () => (await readDispatcher(board)).project.dispatcher!.lost?.isRepairing === false)
+    }
+    await board.web('POST', `/api/deliveries/${id}/repair`)
+    const again = await board.webRaw('POST', `/api/deliveries/${id}/repair`)
+    assert.deepEqual([again.status, errorOf(again).message], [409, 'The board already starts the dispatcher.'])
     await board.messages(1)
     await board.kill()
     await board.start()
-    await sleep(2500)
+    await sleep(1500)
     await board.messages(1)
-    await board.messages(0, DISPATCHER)
+    await board.messages(wakes, DISPATCHER)
+    board.t3.behave({ turn: { status: 'completed' } })
     await replaceDispatcher(board, 'second')
     await board.ticketState(key, 'sent')
     // An earlier dispatcher that hangs is an agent as all others.
@@ -491,13 +556,16 @@ for (const begin of Object.keys(BEGIN)) {
   })
 }
 
-test('SIGKILL between the save of a loss and its message: one message', async (t) => {
-  const board = await lostBoard(t, 'archived', { ...SHORT, dispatcherLostMs: 3000 })
+test('SIGKILL between the click and its message: one message', async (t) => {
+  const board = await lostBoard(t, 'archived')
+  board.t3.setPending(CHAT, true)
+  await repair(board)
   await board.kill()
   assert.deepEqual(board.t3.messages(CHAT), [])
+  board.t3.setPending(CHAT, false)
   await board.start()
   await board.messages(1)
-  await sleep(3500)
+  await sleep(1500)
   await board.messages(1)
 })
 
@@ -506,16 +574,16 @@ for (const [moment, behavior] of Object.entries({
   'after the loss message arrived': { afterMs: 1200 },
 })) {
   test(`SIGKILL ${moment}: one message`, async (t) => {
-    const board = await dispatcherBoard(t, SHORT)
+    const board = await lostBoard(t, 'archived')
     board.t3.behave({ send: behavior, turn: { status: 'completed' } })
-    BEGIN.archived!(board)
+    await repair(board)
     await waitFor('send', () => board.t3.calls('send').length === 1)
     if ('afterMs' in behavior) await waitFor('message', () => board.t3.messages(CHAT).length === 1)
     await board.kill()
     board.t3.behave({ turn: { status: 'completed' } })
     await board.start()
     await waitFor('sent', () => board.row<{ state: string }>('SELECT state FROM messages').state === 'sent')
-    await sleep(2500)
+    await sleep(1500)
     await board.messages(1)
   })
 }
@@ -523,10 +591,12 @@ for (const [moment, behavior] of Object.entries({
 test('a note wakes a failed dispatcher on a real server, and what waited goes out once', async (t) => {
   const board = await lostBoard(t, 'failed')
   const { key } = await board.createTicket('Waits')
+  board.t3.behave({ turn: { status: 'completed' } })
   await note(board, 'Continue your work.')
   await board.ticketState(key, 'sent')
   await lostWith(board, null)
-  const messages = await board.messages(2, DISPATCHER)
-  assert.match(messages[0]!, /\n\nContinue your work\.\n\n/)
-  assert.match(messages[1]!, new RegExp(`- ${key} Waits`))
+  const messages = await board.messages(4, DISPATCHER)
+  assert.match(messages[2]!, /\n\nContinue your work\.\n\n/)
+  assert.match(messages[3]!, new RegExp(`- ${key} Waits`))
+  await board.messages(0)
 })

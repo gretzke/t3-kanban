@@ -29,8 +29,10 @@ const DEFAULT_TIMING = {
   agentBusyMs: 21_600_000,
   /** or it lost the background task for which it ended its turn. */
   agentLostMs: 300_000,
-  /** Time after the failed turn of a dispatcher until it counts as lost, and after a loss until the chat hears of it. */
+  /** Time after the failed turn of a dispatcher or after its handover until the board wakes it. */
   dispatcherLostMs: 600_000,
+  /** Between two renewals of a dispatcher, so that a command with little effect causes no loop. */
+  renewalPauseMs: 1_800_000,
   /** Between two looks at the state of the orchestrator chats. */
   chatCheckMs: 10_000,
   /** Between two looks at the standing tasks. */
@@ -59,7 +61,7 @@ export interface Config {
   allowChildOrchestrator: boolean
   /** With offer the board asks each orchestrator chat that never had a dispatcher to set one up. */
   dispatcher: 'off' | 'offer'
-  /** Size of the context at which the board asks a dispatcher to hand over. */
+  /** Size of the context at which the board asks a dispatcher to renew itself. */
   dispatcherMaxTokens: number
   /** Asked before a due ticket goes out. One answer means that the Mac is online. Empty: always online. */
   connectionChecks: string[]

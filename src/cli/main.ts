@@ -23,6 +23,7 @@ WHEN is a date and time such as 2030-01-04T01:00. Without an offset it is the lo
 Exit codes: 0 ok, 1 server error, 2 wrong usage, 3 conflict, 4 not found, 5 server not reachable.`
 
 const QUESTION_NOTE = 'Only the user can answer, on the board.'
+const DISPATCHER_NOTE = '"dispatcher hand-over" is the same command as "dispatcher renew", for a dispatcher with old instructions.'
 const SUB_PROJECT_NOTE = `PATH is relative to the project folder. In edit, --folder replaces the whole list, and "--folder none" empties it.
 The board starts an orchestrator chat for a new sub-project, except with --no-chat.
 Use --user-asked only if the user said it. Only the user can delete a sub-project, on the board.`
@@ -104,6 +105,7 @@ function helpFor(name: string): string {
     .map(([, command]) => `  kanban ${command.usage}`)
   const lines = [name === '' ? 'Kanban board for T3 Code projects.\n' : '', 'Usage:', ...usages, '']
   if (group === 'question') lines.push(QUESTION_NOTE, '')
+  if (group === 'dispatcher') lines.push(DISPATCHER_NOTE, '')
   if (group === 'sub-project') lines.push(SUB_PROJECT_NOTE, '')
   if (group === 'standing') return [...lines, GLOBAL_HELP, '', STANDING_NOTE].join('\n').trimStart()
   return [...lines.filter((line, index) => index > 0 || line !== ''), GLOBAL_HELP].join('\n')

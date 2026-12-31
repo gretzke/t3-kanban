@@ -90,6 +90,9 @@ export const THREAD_QUERIES = {
   activity: AGENT_QUERIES.activity,
   /** Only the runs that wait in the queue. */
   queuedRun: `SELECT 1 FROM orchestration_v2_projection_runs WHERE thread_id = ? AND status = 'queued' LIMIT 1`,
+  /** A turn completed after this time. */
+  completed: `SELECT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs
+    WHERE thread_id = ? AND status = 'completed' AND completed_at > ?) AS found`,
   /** How a run ended. */
   end: `SELECT EXISTS (SELECT 1 FROM orchestration_v2_projection_turn_items
          WHERE thread_id = :thread AND run_id = :run AND type = 'run_interrupt_request') AS stopped,
@@ -107,6 +110,36 @@ export const PROVIDER_QUERIES = {
   current: `SELECT active_provider_thread_id AS id FROM orchestration_v2_projection_threads WHERE thread_id = ?`,
   thread: AGENT_QUERIES.providerThread,
   lastTurn: AGENT_QUERIES.lastTurn,
+}
+
+export const DRIVER_QUERIES = {
+  current: PROVIDER_QUERIES.current,
+  driver: `SELECT driver FROM orchestration_v2_projection_provider_threads WHERE provider_thread_id = ?`,
+}
+
+export const MESSAGE_QUERIES = {
+  first: `SELECT json_extract(payload_json, '$.text') AS text FROM orchestration_v2_projection_messages
+    WHERE thread_id = ? AND role = 'user' ORDER BY created_at, message_id LIMIT 1`,
+  /** A command is the whole text of a message. */
+  command: `SELECT EXISTS (SELECT 1 FROM orchestration_v2_projection_messages
+    WHERE thread_id = ? AND created_at >= ? AND role = 'user'
+      AND trim(json_extract(payload_json, '$.text')) = ?) AS found`,
+}
+
+export type RenewalCommand = '/clear' | '/compact'
+
+/**
+ * Tested with T3 Code Beta 0.1.17: as a message to the thread, each of them is a command. After /clear a text can follow.
+ * With Codex only the exact text /compact is a command, and it keeps a summary.
+ */
+const RENEWAL_COMMANDS = new Map<string | null, RenewalCommand>([
+  ['claudeAgent', '/clear'],
+  ['codex', '/compact'],
+])
+
+/** What empties the context of a thread with this driver. Null if the board knows no such command. */
+export function renewalCommand(driver: string | null): RenewalCommand | null {
+  return RENEWAL_COMMANDS.get(driver) ?? null
 }
 
 interface EndRow {
@@ -163,6 +196,43 @@ export class T3Db {
       ref,
     )
     return rows && rows[0]?.found === 1
+  }
+
+  /** As hasUserMessage, for a command that has no space for a reference. */
+  hasCommand(threadId: string, text: string, since: string): boolean | null {
+    return this.#useThreads((database) => {
+      const { found } = database.prepare(MESSAGE_QUERIES.command).get(threadId, since, text) as { found: number }
+      return found === 1
+    }, MESSAGE_QUERIES)
+  }
+
+  /** The text with which the thread began. Null if it cannot be read. */
+  firstTask(threadId: string): string | null {
+    return this.#useThreads((database) => {
+      const first = database.prepare(MESSAGE_QUERIES.first).get(threadId) as { text: unknown } | undefined
+      return typeof first?.text === 'string' ? first.text : null
+    }, MESSAGE_QUERIES)
+  }
+
+  /**
+   * The kind of provider that runs the thread, for example codex. Null if T3 Code does not say it, undefined if it cannot
+   * be read.
+   */
+  driverOf(threadId: string): string | null | undefined {
+    const provider = this.#useThreads((database) => {
+      const id = providerThreadOf(database, threadId)
+      const row = id ? database.prepare(DRIVER_QUERIES.driver).get(id) : undefined
+      return { driver: (row as { driver: string | null } | undefined)?.driver ?? null }
+    }, DRIVER_QUERIES)
+    return provider?.driver
+  }
+
+  /** Whether a turn of the thread completed after this time. Null if it cannot be read. */
+  hasCompletedSince(threadId: string, since: string): boolean | null {
+    return this.#useThreads((database) => {
+      const { found } = database.prepare(THREAD_QUERIES.completed).get(threadId, since) as { found: number }
+      return found === 1
+    })
   }
 
   /** The only place that decides the state of a chat. A thread is not in the map if its state is not known. */

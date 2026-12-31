@@ -3,6 +3,7 @@ import { basename, dirname, isAbsolute } from 'node:path'
 import {
   STATUSES,
   type AgentContext,
+  type DispatcherLoss,
   type OrchestratorState,
   type Project,
   type ProjectIcon,
@@ -15,7 +16,7 @@ import type { Area } from './areas.ts'
 import { stateOfChat } from './chats.ts'
 import { now } from './db.ts'
 import { badRequest, notFound } from './errors.ts'
-import { currentDispatcher, isShown } from './losses.ts'
+import { currentDispatcher, isRepairing, isShown } from './losses.ts'
 import type { Role } from './messages.ts'
 import type { ChatState, T3Project } from './t3-db.ts'
 import type { T3Calls, T3Result, T3Thread } from './t3-cli.ts'
@@ -267,11 +268,15 @@ function orchestratorState(app: App, row: ChatColumns): OrchestratorState {
 
 /** While the chat is settled, this is the reason why the messages wait, and not a loss of the dispatcher. */
 function dispatcherRef(app: App, threadId: string, isChatSettled: boolean): Project['dispatcher'] {
-  const { lost_reason: reason, lost_since: since, alert_id: alertId } = currentDispatcher(app, threadId)!
-  const isLost = !isChatSettled && isShown(reason, alertId)
+  const dispatcher = currentDispatcher(app, threadId)!
+  const { lost_reason: reason, lost_since: since } = dispatcher
+  const time = Date.now()
+  const isLost = !isChatSettled && isShown(app, dispatcher, time)
   return {
     ...threadRef(app, threadId),
-    lost: isLost ? { reason: reason!, since: since! } : null,
+    lost: isLost
+      ? { reason: reason as DispatcherLoss['reason'], since: since!, isRepairing: isRepairing(app, dispatcher, time) }
+      : null,
     ...(reason === 'handed_over' ? { hasHandedOver: true } : {}),
   }
 }

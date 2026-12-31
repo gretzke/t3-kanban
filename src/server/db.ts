@@ -531,6 +531,26 @@ export const MIGRATIONS = [
   CREATE UNIQUE INDEX chat_starts_open ON chat_starts(project_id, COALESCE(sub_project_id, 0))
     WHERE state IN ('requested', 'starting');
   `,
+  `
+  -- Also the command that empties the context of a dispatcher, and the message that starts it again. SQLite cannot change
+  -- the check of a column.
+  ALTER TABLE messages ADD COLUMN new_news TEXT
+    CHECK (new_news IN ('tickets', 'starts', 'stalls', 'notes', 'loss', 'sub_project', 'role', 'clear', 'wake'));
+  UPDATE messages SET new_news = news;
+  ALTER TABLE messages DROP COLUMN news;
+  ALTER TABLE messages RENAME COLUMN new_news TO news;
+  -- The board does not tell a chat of a loss itself any more. alert_id is now the message that the user ordered.
+  UPDATE dispatchers SET alert_id = NULL
+    WHERE alert_id IN (SELECT id FROM messages WHERE news = 'loss' AND state IN ('pending', 'sending'));
+  UPDATE messages SET state = 'cancelled', error = NULL, waits_for_input = 0
+    WHERE news = 'loss' AND state IN ('pending', 'sending');
+  -- The last message with which the board started the dispatcher.
+  ALTER TABLE dispatchers ADD COLUMN wake_id INTEGER REFERENCES messages(id) ON DELETE SET NULL;
+  -- The wakes after a failed turn since its last completed turn.
+  ALTER TABLE dispatchers ADD COLUMN wakes INTEGER NOT NULL DEFAULT 0;
+  -- For the time of the last renewal.
+  CREATE INDEX messages_wakes ON messages(thread_id, attempt_at) WHERE news = 'wake';
+  `,
 ]
 
 export async function openDatabase(home: string, migrations: string[] = MIGRATIONS): Promise<Db> {

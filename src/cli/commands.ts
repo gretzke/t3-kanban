@@ -568,13 +568,16 @@ export const COMMANDS: Record<string, Command> = {
       return dispatcherOutput(await client.send('DELETE', '/agent/dispatcher'))
     },
   },
+  'dispatcher renew': {
+    usage: 'dispatcher renew',
+    args: [0, 0],
+    run: renewDispatcher,
+  },
+  // The same, for a dispatcher with old instructions.
   'dispatcher hand-over': {
     usage: 'dispatcher hand-over',
     args: [0, 0],
-    async run({ client }) {
-      const info = await client.send<HandOverInfo>('POST', '/agent/dispatcher/hand-over')
-      return { json: info, text: info.instructions }
-    },
+    run: renewDispatcher,
   },
   'dispatcher send': {
     usage: 'dispatcher send TEXT|-',
@@ -718,6 +721,11 @@ export const COMMANDS: Record<string, Command> = {
       return standingOutput(await client.send('POST', `${standingPath(key)}/end`))
     },
   },
+}
+
+async function renewDispatcher({ client }: Invocation): Promise<Output> {
+  const info = await client.send<HandOverInfo>('POST', '/agent/dispatcher/hand-over')
+  return { json: info, text: info.instructions }
 }
 
 function dispatcherOutput(info: DispatcherInfo): Output {

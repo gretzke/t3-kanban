@@ -57,7 +57,7 @@ test('with a settled chat the board keeps the messages of the dispatcher, and ea
   await board.messages(1, 'owner')
 })
 
-test('a dispatcher that is lost while the chat is settled: no loss is shown, and the chat hears of it once after the reopen', async (t) => {
+test('a dispatcher that is lost while the chat is settled: the board shows the loss after the reopen, and the chat hears nothing', async (t) => {
   const board = await dispatcherBoard(t, SHORT)
   board.t3.settle(CHAT)
   await isSettled(board)
@@ -67,10 +67,9 @@ test('a dispatcher that is lost while the chat is settled: no loss is shown, and
   assert.deepEqual([project.dispatcher!.lost, project.inactiveOrchestrator!.reason], [null, 'settled'])
   await board.messages(0)
   board.t3.settle(CHAT, false)
-  assert.match((await board.messages(1))[0]!, /^The dispatcher of Demo is archived or deleted\.\n/)
-  assert.equal((await readDispatcher(board)).project.dispatcher!.lost!.reason, 'gone')
+  await waitFor('the loss', async () => (await readDispatcher(board)).project.dispatcher!.lost?.reason === 'gone')
   await sleep(1500)
-  await board.messages(1)
+  await board.messages(0)
 })
 
 test('a dispatcher with an archived chat still gets the messages', async (t) => {

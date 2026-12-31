@@ -5,7 +5,7 @@ import type { Actor, App } from './app.ts'
 import { archiveTicket, restoreTicket } from './archive.ts'
 import { areaOfOrchestrator, type Area } from './areas.ts'
 import { addCommits, commitsField } from './commits.ts'
-import { currentArea, dispatcherInfo, handOver, registerDispatcher, removeDispatcher, sendNote } from './dispatcher.ts'
+import { currentArea, dispatcherInfo, renewOrHandOver, registerDispatcher, removeDispatcher, sendNote } from './dispatcher.ts'
 import { addDoc, deleteDoc, docsOfProject, docsOfTicket, getDoc, updateDoc } from './docs.ts'
 import { badRequest, messageOf } from './errors.ts'
 import { created, noContent, ok, route, type Route } from './http.ts'
@@ -156,7 +156,7 @@ export function agentRoutes(app: App): Route[] {
       ok(removeDispatcher(app, actorOf(req), await findProject(app, projectHints(req)))),
     ),
     route('POST', '/agent/dispatcher/hand-over', async ({ req }) =>
-      ok(handOver(app, actorOf(req), await findProject(app, projectHints(req)))),
+      ok(renewOrHandOver(app, actorOf(req), await findProject(app, projectHints(req)))),
     ),
     route('POST', '/agent/dispatcher/messages', async ({ req, body }) => {
       const note = requiredText(await body(), 'body', LIMITS.comment)

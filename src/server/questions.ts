@@ -6,7 +6,7 @@ import { AppError, badRequest, conflict, notFound } from './errors.ts'
 import { checkOptions } from './input.ts'
 import { assignMedia, mediaOf, removeFilesAfterCommit, toMedia } from './media.ts'
 import { notifyQuestion, endQuestionNotification } from './notifications.ts'
-import { addAnswerMessage, deliveryOfQuestion } from './outbox.ts'
+import { addAnswerMessage, deliveryOfQuestion, type OpenWakes } from './outbox.ts'
 import { projectLabel, projectOfThread, threadRef, type ProjectRow } from './projects.ts'
 import { checkEndNotReached, standingById, standingKey, standingName } from './standing.ts'
 import { reportTicket, subProjectOf, ticketById, ticketByKey } from './tickets.ts'
@@ -54,7 +54,7 @@ export function optionsOf(row: QuestionRow): string[] {
   return JSON.parse(row.options_json) as string[]
 }
 
-function toQuestion(app: App, actor: Actor, row: QuestionRow): Question {
+function toQuestion(app: App, actor: Actor, row: QuestionRow, wakes?: OpenWakes): Question {
   const ticket = row.ticket_id === null ? null : ticketById(app, row.ticket_id)!
   return {
     key: `Q-${row.number}`,
@@ -71,7 +71,7 @@ function toQuestion(app: App, actor: Actor, row: QuestionRow): Question {
     status: row.status,
     answer: answerOf(row),
     withdrawReason: row.withdraw_reason,
-    delivery: deliveryOfQuestion(app, row.number),
+    delivery: deliveryOfQuestion(app, row.number, wakes),
     media: mediaOf(app, 'question_id', row.number).map((item) => toMedia(app, item, actor)),
     createdAt: row.created_at,
     closedAt: row.closed_at,
@@ -88,6 +88,7 @@ export function listQuestions(
   actor: Actor,
   filter: { status: QuestionStatus | null; projectId: string | null },
 ): Question[] {
+  const wakes: OpenWakes = new Map()
   return app.db
     .all<QuestionRow>(
       `SELECT q.* FROM questions q LEFT JOIN messages m ON m.question_number = q.number
@@ -100,13 +101,13 @@ export function listQuestions(
          q.number DESC`,
       { status: filter.status, project: filter.projectId },
     )
-    .map((row) => toQuestion(app, actor, row))
+    .map((row) => toQuestion(app, actor, row, wakes))
 }
 
-export function questionsOfTicket(app: App, actor: Actor, ticketId: number): Question[] {
+export function questionsOfTicket(app: App, actor: Actor, ticketId: number, wakes?: OpenWakes): Question[] {
   return app.db
     .all<QuestionRow>('SELECT * FROM questions WHERE ticket_id = ? ORDER BY number DESC', ticketId)
-    .map((row) => toQuestion(app, actor, row))
+    .map((row) => toQuestion(app, actor, row, wakes))
 }
 
 export interface NewQuestion {

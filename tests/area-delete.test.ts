@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
 import { HUMAN } from '../src/server/app.ts'
-import { handOver, removeDispatcher, sendNote } from '../src/server/dispatcher.ts'
+import { removeDispatcher, renewOrHandOver, sendNote } from '../src/server/dispatcher.ts'
 import { orchestratorInfo, startOrchestrator } from '../src/server/orchestrator.ts'
 import { projectById } from '../src/server/projects.ts'
 import { deleteSubProject } from '../src/server/sub-projects.ts'
@@ -99,7 +99,7 @@ test('the former dispatcher of a deleted sub-project can do nothing in the main 
   const a = await open(t)
   a.addDispatcher('Web')
   const project = projectById(a.app, DEMO)
-  handOver(a.app, agentIn('web-d'), project)
+  renewOrHandOver(a.app, agentIn('web-d'), project)
   a.delete('Web')
   const error = { code: 'conflict', message: 'The sub-project Web was deleted.' }
   assert.throws(() => sendNote(a.app, agentIn('web-d'), project, 'Too late'), error)

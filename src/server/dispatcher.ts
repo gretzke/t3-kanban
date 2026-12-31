@@ -1,8 +1,10 @@
-import type { DispatcherInfo, HandOverInfo } from '../shared/types.ts'
+import type { Delivery, DispatcherInfo, HandOverInfo, Project } from '../shared/types.ts'
 import { busyAgentsBelow } from './agents.ts'
-import { requireThread, type Actor, type App } from './app.ts'
+import { requireHuman, requireThread, type Actor, type App } from './app.ts'
 import {
+  areaOf,
   areaOfCaller,
+  areaOfDispatcher,
   areaOfOrchestrator,
   areasOfProject,
   isDeleted,
@@ -14,11 +16,39 @@ import {
   type AreaId,
 } from './areas.ts'
 import { now } from './db.ts'
-import { AppError, conflict } from './errors.ts'
-import { currentDispatcher, hasHandedOver, insertDispatcher, reportReceivers, saveLoss } from './losses.ts'
-import { handOverText } from './messages.ts'
-import { addNote, isSendingTo, lastNotes, makeBoardMessagesDue, refreshChats } from './outbox.ts'
+import { AppError, conflict, UNREADABLE_THREADS } from './errors.ts'
+import {
+  cancelFailedWake,
+  cancelWakes,
+  currentDispatcher,
+  hasHandedOver,
+  insertDispatcher,
+  isRepairing,
+  isShown,
+  MAX_WAKES,
+  reportReceivers,
+  saveLoss,
+} from './losses.ts'
+import { handOverText, renewText } from './messages.ts'
+import {
+  addLoss,
+  addNote,
+  addWake,
+  deliveryOf,
+  hasOpenRenewal,
+  isSendingTo,
+  lastNotes,
+  makeBoardMessagesDue,
+  orderedText,
+  pauseOf,
+  refreshChats,
+  refreshDispatcher,
+  settledText,
+  targetOfDelivery,
+} from './outbox.ts'
 import { areaLabel, projectLabel, projectView, subProjectIn, threadRef, type ProjectRow } from './projects.ts'
+import { ownChatOf } from './receivers.ts'
+import { renewalCommand } from './t3-db.ts'
 
 /**
  * The background agent below the orchestrator chat that gets the messages of the board in its place, so that only the
@@ -27,7 +57,6 @@ import { areaLabel, projectLabel, projectView, subProjectIn, threadRef, type Pro
 
 const MAX_NOTES = 10
 const MAX_AGENTS = 5
-const UNREADABLE = 'The board cannot read the threads of T3 Code'
 
 /** Without an area the one of the thread. */
 export function dispatcherInfo(app: App, project: ProjectRow, threadId: string | null, named?: AreaId): DispatcherInfo {
@@ -88,7 +117,7 @@ function areaAbove(app: App, project: ProjectRow, threadId: string): { area: Are
   if (areas.length === 0) throw conflict(`${label} has no orchestrator chat. Only the user makes a chat the orchestrator.`)
   const found = areas.flatMap((area) => {
     const buffers = app.t3db.threadsAbove(threadId, area.chat!)
-    if (buffers === null) throw new AppError('unavailable', UNREADABLE)
+    if (buffers === null) throw new AppError('unavailable', UNREADABLE_THREADS)
     return buffers === 'outside' ? [] : [{ area, buffers }]
   })
   const nearest = found.sort((a, b) => a.buffers.length - b.buffers.length)[0]
@@ -126,32 +155,59 @@ export function removeDispatcher(app: App, actor: Actor, project: ProjectRow): D
 /** In the transaction of the caller. */
 function saveDispatcher(app: App, area: Area, threadId: string | null): void {
   saveAreaThreads(app, area, area.chat, threadId)
+  if (area.dispatcher !== threadId) cancelWakes(app, area)
   makeBoardMessagesDue(app, area.projectId)
   reportReceivers(app)
   app.log('info', 'dispatcher.changed', { ...logFieldsOf(area), thread: threadId })
 }
 
 /**
- * The dispatcher ends its work, so that a fresh one with an empty context can take over. Until that one registers, the
- * board keeps all messages. While an agent of the dispatcher works, T3 Code does not wake the buffer, so nothing would
- * start the next one.
+ * The dispatcher wrote its open work into the tickets, so its context can go. Where the board knows a command for that,
+ * it empties the context in the same thread. Else the dispatcher hands over to a fresh one.
  */
-export function handOver(app: App, actor: Actor, project: ProjectRow): HandOverInfo {
+export function renewOrHandOver(app: App, actor: Actor, project: ProjectRow): HandOverInfo {
   const threadId = requireThread(actor)
-  app.db.tx(() => {
+  const instructions = app.db.tx(() => {
     const area = ownArea(app, project, threadId)
     if (area.dispatcher !== threadId) throw forbidden(`Only the dispatcher of ${areaLabel(app, area)} can hand over.`)
-    if (hasHandedOver(app, area, threadId)) return
-    checkNothingOpen(app, threadId)
-    saveLoss(app, threadId, { reason: 'handed_over', since: now(), runId: null })
+    if (hasHandedOver(app, area, threadId)) return handOverText(app.command)
+    if (hasOpenRenewal(app, area, threadId)) return renewText()
+    const driver = app.t3db.driverOf(threadId)
+    if (driver === undefined) throw new AppError('unavailable', UNREADABLE_THREADS)
+    // The dispatcher works again.
+    cancelFailedWake(app, area)
+    const command = renewalCommand(driver)
+    if (command === null) {
+      handOver(app, threadId)
+      return handOverText(app.command)
+    }
+    checkPause(app, threadId)
+    checkOwnWork(app, threadId)
+    addWake(app, area, threadId, 'renewed', command)
+    app.log('info', 'dispatcher.renews', { ...logFieldsOf(area), thread: threadId })
+    return renewText()
   })
-  return { ...dispatcherInfo(app, project, threadId), instructions: handOverText(app.command) }
+  return { ...dispatcherInfo(app, project, threadId), instructions }
 }
 
-function checkNothingOpen(app: App, threadId: string): void {
+function checkPause(app: App, threadId: string): void {
+  const pause = pauseOf(app, threadId)
+  if (pause === null) return
+  throw conflict(
+    `The board emptied your context ${minutes(Math.floor(pause.sinceMs / 60_000))} ago. Continue your work. ` +
+      `You can run this command again in ${minutes(Math.ceil(pause.leftMs / 60_000))}.`,
+  )
+}
+
+const minutes = (count: number) => `${count} ${count === 1 ? 'minute' : 'minutes'}`
+
+/**
+ * Until the next dispatcher registers, the board keeps all messages. While an agent of this one works, T3 Code does not
+ * wake the buffer, so nothing would start the next one.
+ */
+function handOver(app: App, threadId: string): void {
   const busy = busyAgentsBelow(app, threadId, new Date())
-  const own = app.t3db.openWorkOf(threadId)
-  if (!busy || !own) throw new AppError('unavailable', UNREADABLE)
+  if (!busy) throw new AppError('unavailable', UNREADABLE_THREADS)
   if (busy.length > 0) {
     const titles = busy.slice(0, MAX_AGENTS).map((title) => `"${title}"`).join(', ')
     const more = busy.length > MAX_AGENTS ? ` and ${busy.length - MAX_AGENTS} more` : ''
@@ -160,6 +216,13 @@ function checkNothingOpen(app: App, threadId: string): void {
         'When the end of the last one wakes you, run this command again.',
     )
   }
+  checkOwnWork(app, threadId)
+  saveLoss(app, threadId, { reason: 'handed_over', since: now(), runId: null })
+}
+
+function checkOwnWork(app: App, threadId: string): void {
+  const own = app.t3db.openWorkOf(threadId)
+  if (!own) throw new AppError('unavailable', UNREADABLE_THREADS)
   if (own.hasBackgroundTask) {
     throw conflict('You still have a background task. Stop it, or wait for it. Then run this command again.')
   }
@@ -169,6 +232,73 @@ function checkNothingOpen(app: App, threadId: string): void {
         'The message wakes you, then run this command again.',
     )
   }
+}
+
+/**
+ * The user presses "Start again". The board wakes a dispatcher that failed once more. If that did not help, or if no wake
+ * can, it asks the chat for a new one.
+ */
+export function repairDispatcher(app: App, actor: Actor, { projectId, subProjectId }: AreaId): Project {
+  requireHuman(actor)
+  repairArea(app, () => areaOf(app, projectId, subProjectId))
+  return projectView(app, projectId)
+}
+
+/**
+ * For the dispatcher that this message waits for now. It can be the one of another part of the project than the ticket
+ * or the question.
+ */
+export function repairOfDelivery(app: App, actor: Actor, messageId: number): Delivery {
+  requireHuman(actor)
+  repairArea(app, () => {
+    const target = targetOfDelivery(app, messageId)
+    const area = target === null ? undefined : areaOfDispatcher(app, target)
+    if (!area || area.dispatcher !== target) throw conflict('This message does not wait for a dispatcher.')
+    return area
+  })
+  return deliveryOf(app, messageId)
+}
+
+/**
+ * The user can have reopened or settled the chat a moment ago, and the dispatcher can work again since the last check.
+ * Not in the transaction of the repair, because a conflict undoes that.
+ */
+function repairArea(app: App, find: () => Area): void {
+  refreshChats(app)
+  app.db.tx(() => refreshShownLoss(app, find()))
+  app.db.tx(() => repair(app, find()))
+}
+
+function refreshShownLoss(app: App, area: Area): void {
+  const dispatcher = area.dispatcher === null ? undefined : currentDispatcher(app, area.dispatcher)
+  const time = Date.now()
+  if (!dispatcher || !isShown(app, dispatcher, time)) return
+  // One that is still gone has no turn that matters.
+  if (dispatcher.lost_reason === 'gone' && app.t3db.chatState(dispatcher.thread_id) === 'gone') return
+  if (refreshDispatcher(app, dispatcher, time) === 'unreadable') throw new AppError('unavailable', UNREADABLE_THREADS)
+}
+
+function repair(app: App, area: Area): void {
+  if (area.dispatcher === null) throw conflict(`${areaLabel(app, area)} has no dispatcher.`)
+  const dispatcher = currentDispatcher(app, area.dispatcher)!
+  const chat = ownChatOf(app, area)
+  if (dispatcher.lost_reason !== null) checkChatOf(app, area, chat)
+  const time = Date.now()
+  if (!isShown(app, dispatcher, time)) throw conflict('The dispatcher works.')
+  if (isRepairing(app, dispatcher, time)) throw conflict('The board already starts the dispatcher.')
+  if (dispatcher.lost_reason === 'failed' && dispatcher.wakes === MAX_WAKES) {
+    addWake(app, area, area.dispatcher, 'failed', null)
+  } else {
+    if (chat.state !== 'live') throw conflict('Choose an orchestrator chat first.')
+    addLoss(app, area, area.dispatcher)
+  }
+  reportReceivers(app)
+}
+
+/** The board shows no loss while all messages wait for the chat, whatever the dispatcher does. */
+function checkChatOf(app: App, area: Area, { state, isOrdered }: ReturnType<typeof ownChatOf>): void {
+  if (isOrdered) throw conflict(orderedText(area.name ?? projectLabel(app, area.projectId)))
+  if (state === 'settled') throw conflict(settledText(area.name))
 }
 
 /** The chat tells its dispatcher what it discussed with the user, or one that handed over passes on what woke it. */

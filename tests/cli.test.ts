@@ -123,10 +123,12 @@ test('each command prints its object with --json', async (t) => {
   assert.deepEqual([registered.project.dispatcher!.id, registered.isThisThread], [DISPATCHER, true])
   const handedOver = await json<HandOverInfo>(['dispatcher', 'hand-over', '--thread', DISPATCHER])
   assert.match(handedOver.instructions, /REPLACE/)
+  // It is the same command.
+  assert.equal((await json<HandOverInfo>(['dispatcher', 'renew', '--thread', DISPATCHER])).instructions, handedOver.instructions)
   const sent = await json<DispatcherInfo>(['dispatcher', 'send', 'Hello'])
   assert.deepEqual(sent.messages.map(({ body }) => body), ['Hello'])
   assert.equal((await json<DispatcherInfo>(['dispatcher', 'remove'])).project.dispatcher, null)
-  const ofDispatcher = ['dispatcher register', 'dispatcher hand-over', 'dispatcher send', 'dispatcher remove']
+  const ofDispatcher = ['dispatcher register', 'dispatcher renew', 'dispatcher hand-over', 'dispatcher send', 'dispatcher remove']
 
   // These need a start by the user.
   writeFileSync(file, 'true')
@@ -276,6 +278,9 @@ test('agents: text and JSON for each state', async (t) => {
   assert.deepEqual([all.agents.length, all.more], [22, 0])
   assert.equal((await text(['agents', '--all'])).split('\n').length, 22)
   assert.match(await text(['agents', '--help']), /kanban agents \[--all\]/)
+  const dispatcherHelp = await text(['dispatcher', '--help'])
+  assert.match(dispatcherHelp, /\n {2}kanban dispatcher renew\n {2}kanban dispatcher hand-over\n/)
+  assert.match(dispatcherHelp, /"dispatcher hand-over" is the same command as "dispatcher renew", for a dispatcher with old instructions\./)
 
   renameSync(board.t3.t3Database, `${board.t3.t3Database}.away`)
   const unreadable = await run(['agents'])

@@ -19,7 +19,7 @@ import {
   ticketByKey,
   ticketById,
   ticketDetail,
-  ticketSummary,
+  ticketSummaries,
   type TicketRow,
 } from './tickets.ts'
 
@@ -134,7 +134,7 @@ export function listArchive(app: App, filter: ArchiveFilter): TicketSummary[] {
       limit: LIMITS.archivePage,
     },
   )
-  return rows.map(({ id }) => ticketSummary(app, HUMAN, ticketById(app, id)!))
+  return ticketSummaries(app, HUMAN, rows.map(({ id }) => ticketById(app, id)!))
 }
 
 /** Only the user changes the settings. */

@@ -4,6 +4,7 @@ import { patchIdValue, pathList, repoPath, SELECT_COMMIT, toCommit, type CommitR
 import { docsOfTicket } from './docs.ts'
 import { badRequest } from './errors.ts'
 import type { Fields } from './input.ts'
+import type { OpenWakes } from './outbox.ts'
 import { questionsOfTicket } from './questions.ts'
 import { parentOf, ticketById } from './tickets.ts'
 
@@ -71,6 +72,7 @@ function commitsOfFiles(app: App, projectId: string, files: string[]): CommitRow
 
 /** Keeps the order in which the tickets occur in the commits. */
 function ticketsOf(app: App, actor: Actor, commits: CommitRow[], max: number): LookupTicket[] {
+  const wakes: OpenWakes = new Map()
   return [...Map.groupBy(commits, (commit) => commit.ticket_id)].slice(0, max).map(([id, matching]) => {
     const ticket = ticketById(app, id)!
     return {
@@ -81,7 +83,7 @@ function ticketsOf(app: App, actor: Actor, commits: CommitRow[], max: number): L
       archived: ticket.archived_at !== null,
       commits: matching.map(toCommit),
       docs: docsOfTicket(app, id),
-      questions: questionsOfTicket(app, actor, id).filter((question) => question.status === 'answered'),
+      questions: questionsOfTicket(app, actor, id, wakes).filter((question) => question.status === 'answered'),
     }
   })
 }

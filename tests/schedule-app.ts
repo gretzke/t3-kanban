@@ -135,7 +135,12 @@ export class ScheduleApp {
          WHERE m.state = 'sending' OR (m.state = 'pending' AND next_try_at <= ? AND orchestrator_thread_id IS NOT NULL
            AND (chat_state = 'live' OR (chat_state = 'gone' AND d.thread_id IS NOT NULL))
            AND (news IS NOT 'notes' OR from_dispatcher = 1 OR dispatcher_thread_id IS NOT NULL)
-           AND (lost_reason IS NULL OR (news = 'notes' AND lost_reason NOT IN ('gone', 'handed_over'))))`,
+           AND (lost_reason IS NULL OR (news IN ('notes', 'clear', 'wake') AND lost_reason NOT IN ('gone', 'handed_over')))
+           -- All others for the dispatcher wait for the first message that starts it.
+           AND NOT EXISTS (SELECT 1 FROM messages w WHERE w.news IN ('clear', 'wake') AND w.state = 'pending'
+             AND w.project_id = p.id AND w.id <> m.id AND m.news IS NOT 'loss' AND m.news IS NOT 'role'
+             AND (m.news IS NULL OR m.news NOT IN ('clear', 'wake') OR w.id < m.id)
+             AND (q.thread_id IS NULL OR q.thread_id IN (orchestrator_thread_id, dispatcher_thread_id))))`,
         this.now(),
       )
       return !working

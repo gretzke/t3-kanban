@@ -168,7 +168,7 @@ The board starts a chat itself in two cases only:
 
 ### Dispatcher
 
-Each message of the board starts a turn in the orchestrator chat, also while you talk with it. A dispatcher prevents that. It is a background agent below the orchestrator chat that gets the messages of the board in place of the chat. Then only you start turns in the chat. The only exception is a message that the dispatcher is lost. A dispatcher is optional.
+Each message of the board starts a turn in the orchestrator chat, also while you talk with it. A dispatcher prevents that. It is a background agent below the orchestrator chat that gets the messages of the board in place of the chat. Then only you start turns in the chat. The only exception is a message that you order with `Start again`, see below. A dispatcher is optional.
 
 T3 Code wakes an agent when an agent that it started ends a turn. So the dispatcher must not be directly below the chat. An agent between them, the buffer, takes these wakes and does nothing else:
 
@@ -186,13 +186,22 @@ If the orchestrator chat is settled in T3 Code, the dispatcher gets nothing and 
 | [Stalled agent](#agents) | Dispatcher |
 | Answer to a question of the chat, or of a dispatcher of the project | Dispatcher |
 | Answer to a question of another agent | That agent |
-| Loss of the dispatcher | Orchestrator chat |
+| Renewal and wake of the dispatcher | Dispatcher |
+| `Start again` for a lost dispatcher | Dispatcher or orchestrator chat, see below |
 
 The chat tells the dispatcher what you decided with `kanban dispatcher send`. `kanban dispatcher` shows the dispatcher and the last 10 of these messages, so a new dispatcher can read what the chat told the one before.
 
-A dispatcher is lost if its thread is archived or deleted, if its last turn failed and nothing starts for 10 minutes, or if it [stalled](#agents). The board then keeps its messages and shows `Dispatcher lost`. After 10 minutes the chat gets one message about the loss. The messages go out when the dispatcher works again, when another one registers, or after `kanban dispatcher remove`. A message of the chat also goes to a lost dispatcher that still exists, because it can start that agent again.
+If the last turn of the dispatcher failed and nothing starts for 10 minutes, the board wakes the dispatcher with a message to its thread. If this turn fails too, the board does that once more after 10 minutes. A completed turn ends this, and the next failure is a new one.
 
-A dispatcher with a large context replaces itself. From `dispatcherMaxTokens` on, each message of the board to it says that a fresh dispatcher takes over. The dispatcher then writes the open work into the tickets, waits until none of its agents works, and runs `kanban dispatcher hand-over`. The command refuses while an agent below it works or waits, while the dispatcher has a background task, or while one more message is on its way. After the command, the board keeps all messages, and the dispatcher ends its turn with the text `REPLACE`. This wakes the buffer, and the buffer starts the next dispatcher. The chat gets no turn. When the next one registers, it gets what the board kept. If none registers for 10 minutes, the chat gets one message and the board shows `Dispatcher lost`. If something wakes the old dispatcher later, it passes that on with `kanban dispatcher send`. If the project has no dispatcher then, the chat gets this message.
+A dispatcher is lost if its thread is archived or deleted, if it [stalled](#agents), or if both wakes failed. The board then keeps its messages and shows `Dispatcher lost`. It sends no message about that, also not to the chat. The messages go out when the dispatcher works again, when another one registers, or after `kanban dispatcher remove`. A message of the chat also goes to a lost dispatcher that still exists, because it can start that agent again.
+
+`Start again` is next to `Dispatcher lost`, in the window of the orchestrator chat and at each ticket that waits. After failed wakes, the first click wakes the dispatcher once more. If that does not help, and in all other cases, the click sends one message to the orchestrator chat, which asks for a new dispatcher. The board cannot restore an archived thread or stop a turn itself.
+
+A dispatcher with a large context gets an empty one in the same thread. From `dispatcherMaxTokens` on, each message of the board to it asks for that. The dispatcher then writes the open work into the tickets and runs `kanban dispatcher renew`. Its agents can continue, and their end still wakes it. The command refuses while the dispatcher has a background task or while one more message is on its way. After the turn, the board sends two messages directly after each other. The first one is a command of the provider: `/clear` for Claude, or `/compact` for Codex, which keeps a summary. The second one says how to continue and has the first task of the thread. All other messages wait for these two. Between two renewals there are at least 30 minutes.
+
+For all other providers the board knows no such command, so the dispatcher hands over to a fresh one with the same command. It must wait until none of its agents works. After the command, the board keeps all messages, and the dispatcher ends its turn with the text `REPLACE`. This wakes the buffer, and the buffer starts the next dispatcher. When the next one registers, it gets what the board kept. If none registers for 10 minutes, the board wakes the old one, and it is the dispatcher again. If something wakes the old dispatcher before that, it passes that on with `kanban dispatcher send`. If the project has no dispatcher then, the chat gets this message.
+
+`kanban dispatcher hand-over` is the same command as `kanban dispatcher renew`. It stays for dispatchers with old instructions.
 
 With `"dispatcher": "offer"` in the [config](#config), the board asks each orchestrator chat to set up a dispatcher, also the ones of [sub-projects](#sub-projects). The request is a paragraph in the next message to the chat, so an idle chat is not woken. Each part of a project counts on its own: a part that ever had a dispatcher gets no request, also after `kanban dispatcher remove`. So to refuse for one part, let an agent register a dispatcher there and remove it. To refuse for all projects, set the key to `"off"`.
 
@@ -331,8 +340,8 @@ launchctl kickstart -k gui/$(id -u)/io.github.t3-kanban
 | `maxUploadMB` | `4096` | Largest upload |
 | `allowChildOrchestrator` | `false` | Lets a delegated thread be the orchestrator chat, only for tests |
 | `dispatcher` | `"off"` | `"offer"` asks the orchestrator chat of each project and [sub-project](#sub-projects) that never had a [dispatcher](#dispatcher) to set one up |
-| `dispatcherMaxTokens` | `100000` | Size of the context, in tokens, from which a [dispatcher](#dispatcher) hands over to a fresh one. From 80000 to 10000000, because a fresh dispatcher can have 60000 to 75000 tokens after one small ticket |
-| `connectionChecks` | an address of Apple and one of Google | Addresses that show whether the Mac is online. The board asks them only while a ticket with a start time is due and not late, before it sends such a ticket, before it starts an orchestrator chat, before it tells the orchestrator chat that its [dispatcher](#dispatcher) is lost, and before each run of an active [standing task](#standing-tasks). The request is a `GET` without data about you, your projects or the board. The operator of the address sees the IP address of your Mac. An address must not contain a user name or a password. `[]` switches the check off, and the board then always counts as online |
+| `dispatcherMaxTokens` | `100000` | Size of the context, in tokens, from which a [dispatcher](#dispatcher) gets an empty one, or hands over to a fresh dispatcher. From 80000 to 10000000, because a fresh dispatcher can have 60000 to 75000 tokens after one small ticket |
+| `connectionChecks` | an address of Apple and one of Google | Addresses that show whether the Mac is online. The board asks them only while a ticket with a start time is due and not late, before it sends such a ticket, before it starts an orchestrator chat, before it renews or wakes a [dispatcher](#dispatcher), before it asks the orchestrator chat for a new one, and before each run of an active [standing task](#standing-tasks). The request is a `GET` without data about you, your projects or the board. The operator of the address sees the IP address of your Mac. An address must not contain a user name or a password. `[]` switches the check off, and the board then always counts as online |
 | `workerCommand` | `claude -p` with only the approved permissions | Program and arguments of the worker of a new [standing task](#standing-tasks), as a list of texts. `{model}`, `{tools}`, `{settings}` and `{schema}` are replaced at each start |
 | `workerModel` | `sonnet` | Model of the worker |
 | `workerEnv` | `{}` | Environment of the check and of the worker, for example `CLAUDE_CONFIG_DIR`. Without a `PATH` the board uses the usual folders for programs |
@@ -579,11 +588,11 @@ A person who can put a ticket into Todo gives instructions to an agent with full
 - The local port and the tailnet port are separate. A request from another device cannot use the rules of the local port.
 - The tailnet port accepts only the logins in `allowedLogins`. Tailscale Serve removes a forged `Tailscale-User-Login` header and sets the real one. Without a configured login the port refuses all requests.
 - Other websites in your browser cannot use the board. The server checks `Host`, `Origin` and the fetch metadata, and a change needs a custom header.
-- The `kanban` command uses the socket. The socket has no route to answer a question, to send a message to a thread, or to change a notification or a setting. It also has no route to delete a sub-project or to list folders. There are five exceptions. The server sends a ticket with a start time to the orchestrator chat when it is due. It sends a ticket from a standing task that you started. The orchestrator chat, and a dispatcher that handed over, can send a message to the present dispatcher. In a project with sub-projects, a ticket in Todo that comes from an agent can go to the orchestrator of its part. An agent that creates a sub-project can start one chat for it, at most 5 in 24 hours for each project. The main orchestrator gets one message about a new sub-project that it did not create itself, with the name and the responsibility that the agent wrote. The thread id comes from the caller, also when a chat or a dispatcher registers. So each process of your user on this Mac can give another one.
+- The `kanban` command uses the socket. The socket has no route to answer a question, to send a message to a thread, or to change a notification or a setting. It also has no route to delete a sub-project, to list folders or to start a lost dispatcher again. There are six exceptions. The server sends a ticket with a start time to the orchestrator chat when it is due. It sends a ticket from a standing task that you started. The orchestrator chat, and a dispatcher that handed over, can send a message to the present dispatcher. The present dispatcher can order an empty context for its own thread. In a project with sub-projects, a ticket in Todo that comes from an agent can go to the orchestrator of its part. An agent that creates a sub-project can start one chat for it, at most 5 in 24 hours for each project. The main orchestrator gets one message about a new sub-project that it did not create itself, with the name and the responsibility that the agent wrote. The thread id comes from the caller, also when a chat or a dispatcher registers. So each process of your user on this Mac can give another one.
 - The board runs commands of a standing task only after you approved that version in the web app. The check has the full access of your user. The worker of Claude Code has only the permissions that you approved, and it does not load your settings, hooks, plugins and `CLAUDE.md` files.
 - The worker gets the output of a check as data and not as instructions. The board marks a ticket or a question of a worker, because its text can come from other people.
 - A due ticket with a start time can start a chat with full access to your Mac, also if an agent set the time. You can also start such a chat on the board. A new sub-project starts one too, except with `--no-chat`. If an agent creates the sub-project, it must state that you asked for it, and the board cannot check that. The board starts no chat for another reason.
-- The server asks the addresses in `connectionChecks` whether the Mac is online, but only for due tickets with a start time, before the start of a chat, for the message about a lost dispatcher and for active standing tasks. The request has no data of yours.
+- The server asks the addresses in `connectionChecks` whether the Mac is online, but only for due tickets with a start time, before the start of a chat, for the renewal, the wake or the replacement of a dispatcher and for active standing tasks. The request has no data of yours.
 - The server sends push requests only to the known push services of Apple, Google, Mozilla and Microsoft.
 - For a sub-project the server reads names of folders in the folder of the project. It opens no file there and follows no link to the outside. Only you can get the list of folders.
 - An uploaded file never runs script in the origin of the board. HTML, SVG and PDF files are only downloads.
@@ -639,6 +648,7 @@ kanban sub-project edit NAME [--name NAME] [--responsible-for TEXT|-] [--folder 
 kanban dispatcher [--sub-project NAME|none]
 kanban dispatcher register [--replace]
 kanban dispatcher remove
+kanban dispatcher renew
 kanban dispatcher hand-over
 kanban dispatcher send TEXT|-
 kanban question ask QUESTION --option TEXT --option TEXT [...] [--recommend N] [--context TEXT|-]
@@ -706,8 +716,10 @@ git pull
 - The board runs on one Mac. While the Mac sleeps, the board is offline and sends nothing. A ticket whose start time passes starts after the wake, and a standing task makes one check after it.
 - The board depends on the output of the `t3` command and on the internal T3 Code database. Both can change with a T3 Code update.
 - The board finds a stalled agent only below the registered orchestrator chats of a project and its sub-projects.
-- The board does not start a lost dispatcher again. It only tells the orchestrator chat.
-- A dispatcher whose agents run for a long time hands over late. Until then it starts new agents only for urgent tickets.
+- The board can wake a dispatcher, but it cannot start a new one, restore an archived thread or stop a turn. For that, `Start again` asks the orchestrator chat.
+- The board can empty the context of a dispatcher only with Claude and Codex. With another provider, a dispatcher whose agents run for a long time hands over late. Until then it starts new agents only for urgent tickets.
+- The renewal depends on how T3 Code reads `/clear` and `/compact` in a message. An update of T3 Code can change it.
+- If an agent of the dispatcher ends between the command and the first message, its report starts a turn with an empty context. The report stays in the thread, and the first message says to look at the agents and the tickets.
 
 ### Development
 
