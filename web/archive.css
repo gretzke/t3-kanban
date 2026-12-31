@@ -199,6 +199,9 @@
   .archive-projects .row[aria-pressed='true'] .monogram {
     background: transparent;
   }
+  .archive-projects .project-divider {
+    margin: 4px 14px;
+  }
   .archive-rows {
     background: var(--paper);
     box-shadow: var(--edge);

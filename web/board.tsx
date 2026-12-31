@@ -19,6 +19,7 @@ import {
   questions,
   project,
   boardProjects,
+  boardContent,
   selectProject,
   tag,
   boardSearch,
@@ -31,9 +32,11 @@ import {
   problem,
   loadError,
 } from './state.ts'
-import { boardRows, deliveryIssue, filter, groups, tagsOf, place, openQuestionsByTicket } from './logic.ts'
-import { ProgressMark, Project, Sheet, Dial, Switch, useMediaQuery } from './common.tsx'
+import { deliveryIssue, groups, tagsOf, place, openQuestions, openQuestionsByTicket } from './logic.ts'
+import { ProgressMark, Project, projectItems, Sheet, Dial, Switch, useMediaQuery } from './common.tsx'
 import { api } from './api.ts'
+import { ignoreRepeat } from './answers.ts'
+import { moveFocus } from './device.ts'
 import { AnswerSheet, Recommended, choices, useAnswer, Receipt, useQuestionView, pendingAnswer } from './inbox.tsx'
 import { ChatRow } from './chat.tsx'
 import { motion, reducedMotion, enter } from './motion.ts'
@@ -58,7 +61,7 @@ function ProjectPicker({ close }: { close: () => void }) {
         <span class="grow" />
         {!project.value && <Icon name="check" />}
       </button>
-      {boardProjects.value.map((p) => (
+      {projectItems(boardProjects.value, (p) => (
         <div key={p.id}>
           <button class="row" aria-pressed={p.id === project.value} onClick={() => choose(p.id)}>
             <Project id={p.id} />
@@ -656,7 +659,15 @@ function QuickReply({
         </div>
       )}
       {short && selected !== null && (
-        <button class="quick-send" disabled={busy} onClick={() => void reply.send()}>
+        <button
+          class="quick-send"
+          aria-disabled={busy || undefined}
+          onKeyDown={ignoreRepeat}
+          onClick={(e) => {
+            pin()
+            reply.click(e)
+          }}
+        >
           {error ? 'Retry' : 'Send answer'}
           <Icon name="send" size={17} />
         </button>
@@ -748,11 +759,20 @@ function Decisions({
   setFocus: (key: string) => void
   details: () => void
 }) {
-  const reply = useAnswer(current)
+  const reply = useAnswer(current, {
+    view: 'slip',
+    queue: () => openQuestions(boardContent.value.related),
+    open: (next) => setFocus(next.key),
+  })
   const index = items.findIndex((q) => q.key === current.key)
   const deck = useRef<HTMLDivElement>(null)
   const previous = useRef<HTMLDivElement | null>(null)
   const overlay = useRef<HTMLDivElement>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
+  // The heading takes the focus, so that a second Enter does nothing.
+  useLayoutEffect(() => {
+    if (reply.arrived()) moveFocus(heading.current, deck.current)
+  }, [current.key])
   // Keep the outgoing slip visible while the next one takes its place.
   useLayoutEffect(() => {
     const prior = previous.current
@@ -824,7 +844,7 @@ function Decisions({
                 </div>
               )}
             </div>
-            <h3 aria-live="polite">
+            <h3 ref={heading} tabIndex={-1} aria-live="polite">
               <button disabled={reply.busy || !!reply.closed} onClick={details}>
                 {current.question}
               </button>
@@ -886,21 +906,9 @@ export function Board() {
     if (moved && lastMove.peek() === moved) lastMove.value = null
   }, [moved])
   const single = !!project.value && !grouped.value
-  const visibleProjects = new Set(boardProjects.value.map((p) => p.id))
-  const all = filter(
-    board.value!.tickets.filter((t) => visibleProjects.has(t.projectId)),
-    project.value,
-    '',
-  )
-  const query = search.trim().toLowerCase()
-  const { visible, related, issues, family, matchesQuestion } = boardRows(
-    all,
-    questions.value ?? [],
-    tag.value,
-    query,
-    project.value,
-  )
-  const open = related.filter((q) => q.status === 'open').sort((a, b) => Number(b.blocking) - Number(a.blocking))
+  const query = search.trim()
+  const { tickets: all, visible, related, issues, family, matchesQuestion } = boardContent.value
+  const open = openQuestions(related)
   const view = useQuestionView(
     focus,
     questions.value?.find((q) => q.key === focus),
@@ -952,7 +960,11 @@ export function Board() {
             <Icon name={tag.value || query ? 'search' : 'board'} size={32} />
           </span>
           <h2>
-            {!visibleProjects.size ? 'No projects' : tag.value || query ? 'No matching tickets' : 'No tickets yet'}
+            {!boardProjects.value.length
+              ? 'No projects'
+              : tag.value || query
+                ? 'No matching tickets'
+                : 'No tickets yet'}
           </h2>
           {tag.value || query ? (
             <button
@@ -965,7 +977,7 @@ export function Board() {
               Clear filters
             </button>
           ) : (
-            !!visibleProjects.size && (
+            !!boardProjects.value.length && (
               <a class="primary" href="/new">
                 <Icon name="plus" size={18} />
                 New ticket
@@ -1016,6 +1028,11 @@ export function Board() {
       {active && (
         <AnswerSheet
           item={active}
+          queue={() => openQuestions(boardContent.value.related)}
+          open={(next) => {
+            setFocus(next.key)
+            setSheet(next.key)
+          }}
           close={() => {
             if (active.notice) setFocus('')
             setSheet('')

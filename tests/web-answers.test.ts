@@ -1,7 +1,16 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { Question } from '../src/shared/types.ts'
-import { answerBody, blankAnswer, updateAnswer, pruneAnswers, questionView, type Answers } from '../web/answers.ts'
+import {
+  answerBody,
+  blankAnswer,
+  enterAction,
+  nextQuestion,
+  updateAnswer,
+  pruneAnswers,
+  questionView,
+  type Answers,
+} from '../web/answers.ts'
 
 test('drafts stay separate by question, and switching input replaces only that question’s choice', () => {
   let state: Answers = new Map()
@@ -125,4 +134,43 @@ test('a closure notice keeps the local draft while delivery and other fields cha
     ...latest,
     notice: { message: 'Already answered', text: 'My draft' },
   })
+})
+
+test('Enter sends, and it stays a normal key for a new line, an input method and a touch keyboard', () => {
+  const press = { key: 'Enter', shiftKey: false, repeat: false, isComposing: false, keyCode: 13 }
+  for (const [change, touchOnly, action] of [
+    [{}, false, 'send'],
+    [{ shiftKey: true }, false, 'default'],
+    [{ repeat: true }, false, 'ignore'],
+    [{ repeat: true, shiftKey: true }, false, 'default'],
+    [{ isComposing: true }, false, 'default'],
+    [{ keyCode: 229 }, false, 'default'],
+    [{ isComposing: true, repeat: true }, false, 'default'],
+    [{}, true, 'default'],
+    [{ repeat: true }, true, 'default'],
+    [{ key: 'a', keyCode: 65 }, false, 'default'],
+  ] as const) {
+    assert.equal(enterAction({ ...press, ...change }, touchOnly), action, JSON.stringify([change, touchOnly]))
+  }
+})
+
+test('the next question follows the order at the send, wraps around and is open now', () => {
+  const list = (keys: string) => [...keys].map((key) => ({ key }))
+  for (const [before, now, key, next] of [
+    ['ABC', 'AC', 'B', 'C'],
+    ['ABC', 'AB', 'C', 'A'],
+    ['A', '', 'A', undefined],
+    ['A', 'A', 'A', undefined],
+    ['ABCD', 'AD', 'B', 'D'],
+    ['ABC', 'NA', 'B', 'A'],
+    ['AB', 'NM', 'A', 'N'],
+    ['BC', 'CB', 'A', 'B'],
+    ['', 'CB', 'A', 'C'],
+    ['ABC', 'CAB', 'B', 'C'],
+  ] as const) {
+    const items = list(now)
+    const result = nextQuestion(list(before), items, key)
+    assert.equal(result?.key, next, [before, now, key].join(' '))
+    assert.ok(!result || items.includes(result))
+  }
 })

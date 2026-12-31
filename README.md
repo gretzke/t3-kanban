@@ -39,9 +39,9 @@ Then open http://127.0.0.1:4170 on your Mac.
 
 ## Orchestrator chat
 
-The board sends new work to one chat of the project, the orchestrator chat. Register it once for each project. There are two ways:
+The board sends new work to one chat of the project, the orchestrator chat. You decide which chat this is. There are two ways:
 
-- Tell the main chat of the project to run `kanban orchestrator register`.
+- Tell a chat of the project that it is the orchestrator now. It then runs `kanban orchestrator register`.
 - Choose one of the chats of the project in the web app.
 
 A second chat can take over only with `kanban orchestrator register --replace`, or if you choose it in the web app. A delegated thread cannot be the orchestrator chat.
@@ -253,6 +253,8 @@ Your comment on a ticket goes to the orchestrator chat of the project, whatever 
 
 An agent asks a question with 2 to 4 prepared answers. You choose one or write your own. The agent continues with other work, and the answer arrives in its thread.
 
+In the answer field, Enter sends the answer and Shift+Enter makes a new line. After an answer, the board opens the next open question. On a device with only a touch keyboard, Enter makes a new line. The comment field of a ticket follows the same keys.
+
 The server saves each message before it sends it. After a crash or an error it looks in the T3 Code database to find out whether the message arrived. It looks twice with a pause of 15 seconds before it sends the message again. If the first message arrives later than that, the chat gets it twice. After 5 sends that did not arrive, the board marks the message as failed. It then waits until you try again.
 
 If the server cannot read the database, it does not send the message again. The board then shows the message as uncertain, and you decide. A retry can send it twice. If T3 Code does not answer, the message waits and the server tries again. You get a notification after the third failure.
@@ -438,7 +440,7 @@ kanban standing end S-KEY --yes
 
 A ticket key looks like `DEMO-12`, a question key like `Q-3`, a doc key like `D-7` and the key of a standing task like `S-1`. The statuses are `backlog`, `todo`, `in-progress`, `review` and `done`. The priorities are `urgent`, `high`, `medium` and `low`. A `-` as TEXT or FILE reads the standard input. WHEN is a date and time such as `2030-01-04T01:00`. Without an offset it is the local time of this Mac. TIME is a number with `m`, `h` or `d`, for example `15m`.
 
-The command finds the project from the T3 thread or from the current folder, also in a git worktree. `--project` selects another one by name, prefix, id or path. `kanban projects` also lists a project that is gone in T3 Code, as long as it has open tickets. You can select it, but not create tickets in it. `--json` prints the full object. `--thread` replaces the thread id from `T3CODE_THREAD_ID`.
+The command finds the project from the T3 thread or from the current folder, also in a git worktree. `--project` selects another one by name, prefix, id or path. `kanban projects` lists the projects with an orchestrator chat first. It also lists a project that is gone in T3 Code, as long as it has open tickets. You can select it, but not create tickets in it. `--json` prints the full object. `--thread` replaces the thread id from `T3CODE_THREAD_ID`.
 
 | Exit code | Meaning |
 |---|---|

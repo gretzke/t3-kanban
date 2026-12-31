@@ -13,7 +13,7 @@ import {
 } from './state.ts'
 import { tagsOf } from './logic.ts'
 import { Icon } from './icons.tsx'
-import { Project, Dial, dateLabel, ProgressMark } from './common.tsx'
+import { Project, projectItems, Dial, dateLabel, ProgressMark } from './common.tsx'
 
 function ArchiveSetting() {
   const pending = preferences.pending.value.archiveDoneDays
@@ -71,8 +71,9 @@ function Filters() {
           <Icon name="board" size={18} />
           All projects
         </button>
-        {projects.value.map((p) => (
+        {projectItems(projects.value, (p) => (
           <button
+            key={p.id}
             class="row"
             aria-pressed={p.id === values.projectId}
             onClick={() => setValues({ ...values, projectId: p.id })}
@@ -88,8 +89,8 @@ function Filters() {
           onChange={(e) => setValues({ ...values, projectId: e.currentTarget.value })}
         >
           <option value="">All projects</option>
-          {projects.value.map((p) => (
-            <option value={p.id}>{p.label}</option>
+          {projectItems(projects.value, (p) => (
+            <option key={p.id} value={p.id}>{p.label}</option>
           ))}
         </select>
         <Icon name="down" size={16} />

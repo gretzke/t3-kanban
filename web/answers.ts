@@ -22,6 +22,37 @@ export function answerBody(draft: typeof blankAnswer): AnswerBody | null {
   return draft.text.trim() ? { text: draft.text } : null
 }
 
+/** Safari ends the composition before this event and sets only the key code. */
+export function isComposing(event: Pick<KeyboardEvent, 'isComposing' | 'keyCode'>) {
+  return event.isComposing || event.keyCode === 229
+}
+
+/** What Enter does in the answer field. Without a mouse or trackpad there is often no Shift+Enter. */
+export function enterAction(
+  event: Pick<KeyboardEvent, 'key' | 'shiftKey' | 'repeat' | 'isComposing' | 'keyCode'>,
+  touchOnly: boolean,
+): 'send' | 'ignore' | 'default' {
+  if (event.key !== 'Enter' || isComposing(event) || touchOnly || event.shiftKey) return 'default'
+  return event.repeat ? 'ignore' : 'send'
+}
+
+/** A browser clicks a focused button again and again while Enter is held. */
+export function ignoreRepeat(event: KeyboardEvent) {
+  if (event.key === 'Enter' && event.repeat) event.preventDefault()
+}
+
+/**
+ * The open question after `key` in the order that the list had at the send. It wraps around. Questions that are new
+ * since then come last.
+ */
+export function nextQuestion<T extends Pick<Question, 'key'>>(before: T[], now: T[], key: string): T | undefined {
+  const index = before.findIndex((q) => q.key === key)
+  const open = new Map(now.map((q) => [q.key, q]))
+  open.delete(key)
+  const next = [...before.slice(index + 1), ...before.slice(0, index + 1), ...now].find((q) => open.has(q.key))
+  return next && open.get(next.key)
+}
+
 // Transitions that return the same map are no-ops, including a second Send.
 export function updateAnswer(answers: Answers, key: string, action: AnswerAction): Answers {
   const prior = answers.get(key) ?? blankAnswer

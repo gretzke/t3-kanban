@@ -284,9 +284,6 @@ export class FakeT3 {
   }
 
   addMessage(threadId: string, text: string): void {
-    this.#withStore((store) =>
-      store.prepare('INSERT INTO messages (thread_id, text) VALUES (?, ?)').run(threadId, text),
-    )
     const turn = (this.behavior('turn') as Partial<FakeTurn>).status
       ? (this.behavior('turn') as FakeTurn)
       : { status: 'running' }
@@ -302,6 +299,10 @@ export class FakeT3 {
         JSON.stringify({ createdBy: 'agent', text }),
       )
     })
+    // Last, because a test that sees the message here can hide the T3 database at once.
+    this.#withStore((store) =>
+      store.prepare('INSERT INTO messages (thread_id, text) VALUES (?, ?)').run(threadId, text),
+    )
   }
 
   /** Opens or closes a request of T3 Code that waits for the user. */

@@ -8,8 +8,10 @@ import { settingsStore } from './settings.ts'
 import { resourceRequests } from './requests.ts'
 import {
   archivePages,
+  boardRows,
   currentRequest,
   deleteQuestion,
+  filter,
   movedBoard,
   routePath,
   sameSubtickets,
@@ -33,6 +35,13 @@ export const notices = signal<Notification[] | null>(null)
 export const project = signal('')
 export const tag = signal('')
 export const boardSearch = signal('')
+/** What the board shows with its project, tag and search. */
+export const boardContent = computed(() => {
+  const shown = new Set(boardProjects.value.map((p) => p.id))
+  const inProjects = board.value?.tickets.filter((t) => shown.has(t.projectId)) ?? []
+  const tickets = filter(inProjects, project.value, '')
+  return { tickets, ...boardRows(tickets, questions.value ?? [], tag.value, boardSearch.value, project.value) }
+})
 export const lastMove = signal<string | null>(null)
 export const grouped = signal(false)
 export const loadError = signal('')
@@ -145,7 +154,7 @@ export async function refresh(change?: ChangeEvent) {
   if (route.startsWith('/d/') && shouldLoadDoc(doc.value?.ticketKey, change)) {
     work.push(requests.load(api.doc(key, new URLSearchParams(search).get('version')), doc))
   }
-  if ((route === '/' || route === '/q') && (!questions.value || changed('questions'))) work.push(loadQuestions())
+  if ((route === '/' || route.startsWith('/q')) && (!questions.value || changed('questions'))) work.push(loadQuestions())
   if (route.startsWith('/q/') && (question.value?.key !== key || changed('questions', change?.questionKeys))) {
     const detail = api
       .question(key)

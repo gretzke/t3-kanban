@@ -76,7 +76,7 @@ nav a {
   border-radius: 10px;
   font-weight: 560;
 }
-button:disabled {
+button:is(:disabled, [aria-disabled='true']) {
   opacity: 1;
   cursor: default;
 }
@@ -98,6 +98,10 @@ svg {
 :focus-visible {
   outline: 3px solid var(--focus);
   outline-offset: 1px;
+}
+/* Only code moves the focus to a heading. */
+:is(.answer-body h1, .inbox header h1, .slip h3):focus {
+  outline: none;
 }
 h1,
 h2,
@@ -122,7 +126,7 @@ h3 {
   background: var(--primary);
   color: var(--on-primary);
 }
-.primary:disabled {
+.primary:is(:disabled, [aria-disabled='true']) {
   background: var(--active);
   color: var(--muted);
 }
@@ -381,6 +385,13 @@ dialog header {
   background: var(--active);
   color: var(--accent);
 }
+.project-divider {
+  width: auto;
+  height: 0;
+  border: 0;
+  border-top: 1px solid color-mix(in srgb, var(--muted) 85%, transparent);
+  margin: 8px 10px;
+}
 dialog:focus {
   outline: none;
 }
@@ -482,11 +493,11 @@ dialog:focus {
   }
 }
 @media (hover: hover) {
-  :where(button:enabled, nav a, a.action):hover {
+  :where(button:enabled:not([aria-disabled='true']), nav a, a.action):hover {
     background: var(--active);
     color: var(--accent);
   }
-  .primary:not(:disabled):hover {
+  .primary:not(:disabled, [aria-disabled='true']):hover {
     background: var(--accent);
     color: var(--paper);
   }
@@ -570,10 +581,10 @@ body:has(.page) .mast {
   place-items: center;
   min-height: 60dvh;
 }
-:where(button:disabled:not(.primary)) {
+:where(button:is(:disabled, [aria-disabled='true']):not(.primary)) {
   color: var(--muted);
 }
-:where(button:enabled, a, summary, select):active {
+:where(button:enabled:not([aria-disabled='true']), a, summary, select):active {
   box-shadow: inset 0 0 0 2px currentColor;
 }
 @media (pointer: coarse) {

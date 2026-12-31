@@ -25,6 +25,16 @@ export function openQuestionsByTicket(
   return result
 }
 
+export function openQuestions(items: Question[]) {
+  return items.filter((q) => q.status === 'open').sort((a, b) => Number(b.blocking) - Number(a.blocking))
+}
+
+/** The open questions of a ticket in the order of its page, the newest first. */
+export function ticketQueue(items: Question[], ticketKey: string) {
+  const number = (q: Question) => Number(q.key.split('-').at(-1))
+  return items.filter((q) => q.status === 'open' && q.ticketKey === ticketKey).sort((a, b) => number(b) - number(a))
+}
+
 export function shouldUploadPaste(text: string, files: ArrayLike<{ name: string }>) {
   if (!files.length) return false
   if (!text.trim()) return true
@@ -204,6 +214,12 @@ export function visibleOnBoard(
   tickets: Pick<TicketSummary, 'projectId' | 'status'>[],
 ) {
   return !p.hidden || tickets.some((t) => t.projectId === p.id && t.status !== 'done')
+}
+
+/** Where the projects without a chat start, or -1 if one of the two groups is empty. Expects the order of the server. */
+export function firstWithoutChat(projects: Pick<Project, 'orchestrator'>[]) {
+  const index = projects.findIndex((p) => !p.orchestrator)
+  return index > 0 ? index : -1
 }
 
 export function shouldLoadDoc(ticketKey: string | undefined, change?: ChangeEvent) {

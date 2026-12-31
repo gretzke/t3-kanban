@@ -54,6 +54,18 @@ test('only absolute web links are active, images never load', () => {
   assert.match(result, /href="https:\/\/example.org\/file.jpg"/)
 })
 
+test('on a Mac, a thread link opens the app, and a text cannot write a link of the app itself', (t) => {
+  const thread = 'https://app.t3.codes/threads/env-1/mcp%3Alaunch%3A1'
+  const mac = { userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', maxTouchPoints: 0 }
+  assert.match(html(thread), /<a href="https:\/\/app\.t3\.codes\/threads\/env-1\/mcp%3Alaunch%3A1" target="_blank"/)
+  t.mock.getter(globalThis, 'navigator', () => mac)
+  for (const text of [thread, '[Chat](' + thread + ')'])
+    assert.match(html(text), /<a href="t3code:\/\/threads\/env-1\/mcp%3Alaunch%3A1">/)
+  assert.match(html('[web](https://example.org)'), /target="_blank"/)
+  for (const text of ['[x](t3code://threads/a/b)', '<t3code://threads/a/b>', 't3code://threads/a/b'])
+    assert.doesNotMatch(html(text), /<a /)
+})
+
 test('prose decodes references once and code preserves the literal source', () => {
   const source = 'a < b & c &amp; &#65; &#x42; &copy; &amp;amp; &#38;copy;'
   for (const text of [source, '# ' + source, '| Header |\n|---|\n| ' + source + ' |'])

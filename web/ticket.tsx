@@ -14,11 +14,13 @@ import {
   createRequest,
 } from './forms.ts'
 import { api, Failure } from './api.ts'
+import { enterAction, ignoreRepeat, isComposing } from './answers.ts'
+import { moveFocus, touchOnly } from './device.ts'
 import { filter, tagsOf } from './logic.ts'
 import { ParentLink, ParentPicker, Subtickets } from './subtickets.tsx'
 import { History, References, TicketQuestions } from './references.tsx'
 import { Markdown } from './markdown.ts'
-import { Project, DeliveryState, Time, Thread, PageHeader, Dial, Sheet, StandingLink } from './common.tsx'
+import { Project, projectItems, DeliveryState, Time, Thread, PageHeader, Dial, Sheet, StandingLink } from './common.tsx'
 import { Gallery, useFiles } from './media.tsx'
 import { StartField, StartLabel, TicketStart } from './start.tsx'
 import { isStartError } from './schedule.ts'
@@ -264,8 +266,8 @@ export function TicketForm({
                         {available.length ? 'Choose project' : 'No projects'}
                       </option>
                     )}
-                    {available.map((p) => (
-                      <option value={p.id}>{p.label}</option>
+                    {projectItems(available, (p) => (
+                      <option key={p.id} value={p.id}>{p.label}</option>
                     ))}
                   </select>
                 )}
@@ -303,8 +305,7 @@ export function TicketForm({
             ref={titleField}
             rows={1}
             onKeyDown={(e) => {
-              // Safari ends the composition before this event and sets only the key code.
-              if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229) return
+              if (e.key !== 'Enter' || isComposing(e)) return
               e.preventDefault()
               e.currentTarget.form?.requestSubmit()
             }}
@@ -370,6 +371,9 @@ export function TicketForm({
 
 function Composer({ id, hidden }: { id: string; hidden: boolean }) {
   const composer = useRef<HTMLDivElement>(null)
+  const field = useRef<HTMLTextAreaElement>(null)
+  // A second Enter can come before the next render.
+  const sending = useRef(false)
   const key = 'comment:' + id
   const [data, setData] = useState(() => commentDraft(localStorage.getItem(key)))
   const { files, clear, picker, list, pending } = useFiles(data.files)
@@ -391,7 +395,8 @@ function Composer({ id, hidden }: { id: string; hidden: boolean }) {
     setFailed(false)
   }
   async function send() {
-    if (!canSend) return
+    if (!canSend || sending.current) return
+    sending.current = true
     setBusy(true)
     const request = data.retry ?? { body: data.body, clientId: data.clientId, mediaIds: files.map((f) => f.id) }
     const sent = await act(
@@ -403,25 +408,37 @@ function Composer({ id, hidden }: { id: string; hidden: boolean }) {
           (body) => api.comment(id, body),
           (retry) => setData({ ...data, retry }),
         ),
-      reset,
+      () => {
+        // The next comment does not wait for the refresh of the page.
+        reset()
+        sending.current = false
+        setBusy(false)
+        // On a phone the keyboard closes.
+        if (touchOnly()) field.current?.blur()
+        else moveFocus(field.current, composer.current)
+      },
     )
-    setFailed(!sent)
-    setBusy(false)
-    if (sent)
-      requestAnimationFrame(() => {
-        const conversation = composer.current?.closest<HTMLElement>('.conversation')
-        if (!conversation) return
-        if (conversation.clientHeight) conversation.scrollTop = conversation.scrollHeight
-        else conversation.querySelector('.comment:last-of-type')?.scrollIntoView({ block: 'end' })
-      })
+    if (!sent) {
+      sending.current = false
+      setFailed(true)
+      setBusy(false)
+      return
+    }
+    requestAnimationFrame(() => {
+      const conversation = composer.current?.closest<HTMLElement>('.conversation')
+      if (!conversation) return
+      if (conversation.clientHeight) conversation.scrollTop = conversation.scrollHeight
+      else conversation.querySelector('.comment:last-of-type')?.scrollIntoView({ block: 'end' })
+    })
   }
   return (
     <div ref={composer} class="composer">
       <fieldset disabled={busy || hidden || locked}>{list}</fieldset>
       <div class="line">
-        <fieldset class="line" disabled={busy || hidden || locked}>
-          {picker}
+        <fieldset class="line" disabled={hidden}>
+          <fieldset disabled={busy || locked}>{picker}</fieldset>
           <textarea
+            ref={field}
             rows={1}
             placeholder="Comment"
             aria-label="Comment"
@@ -429,12 +446,17 @@ function Composer({ id, hidden }: { id: string; hidden: boolean }) {
             value={data.body}
             onInput={(e) => setData({ ...data, body: e.currentTarget.value })}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void send()
+              const action = enterAction(e, touchOnly() && !e.metaKey && !e.ctrlKey)
+              if (action === 'default') return
+              e.preventDefault()
+              if (action === 'send') void send()
             }}
+            readOnly={busy || locked}
           />
         </fieldset>
         {locked && !busy && (
           <button
+            disabled={hidden}
             onClick={() => {
               if (confirm('Discard comment?')) reset()
             }}
@@ -442,7 +464,14 @@ function Composer({ id, hidden }: { id: string; hidden: boolean }) {
             Discard
           </button>
         )}
-        <button class="primary" aria-label="Send comment" disabled={!canSend} onClick={() => void send()}>
+        <button
+          class="primary"
+          aria-label="Send comment"
+          disabled={hidden || (!canSend && !busy)}
+          aria-disabled={busy || undefined}
+          onKeyDown={ignoreRepeat}
+          onClick={() => void send()}
+        >
           {!busy && (failed || locked) ? 'Retry' : <Icon name="send" />}
         </button>
       </div>

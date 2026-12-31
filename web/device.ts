@@ -1,4 +1,4 @@
-type Device = Pick<Navigator, 'userAgent' | 'maxTouchPoints'>
+export type Device = Pick<Navigator, 'userAgent' | 'maxTouchPoints'>
 
 /** An iPad says that it is a Mac, but a Mac has no touch screen. */
 function platform({ userAgent, maxTouchPoints }: Device) {
@@ -10,6 +10,20 @@ function platform({ userAgent, maxTouchPoints }: Device) {
 
 export function isIos(device: Device) {
   return ['iPhone', 'iPad'].includes(platform(device))
+}
+
+export function isMac(device: Device) {
+  return platform(device) === 'Mac'
+}
+
+/** Without a mouse or trackpad. The answer can change while the app is open. */
+export const touchOnly = () => !matchMedia('(any-pointer: fine)').matches
+
+/** Moves the focus to the target, but not away from something outside the given view. */
+export function moveFocus(target: HTMLElement | null, view?: Element | null) {
+  const current = document.activeElement
+  if (current && current !== document.body && !view?.contains(current)) return
+  target?.focus({ preventScroll: true })
 }
 
 export function deviceLabel(device: Device) {

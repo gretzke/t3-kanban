@@ -3,9 +3,12 @@ import { test } from 'node:test'
 import { draft } from '../web/forms.ts'
 import {
   archivePages,
+  openQuestions,
   openQuestionsByTicket,
+  ticketQueue,
   shouldLoadDoc,
   filter,
+  firstWithoutChat,
   groups,
   place,
   movedBoard,
@@ -15,7 +18,15 @@ import {
   visibleOnBoard,
   shouldUploadPaste,
 } from '../web/logic.ts'
-import type { ArchiveQuery, BoardState, Priority, Status, TicketSummary } from '../src/shared/types.ts'
+import type {
+  ArchiveQuery,
+  BoardState,
+  Priority,
+  Project,
+  Question,
+  Status,
+  TicketSummary,
+} from '../src/shared/types.ts'
 
 const tickets = [['A-1', 'red'], ['B-1', 'red', 'green'], ['A-2'], ['B-2', 'green']].map(
   ([key, ...tags]) => ({ key, tags, projectId: key[0] }) as TicketSummary,
@@ -182,6 +193,32 @@ test('a confirmed move uses the server position and updates project counts witho
   assert.equal(movedBoard(board, { ...moved, key: 'gone' }), board)
 })
 
+test('the group without a chat starts after the last project with one, and one group alone has no start', () => {
+  const chat = { id: 'chat', link: null, title: 'Chat' }
+  const start = (...chats: Project['orchestrator'][]) => firstWithoutChat(chats.map((orchestrator) => ({ orchestrator })))
+  assert.equal(start(chat, null), 1)
+  assert.equal(start(chat, chat, null, null), 2)
+  assert.equal(start(chat, chat), -1)
+  assert.equal(start(null, null), -1)
+  assert.equal(start(), -1)
+})
+
+test('a confirmed move keeps the order of the projects', () => {
+  const initial = {
+    projects: ['C', 'A', 'B'].map((id) => ({ id, counts: { review: 0, todo: 1 } })),
+    tickets: [{ ...tickets[0], position: 0, status: 'todo' }],
+  } as BoardState
+  const board = movedBoard(initial, { ...initial.tickets[0], status: 'review' })
+  assert.deepEqual(
+    board.projects.map(({ id, counts }) => [id, counts.review]),
+    [
+      ['C', 0],
+      ['A', 1],
+      ['B', 0],
+    ],
+  )
+})
+
 test('a confirmed move stays with the tickets of its priority', () => {
   const item = (key: string, priority: Priority, position: number, status: Status = 'todo') =>
     ({ ...tickets[0], key, priority, position, status, parent: null }) as unknown as TicketSummary
@@ -251,4 +288,22 @@ test('only open linked questions count and a blocking question takes priority in
       ],
     )
   }
+})
+
+test('open questions show blocking ones first, and a ticket shows only its own from new to old', () => {
+  const items = (
+    [
+      ['Q-9', 'A-1', 'open', false],
+      ['Q-10', 'A-1', 'open', false],
+      ['Q-4', 'A-1', 'open', true],
+      ['Q-11', 'A-1', 'answered', true],
+      ['Q-12', 'A-1', 'withdrawn', false],
+      ['Q-8', 'B-1', 'open', true],
+      ['Q-7', null, 'open', false],
+    ] as const
+  ).map(([key, ticketKey, status, blocking]) => ({ key, ticketKey, status, blocking }) as Question)
+  const keys = (list: Question[]) => list.map((q) => q.key)
+  assert.deepEqual(keys(openQuestions(items)), ['Q-4', 'Q-8', 'Q-9', 'Q-10', 'Q-7'])
+  assert.deepEqual(keys(ticketQueue(items, 'A-1')), ['Q-10', 'Q-9', 'Q-4'])
+  assert.equal(items[0].key, 'Q-9')
 })
