@@ -29,7 +29,7 @@ test('the update of a database of version 7 keeps what each message is about, an
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '')`,
       DEMO, kind, question, Number(news === 'starts'), Number(news === 'stalls'), ref, state, OLD, OLD,
     )
-  const expected = new Map<number, string | null>()
+  const expected = new Map<number, [news: string | null, state: string]>()
   for (const [index, state] of STATES.entries()) {
     old.run(
       `INSERT INTO questions (number, project_id, thread_id, question, context, options_json, blocking, status, answer_option, created_at)
@@ -37,9 +37,9 @@ test('the update of a database of version 7 keeps what each message is about, an
       index + 1,
       DEMO,
     )
-    expected.set(insert('answer', null, state, index + 1, `kb-answer-${index}`), null)
+    expected.set(insert('answer', null, state, index + 1, `kb-answer-${index}`), [null, state])
     for (const news of ['tickets', 'starts', 'stalls']) {
-      expected.set(insert('board', news, state), news)
+      expected.set(insert('board', news, state), [news, state])
     }
   }
   const idOf = (news: string) => old.get<{ id: number }>('SELECT id FROM messages WHERE ref = ?', `kb-${news}-pending`)!.id
@@ -63,7 +63,7 @@ test('the update of a database of version 7 keeps what each message is about, an
 
   const updated = await openDatabase(board.home)
   const rows = updated.all<Record<string, unknown>>('SELECT * FROM messages')
-  assert.deepEqual(new Map(rows.map(({ id, news }) => [id, news])), expected)
+  assert.deepEqual(new Map(rows.map(({ id, news, state }) => [id, [news, state]])), expected)
   for (const row of rows) {
     assert.ok(!('is_start' in row) && !('is_stall' in row))
     assert.equal(row.body, null)
