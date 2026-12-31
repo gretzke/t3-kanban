@@ -1,6 +1,8 @@
 import { LIMITS, type SubscribeBody } from '../shared/types.ts'
 import { HUMAN, type App } from './app.ts'
+import { requestedArea } from './areas.ts'
 import { archiveTicket, listArchive, restoreTicket, setSettings, type ArchiveFilter } from './archive.ts'
+import { repairDispatcher, repairOfDelivery } from './dispatcher.ts'
 import { deleteDoc, getDoc } from './docs.ts'
 import { deleteDraft, getDraft, listDrafts, saveDraft } from './drafts.ts'
 import { badRequest, notFound } from './errors.ts'
@@ -47,7 +49,7 @@ import {
 import { listFolders } from './folders.ts'
 import { projectThreads, setOrchestrator, startOrchestrator } from './orchestrator.ts'
 import { resolveDelivery, retryDelivery } from './outbox.ts'
-import { openProject } from './projects.ts'
+import { openProject, projectById } from './projects.ts'
 import { answerQuestion, deleteQuestion, getQuestion, listQuestions } from './questions.ts'
 import { MAX_ENDPOINT } from './push-endpoint.ts'
 import type { Push } from './push.ts'
@@ -181,6 +183,10 @@ export function humanRoutes(app: App, events: Events, push: Push): Route[] {
     route('POST', '/api/projects/:id/orchestrator/start', async ({ params, body }) =>
       ok(startOrchestrator(app, HUMAN, params[0]!, subProjectIdField(await body()) ?? null)),
     ),
+    route('POST', '/api/projects/:id/dispatcher/repair', async ({ params, body }) => {
+      const area = requestedArea(app, projectById(app, params[0]!).id, subProjectIdField(await body()) ?? null)
+      return ok(repairDispatcher(app, HUMAN, area))
+    }),
 
     route('POST', '/api/projects/:id/sub-projects', async ({ params, body }) => {
       const fields = await body()
@@ -259,6 +265,7 @@ export function humanRoutes(app: App, events: Events, push: Push): Route[] {
 
     route('POST', '/api/deliveries/:id/retry', (call) => ok(retryDelivery(app, HUMAN, numberParam(call)))),
     route('POST', '/api/deliveries/:id/resolve', (call) => ok(resolveDelivery(app, HUMAN, numberParam(call)))),
+    route('POST', '/api/deliveries/:id/repair', (call) => ok(repairOfDelivery(app, HUMAN, numberParam(call)))),
   ]
 }
 

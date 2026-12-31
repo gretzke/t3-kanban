@@ -5,17 +5,24 @@ import { AppError, messageOf } from './errors.ts'
 import { cutToLine } from './input.ts'
 import {
   canStall,
+  countWake,
   currentDispatcher,
+  goneLoss,
+  isStarting,
+  MAX_WAKES,
   nextLoss,
+  reportReceivers,
+  resetWakes,
   saveLoss,
   treeOf,
+  type DispatcherRow,
   type DispatcherTree,
 } from './losses.ts'
-import { addLoss, addStall, agentsNow, endLoss } from './outbox.ts'
+import { addStall, addWake, agentsNow, endLoss, hasOpenWake } from './outbox.ts'
 import { threadRef, type ProjectRow } from './projects.ts'
 import { isAwake, stallOf } from './stalls.ts'
 import { ACTIVE_STATUSES, SchemaError, type T3Agent } from './t3-agents.ts'
-import { agentsSince } from './t3-db.ts'
+import { agentsSince, renewalCommand } from './t3-db.ts'
 
 /** The agents of the orchestrator chats, and the watch that finds the ones that stalled and the dispatchers that are lost. */
 
@@ -170,7 +177,7 @@ function checkDispatcher(app: App, area: WatchedArea, agents: T3Agent[] | null, 
   const dispatcher = area.dispatcher === null ? undefined : currentDispatcher(app, area.dispatcher)
   if (!dispatcher) return
   // No turn ends a handover, so it does not matter whether the board can read the last one.
-  if (dispatcher.lost_reason === 'handed_over') return app.db.tx(() => tellLoss(app, area, time))
+  if (dispatcher.lost_reason === 'handed_over') return app.db.tx(() => takeBackHandover(app, area, dispatcher, time))
   const turn = app.t3db.lastTurn(dispatcher.thread_id)
   if (!turn) return
   const agent = agents?.find(({ threadId }) => threadId === dispatcher.thread_id)
@@ -180,20 +187,47 @@ function checkDispatcher(app: App, area: WatchedArea, agents: T3Agent[] | null, 
   const stall = agent && agent.run.id === turn.run?.id ? stallOf(agent, time, awakeSince, timing) : null
   app.db.tx(() => {
     const loss = nextLoss(dispatcher, turn, stall, time, awakeSince, timing)
-    if (loss === 'back') return endLoss(app, dispatcher)
-    if (loss === 'wait') return
-    if (loss) saveLoss(app, dispatcher.thread_id, loss)
-    tellLoss(app, area, time)
+    if (loss === 'back') endLoss(app, dispatcher)
+    else if (loss && loss !== 'wait') saveLoss(app, dispatcher.thread_id, loss)
+    const current = currentDispatcher(app, dispatcher.thread_id)!
+    if (current.lost_reason === null) {
+      const hasCompleted = turn.run?.status === 'completed' && !hasOpenWake(app, area, current.thread_id)
+      if (current.wakes > 0 && hasCompleted) resetWakes(app, current.thread_id)
+      return
+    }
+    if (loss !== 'wait') wakeAfterFailure(app, area, current, time)
+    // The time alone changes what the board shows of a start.
+    if (current.wake_id !== null || current.alert_id !== null) reportReceivers(app)
   })
 }
 
-/** The chat hears of a loss only after some time, because a new dispatcher can take over before that. */
-function tellLoss(app: App, area: WatchedArea, time: number): void {
-  const dispatcher = currentDispatcher(app, area.dispatcher!)!
-  if (dispatcher.lost_since === null || dispatcher.alert_id !== null) return
-  const lostMs = time - Math.max(Date.parse(dispatcher.lost_since), app.agentWatch.awakeSince)
-  if (lostMs < app.config.timing.dispatcherLostMs || app.t3db.chatState(area.chat) !== 'live') return
-  addLoss(app, area, dispatcher.thread_id)
+/** The time in which somebody else can start the dispatcher, or the next one can register. It does not pass in a sleep. */
+function isQuiet(app: App, { lost_since: since }: DispatcherRow, time: number): boolean {
+  return time - Math.max(Date.parse(since!), app.agentWatch.awakeSince) >= app.config.timing.dispatcherLostMs
+}
+
+/** A message to the dispatcher of a settled chat could only wait. */
+function canWake(app: App, area: WatchedArea): boolean {
+  return app.t3db.chatState(area.chat) !== 'settled'
+}
+
+/** No next dispatcher registered in time, so the one that handed over is the dispatcher again. */
+function takeBackHandover(app: App, area: WatchedArea, dispatcher: DispatcherRow, time: number): void {
+  if (!isQuiet(app, dispatcher, time)) return
+  const { thread_id: id } = dispatcher
+  if (app.t3db.chatState(id) === 'gone') return saveLoss(app, id, goneLoss(app.t3db.lastTurn(id)))
+  if (!canWake(app, area)) return
+  endLoss(app, dispatcher)
+  addWake(app, area, id, 'no_successor', renewalCommand(app.t3db.driverOf(id)))
+}
+
+/** The context stays, because it has work that is in no ticket yet. */
+function wakeAfterFailure(app: App, area: WatchedArea, dispatcher: DispatcherRow, time: number): void {
+  const { thread_id: id, lost_reason: reason, wakes, wake_id: wakeId } = dispatcher
+  if (reason !== 'failed' || wakes >= MAX_WAKES || isStarting(app, wakeId, time)) return
+  if (!isQuiet(app, dispatcher, time) || !canWake(app, area)) return
+  countWake(app, id)
+  addWake(app, area, id, 'failed', null)
 }
 
 function saveStalls(app: App, area: WatchedArea, agents: T3Agent[], time: Date): void {

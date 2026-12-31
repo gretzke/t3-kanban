@@ -1,5 +1,6 @@
+import type { DeliveryState } from '../shared/types.ts'
 import type { App } from './app.ts'
-import { areaOf, isDispatcherNow, type AreaId } from './areas.ts'
+import { areaOf, areaOfDispatcher, isDispatcherNow, type AreaId } from './areas.ts'
 import type { Timing } from './config.ts'
 import { now } from './db.ts'
 import type { Stall } from './stalls.ts'
@@ -31,9 +32,15 @@ export interface DispatcherRow {
   lost_reason: LossReason | null
   lost_since: string | null
   lost_run_id: string | null
-  /** The message to the orchestrator chat about this loss. */
+  /** The message to the orchestrator chat that the user ordered for this loss. */
   alert_id: number | null
+  /** The last message with which the board started it. */
+  wake_id: number | null
+  /** Wakes after a failed turn since its last completed turn. The board itself makes MAX_WAKES, one more is of the user. */
+  wakes: number
 }
+
+export const MAX_WAKES = 2
 
 /** The threads below the orchestrator chat that are no owners. */
 export interface DispatcherTree {
@@ -57,9 +64,30 @@ export function keepsAll(reason: LossReason | null): boolean {
   return reason === 'gone' || reason === 'handed_over'
 }
 
-/** After a handover the next dispatcher registers soon. It is a problem only when the chat has to hear of it. */
-export function isShown(reason: LossReason | null, alertId: number | null): boolean {
-  return reason !== null && (reason !== 'handed_over' || alertId !== null)
+/**
+ * The message is on its way, or it went out a moment ago, so its turn can still begin. The only definition for a wake and
+ * for the message to the chat.
+ */
+export function isStarting(app: App, messageId: number | null, time: number): boolean {
+  if (messageId === null) return false
+  const message = app.db.get<{ state: DeliveryState; attempt_at: string | null }>(
+    'SELECT state, attempt_at FROM messages WHERE id = ?',
+    messageId,
+  )
+  if (message?.state === 'pending' || message?.state === 'sending') return true
+  return message?.state === 'sent' && time - Date.parse(message.attempt_at!) < app.config.timing.dispatcherLostMs
+}
+
+/** While the board itself still tries to start the dispatcher, its loss is no problem of the user. */
+export function isShown(app: App, { lost_reason: reason, wakes, wake_id: wakeId }: DispatcherRow, time: number): boolean {
+  if (reason === 'gone' || reason === 'stalled') return true
+  if (reason !== 'failed') return false
+  return wakes > MAX_WAKES || (wakes === MAX_WAKES && !isStarting(app, wakeId, time))
+}
+
+/** The user ordered a start of the lost dispatcher, and it can still work. */
+export function isRepairing(app: App, { alert_id: alertId, wakes, wake_id: wakeId }: DispatcherRow, time: number): boolean {
+  return isStarting(app, alertId, time) || (wakes > MAX_WAKES && isStarting(app, wakeId, time))
 }
 
 /** Also for one that was replaced since then. */
@@ -79,8 +107,20 @@ export function isDispatcher(app: App, threadId: string): boolean {
   return app.db.get('SELECT 1 FROM dispatchers WHERE thread_id = ?', threadId) !== undefined
 }
 
-/** In the transaction of the caller. A thread that registers again has no loss any more. */
+/**
+ * In the transaction of the caller. A thread that registers again has no loss any more. The present dispatcher of the
+ * area keeps its row: after a renewal it reads its old task and registers again, and this must not change its wakes.
+ */
 export function insertDispatcher(app: App, area: AreaId, threadId: string, buffers: string[]): void {
+  if (areaOf(app, area.projectId, area.subProjectId).dispatcher === threadId) {
+    app.db.run(
+      `UPDATE dispatchers SET buffers_json = ?, lost_reason = NULL, lost_since = NULL, lost_run_id = NULL, alert_id = NULL
+       WHERE thread_id = ?`,
+      JSON.stringify(buffers),
+      threadId,
+    )
+    return
+  }
   app.db.run(
     `INSERT OR REPLACE INTO dispatchers (thread_id, project_id, sub_project_id, buffers_json, registered_at)
      VALUES (?, ?, ?, ?, ?)`,
@@ -175,7 +215,10 @@ export function hasRecovered(row: DispatcherRow, turn: LastTurn): boolean {
   return lastActivityAt !== null && Date.parse(lastActivityAt) > Date.parse(row.lost_since!)
 }
 
-/** A dispatcher that was lost and is now gone too keeps the message about its loss. Each other loss is a new one. */
+/**
+ * A dispatcher that was lost and is now gone too keeps the message about its loss. Each other loss is a new one. No wake
+ * can start one that is gone.
+ */
 export function saveLoss(app: App, threadId: string, loss: Loss): void {
   const isWorse =
     loss.reason === 'gone' &&
@@ -189,6 +232,7 @@ export function saveLoss(app: App, threadId: string, loss: Loss): void {
       threadId,
     )
   }
+  if (loss.reason === 'gone') cancelWakes(app, areaOfDispatcher(app, threadId)!)
   reportReceivers(app)
   if (loss.reason === 'handed_over') app.log('info', 'dispatcher.handed-over', { thread: threadId })
   else app.log('warn', 'dispatcher.lost', { thread: threadId, reason: loss.reason })
@@ -202,6 +246,26 @@ export function clearLoss(app: App, threadId: string): void {
   )
   reportReceivers(app)
   app.log('info', 'dispatcher.back', { thread: threadId })
+}
+
+export function countWake(app: App, threadId: string): void {
+  app.db.run('UPDATE dispatchers SET wakes = wakes + 1 WHERE thread_id = ?', threadId)
+}
+
+/** A turn of the dispatcher completed, so the next failure is a new one. */
+export function resetWakes(app: App, threadId: string): void {
+  app.db.run('UPDATE dispatchers SET wakes = 0 WHERE thread_id = ?', threadId)
+}
+
+/** The area gets another dispatcher or none, or its dispatcher is gone, so nobody waits for these messages any more. */
+export function cancelWakes(app: App, { projectId, subProjectId }: AreaId): void {
+  app.db.run(
+    `UPDATE messages SET state = 'cancelled', error = NULL, waits_for_input = 0, updated_at = ?
+     WHERE project_id = ? AND sub_project_id IS ? AND news IN ('clear', 'wake') AND state = 'pending'`,
+    now(),
+    projectId,
+    subProjectId,
+  )
 }
 
 /** Who gets the messages changed, or the reason why they wait, or whether the board shows it. */

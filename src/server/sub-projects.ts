@@ -5,7 +5,7 @@ import { dropOrders, openStartOf, orderChat } from './chat-orders.ts'
 import { now } from './db.ts'
 import { AppError, badRequest, conflict, notFound } from './errors.ts'
 import { checkedFolders } from './folders.ts'
-import { reportReceivers } from './losses.ts'
+import { cancelWakes, reportReceivers } from './losses.ts'
 import { checkOrchestrator, chooseChatOf } from './orchestrator.ts'
 import { addSubProjectNews, cancelReports, makeBoardMessagesDue, refreshChats } from './outbox.ts'
 import { projectById, projectLabel, projectView, subProjectById, subProjectIn, type ProjectRow } from './projects.ts'
@@ -202,6 +202,7 @@ export function deleteSubProject(app: App, actor: Actor, id: number): void {
     }
     cancelReports(app, area)
     saveAreaThreads(app, area, null, null)
+    cancelWakes(app, area)
     app.db.run('UPDATE sub_projects SET deleted_at = :time, updated_at = :time WHERE id = :id', { time: now(), id })
     makeBoardMessagesDue(app, area.projectId)
     reportReceivers(app)

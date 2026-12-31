@@ -18,6 +18,8 @@ const either = (condition: string, name: string) => `CASE WHEN ${condition} THEN
  * new columns are null for a row without an area.
  *
  * - own_chat, own_state, own_works_chat, own_works_dispatcher: of the area itself. The state is null without a chat.
+ * - own_dispatcher: the registered dispatcher of the area itself, also if it is lost.
+ * - own_ordered: somebody ordered a chat for the area itself.
  * - receiving_id: the area whose chat or dispatcher gets the tickets and the answers of this one: the area itself if it
  *   works or waits for a chat, else the main part, which is null.
  * - to_state, to_works_chat, to_works_dispatcher, to_ordered: of this receiving area.
@@ -42,6 +44,8 @@ export const withReceivers = (source: string) => `
       ${either('area_sub_project_id IS NULL', 'state')} AS own_state,
       ${either('area_sub_project_id IS NULL', 'works_chat')} AS own_works_chat,
       ${either('area_sub_project_id IS NULL', 'works_dispatcher')} AS own_works_dispatcher,
+      ${either('area_sub_project_id IS NULL', 'dispatcher')} AS own_dispatcher,
+      ${either('area_sub_project_id IS NULL', 'ordered')} AS own_ordered,
       CASE WHEN sub_ordered OR sub_works_chat IS NOT NULL OR sub_works_dispatcher IS NOT NULL
         THEN area_sub_project_id END AS receiving_id
     FROM (SELECT *,

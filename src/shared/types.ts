@@ -108,7 +108,10 @@ export interface OrchestratorState {
   orchestrator: ThreadRef | null
   /** The registered chat while it does not count: settled in T3 Code, or archived or deleted (gone). */
   inactiveOrchestrator: (ThreadRef & { reason: 'settled' | 'gone' }) | null
-  /** The agent below that chat that gets the messages in its place. While it is lost, or after it handed over, the board keeps them. */
+  /**
+   * The agent below that chat that gets the messages in its place. While it is lost, or after it handed over, the board
+   * keeps them. POST /api/projects/:id/dispatcher/repair starts a lost one again.
+   */
   dispatcher: (ThreadRef & { lost: DispatcherLoss | null; hasHandedOver?: true }) | null
   /** A chat that the user or an agent ordered. failed until the next order, a chosen chat, or 24 hours. */
   chatStart: 'starting' | 'failed' | null
@@ -154,9 +157,11 @@ export interface Project extends OrchestratorState {
 }
 
 export interface DispatcherLoss {
-  /** handed_over only if the next dispatcher did not register in time. */
-  reason: 'gone' | 'failed' | 'stalled' | 'handed_over'
+  /** failed only if the board could not start it again. */
+  reason: 'gone' | 'failed' | 'stalled'
   since: string
+  /** The user ordered a start, and it can still work. */
+  isRepairing: boolean
 }
 
 export type MediaKind = 'image' | 'video' | 'audio' | 'file'
@@ -188,6 +193,7 @@ export type DeliveryReason = 'no_orchestrator' | 'no_dispatcher' | 'thread_input
  * POST /api/deliveries/:id/retry works for a failed or uncertain one, and for a pending one with an
  * error or the reason thread_input. A retry of an uncertain one can send the message a second time,
  * so ask the user first. POST /api/deliveries/:id/resolve marks an uncertain one as sent.
+ * POST /api/deliveries/:id/repair starts the lost dispatcher that the message waits for.
  */
 export interface Delivery {
   id: number
@@ -867,7 +873,7 @@ export interface DispatcherInfo {
   messages: DispatcherNote[]
 }
 
-/** POST /agent/dispatcher/hand-over */
+/** POST /agent/dispatcher/hand-over, for a renewal in the same thread and for a handover. */
 export interface HandOverInfo extends DispatcherInfo {
   /** How the dispatcher ends its turn now. */
   instructions: string

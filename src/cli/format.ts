@@ -299,7 +299,6 @@ const LOSSES = {
   gone: 'archived or deleted',
   failed: 'its last turn failed',
   stalled: 'no activity',
-  handed_over: 'it handed over, and the next one is not registered yet',
 } as const
 
 function dispatcherLine(part: Part, isThisThread: boolean, handedOverAt: string | null = null): string {

@@ -18,8 +18,8 @@ export function newReference(): string {
 export type End =
   /** With an offer the board asks the chat to set up a dispatcher. */
   | { receiver: 'chat'; offer: boolean }
-  /** The tokens of its context if it has to hand over. */
-  | { receiver: 'dispatcher'; fullAt: number | null }
+  /** The tokens of its context if it is over the limit. It renews itself in the same thread, or else it hands over. */
+  | { receiver: 'dispatcher'; full: { tokens: number; renews: boolean } | null }
 
 const TO_CHAT: End = { receiver: 'chat', offer: false }
 const SHORT_END = 'End the turn with one short sentence.'
@@ -34,11 +34,20 @@ function endLines(cmd: string, end: End): string {
     const line = 'Do the work and update the board. Then end the turn with one short sentence. The board shows the rest.'
     return end.offer ? `\n${OFFER}\n\n${line}` : line
   }
-  if (end.fullAt === null) {
+  if (end.full === null) {
     return 'Do the work and update the board. Then end the turn with one short sentence. The user does not read it.'
   }
+  const size = `Your context has ${Math.round(end.full.tokens / 1000)}k tokens`
+  if (end.full.renews) {
+    return (
+      `${size}, so the board gives you an empty one in this thread. Do the work of this message first, or write it into ` +
+      'its ticket, and move a closed ticket with open work back to Todo. Then write the state of all open work into the ' +
+      'tickets: decisions, the threads of your agents and what you expect from them. Your agents can continue, and their ' +
+      `end still wakes you. Then run \`${cmd} dispatcher renew\`. It tells you how to end the turn.`
+    )
+  }
   return (
-    `Your context has ${Math.round(end.fullAt / 1000)}k tokens, so a fresh dispatcher takes over. Record this message on ` +
+    `${size}, so a fresh dispatcher takes over. Record this message on ` +
     'the board: write what is still open into its ticket, and move a closed ticket with open work back to Todo. Start no ' +
     'new agent, except for an urgent ticket. When none of your agents works, write the state of all open work into the ' +
     `tickets and run \`${cmd} dispatcher hand-over\`. It tells you how to end the turn.`
@@ -50,6 +59,57 @@ export function handOverText(cmd: string): string {
   return `The board keeps all messages for the next dispatcher. Now end your turn with exactly this text: REPLACE
 
 If something wakes you after that, do no work. Pass it on with \`${cmd} dispatcher send "<text>"\` and end the turn with one short sentence, not with REPLACE.`
+}
+
+/** What the dispatcher reads after it ordered an empty context. */
+export function renewText(): string {
+  return (
+    'The board now empties your context and then sends you a message with all that you need to continue. End your turn ' +
+    'with one short sentence. Do not end it with REPLACE, also if your instructions say so. If a report of an agent ' +
+    'reaches you before that, write it into its ticket.'
+  )
+}
+
+/** Why the board starts a dispatcher: its context was full, its turn failed, or nobody took over after its handover. */
+export type WakeReason = 'renewed' | 'failed' | 'no_successor'
+
+const MAX_TASK = 8000
+const FIRST_MESSAGE = 'the first message of this thread with `t3_thread_read`'
+
+/** All that a dispatcher with an empty context needs to continue. The task is null if it cannot be read. */
+export function wakeMessage(
+  cmd: string,
+  label: string,
+  reason: WakeReason,
+  isEmptied: boolean,
+  task: string | null,
+  ref: string,
+): string {
+  const reasons = {
+    renewed: 'Your context was large, so the board emptied it.',
+    failed: 'Your last turn failed, and nothing started after that, so the board wakes you.',
+    no_successor: `You handed over, but no new dispatcher started, so ${isEmptied ? 'the board emptied your context and ' : ''}you continue.`,
+  }
+  return `You are the dispatcher of ${label}. ${reasons[reason]}
+
+${task === null ? `Read ${FIRST_MESSAGE}. It has your task.` : `This thread began with this task:\n\n${quote(task)}`}
+
+You are still registered, in the same thread. If the task, or a file that it names, tells you to end a turn with REPLACE or to start a fresh dispatcher, do not do that any more. The output of \`${cmd} dispatcher renew\` tells you how to end the turn.
+
+1. Read the files and skills that the task names, also \`orchestrator\` and \`kanban\`, if you do not know them now.
+2. \`${cmd} dispatcher\` shows the last messages of the orchestrator chat. \`${cmd} list\`, \`${cmd} agents\` and \`${cmd} question list\` show the work.
+3. An agent can have ended in the meantime. For each ticket in In progress, look at its comments and at the agent that works on it. If that agent ended, read its last message and continue from there. Do not start a second agent for a ticket.
+4. Continue the work. Then end the turn with one short sentence. The user does not read it.
+
+The kanban board sent this message. The user did not write it.
+Reference: ${ref}`
+}
+
+function quote(task: string): string {
+  // The cut can leave half of a character at the end.
+  const text = task.length <= MAX_TASK ? task : task.slice(0, MAX_TASK).replace(/[\uD800-\uDBFF]$/, '')
+  const lines = text.split('\n').map((line) => `> ${line}`.trimEnd())
+  return `${lines.join('\n')}${text === task ? '' : `\n\n(cut, read ${FIRST_MESSAGE})`}`
 }
 
 export interface BoardNews {
@@ -208,11 +268,11 @@ ${endLines(cmd, end)}
 Reference: ${ref}`
 }
 
-/** The only message of the board to an orchestrator chat that has a dispatcher. */
+/** The only message of the board to an orchestrator chat that has a dispatcher. The user ordered it. */
 export function lossMessage(
   cmd: string,
   projectLabel: string,
-  loss: { reason: LossReason; since: string; thread: string },
+  loss: { reason: Exclude<LossReason, 'handed_over'>; since: string; thread: string },
   time: number,
   ref: string,
 ): string {
@@ -222,23 +282,23 @@ export function lossMessage(
     gone: 'is archived or deleted.',
     failed: `failed, and nothing started for ${minutes}.`,
     stalled: `shows no activity for ${minutes}.`,
-    handed_over: `handed over ${minutes} ago, but no new one started.`,
   }
   const startNew = 'Start a new dispatcher now, as the skill `orchestrator` says.'
   const steps = {
     gone: startNew,
-    handed_over: startNew,
-    failed: `Run ${wake} once. If the dispatcher fails again, start a new one as the skill \`orchestrator\` says.`,
-    stalled: `Read the end of its thread. If it works, do nothing. If it hangs, stop its turn and run ${wake}.`,
+    failed: startNew,
+    stalled:
+      `Read the end of its thread. If it works, do nothing. If it hangs, stop its turn and run ${wake}. ` +
+      'If it still does not work, start a new one as the skill `orchestrator` says.',
   }
-  return `The dispatcher of ${projectLabel} ${problems[loss.reason]}
+  return `The user pressed "Start again" on the kanban board. The dispatcher of ${projectLabel} ${problems[loss.reason]}
 Thread: ${loss.thread}
 
 The board keeps its messages. ${steps[loss.reason]}
 
 \`${cmd} dispatcher remove\` sends the messages of the board to this chat again.
 
-The kanban board sent this message once for this loss. The user did not write it.
+The kanban board sent this message for the user.
 ${SHORT_END}
 Reference: ${ref}`
 }

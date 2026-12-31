@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { HUMAN } from '../src/server/app.ts'
-import { handOver, sendNote } from '../src/server/dispatcher.ts'
+import { renewOrHandOver, repairDispatcher, sendNote } from '../src/server/dispatcher.ts'
 import { listAgents } from '../src/server/agents.ts'
 import { startOrchestrator } from '../src/server/orchestrator.ts'
 import { projectById } from '../src/server/projects.ts'
@@ -11,7 +11,7 @@ import { MINUTE } from './schedule-app.ts'
 
 /** Who gets the messages of each part of a project. The end of each case shows that no other thread got one. */
 
-const handOverNow = (a: AreaApp, id: string) => handOver(a.app, agentIn(id), projectById(a.app, DEMO))
+const handOverNow = (a: AreaApp, id: string) => renewOrHandOver(a.app, agentIn(id), projectById(a.app, DEMO))
 
 /** A new ticket, a comment, an urgent change of a ticket in progress and a due ticket. */
 async function allKinds(a: AreaApp, part: Part): Promise<string[]> {
@@ -94,10 +94,10 @@ const SETUPS: Record<string, Setup> = {
     async begin(a) {
       a.addDispatcher('Web')
       a.t3.addTurn('web-d', { status: 'failed', endedAt: a.world.now() })
-      await a.minutes(10)
       a.end('web')
-      // The chat hears of the loss only while it is there.
-      assert.match(a.got.web!.join(), /^The dispatcher of Demo \/ Web failed/)
+      // Both wakes of the board fail too.
+      await a.minutesFailing(31)
+      assert.deepEqual([a.got['web-d']!.length, a.got.web], [2, undefined])
     },
     receiver: 'main',
     isForMain: true,
@@ -495,7 +495,10 @@ test('notes, the loss of a dispatcher and stalls stay in their part of the proje
 
   a.end('web-d')
   await a.minutes(12)
-  assert.deepEqual(a.textsOf('web'), ['The dispatcher of Demo / Web is archived or deleted.'])
+  assert.deepEqual(a.textsOf('web'), [])
+  repairDispatcher(a.app, HUMAN, { projectId: DEMO, subProjectId: a.id('Web') })
+  await a.deliver()
+  assert.deepEqual(a.textsOf('web'), ['The user pressed "Start again" on the kanban board. The dispatcher of Demo / Web is archived or deleted.'])
   assert.deepEqual(a.textsOf('main'), [])
   a.create(null)
   a.create('Web')

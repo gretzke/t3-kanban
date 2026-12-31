@@ -221,6 +221,15 @@ export class AreaApp {
     }
   }
 
+  /** The same while each turn that the board causes fails at once. */
+  async minutesFailing(count: number): Promise<void> {
+    for (let minute = 0; minute < count; minute++) {
+      this.t3.behave({ turn: { status: 'failed', endedAt: this.world.now(MINUTE) } })
+      await this.minutes(1)
+    }
+    this.t3.behave({})
+  }
+
   /** The next send does not arrive, so its message waits for the next try. */
   async failSend(): Promise<void> {
     this.t3.behave({ send: { fail: 'before' } })
