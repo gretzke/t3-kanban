@@ -619,16 +619,7 @@ dialog .task-form {
   }
 }
 @media (min-width: 850px) {
-  .page.standing-page {
-    max-width: 1200px;
-    background: none;
-    box-shadow: none;
-    margin-top: 18px;
-  }
   .standing-page .page-head {
-    border: 0;
-    background: var(--bg);
-    padding: 10px 0;
     gap: 16px;
   }
   .standing-page .content {
@@ -637,20 +628,6 @@ dialog .task-form {
     grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
     align-items: start;
     gap: 24px;
-  }
-  .standing-page .content > section,
-  .standing-page .task-side > section,
-  .standing-page > .task-form {
-    margin: 0;
-    background: var(--paper);
-    box-shadow: var(--edge);
-    padding: 26px 32px;
-    border-radius: 22px;
-  }
-  .standing-page > .task-form,
-  .standing-page:has(> .task-form) {
-    max-width: 740px;
-    margin-inline: auto;
   }
   .task-rule h1 {
     font-size: 34px;
@@ -684,11 +661,11 @@ dialog .task-form {
 }
 .task-notice {
   position: sticky;
-  top: calc(var(--bar-top) + 57px);
+  top: calc(var(--bar-top) + var(--header-height));
   z-index: 1;
 }
 @media (min-width: 850px) {
   .task-notice {
-    top: calc(132px + var(--pan));
+    top: calc(68px + var(--header-height) + var(--pan));
   }
 }

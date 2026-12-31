@@ -1,14 +1,13 @@
-.board {
-  --gutter: 16px;
-  max-width: 1880px;
-  margin: auto;
-  padding: 0 var(--gutter) 48px;
+@media (max-width: 849px) {
+  .board {
+    --gutter: 16px;
+    padding: 0 var(--gutter) 48px;
+  }
 }
 .filters {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
-  margin: 6px 0 16px;
+  gap: 12px;
 }
 .project-title,
 .project-title .project {
@@ -558,13 +557,6 @@
   }
 }
 @media (min-width: 850px) {
-  .board {
-    padding: 0 clamp(16px, 3vw, 60px) 60px;
-  }
-  .filters {
-    gap: 12px;
-    margin: 24px 0;
-  }
   .filter span {
     display: inline;
   }
@@ -991,7 +983,7 @@ dialog:has(.tag-list) [role='switch'] {
     position: sticky;
     top: var(--bar-top);
     z-index: 4;
-    height: 60px;
+    height: var(--header-height);
     container-type: inline-size;
     flex: none;
     margin: 0 calc(-1 * var(--gutter)) 10px;

@@ -1,6 +1,4 @@
 .page {
-  max-width: 740px;
-  margin: auto;
   background: var(--paper);
   min-height: calc(100dvh - var(--nav) - var(--top));
 }
@@ -9,9 +7,10 @@
   top: var(--bar-top);
   z-index: 2;
   background: var(--paper);
-  padding: 6px 8px;
+  min-height: var(--header-height);
+  padding: 8px;
   gap: 3px;
-  border-bottom: 1px solid var(--line);
+  box-shadow: 0 1px 0 var(--line);
   color: var(--muted);
 }
 .page-head h2 {
@@ -94,6 +93,7 @@
 }
 @media (max-width: 560px) {
   .ticket-project {
+    min-height: 44px;
     flex-basis: 100%;
   }
 }
@@ -137,20 +137,8 @@
   }
 }
 @media (min-width: 850px) {
-  .page.ticket {
-    max-width: 1280px;
-    width: 94%;
-    background: none;
-    box-shadow: none;
-  }
   .ticket .page-head .thread {
     max-width: 44%;
-  }
-  .ticket .page-head {
-    background: var(--bg);
-    border: none;
-    margin-bottom: 12px;
-    padding: 8px 0;
   }
   .page.ticket .content {
     display: grid;
@@ -159,7 +147,14 @@
     padding: 0;
     align-items: start;
   }
-  .ticket .content > section {
+  .ticket .content > section,
+  .page.editor .fields,
+  .document .content,
+  .question-page .answer-body,
+  .standing-page .content > section,
+  .standing-page .task-side > section,
+  .standing-page > .task-form {
+    margin: 0;
     background: var(--paper);
     box-shadow: var(--edge);
     border-radius: 22px;
@@ -703,9 +698,10 @@ dialog .answer-body h1 {
 dialog .answer-body .gallery {
   margin: 10px 0;
 }
-.inbox header {
-  min-height: 64px;
-  padding: 10px 8px 10px 16px;
+.inbox > header,
+.archive > header {
+  min-height: var(--header-height);
+  padding: 8px 8px 8px 16px;
   flex-wrap: wrap;
   justify-content: space-between;
   gap: 4px;
@@ -884,20 +880,17 @@ dialog .answer-body .gallery {
 }
 @media (min-width: 850px) {
   .page {
-    margin: 32px auto;
+    background: none;
     min-height: 0;
-    border-radius: 24px;
-    box-shadow: var(--edge), 0 3px 12px var(--shadow);
-    width: 94%;
   }
   .page-head {
     top: calc(68px + var(--pan));
-    padding: 10px 16px;
-    border-radius: 24px 24px 0 0;
   }
-  .page .content,
-  .page.editor .fields {
-    padding: 24px 32px;
+  .document,
+  .editor,
+  .ticket.fresh,
+  .standing-page:has(> .task-form) {
+    max-width: 840px;
   }
   .content h1,
   .inbox h1,
@@ -920,9 +913,6 @@ dialog .answer-body .gallery {
   .notice a:hover h3,
   .question-row a:hover h3 {
     color: var(--accent);
-  }
-  .page.question-page {
-    max-width: 1080px;
   }
   .question-page .answer-body {
     display: grid;
@@ -1089,18 +1079,6 @@ dialog .answer-body .gallery {
   .ticket .discussion .history summary {
     margin: 0;
     letter-spacing: -0.02em;
-  }
-  .inbox.page,
-  .archive.page {
-    max-width: 1280px;
-    width: 92%;
-    background: none;
-    box-shadow: none;
-  }
-  .inbox > header,
-  .archive.page > header {
-    padding: 0 0 24px;
-    min-height: 68px;
   }
   .question-browser,
   .streams {
@@ -1448,20 +1426,6 @@ dialog .answer-body .gallery {
   }
 }
 
-@media (min-width: 850px) {
-  main:has(> .editor, > .new-ticket, > .question-page) {
-    min-height: calc(100dvh - 68px);
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-  }
-  .archive.page {
-    max-width: 1080px;
-  }
-  .page.editor {
-    max-width: 760px;
-  }
-}
 .fresh .origin {
   display: flex;
   align-items: center;
@@ -2042,24 +2006,17 @@ dialog .draft-list {
 }
 @media (min-width: 1080px) {
   /* Leave room for the first autosave even when the list is empty. */
-  main:has(> .new-ticket) {
-    justify-content: start;
-  }
   .new-ticket {
     display: grid;
-    grid-template-columns: minmax(0, 760px) minmax(300px, 1fr);
+    grid-template-columns: minmax(0, 840px) minmax(300px, 1fr);
     gap: 24px;
+    max-width: 1360px;
     align-items: start;
-    width: min(1120px, 100% - 48px);
-    margin: 32px max(24px, (100% - 1280px) / 2) 32px auto;
-  }
-  .new-ticket .page.editor {
-    width: 100%;
-    margin: 0;
   }
   .drafts {
     position: sticky;
-    top: 100px;
+    top: 92px;
+    margin-top: calc(var(--header-height) + 16px);
     max-height: max(240px, calc(100dvh - 132px));
     display: flex;
     flex-direction: column;

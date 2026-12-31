@@ -190,7 +190,7 @@
 }
 @media (min-width: 850px) {
   .document .content {
-    padding: 36px 52px 72px;
+    padding: 32px 48px 56px;
   }
   .document .markdown {
     font-size: 17px;
