@@ -71,7 +71,7 @@ function setArchived(app: App, ticket: TicketRow, time: string): void {
 }
 
 export function restoreTicket(app: App, actor: Actor, key: string): TicketDetail {
-  readChats(app, actor)
+  readChats(app)
   return app.db.tx(() => {
     const ticket = ticketByKey(app, key)
     if (ticket.parent_key !== null) {

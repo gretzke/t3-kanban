@@ -6,7 +6,7 @@ import { archiveTicket, restoreTicket } from '../src/server/archive.ts'
 import { areaOf, type Area } from '../src/server/areas.ts'
 import { registerDispatcher } from '../src/server/dispatcher.ts'
 import { saveOrchestrator } from '../src/server/orchestrator.ts'
-import { refreshChats, retryDelivery } from '../src/server/outbox.ts'
+import { refreshChats, resolveDelivery, retryDelivery } from '../src/server/outbox.ts'
 import { projectById } from '../src/server/projects.ts'
 import { answerQuestion, askQuestion } from '../src/server/questions.ts'
 import { areaByName, deleteSubProject, insertSubProject } from '../src/server/sub-projects.ts'
@@ -160,6 +160,11 @@ export class AreaApp {
     retryDelivery(this.app, HUMAN, id)
   }
 
+  /** The user saw the uncertain message in the thread. */
+  resolve(id: number): void {
+    resolveDelivery(this.app, HUMAN, id)
+  }
+
   /* The state of T3 Code. */
 
   settle(thread: string, isSettled = true): void {
@@ -232,12 +237,21 @@ export class AreaApp {
   }
 
   /** The send runs until the next call of finishSend. One that fails does not arrive. */
-  async startSend(fails = false): Promise<void> {
-    this.t3.behave({ send: { isHeld: true, ...(fails ? { fail: 'before' } : {}) } })
-    const before = this.t3.calls('send').length
+  startSend(fails = false): Promise<void> {
+    return this.#start('send', fails ? { fail: 'before' } : {})
+  }
+
+  /** The worker looks at the thread before a send. It goes on with the next deliver after a behave without this. */
+  startShow(): Promise<void> {
+    return this.#start('show', {})
+  }
+
+  async #start(command: 'send' | 'show', behavior: { fail?: 'before' }): Promise<void> {
+    this.t3.behave({ [command]: { isHeld: true, ...behavior } })
+    const before = this.t3.calls(command).length
     this.world.advance(5)
     this.#wake()
-    await until('a send', () => this.t3.calls('send').length > before)
+    await until(`a ${command}`, () => this.t3.calls(command).length > before)
   }
 
   /** Without the T3 database it stays uncertain whether the message arrived. */

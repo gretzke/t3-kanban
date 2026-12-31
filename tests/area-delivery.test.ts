@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { HUMAN } from '../src/server/app.ts'
 import { handOver, sendNote } from '../src/server/dispatcher.ts'
 import { listAgents } from '../src/server/agents.ts'
+import { startOrchestrator } from '../src/server/orchestrator.ts'
 import { projectById } from '../src/server/projects.ts'
 import { agentIn, AreaApp, type Part } from './area-app.ts'
 import { DEMO } from './harness.ts'
@@ -155,6 +157,25 @@ const SETUPS: Record<string, Setup> = {
     receiver: null,
     error: 'The orchestrator chat is settled in T3 Code.',
   },
+  'the sub-project has no chat, and the board starts one for main': {
+    chats: [],
+    begin(a) {
+      a.world.isOnline = false
+      startOrchestrator(a.app, HUMAN, DEMO, null)
+    },
+    receiver: null,
+    error: 'The board is starting an orchestrator chat for Demo.',
+  },
+  'the sub-project is archived, and the board starts a chat for main': {
+    chats: ['Web'],
+    begin(a) {
+      a.end('web')
+      a.world.isOnline = false
+      startOrchestrator(a.app, HUMAN, DEMO, null)
+    },
+    receiver: null,
+    error: 'The board is starting an orchestrator chat for Demo.',
+  },
   'no sub-project, and main is settled next to a sub-project that works': {
     part: null,
     begin: (a) => a.settle('main'),
@@ -271,6 +292,39 @@ test('a chat that registers for a sub-project gets the free tickets that main wa
   assert.deepEqual(a.got, { main, web: ['+DEMO-1 +DEMO-2'] })
 })
 
+/** The message to main is in the thread now, although the board did not find it before. */
+const arriveLate = (a: AreaApp) => {
+  const { ref } = a.app.db.get<{ ref: string }>('SELECT ref FROM messages ORDER BY id LIMIT 1')!
+  a.t3.addMessage('main', `The board\n\nTickets in Todo:\n- DEMO-1 Ticket\n\nReference: ${ref}`)
+}
+
+for (const [name, prepare, main] of [
+  ['the message to main arrives late', async (a) => (a.create('Web'), await a.failSend(), arriveLate(a)), ['+DEMO-1']],
+  ['no message to main arrived', async (a) => (a.create('Web'), await a.failAll()), []],
+  ['the main chat created the ticket', async (a) => void a.create('Web', {}, agentIn('main')), []],
+  [
+    'the main chat put the ticket into Todo',
+    async (a) => a.move(a.create('Web', { status: 'backlog' }), 'todo', agentIn('main')),
+    [],
+  ],
+] as [string, (a: AreaApp) => Promise<void>, string[]][]) {
+  test(`a chat registers for a sub-project, and ${name}: it gets the ticket once`, async (t) => {
+    const a = await AreaApp.open(t, [null])
+    await prepare(a)
+    a.register('Web')
+    await a.deliver()
+    a.pass()
+    await a.deliver()
+    const got = { ...(main.length > 0 ? { main } : {}), web: ['+DEMO-1'] }
+    assert.deepEqual(a.got, got)
+    a.register('Web', 'old')
+    await a.deliver()
+    a.pass()
+    await a.deliver()
+    assert.deepEqual(a.got, got)
+  })
+}
+
 /* What an agent puts into Todo. */
 
 test('an agent that puts a ticket into Todo tells the receiver only in another part of the project', async (t) => {
@@ -329,12 +383,17 @@ test('without a sub-project no ticket of an agent causes a message', async (t) =
 /* Answers. */
 
 test('an answer goes to the thread that gets the messages of the part of the asker', async (t) => {
-  type Row = [asker: string, begin: (a: AreaApp) => void, receiver: string | null, isForMain?: true]
+  type Row = [asker: string, begin: (a: AreaApp) => unknown, receiver: string | null, isForMain?: boolean]
   const none = () => {}
   const clear = (a: AreaApp) => a.register('Web', null)
   const settle = (a: AreaApp) => a.settle('web')
   const archive = (a: AreaApp) => a.end('web')
   const remove = (a: AreaApp) => a.delete('Web')
+  const order = (a: AreaApp) => {
+    archive(a)
+    startOrchestrator(a.app, HUMAN, DEMO, a.id('Web'))
+  }
+  const hide = (a: AreaApp) => a.app.db.run('UPDATE projects SET hidden = 1 WHERE id = ?', DEMO)
   const withoutMain = (begin: (a: AreaApp) => void) => (a: AreaApp) => {
     begin(a)
     a.register(null, null)
@@ -359,6 +418,29 @@ test('an answer goes to the thread that gets the messages of the part of the ask
     ['old-d', settle, 'main', true],
     ['old-d', clear, 'main', true],
     ['old-d', remove, 'main'],
+    // The dispatcher, and one that handed over, with each state of the chat.
+    ...(
+      [
+        [none, 'web-d', null],
+        [archive, 'web-d', null],
+        [settle, 'main', 'main'],
+        [remove, 'main', 'main'],
+        [order, null, null],
+        [hide, 'web-d', null],
+        [withoutMain(archive), 'web-d', null],
+        [withoutMain(settle), null, null],
+        [withoutMain(remove), 'web-d', null],
+      ] as const
+    ).flatMap(([change, working, handedOver]): Row[] => {
+      const isForMain = change === settle
+      return [
+        ['web-d', (a) => (a.addDispatcher('Web'), change(a)), working, isForMain],
+        ['web-d', (a) => (a.addDispatcher('Web'), handOverNow(a, 'web-d'), change(a)), handedOver, isForMain],
+      ]
+    }),
+    ['web-d', (a) => (a.addDispatcher('Web'), handOverNow(a, 'web-d'), a.addDispatcher('Web', 'api-d')), 'api-d'],
+    ['web', hide, 'web'],
+    ['old', hide, 'old'],
     ['main', settle, 'main'],
     ['main', (a) => a.settle('main'), null],
     ['worker', settle, 'worker'],
@@ -424,6 +506,21 @@ test('notes, the loss of a dispatcher and stalls stay in their part of the proje
   assert.deepEqual(a.textsOf('old-d'), ['+DEMO-2'])
 })
 
+test('the main chat becomes the one of a sub-project while a stall waits for it: it hears of the stall there', async (t) => {
+  const a = await AreaApp.open(t, [null])
+  a.t3.behave({ turn: { status: 'completed' } })
+  a.t3.agents.addRunning({ id: 'owner', parent: 'main', title: 'Owner' }, a.world.now())
+  a.wait('main')
+  await a.minutes(21)
+  assert.deepEqual([a.messages.map(({ news }) => news), a.got], [['stalls'], {}])
+  a.register(null, null)
+  a.register('Web', 'main')
+  a.wait('main', false)
+  await a.minutes(2)
+  assert.deepEqual(a.t3.messages('main').map((text) => text.split('"')[1]), ['Owner'])
+  assert.deepEqual(a.messages.map(({ state }) => state), ['sent'])
+})
+
 test('a handover in one part does not touch the other one', async (t) => {
   const a = await AreaApp.open(t)
   a.addDispatcher(null)
@@ -451,6 +548,23 @@ test('the offer of a dispatcher is for each chat that never had one', async (t) 
   await a.deliver()
   const hasOffer = (thread: string) => a.t3.messages(thread).map((text) => text.includes('the user wants that a dispatcher takes'))
   assert.deepEqual([hasOffer('main'), hasOffer('web')], [[false], [true]])
+})
+
+test('the look for messages of other parts uses the indexes of the open and of the failed ones', async (t) => {
+  const a = await AreaApp.open(t)
+  const { db } = a.app
+  const queries = new Set<string>()
+  const all = db.all.bind(db)
+  t.mock.method(db, 'all', (query: string, ...values: never[]) => {
+    queries.add(query)
+    return all(query, ...values)
+  })
+  a.create('Web')
+  await a.deliver()
+  const [query, ...others] = [...queries].filter((text) => /'failed'/.test(text) && /is_obsolete = 1 OR/.test(text))
+  assert.deepEqual(others, [])
+  const plan = db.all<{ detail: string }>(`EXPLAIN QUERY PLAN ${query}`).map(({ detail }) => detail).filter((detail) => /^(SCAN|SEARCH) m\b/.test(detail))
+  assert.deepEqual(plan.map((detail) => /INDEX (\w+)/.exec(detail)?.[1]).toSorted(), ['messages_failed', 'messages_open'])
 })
 
 test('the delivery of one ticket needs no scan of all messages', async (t) => {

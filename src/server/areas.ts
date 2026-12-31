@@ -133,24 +133,6 @@ export function areaOfCaller(app: App, projectId: string, threadId: string | nul
   return own?.projectId === projectId ? own : areaOf(app, projectId, null)
 }
 
-/**
- * The area whose chat or dispatcher the thread is or was, also a deleted one. The last registration as a chat counts
- * first.
- */
-export function areaOfFormer(app: App, threadId: string): (Area & { deleted: boolean }) | undefined {
-  const id =
-    app.db.get<AreaId>(
-      'SELECT chat_of AS projectId, chat_sub_project_id AS subProjectId FROM threads WHERE thread_id = ? AND chat_of IS NOT NULL',
-      threadId,
-    ) ??
-    app.db.get<AreaId>(
-      'SELECT project_id AS projectId, sub_project_id AS subProjectId FROM dispatchers WHERE thread_id = ?',
-      threadId,
-    )
-  const row = id && findArea(app, id.projectId, id.subProjectId)
-  return row && { ...toArea(row), deleted: row.deleted === 1 }
-}
-
 /** The only writer of the two columns. Returns false if nothing changed. */
 export function saveAreaThreads(app: App, area: AreaId, chat: string | null, dispatcher: string | null): boolean {
   const [table, id] = area.subProjectId === null ? ['projects', area.projectId] : ['sub_projects', area.subProjectId]

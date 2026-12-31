@@ -51,17 +51,20 @@ export function resetStart(app: App, ticketId: number): void {
   )
 }
 
-/** The ticket is back at a receiver that had it before, so all messages since its start count again. */
+/**
+ * The ticket is back at a receiver that had it before, so all sends since its start count again. A message has the number
+ * of its own sends only since the last retry of the user.
+ */
 export function followMessages(app: App, ticketId: number, since: string): void {
-  const { count, first } = app.db.get<{ count: number; first: number | null }>(
-    `SELECT COUNT(DISTINCT messages.id) AS count, MIN(messages.id) AS first
-     FROM message_items JOIN messages ON messages.id = message_id
-     WHERE ticket_id = ? AND ${IS_ANNOUNCEMENT} AND first_attempt_at IS NOT NULL AND attempt_at >= ?`,
+  const { sends, first } = app.db.get<{ sends: number; first: number | null }>(
+    `SELECT SUM(MAX(attempts, 1)) AS sends, MIN(id) AS first FROM messages
+     WHERE id IN (SELECT message_id FROM message_items WHERE ticket_id = ? AND ${IS_ANNOUNCEMENT})
+       AND first_attempt_at IS NOT NULL AND attempt_at >= ?`,
     ticketId,
     since,
   )!
   if (first === null) return
-  app.db.run('UPDATE starts SET sends = ?, last_message_id = ? WHERE ticket_id = ?', count, first - 1, ticketId)
+  app.db.run('UPDATE starts SET sends = ?, last_message_id = ? WHERE ticket_id = ?', sends, first - 1, ticketId)
 }
 
 /** The orchestrator that decided about the area of the ticket has it, so nobody needs a message. */

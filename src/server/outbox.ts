@@ -284,12 +284,21 @@ export function isArrivalUnknown(app: App, ticketId: number): boolean {
 
 type AnnouncedTicket = Pick<TicketRow, 'id' | 'status_changed_at'>
 
-/** The newest message that told, or perhaps told, that the ticket is in Todo since its last move, with its receiver. */
-function lastReceiver(app: App, ticket: AnnouncedTicket): { messageId: number; areaId: number | null } | undefined {
+const HAS_PERHAPS_ARRIVED = "state IN ('sending', 'sent', 'uncertain')"
+
+/**
+ * The newest message with an attempt that has the ticket as one in Todo since its last move, with its receiver. By
+ * default only one that told it, or perhaps told it.
+ */
+function lastReceiver(
+  app: App,
+  ticket: AnnouncedTicket,
+  states = HAS_PERHAPS_ARRIVED,
+): { messageId: number; areaId: number | null } | undefined {
   return app.db.get(
     `SELECT messages.id AS messageId, receiver_sub_project_id AS areaId
      FROM message_items JOIN messages ON messages.id = message_id
-     WHERE ticket_id = ? AND ${IS_ANNOUNCEMENT} AND state IN ('sending', 'sent', 'uncertain') AND attempt_at >= ?
+     WHERE ticket_id = ? AND ${IS_ANNOUNCEMENT} AND ${states} AND attempt_at >= ?
      ORDER BY messages.id DESC LIMIT 1`,
     ticket.id,
     ticket.status_changed_at,
@@ -443,6 +452,21 @@ export function addStall(app: App, area: AreaId, stall: Omit<StallRow, 'id' | 'm
     { ...stall, message_id: messageId, created_at: now() },
   )
   extendQuietTime(app, messageId)
+}
+
+/**
+ * The chat was registered for the area. A stall that still waits for it in another part of the project would wait for
+ * ever, and its row would hide the same stall here.
+ */
+export function cancelStallsElsewhere(app: App, { projectId, subProjectId }: AreaId, chatId: string): void {
+  const waiting = app.db.all<{ id: number }>(
+    `SELECT id FROM messages WHERE project_id = ? AND sub_project_id IS NOT ? AND news = 'stalls' AND state = 'pending'
+       AND first_attempt_at IS NULL AND id IN (SELECT message_id FROM agent_stalls WHERE chat_id = ?)`,
+    projectId,
+    subProjectId,
+    chatId,
+  )
+  for (const { id } of waiting) cancelStallMessage(app, id)
 }
 
 /** The newest message that has never been sent and has space for one more item. */
@@ -749,7 +773,11 @@ export function tellNewArea(app: App, actor: Actor, ticketId: number, before: nu
   tellReceiver(app, ticketId, hadChange)
 }
 
-/** The area got a chat. It hears of the free tickets that another area was told about. In the transaction of the caller. */
+/**
+ * The area got a chat. It hears of its free tickets in Todo, except of those whose last message went to this area. Another
+ * area can have got that message, or perhaps did, and a ticket that the main orchestrator put into Todo itself had
+ * none. In the transaction of the caller.
+ */
 export function tellArea(app: App, { projectId, subProjectId }: AreaId): void {
   const tickets = app.db.all<AnnouncedTicket>(
     `SELECT t.id, t.status_changed_at FROM tickets t LEFT JOIN tickets parent ON parent.id = t.parent_id
@@ -759,8 +787,8 @@ export function tellArea(app: App, { projectId, subProjectId }: AreaId): void {
     subProjectId,
   )
   for (const ticket of tickets) {
-    const last = lastReceiver(app, ticket)
-    if (last === undefined || last.areaId === subProjectId) continue
+    const last = lastReceiver(app, ticket, "state <> 'cancelled'")
+    if (last?.areaId === subProjectId) continue
     const { isChange } = takeWaitingItems(app, ticket.id)
     tellReceiver(app, ticket.id, dropAttempted(app, ticket.id) || isChange)
   }
@@ -853,13 +881,20 @@ function misplacedItems(app: App, message: MessageRow): ItemRow[] {
 
 /** The messages with an attempt that have such an item. The worker looks for their arrival, whatever they wait for. */
 function misplacedMessages(app: App): MessageRow[] {
-  const candidates = app.db.all<{ id: number }>(
-    `SELECT id FROM messages m WHERE state IN ('pending', 'failed') AND first_attempt_at IS NOT NULL AND EXISTS (
+  const isCandidate = `first_attempt_at IS NOT NULL AND EXISTS (
        SELECT 1 FROM message_items i JOIN tickets t ON t.id = i.ticket_id LEFT JOIN tickets parent ON parent.id = t.parent_id
        WHERE i.message_id = m.id
-         AND (i.is_obsolete = 1 OR COALESCE(t.sub_project_id, parent.sub_project_id) IS NOT m.sub_project_id))`,
+         AND (i.is_obsolete = 1 OR COALESCE(t.sub_project_id, parent.sub_project_id) IS NOT m.sub_project_id))`
+  // Each part has the exact condition of an index, so that the look does not read all old messages. An ORDER BY would
+  // make SQLite read the table in its own order.
+  const candidates = app.db.all<{ id: number }>(
+    `SELECT id FROM messages m WHERE state IN ('pending', 'sending') AND state <> 'sending' AND ${isCandidate}
+     UNION ALL SELECT id FROM messages m WHERE state = 'failed' AND ${isCandidate}`,
   )
-  return candidates.map(({ id }) => messageById(app, id)!).filter((message) => misplacedItems(app, message).length > 0)
+  return candidates
+    .sort((a, b) => a.id - b.id)
+    .map(({ id }) => messageById(app, id)!)
+    .filter((message) => misplacedItems(app, message).length > 0)
 }
 
 /**
@@ -994,7 +1029,9 @@ function errorOf(app: App, message: MessageRow, reason: DeliveryReason | null): 
 function chatProblem(app: App, message: MessageRow): string | null {
   const { chat_state: state, chat_name: name } = message
   if (message.to_ordered) {
-    return `The board is starting an orchestrator chat for ${name ?? projectLabel(app, message.area_project_id!)}.`
+    // The chat of the area that gets the message, so it can be the one of the main part.
+    const label = message.receiving_id === null ? projectLabel(app, message.area_project_id!) : message.area_name
+    return `The board is starting an orchestrator chat for ${label}.`
   }
   const chat = `The orchestrator chat${name === null ? '' : ` of ${name}`}`
   if (state === 'settled') return `${chat} is settled in T3 Code.`
@@ -1014,11 +1051,15 @@ function reasonOf(message: MessageRow): DeliveryReason | null {
   return message.waits_for_input ? 'thread_input' : null
 }
 
-/** The user would lose a comment, or the chat gets or got a message about a ticket that is gone. */
+/**
+ * The user would lose a comment, or the chat gets or got a message about a ticket that is gone. The board shows no
+ * uncertain message that another area got the ticket from, so nobody has to decide about that one.
+ */
 export function hasUndeliveredNews(app: App, ticketId: number): boolean {
   const item = app.db.get(
     `SELECT 1 FROM message_items JOIN messages ON messages.id = message_id
-     WHERE ticket_id = ? AND ${IS_LIVE} AND (comment_id IS NOT NULL OR state IN ('sending', 'uncertain'))`,
+     WHERE ticket_id = ? AND ${IS_LIVE} AND (comment_id IS NOT NULL OR state = 'sending'
+       OR (state = 'uncertain' AND is_obsolete = 0))`,
     ticketId,
   )
   return item !== undefined
@@ -1286,6 +1327,8 @@ function beginSend(
     const checked = messageById(app, id)
     if (!checked || holdIfGone(app, checked) || isHeldBack(checked, openMessages(app))) return null
     dropStaleItems(app, id, true)
+    // A ticket can have changed its area since the look for the arrival. A message without an attempt has no such item.
+    leaveMisplaced(app, id)
     if (waitsForOlder(app, checked)) return null
     dropKnownTickets(app, id)
     const message = messageById(app, id)

@@ -318,13 +318,13 @@ export interface NewTicket {
   standing?: { id: number; version: number }
 }
 
-/** Before the transaction of an agent, because the message can go to another chat if the user settled one a moment ago. */
-export function readChats(app: App, actor: Actor): void {
-  if (actor.type === 'agent' && hasSubProjects(app)) refreshChats(app)
+/** Before a transaction that reads the receiver of a ticket. The user can have settled or reopened a chat a moment ago. */
+export function readChats(app: App): void {
+  if (hasSubProjects(app)) refreshChats(app)
 }
 
 export function createTicket(app: App, actor: Actor, input: NewTicket): TicketDetail {
-  readChats(app, actor)
+  readChats(app)
   return app.db.tx(() => {
     const earlier = input.clientId && idOfClient(app, 'tickets', input.clientId)
     if (earlier) return ticketDetail(app, actor, earlier)
@@ -438,7 +438,7 @@ function checkParent(app: App, projectId: string, parentKey: string, ticket: Tic
 }
 
 export function editTicket(app: App, actor: Actor, key: string, changes: EditTicketBody): TicketDetail {
-  if (changes.parentKey !== undefined || changes.subProjectId !== undefined) readChats(app, actor)
+  if (changes.parentKey !== undefined || changes.subProjectId !== undefined) readChats(app)
   return app.db.tx(() => {
     const ticket = ticketByKey(app, key)
     const { title = ticket.title, description = ticket.description, parentKey } = changes
@@ -643,7 +643,7 @@ export interface Move {
 }
 
 export function moveTicket(app: App, actor: Actor, key: string, move: Move): TicketDetail {
-  if (move.status === 'todo') readChats(app, actor)
+  if (move.status === 'todo') readChats(app)
   return app.db.tx(() => {
     const ticket = ticketByKey(app, key)
     checkNotArchived(ticket)

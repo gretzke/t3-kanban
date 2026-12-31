@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import type { Actor } from '../src/server/app.ts'
+import { HUMAN, type Actor } from '../src/server/app.ts'
+import { deleteTicket } from '../src/server/tickets.ts'
 import { agentIn, AreaApp, chatOf, type Part } from './area-app.ts'
 import { MINUTE } from './schedule-app.ts'
 
@@ -192,6 +193,121 @@ table({
       a.retry(id)
     },
     got: { main: [`+${T}`] },
+  },
+  'an uncertain message that the user saw: the new receiver is told': {
+    async run(a) {
+      const id = await unclear(a, null)
+      a.resolve(id)
+      await a.deliver()
+      assert.equal(a.delivery(T)!.state, 'sent')
+    },
+    got: { web: [`+${T}`] },
+  },
+  'an uncertain message, there and back at once, and the user saw it': {
+    async run(a) {
+      const id = await unclear(a, null)
+      a.give(T, null)
+      await a.deliver()
+      a.resolve(id)
+      assert.equal(a.delivery(T)!.state, 'sent')
+    },
+    got: {},
+  },
+  'an uncertain message, told in Web, then the user saw it and gives the ticket back': {
+    async run(a) {
+      const id = await unclear(a, null)
+      await a.deliver()
+      a.resolve(id)
+      a.give(T, null)
+    },
+    got: { web: [`+${T}`], main: [`+${T}`] },
+  },
+})
+
+test('an uncertain message that nobody wants any more does not stop the delete of its ticket', async (t) => {
+  const a = await AreaApp.open(t)
+  await unclear(a, null)
+  await a.deliver()
+  deleteTicket(a.app, HUMAN, T, { subtickets: [], force: false })
+  await a.deliver()
+  assert.deepEqual(a.got, { web: [`+${T}`] })
+  a.create(null)
+  await a.startSend(true)
+  await a.finishSend(true)
+  assert.throws(() => deleteTicket(a.app, HUMAN, 'DEMO-2', { subtickets: [], force: false }), { code: 'conflict' })
+})
+
+/* The change comes while the worker looks at the thread before the next try. */
+
+const duringShow = (change: (a: AreaApp) => void): Case['run'] => async (a) => {
+  a.create(null)
+  a.comment(T, 'Hello')
+  await a.failSend()
+  a.pass()
+  await a.startShow()
+  change(a)
+  a.t3.behave({})
+}
+
+table({
+  'during the look at the thread before a retry: the new receiver gets all': {
+    run: duringShow((a) => a.give(T, 'Web')),
+    got: { web: [`+${T} ${T}:Hello`] },
+  },
+  'during the look at the thread before a retry, there and back': {
+    run: duringShow((a) => {
+      a.give(T, 'Web')
+      a.give(T, null)
+    }),
+    got: { main: [`${T}:Hello`, `+${T}`] },
+  },
+})
+
+/* The user reopened the chat of Web a moment ago, and the board did not look yet. */
+
+const reopened = (prepare: (a: AreaApp) => void, change: (a: AreaApp) => void): Case['run'] => async (a) => {
+  a.settle('web')
+  prepare(a)
+  await a.deliver()
+  a.settle('web', false)
+  change(a)
+}
+
+table({
+  'Web is open again, and the user gives it the ticket at once': {
+    run: reopened((a) => void a.create(null), (a) => a.give(T, 'Web')),
+    got: { main: [`+${T}`], web: [`+${T}`] },
+  },
+  'Web is open again, and the ticket gets a parent of Web at once': {
+    run: reopened(
+      (a) => {
+        a.create(null)
+        a.create('Web', { status: 'backlog' })
+      },
+      (a) => a.edit(T, { parentKey: 'DEMO-2' }),
+    ),
+    got: { main: [`+${T}`], web: [`+${T}`] },
+  },
+  'Web is open again, and the user restores a ticket at once that main had': {
+    async run(a) {
+      await reopened((a) => void a.create('Web'), () => {})(a)
+      a.settle('web')
+      await a.deliver()
+      a.archive(T)
+      a.settle('web', false)
+      a.restore(T)
+    },
+    got: { main: [`+${T} for Web`], web: [`+${T}`] },
+  },
+  'Web is open again, and the user puts the ticket into Todo again at once': {
+    run: reopened(
+      (a) => void a.create('Web'),
+      (a) => {
+        a.move(T, 'backlog')
+        a.move(T, 'todo')
+      },
+    ),
+    got: { main: [`+${T} for Web`], web: [`+${T}`] },
   },
 })
 
@@ -563,5 +679,23 @@ table({
       for (const minutes of [31, 121, 600]) await repeat(a, 'main', minutes)
     },
     got: { main: Array.from({ length: 5 }, () => `+${T}`) },
+  },
+  'three tries of one message to main, then there and back: two more sends': {
+    async run(a) {
+      a.create(null, { startAt: a.world.now(MINUTE) })
+      a.t3.behave({ send: { fail: 'before' } })
+      await a.run(MINUTE)
+      await a.run(MINUTE)
+      a.t3.behave({})
+      await a.run(HOUR_LATER)
+      assert.deepEqual([a.got, a.world.sends], [{ main: [`+${T}`] }, 3])
+      a.wait('web')
+      a.give(T, 'Web')
+      await a.deliver()
+      a.give(T, null)
+      a.wait('web', false)
+      for (const minutes of [2, 6, 31, 121, 600]) await repeat(a, 'main', minutes)
+    },
+    got: { main: Array.from({ length: 3 }, () => `+${T}`) },
   },
 })
