@@ -54,9 +54,6 @@
     margin-bottom: 8px;
   }
   .task-list h2 .task-others {
-    color: var(--text);
-    font-weight: inherit;
-    letter-spacing: inherit;
     justify-content: flex-start;
   }
   .task-list h2 .task-others svg:last-child {

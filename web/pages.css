@@ -263,22 +263,14 @@
   min-width: 0;
 }
 .gallery .frame {
-  --limit: 320px;
-  display: grid;
-  place-items: center;
+  position: relative;
   aspect-ratio: var(--ratio, 2);
   width: 100%;
   min-width: 44px;
-  max-height: var(--limit);
-  max-width: calc(var(--limit) * var(--ratio, 2));
-  margin: auto;
-  position: relative;
   min-height: 44px;
-}
-@media (min-width: 850px) {
-  .gallery .frame {
-    --limit: 360px;
-  }
+  max-height: 75svh;
+  background: var(--field);
+  border-radius: 12px;
 }
 .gallery .photo,
 .gallery video,
@@ -809,9 +801,6 @@ dialog .answer-body .gallery {
     font-size: 24px;
     margin: 6px 0 8px;
   }
-  .page .answer-body {
-    padding-top: 6px;
-  }
   .question-row {
     display: block;
   }
@@ -911,9 +900,6 @@ dialog .answer-body .gallery {
   }
   .question-page .answer-body:has(.answer-actions) .reply-form {
     max-height: max(100px, calc(var(--visible-height) - 306px));
-  }
-  .question-page .options {
-    margin-top: 6px;
   }
 }
 
@@ -1029,9 +1015,6 @@ dialog .answer-body .gallery {
   }
 }
 @media (min-width: 850px) {
-  .discussion {
-    min-width: 0;
-  }
   .discussion .conversation,
   .discussion .history {
     background: var(--paper);
@@ -1060,7 +1043,7 @@ dialog .answer-body .gallery {
   .question-browser,
   .streams {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     align-items: start;
     gap: clamp(24px, 4vw, 70px);
   }
@@ -1073,6 +1056,7 @@ dialog .answer-body .gallery {
     border-top: 1px solid var(--line);
   }
   .question-row[data-active='true'] {
+    color: var(--selected-muted);
     background: var(--selected);
     box-shadow: inset 4px 0 var(--accent);
   }
@@ -1129,31 +1113,22 @@ dialog .answer-body .gallery {
     text-wrap: pretty;
   }
   .decision-pane .markdown {
-    margin: 4px 0 12px;
+    margin: 0 0 8px;
   }
   .decision-pane .gallery {
-    margin: 12px 0 0;
-  }
-  .decision-pane .options {
-    margin-top: 6px;
-    grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
-  }
-  .decision-pane .options button {
-    display: grid;
-    grid-template-columns: 18px minmax(0, 1fr);
-    gap: 2px 8px;
+    margin: 8px 0 0;
   }
   .stream h2 {
     padding: 0 0 16px;
     font-size: 21px;
   }
   .stream .notice {
-    padding: 0 8px 0 16px;
     background: var(--paper);
   }
   .stream .notice:first-of-type {
     border-top: none;
-    border-radius: 16px 16px 0 0;
+    border-top-left-radius: 16px;
+    border-top-right-radius: 16px;
   }
   .stream .notice:last-child {
     border-bottom-left-radius: 16px;
@@ -1319,6 +1294,9 @@ dialog .answer-body .gallery {
     flex: none;
     padding: 0 6px;
     gap: 3px;
+  }
+  .page .answer-body {
+    padding-top: 6px;
   }
   .question-page .prompt > .line {
     flex-wrap: nowrap;
@@ -1505,8 +1483,16 @@ dialog .answer-body .gallery {
     font-size: 12px;
   }
 }
-.decision-pane .options:has(.long) {
-  grid-template-columns: 1fr;
+@media (min-width: 621px) {
+  :is(.decision-pane, .question-page) .options:not(:has(.long)) {
+    margin-top: 6px;
+    grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  }
+  :is(.decision-pane, .question-page) .options button {
+    display: grid;
+    grid-template-columns: 18px minmax(0, 1fr);
+    gap: 2px 8px;
+  }
 }
 @media (max-width: 620px) {
   .options button.long {
@@ -1895,6 +1881,7 @@ dialog .draft-list {
   border-radius: 12px;
 }
 .draft-list li:has([aria-current]) {
+  --muted: var(--selected-muted);
   background: var(--selected);
   position: relative;
 }

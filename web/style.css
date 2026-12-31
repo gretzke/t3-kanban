@@ -13,6 +13,7 @@
   --shadow: color-mix(in srgb, var(--ink) 10%, transparent);
   --shade: color-mix(in srgb, var(--ink) 24%, transparent);
   --edge: 0 0 0 1px color-mix(in srgb, var(--line) 65%, transparent);
+  --selected-muted: color-mix(in srgb, var(--muted) 72%, var(--text));
   --selected: color-mix(in srgb, var(--accent) 12%, var(--paper));
   --note-control: color-mix(in srgb, var(--yellow) 92%, var(--ink));
   --header-height: 60px;
@@ -147,7 +148,7 @@ h3 {
 }
 :is(.primary, .quick-send):is(:disabled, [aria-disabled='true']) {
   background: color-mix(in srgb, var(--text) 10%, var(--paper));
-  color: color-mix(in srgb, var(--muted) 72%, var(--text));
+  color: var(--selected-muted);
 }
 .grow {
   flex: 1;
@@ -519,6 +520,10 @@ dialog:focus {
   nav > a b {
     position: static;
     box-shadow: none;
+  }
+  nav > a[href='/n'][aria-current] b {
+    color: var(--on-primary);
+    background: var(--primary);
   }
   nav > a.primary {
     margin: 0 0 0 auto;

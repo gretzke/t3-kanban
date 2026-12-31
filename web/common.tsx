@@ -11,6 +11,7 @@ import {
 import { chatProject, act, board, ticket, back, moving, move, projects, ticketsByKey } from './state.ts'
 import { deliveryIssue, firstWithoutChat } from './logic.ts'
 import { Icon, Mark, hasIcon } from './icons.tsx'
+import { formatDate } from './schedule.ts'
 import { api } from './api.ts'
 import { isWebLink, outsideLink } from './links.ts'
 
@@ -392,17 +393,12 @@ export function Time({ date }: { date: string }) {
   const time = new Date(date)
   const today = time.toDateString() === new Date().toDateString()
   return (
-    <time dateTime={date} title={time.toLocaleString()}>
-      {time.toLocaleString('en', {
-        ...(today ? {} : { day: 'numeric', month: 'short' }),
-        hour: '2-digit',
-        minute: '2-digit',
-        hourCycle: 'h23',
-      })}
+    <time dateTime={date} title={formatDate(time, 'exact')}>
+      {formatDate(time, today ? 'time' : 'short')}
     </time>
   )
 }
 
 export function dateLabel(iso: string) {
-  return new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
+  return formatDate(new Date(iso), 'date')
 }
