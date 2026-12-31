@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
 import type { Question, StandingDetail } from '../src/shared/types.ts'
 import { Board, settle, waitFor } from './harness.ts'
@@ -17,7 +18,7 @@ async function boardWithTask(t: TestContext, fields: object = {}) {
   const body = { name: 'Watch the shop', instructions: 'Do it.', check, workerCommand: worker.command, ...fields }
   await board.agent('agent-1', 'POST', '/agent/standing', body)
   const task = () => board.web<StandingDetail>('GET', '/api/standing/S-1')
-  const start = () => board.web('POST', '/api/standing/S-1/start', { version: 1 })
+  const start = () => board.web('POST', '/api/standing/S-1/start', { version: 1, showsEnd: true })
   const outcome = (count: number, value: string) =>
     waitFor(`run ${count} with ${value}`, async () => (await task()).runs.toReversed()[count - 1]?.outcome === value)
   return { board, worker, task, start, outcome }
@@ -82,6 +83,62 @@ test('SIGKILL of the server between a result and its save, and after it', async 
   await board.start()
   await settle()
   assert.deepEqual([await tickets(), worker.calls.length], [1, 2])
+})
+
+/** While the server is off. Its clock is the real one, so the end moves and not the time. */
+function endIn(board: Board, ms: number): void {
+  const database = new DatabaseSync(join(board.home, 'kanban.db'))
+  database.prepare('UPDATE standing_tasks SET ends_at = ?').run(new Date(Date.now() + ms).toISOString())
+  database.close()
+}
+
+const end = { kind: 'after', minutes: 60 }
+
+test('the end passes after a SIGKILL of the server', async (t) => {
+  const { board, worker, task, start } = await boardWithTask(t, { end })
+  await start()
+  await waitFor('the check', async () => (await task()).lastCheckAt !== null)
+  await board.kill()
+  endIn(board, 0)
+  await board.start()
+  await waitFor('the end', async () => (await task()).endedByTime)
+  assert.deepEqual([worker.checks, worker.calls.length, (await task()).runs], [1, 0, []])
+})
+
+test('the end passes after a SIGKILL of the server during a worker', async (t) => {
+  const { board, worker, task, start } = await boardWithTask(t, { end })
+  worker.news('v1')
+  worker.answer({ delayMs: 60_000 })
+  await start()
+  await waitFor('the worker', () => worker.calls[0])
+  await board.kill()
+  endIn(board, 0)
+  worker.answer({ result: DONE })
+  await board.start()
+  await waitFor('the end', async () => (await task()).endedByTime)
+  assert.deepEqual((await task()).runs.toReversed().map(({ outcome }) => outcome), ['stopped', 'done'])
+  assert.equal(worker.checks, 1)
+  assert.ok(dataOf(worker.calls[1]!).endsWith('v1') && worker.calls[1]!.input.includes('- This is the last run of the task.'))
+})
+
+test('SIGKILL of the server during the last worker after the end', async (t) => {
+  const { board, worker, task, start } = await boardWithTask(t, { end })
+  worker.news('v1')
+  worker.answer({ delayMs: 60_000 })
+  await start()
+  await waitFor('the worker', () => worker.calls[0])
+  await board.kill()
+  endIn(board, 0)
+  await board.start()
+  await waitFor('the last worker', () => worker.calls[1])
+  assert.equal((await task()).isEnding, true)
+  await board.kill()
+  worker.answer({ result: DONE })
+  await board.start()
+  await waitFor('the end', async () => (await task()).endedByTime)
+  assert.deepEqual((await task()).runs.toReversed().map(({ outcome }) => outcome), ['stopped', 'stopped', 'done'])
+  await settle()
+  assert.deepEqual([worker.checks, worker.calls.length, dataOf(worker.calls[2]!).endsWith('v1')], [1, 3, true])
 })
 
 test('a child of a check that ended while the server was dead', async (t) => {
