@@ -1,3 +1,4 @@
+import type { SubProjectRef } from '../shared/types.ts'
 import type { App } from './app.ts'
 import { badRequest, notFound } from './errors.ts'
 
@@ -125,6 +126,17 @@ export function areaOfDispatcher(app: App, threadId: string): Area | undefined {
     threadId,
   )
   return id && areaOf(app, id.projectId, id.subProjectId)
+}
+
+/** The sub-project of the project whose chat or dispatcher the thread is or was. */
+export function subProjectOfThread(app: App, projectId: string, threadId: string): SubProjectRef | null {
+  const row = app.db.get<SubProjectRef>(
+    `SELECT id, name FROM sub_projects WHERE deleted_at IS NULL AND project_id = :project
+       AND id IN (SELECT chat_sub_project_id FROM threads WHERE thread_id = :thread
+         UNION ALL SELECT sub_project_id FROM dispatchers WHERE thread_id = :thread)`,
+    { project: projectId, thread: threadId },
+  )
+  return row ?? null
 }
 
 /** The area that an agent means if it names none: its own one as the chat or a dispatcher, else the main part. */

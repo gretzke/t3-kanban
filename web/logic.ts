@@ -7,6 +7,7 @@ import {
   type SubProject,
   type OrchestratorState,
   type Question,
+  type ThreadRef,
   type TicketSummary,
   type Delivery,
   type PushState,
@@ -125,6 +126,17 @@ export function chatStatus(area: OrchestratorState) {
   if (area.inactiveOrchestrator?.reason === 'settled') return 'Chat settled'
   if (area.inactiveOrchestrator?.reason === 'gone') return 'Chat archived or deleted'
   return ''
+}
+
+function registeredChat(area?: OrchestratorState): ThreadRef | null {
+  if (area?.orchestrator) return area.orchestrator
+  return area?.inactiveOrchestrator?.reason === 'settled' ? area.inactiveOrchestrator : null
+}
+
+/** The chat for the user to talk about the ticket or the question. The thread that claimed or asked only counts without one. */
+export function linkedChat(item: TicketSummary | Question, projects: Project[]): ThreadRef | null {
+  const project = projects.find((p) => p.id === item.projectId)
+  return registeredChat(partOf(project, item.subProject?.id)) ?? registeredChat(project) ?? item.thread
 }
 
 /** A pending message can be waiting for either this chat or the main one. */

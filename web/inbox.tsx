@@ -45,7 +45,7 @@ import { deliveryIssue, openQuestions, ticketQueue } from './logic.ts'
 import { enter } from './motion.ts'
 import { moveFocus, touchOnly } from './device.ts'
 import { Markdown } from './markdown.ts'
-import { TicketName, Project, DeliveryState, Time, Thread, PageHeader, Sheet, Switch, StandingLink } from './common.tsx'
+import { TicketName, Project, DeliveryState, Time, ChatLink, PageHeader, Sheet, Switch, StandingLink } from './common.tsx'
 
 function Status({ item: q }: { item: Question }) {
   if (deliveryIssue(q.delivery)) return <span class="failed">Delivery issue</span>
@@ -404,7 +404,7 @@ export function QuestionPage({ item: q }: { item: QuestionView }) {
   return (
     <article class="page question-page">
       <PageHeader title={q.key} to="/q">
-        <Thread url={q.thread?.link} title={q.thread?.title} />
+        <ChatLink item={q} />
         {!(q.notice && q.status === 'open') && (
           <button aria-label="Delete question" onClick={() => removeQuestion(q.key)}>
             <Icon name="trash" />
@@ -475,9 +475,9 @@ function Answer({ item: q, flow }: { item: QuestionView; flow: AnswerFlow }) {
                     <TicketName id={q.ticketKey} />
                   </a>
                 )}
-                {page && <Thread compact url={q.thread?.link} title={q.thread?.title} />}
+                {page && <ChatLink compact item={q} />}
                 <span class="grow" />
-                {pane ? <Thread url={q.thread?.link} title={q.thread?.title} /> : !closed && <Status item={q} />}
+                {pane ? <ChatLink item={q} /> : !closed && <Status item={q} />}
               </div>
               {q.standing && <StandingLink task={q.standing} />}
               <h1 ref={heading} id={id + '-question'} tabIndex={-1}>
