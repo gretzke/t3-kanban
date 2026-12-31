@@ -63,7 +63,7 @@ Check: `kanban orchestrator` prints the chat.
 
 - The address on the Mac: http://127.0.0.1:4170
 - The address on the phone: `publicUrl` from `~/.kanban/config.json`
-- Push on an iPhone: open the address in Safari, tap Share, tap "Add to Home Screen" and keep "Open as Web App" on. Open T3 Kanban from the home screen. Open the notifications, turn on "Push", allow it, and tap "Send test".
+- Push on an iPhone: open the address in Safari, tap Share, tap "Add to Home Screen" and keep "Open as Web App" on. Open T3 Kanban from the home screen. Open the notifications. Turn on "Push" and allow it.
 
 ## Update
 

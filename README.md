@@ -78,7 +78,6 @@ An iPhone or iPad needs iOS 16.4 or newer and the web app on the home screen:
 2. Tap Share, then "Add to Home Screen". Keep "Open as Web App" on.
 3. Open T3 Kanban from the home screen.
 4. Open the notifications screen, turn on "Push" and allow notifications.
-5. Tap "Send test".
 
 From iOS 18.4, a tap opens the correct page. An older version can open the start page. If you remove the icon from the home screen, push is off for that device.
 

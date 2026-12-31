@@ -573,7 +573,6 @@ function Answer({ item: q, flow }: { item: QuestionView; flow: AnswerFlow }) {
 }
 
 function Push() {
-  const [testing, setTesting] = useState(false)
   const { available, subscriptions = [] } = push.value ?? {}
   const own = subscriptions.find((device) => device.endpointHash === ownHash.value)
   const others = subscriptions.filter((device) => device !== own)
@@ -594,19 +593,6 @@ function Push() {
           <Icon name="bell" size={18} />
           <strong>Push</strong>
           <span class="grow" />
-          {own && (
-            <button
-              class="action"
-              disabled={busy.value || testing}
-              onClick={async () => {
-                setTesting(true)
-                await act(() => api.testPush(own.endpointHash))
-                setTesting(false)
-              }}
-            >
-              {testing ? 'Sending…' : 'Send test'}
-            </button>
-          )}
           {blocked.value && !own ? (
             <span class="blocked">Blocked in the system settings</span>
           ) : (
@@ -614,7 +600,7 @@ function Push() {
               inline
               label="Push"
               checked={!!own}
-              disabled={busy.value || testing}
+              disabled={busy.value}
               onChange={() => void (own ? turnOff(own.endpointHash) : turnOn())}
             />
           )}

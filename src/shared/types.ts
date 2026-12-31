@@ -496,7 +496,6 @@ export type ErrorCode =
   | 'conflict'
   | 'too_large'
   | 'unavailable'
-  | 'bad_gateway'
   | 'internal'
 
 export interface ApiError {

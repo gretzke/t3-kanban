@@ -43,7 +43,6 @@ const STATUS_OF: Record<ErrorCode, number> = {
   conflict: 409,
   too_large: 413,
   unavailable: 503,
-  bad_gateway: 502,
   internal: 500,
 }
 

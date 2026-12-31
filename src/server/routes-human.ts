@@ -198,10 +198,6 @@ export function humanRoutes(app: App, events: Events, push: Push): Route[] {
       push.unsubscribe(HUMAN, hashParam(call))
       return noContent()
     }),
-    route('POST', '/api/push/subscriptions/:hash/test', async (call) => {
-      await push.sendTest(HUMAN, hashParam(call))
-      return noContent()
-    }),
 
     route('POST', '/api/deliveries/:id/retry', (call) => ok(retryDelivery(app, HUMAN, numberParam(call)))),
     route('POST', '/api/deliveries/:id/resolve', (call) => ok(resolveDelivery(app, HUMAN, numberParam(call)))),
