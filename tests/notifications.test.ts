@@ -432,7 +432,7 @@ for (const isRead of [false, true]) {
   test(`the update hides the ${isRead ? 'read' : 'unread'} notifications whose reason is over`, async (t) => {
     const home = temporaryFolder(t)
     writeFileSync(join(home, 'push-key.json'), JSON.stringify(newKeyPair()))
-    const old = await openDatabase(home, MIGRATIONS.slice(0, 9))
+    const old = await openDatabase(home, MIGRATIONS.slice(0, 10))
     insertReasons(old)
     const { p256dh, auth } = receiver()
     old.run(

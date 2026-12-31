@@ -113,7 +113,7 @@ test('the migration keeps all rows, makes a backup and leaves a clean database',
   assert.notEqual(notification!.deleted_at, null)
   before.notifications = before.notifications!.map((row) => ({ ...(row as object), deleted_at: notification!.deleted_at }))
   before.message_items = before.message_items!.map((row) => ({ ...(row as object), is_change: 0 }))
-  before.messages = before.messages!.map((row, index) => ({ ...(row as object), news: index === 0 ? 'tickets' : null, body: null }))
+  before.messages = before.messages!.map((row, index) => ({ ...(row as object), news: index === 0 ? 'tickets' : null, body: null, from_dispatcher: 0 }))
   before.projects = before.projects!.map((row) => ({ ...(row as object), dispatcher_thread_id: null }))
   Object.assign(before, { starts: [], chat_starts: [], agent_stalls: [], dispatchers: [], drafts: [], draft_media: [] })
   Object.assign(before, { standing_tasks: [], standing_versions: [], standing_runs: [], standing_news: [] })

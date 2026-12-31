@@ -56,6 +56,10 @@ export class FakeAgents {
     )
   }
 
+  has(threadId: string): boolean {
+    return this.#get(`SELECT 1 FROM ${PREFIX}threads WHERE thread_id = ?`, threadId) !== undefined
+  }
+
   /** An agent with one run that started, and its last activity. */
   addRunning(agent: NewFakeAgent, activeAt: string): string {
     this.add(agent)

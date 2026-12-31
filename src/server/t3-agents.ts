@@ -345,7 +345,7 @@ export function toRun(found: unknown): Run | null {
   }
 }
 
-function contextOf(turn: Row): T3Agent['context'] {
+export function contextOf(turn: Row): T3Agent['context'] {
   const usedTokens = optionalNumber(turn, 'used')
   const maxTokens = optionalNumber(turn, 'max')
   if (usedTokens === null || !maxTokens) return null
@@ -353,7 +353,7 @@ function contextOf(turn: Row): T3Agent['context'] {
 }
 
 /** Some providers never have the list. */
-function hasTasks(row: Row): boolean {
+export function hasTasks(row: Row): boolean {
   if (row.tasks_type === null) return false
   if (row.tasks_type !== 'array') return wrong('pendingBackgroundTasks')
   return (row.tasks as number) > 0

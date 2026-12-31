@@ -11,14 +11,45 @@ export function newReference(): string {
   return `kb-${randomBytes(6).toString('hex')}`
 }
 
-/** The orchestrator chat of a project, or the dispatcher that gets the messages in its place. */
-export type Receiver = 'chat' | 'dispatcher'
+/**
+ * What a message says at its end to the orchestrator chat of a project, or to the dispatcher that gets the messages in
+ * its place.
+ */
+export type End =
+  /** With an offer the board asks the chat to set up a dispatcher. */
+  | { receiver: 'chat'; offer: boolean }
+  /** The tokens of its context if it has to hand over. */
+  | { receiver: 'dispatcher'; fullAt: number | null }
 
+const TO_CHAT: End = { receiver: 'chat', offer: false }
 const SHORT_END = 'End the turn with one short sentence.'
-/** Long chats can have an old copy of the skills, so each message says it. */
-const LAST_LINES: Record<Receiver, string> = {
-  chat: 'Do the work and update the board. Then end the turn with one short sentence. The board shows the rest.',
-  dispatcher: 'Do the work and update the board. Then end the turn with one short sentence. The user does not read it.',
+const OFFER =
+  'Handle this message as usual. Also, the user wants that a dispatcher takes the messages of the board from now on, ' +
+  'so that this chat is only for talks with the user. If you have not started one yet, set it up in this turn, as the ' +
+  'section "Dispatcher" of the skill `orchestrator` says.'
+
+/** The last lines before the reference. Long chats can have an old copy of the skills, so each message says it. */
+function endLines(cmd: string, end: End): string {
+  if (end.receiver === 'chat') {
+    const line = 'Do the work and update the board. Then end the turn with one short sentence. The board shows the rest.'
+    return end.offer ? `\n${OFFER}\n\n${line}` : line
+  }
+  if (end.fullAt === null) {
+    return 'Do the work and update the board. Then end the turn with one short sentence. The user does not read it.'
+  }
+  return (
+    `Your context has ${Math.round(end.fullAt / 1000)}k tokens, so a fresh dispatcher takes over. Record this message on ` +
+    'the board: write what is still open into its ticket, and move a closed ticket with open work back to Todo. Start no ' +
+    'new agent, except for an urgent ticket. When none of your agents works, write the state of all open work into the ' +
+    `tickets and run \`${cmd} dispatcher hand-over\`. It tells you how to end the turn.`
+  )
+}
+
+/** What the dispatcher reads after its handover. The buffer above it knows the word. */
+export function handOverText(cmd: string): string {
+  return `The board keeps all messages for the next dispatcher. Now end your turn with exactly this text: REPLACE
+
+If something wakes you after that, do no work. Pass it on with \`${cmd} dispatcher send "<text>"\` and end the turn with one short sentence, not with REPLACE.`
 }
 
 export interface BoardNews {
@@ -46,7 +77,7 @@ export function boardMessage(
   projectLabel: string,
   { urgent, tickets, comments }: BoardNews,
   ref: string,
-  receiver: Receiver = 'chat',
+  end: End = TO_CHAT,
 ): string {
   const urgentKeys = [...urgent, ...tickets.filter(({ priority }) => priority === 'urgent')].map(({ key }) => key)
   const parts = urgentKeys.length > 0 ? [urgentLine(urgentKeys)] : []
@@ -73,7 +104,7 @@ export function boardMessage(
     )
   }
   parts.push(
-    `Read a ticket with \`${cmd} show <KEY>\`. The kanban board sent this message for the user.\n${LAST_LINES[receiver]}\nReference: ${ref}`,
+    `Read a ticket with \`${cmd} show <KEY>\`. The kanban board sent this message for the user.\n${endLines(cmd, end)}\nReference: ${ref}`,
   )
   return parts.join('\n\n')
 }
@@ -111,12 +142,13 @@ function startNote({ at, messageNumber }: TicketStart): string {
   return `start time ${localTime(new Date(at))}${repeated}`
 }
 
-/** Stalls never share a message with tickets or comments. The dispatcher can get one about itself. */
+/** Stalls never share a message with tickets or comments. The dispatcher with the given id can get one about itself. */
 export function stallMessage(
   cmd: string,
   stalls: StallRow[],
   time: number,
   ref: string,
+  end: End = TO_CHAT,
   dispatcherId: string | null = null,
 ): string {
   return `Agents without activity:
@@ -125,7 +157,7 @@ ${stalls.map((stall) => (stall.thread_id === dispatcherId ? ownLine(stall, time)
 Look at each one with \`${cmd} agents\` and read its thread. If it hangs, cancel it and start it again, or tell the agent that started it. If it lost its background task, send it a message to continue. If it works or has finished, do nothing. The board sends one message for each stall.
 
 The kanban board sent this message. The user did not write it.
-${LAST_LINES[dispatcherId === null ? 'chat' : 'dispatcher']}
+${endLines(cmd, end)}
 Reference: ${ref}`
 }
 
@@ -147,13 +179,24 @@ function minutesSince(since: string, time: number): string {
   return `${Math.floor((time - Date.parse(since)) / 60_000)} min`
 }
 
-/** A note of the orchestrator chat to its dispatcher. */
-export function noteMessage(projectLabel: string, body: string, ref: string): string {
-  return `Message from the orchestrator chat of ${projectLabel}, for you as the dispatcher. The chat talks with the user.
+/** A note of the orchestrator chat to its dispatcher, or of one that handed over to the present one or to the chat. */
+export function noteMessage(
+  cmd: string,
+  projectLabel: string,
+  note: { body: string; fromDispatcher: boolean },
+  ref: string,
+  end: End,
+): string {
+  const ofDispatcher =
+    end.receiver === 'chat'
+      ? `Message from an earlier dispatcher of ${projectLabel}, which handed over.`
+      : 'Message from the dispatcher before you, which handed over.'
+  const ofChat = `Message from the orchestrator chat of ${projectLabel}, for you as the dispatcher. The chat talks with the user.`
+  return `${note.fromDispatcher ? ofDispatcher : ofChat}
 
-${body}
+${note.body}
 
-${LAST_LINES.dispatcher}
+${endLines(cmd, end)}
 Reference: ${ref}`
 }
 
@@ -171,9 +214,12 @@ export function lossMessage(
     gone: 'is archived or deleted.',
     failed: `failed, and nothing started for ${minutes}.`,
     stalled: `shows no activity for ${minutes}.`,
+    handed_over: `handed over ${minutes} ago, but no new one started.`,
   }
+  const startNew = 'Start a new dispatcher now, as the skill `orchestrator` says.'
   const steps = {
-    gone: `Start a new dispatcher now, as the skill \`orchestrator\` says. It registers with \`${cmd} dispatcher register --replace\`.`,
+    gone: startNew,
+    handed_over: startNew,
     failed: `Run ${wake} once. If the dispatcher fails again, start a new one as the skill \`orchestrator\` says.`,
     stalled: `Read the end of its thread. If it works, do nothing. If it hangs, stop its turn and run ${wake}.`,
   }
@@ -200,14 +246,14 @@ ${SHORT_END}
 Reference: ${ref}`
 }
 
-/** The asker is not null if the answer goes to another thread. The receiver is null for all other agents. */
+/** The asker is not null if the answer goes to another thread. The end is null for all other agents. */
 export function answerMessage(
   cmd: string,
   key: string,
   question: string,
   answer: { text: string; ownWords: boolean },
-  asker: Receiver | null,
-  receiver: Receiver | null,
+  asker: End['receiver'] | null,
+  end: End | null,
   ref: string,
 ): string {
   const askers = { chat: 'The orchestrator chat', dispatcher: 'An earlier dispatcher' }
@@ -217,7 +263,7 @@ export function answerMessage(
 Question: ${question}
 ${label}: ${answer.text}
 
-This is the user's answer, sent by the kanban board. \`${cmd} question show ${key}\` shows the same answer.${receiver === null ? '' : `\n${LAST_LINES[receiver]}`}
+This is the user's answer, sent by the kanban board. \`${cmd} question show ${key}\` shows the same answer.${end === null ? '' : `\n${endLines(cmd, end)}`}
 Reference: ${ref}`
 }
 

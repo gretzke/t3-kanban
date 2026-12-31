@@ -59,7 +59,7 @@ test('only an agent below a buffer below the chat can register', async (t) => {
   assert.equal((await readDispatcher(board, CHAT)).isThisThread, false)
 })
 
-test('a second dispatcher needs replace, also if the first is lost, and gets the last 10 notes', async (t) => {
+test('a second dispatcher needs replace, except if the first is lost, and gets the last 10 notes', async (t) => {
   const board = await dispatcherBoard(t)
   assert.equal((await registerRaw(board, DISPATCHER)).status, 200)
   for (let number = 1; number <= 11; number++) await note(board, `Note ${number}`)
@@ -73,9 +73,9 @@ test('a second dispatcher needs replace, also if the first is lost, and gets the
   board.t3.endThread(DISPATCHER, 'archived_at')
   await note(board, 'Note 12')
   await waitFor('a loss', async () => (await readDispatcher(board)).project.dispatcher!.lost)
-  assert.deepEqual(refusal(await registerRaw(board, 'second')), refused)
 
-  const response = await registerRaw(board, 'second', { replace: true })
+  const response = await registerRaw(board, 'second')
+  assert.equal(response.status, 200)
   const { project, messages } = JSON.parse(response.body.toString())
   assert.equal(project.dispatcher.id, 'second')
   assert.equal(project.dispatcher.lost, null)

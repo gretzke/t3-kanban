@@ -22,7 +22,7 @@ interface LossCase {
 const CASES: Record<'gone' | 'failed' | 'stalled', LossCase> = {
   gone: {
     first: 'The dispatcher of Demo is archived or deleted.',
-    step: 'Start a new dispatcher now, as the skill `orchestrator` says. It registers with `kanban dispatcher register --replace`.',
+    step: 'Start a new dispatcher now, as the skill `orchestrator` says.',
     begin: (app) => app.archive(),
     end: (app) => app.archive(DISPATCHER, false),
     minutes: [1, 9],

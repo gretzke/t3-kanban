@@ -3,9 +3,9 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
 import { loadConfig } from '../src/server/config.ts'
-import { hasRecovered, lossOf, type DispatcherRow } from '../src/server/losses.ts'
+import { hasRecovered, isShown, keepsAll, lossOf, nextLoss, type DispatcherRow } from '../src/server/losses.ts'
 import type { Stall } from '../src/server/stalls.ts'
-import { T3Db, THREAD_QUERIES, type LastTurn } from '../src/server/t3-db.ts'
+import { PROVIDER_QUERIES, T3Db, THREAD_QUERIES, type LastTurn } from '../src/server/t3-db.ts'
 import { minutesAgo } from './fake-agents.ts'
 import { CHAT, createFakeT3, DEMO, temporaryFolder } from './harness.ts'
 
@@ -78,6 +78,18 @@ test('hasRecovered: each rule', () => {
   }
 })
 
+test('a handover never changes to another loss, and the board shows it only with a message to the chat', (t) => {
+  const { timing } = loadConfig(temporaryFolder(t)).config
+  const row: DispatcherRow = {
+    thread_id: 'dispatcher', project_id: DEMO, buffers_json: '[]', lost_reason: 'handed_over', lost_since: at(20), lost_run_id: null, alert_id: 1,
+  }
+  for (const turn of [turnWith('running'), turnWith('completed', {}, at(1)), turnWith('failed', {}, at(15)), turnWith('completed', { goneAt: at(5) })]) {
+    assert.equal(nextLoss(row, turn, { kind: 'quiet', since: at(25) }, NOW, 0, timing), null)
+  }
+  assert.deepEqual((['gone', 'handed_over', 'failed', 'stalled', null] as const).map(keepsAll), [true, true, false, false, false])
+  assert.deepEqual([isShown('handed_over', null), isShown('handed_over', 1), isShown('gone', null), isShown(null, null)], [false, true, true, false])
+})
+
 function openThreads(t: TestContext) {
   const { t3 } = createFakeT3(join(temporaryFolder(t), 'fake-t3'), [{ id: DEMO, title: 'Demo', root: '/tmp/demo' }])
   for (const id of [CHAT, 'other']) t3.addThread({ id, projectId: DEMO, title: id })
@@ -105,6 +117,31 @@ test('lastTurn: the active run wins over a later one that failed', (t) => {
   assert.equal(db.lastTurn('agent')!.isStopped, true)
   t3.endThread('agent', 'deleted_at')
   assert.notEqual(db.lastTurn('agent')!.goneAt, null)
+})
+
+test('the context and the open work of one thread', (t) => {
+  const { agents, db } = openThreads(t)
+  agents.add({ id: 'agent', parent: CHAT })
+  assert.equal(db.contextOfThread('agent'), null)
+  assert.equal(db.contextOfThread('unknown'), null)
+  const idle = { hasBackgroundTask: false, hasQueuedRun: false }
+  assert.equal(db.openWorkOf('unknown'), null)
+  assert.deepEqual(db.openWorkOf('agent'), idle)
+  agents.addTurn('agent', { usedTokens: 120_000, maxTokens: 1_000_000 })
+  agents.addTurn('agent', { usedTokens: 40_000, maxTokens: 200_000 })
+  assert.deepEqual(db.contextOfThread('agent'), { usedTokens: 40_000, maxTokens: 200_000, compactAt: null })
+  agents.addTurn('agent', null)
+  assert.equal(db.contextOfThread('agent'), null)
+
+  agents.setTasks('agent', ['build'], at(3))
+  assert.deepEqual(db.openWorkOf('agent'), { ...idle, hasBackgroundTask: true })
+  agents.setTasks('agent', undefined, at(2))
+  agents.addRun('agent', { status: 'running' })
+  assert.deepEqual(db.openWorkOf('agent'), idle)
+  agents.addRun('agent', { status: 'queued' })
+  assert.deepEqual(db.openWorkOf('agent'), { ...idle, hasQueuedRun: true })
+  const away = new T3Db('/tmp/no-such-folder/t3.sqlite', () => {})
+  assert.deepEqual([away.contextOfThread('agent'), away.openWorkOf('agent')], [null, null])
 })
 
 test('threadsAbove: only a way of subagents to the chat counts', (t) => {
@@ -152,7 +189,7 @@ test('no query about one thread reads a whole table', (t) => {
   const { t3 } = openThreads(t)
   const database = new DatabaseSync(t3.t3Database, { readOnly: true })
   t.after(() => database.close())
-  for (const [name, query] of Object.entries(THREAD_QUERIES)) {
+  for (const [name, query] of Object.entries({ ...THREAD_QUERIES, ...PROVIDER_QUERIES })) {
     const plan = database.prepare(`EXPLAIN QUERY PLAN ${query}`).all() as { detail: string }[]
     const details = plan.map(({ detail }) => detail).join('\n')
     assert.match(details, /SEARCH orchestration_/, name)

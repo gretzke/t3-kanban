@@ -367,23 +367,26 @@ export function DeliveryState({ item, projectId }: { item?: Delivery | null; pro
     <div class="delivery error">
       {issue}
       {item.error && <p>{item.error}</p>}
-      <div class="actions">
-        {missing && projectId ? (
-          <button onClick={() => (chatProject.value = projectId)}>Choose chat</button>
-        ) : (
-          <>
-            <button
-              onClick={() => {
-                if (!unclear || confirm('The message may arrive twice. Send it again?'))
-                  void act(() => api.delivery(item.id, 'retry'))
-              }}
-            >
-              {unclear ? 'Send again' : 'Retry'}
-            </button>
-            {unclear && <button onClick={() => void act(() => api.delivery(item.id, 'resolve'))}>Mark as sent</button>}
-          </>
-        )}
-      </div>
+      {/* Without a receiver a retry is not possible. */}
+      {(!missing || projectId) && (
+        <div class="actions">
+          {missing ? (
+            <button onClick={() => (chatProject.value = projectId!)}>Choose chat</button>
+          ) : (
+            <>
+              <button
+                onClick={() => {
+                  if (!unclear || confirm('The message may arrive twice. Send it again?'))
+                    void act(() => api.delivery(item.id, 'retry'))
+                }}
+              >
+                {unclear ? 'Send again' : 'Retry'}
+              </button>
+              {unclear && <button onClick={() => void act(() => api.delivery(item.id, 'resolve'))}>Mark as sent</button>}
+            </>
+          )}
+        </div>
+      )}
     </div>
   )
 }

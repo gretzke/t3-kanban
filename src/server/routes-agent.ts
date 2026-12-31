@@ -4,7 +4,7 @@ import { listAgents } from './agents.ts'
 import type { Actor, App } from './app.ts'
 import { archiveTicket, restoreTicket } from './archive.ts'
 import { addCommits, commitsField } from './commits.ts'
-import { dispatcherInfo, registerDispatcher, removeDispatcher, sendNote } from './dispatcher.ts'
+import { dispatcherInfo, handOver, registerDispatcher, removeDispatcher, sendNote } from './dispatcher.ts'
 import { addDoc, deleteDoc, docsOfProject, docsOfTicket, getDoc, updateDoc } from './docs.ts'
 import { badRequest, messageOf } from './errors.ts'
 import { created, noContent, ok, route, type Route } from './http.ts'
@@ -75,8 +75,9 @@ const MAX_HITS = 100
  * There are three exceptions. A start time: the server sends the ticket to the orchestrator chat when it is due.
  * A standing task: its worker can make a ticket that goes to that chat, but only for a version that the user
  * approved on the board. A route that starts a standing task or approves a version must never be added here.
- * A dispatcher: the orchestrator chat can send a message to its own one. The thread id comes from the caller, so each
- * process of the user on this Mac can set it, as for the registration of the chat.
+ * A dispatcher: the orchestrator chat, and a dispatcher that handed over, can send a message to the present one. The
+ * thread id comes from the caller, so each process of the user on this Mac can set it, as for the registration of the
+ * chat.
  */
 export function agentRoutes(app: App): Route[] {
   return [
@@ -107,6 +108,9 @@ export function agentRoutes(app: App): Route[] {
     }),
     route('DELETE', '/agent/dispatcher', async ({ req }) =>
       ok(removeDispatcher(app, actorOf(req), await findProject(app, projectHints(req)))),
+    ),
+    route('POST', '/agent/dispatcher/hand-over', async ({ req }) =>
+      ok(handOver(app, actorOf(req), await findProject(app, projectHints(req)))),
     ),
     route('POST', '/agent/dispatcher/messages', async ({ req, body }) => {
       const note = requiredText(await body(), 'body', LIMITS.comment)
