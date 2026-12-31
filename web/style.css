@@ -15,6 +15,10 @@
   --edge: 0 0 0 1px color-mix(in srgb, var(--line) 65%, transparent);
   --note-control: color-mix(in srgb, var(--yellow) 92%, var(--ink));
   --top: env(safe-area-inset-top, 0px);
+  --pan: 0px;
+  --keyboard: 0px;
+  --bar-top: calc(var(--top) + var(--pan));
+  --visible-height: calc(100dvh - var(--pan) - var(--keyboard));
   --left: env(safe-area-inset-left, 0px);
   --right: env(safe-area-inset-right, 0px);
   /* The home indicator needs clearance, but the bars already have padding. */
@@ -59,8 +63,8 @@ fieldset {
 html {
   /* Stop Safari from moving the viewport and its bars at either end. */
   overscroll-behavior-y: none;
-  scroll-padding-top: 145px;
-  scroll-padding-bottom: calc(68px + var(--nav));
+  scroll-padding-top: calc(145px + var(--pan));
+  scroll-padding-bottom: calc(68px + var(--nav) + var(--keyboard));
 }
 button,
 a,
@@ -443,7 +447,7 @@ dialog:focus {
   }
   .mast {
     position: sticky;
-    top: 0;
+    top: var(--pan);
     z-index: 5;
     background: var(--paper);
     height: 68px;
@@ -596,18 +600,18 @@ body:has(.page) .mast {
     justify-content: center;
   }
   html {
-    scroll-padding-top: calc(68px + var(--top));
-    scroll-padding-bottom: calc(80px + var(--bottom) + var(--keyboard, 0px));
+    scroll-padding-top: calc(68px + var(--bar-top));
+    scroll-padding-bottom: calc(80px + var(--bottom) + var(--keyboard));
   }
   html:has(.archive.page) {
-    scroll-padding-top: calc(192px + var(--top));
+    scroll-padding-top: calc(192px + var(--bar-top));
     @media (max-width: 500px) {
-      scroll-padding-top: calc(236px + var(--top));
+      scroll-padding-top: calc(236px + var(--bar-top));
     }
   }
   :is(.inbox, .archive) > header {
     position: sticky;
-    top: var(--top);
+    top: var(--bar-top);
     z-index: 2;
     background: var(--paper);
   }
@@ -624,10 +628,10 @@ body:has(.page) .mast {
     --nav: 0px;
   }
   body:has(.editor) .alert {
-    bottom: calc(80px + var(--bottom) + var(--keyboard, 0px));
+    bottom: calc(80px + var(--bottom) + var(--keyboard));
   }
   body:has(.question-page .answer-actions) .alert {
-    bottom: calc(var(--answer-height, 70px) + 10px + var(--keyboard, 0px));
+    bottom: calc(var(--answer-height, 70px) + 10px + var(--keyboard));
   }
 }
 

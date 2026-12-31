@@ -616,7 +616,7 @@
   .columns > .in_progress {
     grid-row: 1;
     position: sticky;
-    top: 82px;
+    top: calc(82px + var(--pan));
   }
   .columns > .in_progress:has(.slot:nth-child(n + 6), .branch:nth-child(n + 6)) {
     position: static;
@@ -989,7 +989,7 @@ dialog:has(.tag-list) [role='switch'] {
     display: flex;
     align-items: center;
     position: sticky;
-    top: var(--top);
+    top: var(--bar-top);
     z-index: 4;
     height: 60px;
     container-type: inline-size;

@@ -33,3 +33,17 @@ export function deviceLabel(device: Device) {
   const browser = ['Edg', 'Firefox', 'Chrome', 'Safari'].find((name) => device.userAgent.includes(name))
   return [name, browser === 'Edg' ? 'Edge' : browser].filter(Boolean).join(' ')
 }
+
+/** Safari can pan a fixed box above the origin of its client coordinates. */
+export function viewportGaps(
+  rect: Pick<DOMRect, 'top' | 'bottom'>,
+  viewport: Pick<VisualViewport, 'pageTop' | 'height' | 'scale'>,
+  scrollY: number,
+) {
+  if (viewport.scale !== 1) return { pan: 0, keyboard: 0 }
+  const seen = viewport.pageTop - scrollY
+  return {
+    pan: Math.max(0, seen - rect.top),
+    keyboard: Math.max(0, rect.bottom - seen - viewport.height),
+  }
+}

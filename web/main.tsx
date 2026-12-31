@@ -1,6 +1,7 @@
 import { effect } from '@preact/signals'
 import { render } from 'preact'
 import { useLayoutEffect, useRef } from 'preact/hooks'
+import { viewportGaps } from './device.ts'
 import { enter } from './motion.ts'
 import {
   doc,
@@ -175,9 +176,15 @@ document.addEventListener('click', (event) => {
 // Safari pans the visual viewport when the keyboard covers a fixed action bar.
 const viewport = window.visualViewport
 if (viewport) {
+  // On iOS innerHeight can shrink while fixed elements still span the layout viewport.
+  const box = document.createElement('div')
+  box.style.cssText = 'position:fixed;inset:0;visibility:hidden;pointer-events:none'
+  document.body.append(box)
   const inset = () => {
-    const bottom = Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop)
-    document.documentElement.style.setProperty('--keyboard', viewport.scale === 1 ? bottom + 'px' : '0px')
+    const { pan, keyboard } = viewportGaps(box.getBoundingClientRect(), viewport, window.scrollY)
+    const style = document.documentElement.style
+    style.setProperty('--pan', pan + 'px')
+    style.setProperty('--keyboard', keyboard + 'px')
   }
   viewport.addEventListener('resize', inset)
   viewport.addEventListener('scroll', inset)

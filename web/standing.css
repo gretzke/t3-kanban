@@ -544,7 +544,7 @@ dialog .task-form {
 }
 .task-form .task-buttons {
   position: sticky;
-  bottom: var(--keyboard, 0);
+  bottom: var(--keyboard);
   background: var(--paper);
   border-top: 1px solid var(--line);
   padding: 12px 0 max(12px, var(--bottom));
@@ -684,11 +684,11 @@ dialog .task-form {
 }
 .task-notice {
   position: sticky;
-  top: calc(var(--top) + 57px);
+  top: calc(var(--bar-top) + 57px);
   z-index: 1;
 }
 @media (min-width: 850px) {
   .task-notice {
-    top: 132px;
+    top: calc(132px + var(--pan));
   }
 }
