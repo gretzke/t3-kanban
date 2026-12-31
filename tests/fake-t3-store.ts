@@ -243,6 +243,11 @@ export class FakeT3 {
     )
   }
 
+  /** The user settles the thread, or T3 Code does it after some idle days. Or the user reopens it. */
+  settle(threadId: string, isSettled = true): void {
+    this.#withT3((t3) => writeSettled(t3, threadId, isSettled))
+  }
+
   /** Changes the last turn of the thread. */
   setTurn(threadId: string, turn: FakeTurn): void {
     this.#withT3((t3) => {
@@ -279,8 +284,12 @@ export class FakeT3 {
     this.#withStore((store) => store.prepare('DELETE FROM threads WHERE thread_id = ?').run(threadId))
   }
 
+  /** A new message reopens a settled thread. */
   addMessage(threadId: string, text: string): void {
-    this.#withT3((t3) => writeMessage(t3, threadId, text, this.#turn()))
+    this.#withT3((t3) => {
+      writeSettled(t3, threadId, false)
+      writeMessage(t3, threadId, text, this.#turn())
+    })
     // Last, because a test that sees the message here can hide the T3 database at once.
     this.#listMessage(threadId, text)
   }
@@ -362,6 +371,16 @@ function writeThread(t3: DatabaseSync, thread: NewFakeThread): void {
     JSON.stringify({ lineage: { rootThreadId: thread.id } }),
     thread.title,
   )
+}
+
+function writeSettled(t3: DatabaseSync, threadId: string, isSettled: boolean): void {
+  const payload = isSettled
+    ? "json_set(payload_json, '$.settledOverride', 'settled', '$.settledAt', :time)"
+    : "json_remove(payload_json, '$.settledOverride', '$.settledAt')"
+  t3.prepare(
+    `UPDATE orchestration_v2_projection_threads SET payload_json = ${payload}
+     WHERE thread_id = :thread AND json_valid(payload_json)`,
+  ).run({ thread: threadId, ...(isSettled ? { time: new Date().toISOString() } : {}) })
 }
 
 function writeMessage(t3: DatabaseSync, threadId: string, text: string, turn: FakeTurn): void {

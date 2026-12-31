@@ -8,6 +8,7 @@ import {
   shouldLoadDoc,
   filter,
   firstWithoutChat,
+  keepOrder,
   groups,
   place,
   movedBoard,
@@ -189,6 +190,28 @@ test('the group without a chat starts after the last project with one, and one g
   assert.equal(start(chat, chat), -1)
   assert.equal(start(null, null), -1)
   assert.equal(start(), -1)
+})
+
+test('an open list keeps its order, and only a change of the chat moves a project', () => {
+  const chat = { id: 'chat', link: null, title: 'Chat' }
+  const list = (withChat: string, others: string) => [
+    ...[...withChat].map((id) => ({ id, orchestrator: chat })),
+    ...[...others].map((id) => ({ id, orchestrator: null })),
+  ]
+  const kept = (projects: ReturnType<typeof list>, order: string) =>
+    keepOrder(projects, [...order]).map(({ id, orchestrator }) => (orchestrator ? id.toUpperCase() : id)).join('')
+  assert.equal(kept(list('ab', 'cd'), ''), 'ABcd')
+  // Somebody opened b and d.
+  assert.equal(kept(list('ba', 'dc'), 'abcd'), 'ABcd')
+  // a lost its chat, then c got one.
+  assert.equal(kept(list('b', 'dac'), 'abcd'), 'Bacd')
+  assert.equal(kept(list('cba', 'd'), 'abcd'), 'ABCd')
+  // New ones come last in their group, in the order of the server.
+  assert.equal(kept(list('yba', 'xdzc'), 'abcd'), 'ABYcdxz')
+  assert.equal(kept(list('b', 'd'), 'abcd'), 'Bd')
+  const projects = list('ba', '')
+  keepOrder(projects, ['a', 'b'])
+  assert.deepEqual(projects.map(({ id }) => id), ['b', 'a'])
 })
 
 test('a confirmed move keeps the order of the projects', () => {

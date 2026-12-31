@@ -152,7 +152,7 @@ test('without a chat the messages wait, and a registration sends them, 20 items 
   assert.equal((await board.webRaw('DELETE', `/api/tickets/${key}`)).status, 204)
 
   board.t3.addThread({ id: CHAT, projectId: DEMO, title: 'Chat' })
-  await board.agent(CHAT, 'POST', '/agent/orchestrator')
+  await board.agent(CHAT, 'POST', '/agent/orchestrator', { userAsked: true })
   const messages = await board.messages(2)
   assert.deepEqual(
     messages.map((message) => message.match(/^- DEMO-/gm)!.length),
@@ -168,7 +168,7 @@ test('a replaced chat hands its waiting messages over', async (t) => {
   await settle()
   assert.equal((await board.ticket('DEMO-1')).delivery!.reason, 'no_orchestrator')
   board.t3.addThread({ id: 'second', projectId: DEMO, title: 'Second' })
-  await board.agent('second', 'POST', '/agent/orchestrator')
+  await board.agent('second', 'POST', '/agent/orchestrator', { userAsked: true })
   await board.messages(1, 'second')
   assert.equal(board.t3.messages(CHAT).length, 0)
 })
@@ -182,7 +182,7 @@ test('a message that arrived late at the old chat does not go to the new one', a
   board.t3.behave({})
   board.t3.addMessage(CHAT, `Reference: ${board.firstRef()}`)
   board.t3.addThread({ id: 'second', projectId: DEMO, title: 'Second' })
-  await board.agent('second', 'POST', '/agent/orchestrator', { replace: true })
+  await board.agent('second', 'POST', '/agent/orchestrator', { replace: true, userAsked: true })
   await board.ticketState(key, 'sent')
   assert.equal(board.t3.messages('second').length, 0)
 })

@@ -81,7 +81,7 @@ test('each command prints its object with --json', async (t) => {
     [['tag', 'remove', key, 'x'], (ticket) => ticket.tags, []],
     [['projects'], (projects) => projects.map((project: Project) => project.prefix), ['DEMO', 'GP']],
     [['orchestrator'], (info) => [info.orchestrator, info.isThisThread], [null, false]],
-    [['orchestrator', 'register'], (info) => [info.orchestrator.id, info.isThisThread], [THREAD, true]],
+    [['orchestrator', 'register', '--user-asked'], (info) => [info.orchestrator.id, info.isThisThread], [THREAD, true]],
     [['dispatcher'], (info) => [info.project.dispatcher, info.isThisThread], [null, false]],
     [['question', 'ask', 'Ok?', '--option', 'Yes', '--option', 'No'], (question) => question.key, 'Q-1'],
     [['question', 'list'], (questions) => questions.map((question: Question) => question.status), ['open']],
@@ -146,17 +146,26 @@ test('the orchestrator chat: show, register, replace', async (t) => {
     'Demo has no orchestrator chat. Only the user makes a chat the orchestrator.',
   )
   const registered = `Orchestrator chat of Demo: Uses the command  ${link}  (this chat)`
+  const unasked = await run(['orchestrator', 'register'])
+  assert.equal(unasked.code, 1)
+  assert.equal(
+    unasked.stderr,
+    'Error: Only the user decides which chat is the orchestrator. Nothing changed. ' +
+      'Use --user-asked only if the user said in this chat that it is the orchestrator now.\n',
+  )
+  assert.equal(await text(['orchestrator', 'register', '--user-asked']), registered)
   assert.equal(await text(['orchestrator', 'register']), registered)
   assert.equal(await text(['orchestrator']), registered)
   board.t3.addThread({ id: 'second', projectId: DEMO, title: 'Second' })
   const second = (...args: string[]) => runCli(board.home, ['orchestrator', 'register', ...args], { thread: 'second' })
-  const refused = await second()
+  assert.equal((await second('--replace')).code, 1)
+  const refused = await second('--user-asked')
   assert.equal(refused.code, 3)
   assert.match(refused.stderr, /^Error: Demo already has an orchestrator chat: .* Use --replace only if/)
-  assert.equal((await second('--replace')).code, 0)
+  assert.equal((await second('--user-asked', '--replace')).code, 0)
   assert.equal(await text(['orchestrator']), 'Orchestrator chat of Demo: Second  https://app.example.com/threads/second')
   assert.equal((await run(['orchestrator', 'remove'])).code, 2)
-  assert.match(await text(['orchestrator', '--help']), /kanban orchestrator\n {2}kanban orchestrator register \[--replace\]\n/)
+  assert.match(await text(['orchestrator', '--help']), /kanban orchestrator\n {2}kanban orchestrator register --user-asked \[--replace\]\n/)
 })
 
 test('agents: text and JSON for each state', async (t) => {
@@ -166,7 +175,7 @@ test('agents: text and JSON for each state', async (t) => {
     'Demo has no orchestrator chat. Only the user makes a chat the orchestrator.',
   )
   assert.deepEqual(await json(['agents']), { orchestrator: null, agents: [], more: 0 })
-  await text(['orchestrator', 'register'])
+  await text(['orchestrator', 'register', '--user-asked'])
   assert.equal(await text(['agents']), 'No agents.')
 
   const { agents } = board.t3
