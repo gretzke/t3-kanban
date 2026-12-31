@@ -360,7 +360,7 @@ body:has(.composer) .alert {
 .alert button:focus-visible {
   outline-color: var(--paper);
 }
-body:has(dialog[open]) {
+body:has(dialog:modal) {
   overflow: hidden;
 }
 dialog {

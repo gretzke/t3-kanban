@@ -115,10 +115,24 @@ dialog .project-list {
   min-height: 0;
   padding-top: 4px;
 }
+/* The fixed nav already excludes both side insets. Keep the path from
+   its button to the preview inside the same hover target. */
+@media (max-width: 849px) {
+  .board-switch {
+    display: flex;
+    align-items: center;
+    align-self: stretch;
+  }
+}
+/* A taller sheet would clamp scrollTop when pinned at the end of the grid. */
+.board-switch[data-from-preview] dialog,
 .board-switch dialog[open]:not(:modal) {
-  position: fixed;
-  inset-block: auto var(--nav);
   max-height: calc(100dvh - var(--nav) - var(--top) - 12px);
+}
+.board-switch dialog[open]:not(:modal) {
+  position: absolute;
+  inset: auto 0 100%;
+  width: 100%;
   box-shadow: var(--edge), 0 -12px 32px var(--shade);
 }
 @media (min-width: 850px) {
@@ -151,7 +165,7 @@ dialog .project-list {
     max-height: calc(100dvh - 92px);
     padding: 12px 18px 18px;
   }
-  body:has(.project-panel) {
+  body:has(.project-panel[data-pinned]) {
     overflow: hidden;
   }
 }

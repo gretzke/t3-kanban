@@ -48,20 +48,25 @@ function navigate(event: TargetedKeyboardEvent<HTMLDivElement>) {
   focusEntry(next)
 }
 
-function ProjectList({ close }: { close: () => void }) {
+function ProjectList({ close }: { close: (restoreFocus?: boolean) => void }) {
   // Keyed entries can move across the divider during a live refresh.
   // Browsers drop focus when they move the focused node in the DOM.
   const focused = useRef<HTMLElement | null>(null)
+  const row = useRef<Element | null>(null)
+  const overview = useRef<HTMLButtonElement>(null)
   const grid = useRef<HTMLDivElement>(null)
   const scroll = useRef(0)
   useLayoutEffect(() => {
-    if (document.activeElement === document.body && focused.current?.isConnected) {
-      focused.current.focus({ preventScroll: true })
+    if (document.activeElement === document.body && focused.current) {
+      const target = focused.current.isConnected
+        ? focused.current
+        : (row.current?.isConnected && row.current.querySelector<HTMLElement>('.project-choice')) || overview.current
+      target?.focus({ preventScroll: true })
     }
     if (grid.current) grid.current.scrollTop = scroll.current
   })
-  function choose(id: string) {
-    close()
+  function choose(id: string, detail: number) {
+    close(detail === 0 && path.value === '/')
     selectProject(id)
     if (path.value === '/') window.scrollTo(0, 0)
     else go('/')
@@ -70,9 +75,17 @@ function ProjectList({ close }: { close: () => void }) {
     <div
       class="project-list"
       onKeyDown={navigate}
-      onFocusIn={(event) => (focused.current = event.target as HTMLElement)}
+      onFocusIn={(event) => {
+        focused.current = event.target as HTMLElement
+        row.current = focused.current.closest('.project-entry')
+      }}
     >
-      <button class="project-choice overview" aria-pressed={!project.value} onClick={() => choose('')}>
+      <button
+        ref={overview}
+        class="project-choice overview"
+        aria-pressed={!project.value}
+        onClick={(event) => choose('', event.detail)}
+      >
         <Icon name="board" size={18} />
         Show overview
         {!project.value && <Icon name="check" size={17} />}
@@ -88,7 +101,7 @@ function ProjectList({ close }: { close: () => void }) {
               class="project-choice"
               aria-pressed={p.id === project.value}
               title={p.label}
-              onClick={() => choose(p.id)}
+              onClick={(event) => choose(p.id, event.detail)}
             >
               <span class="project-name">
                 <Project id={p.id} />
@@ -120,16 +133,22 @@ export function ProjectMenu({ current, selector = false }: { current?: boolean; 
   const trigger = useRef<HTMLButtonElement>(null)
   const root = useRef<HTMLDivElement>(null)
   const keyboard = useRef(false)
+  const fromPreview = useRef(false)
   const open = mode !== 'closed'
   function change(next: Mode) {
     clearTimeout(timer.current)
     setMode(next)
   }
   const close = () => change('closed')
+  function closePanel(restoreFocus = false) {
+    close()
+    if (restoreFocus) trigger.current?.focus({ preventScroll: true })
+  }
   function focusChoice() {
     focusEntry(root.current?.querySelector<HTMLElement>('.project-choice[aria-pressed=true]'))
   }
   function pin(focus: boolean) {
+    fromPreview.current = mode === 'hover'
     keyboard.current = focus
     change('pinned')
   }
@@ -149,14 +168,14 @@ export function ProjectMenu({ current, selector = false }: { current?: boolean; 
       const back = event.key === 'Tab' && event.shiftKey && event.target === root.current?.querySelector('.overview')
       if (event.key !== 'Escape' && !back) return
       event.preventDefault()
-      close()
-      trigger.current?.focus({ preventScroll: true })
+      event.stopPropagation()
+      closePanel(mode === 'pinned' || root.current?.contains(document.activeElement))
     }
-    document.addEventListener('keydown', dismiss)
+    document.addEventListener('keydown', dismiss, true)
     document.addEventListener('pointerdown', outside, true)
     document.addEventListener('focusin', outside)
     return () => {
-      document.removeEventListener('keydown', dismiss)
+      document.removeEventListener('keydown', dismiss, true)
       document.removeEventListener('pointerdown', outside, true)
       document.removeEventListener('focusin', outside)
     }
@@ -168,6 +187,7 @@ export function ProjectMenu({ current, selector = false }: { current?: boolean; 
     <div
       ref={root}
       class={selector ? 'project-selector' : 'board-switch'}
+      data-from-preview={(mode === 'pinned' && fromPreview.current) || undefined}
       onPointerEnter={(event) => {
         if (selector || event.pointerType !== 'mouse') return
         clearTimeout(timer.current)
@@ -210,11 +230,12 @@ export function ProjectMenu({ current, selector = false }: { current?: boolean; 
       {open && wide && (
         <div
           class="project-panel"
+          data-pinned={mode === 'pinned' || undefined}
           role="dialog"
           aria-label="Projects"
           style={{ '--columns': Math.max(1, Math.min(5, Math.ceil(boardProjects.value.length / 3))) }}
         >
-          <ProjectList close={close} />
+          <ProjectList close={closePanel} />
         </div>
       )}
       {open && !wide && (
