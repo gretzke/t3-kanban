@@ -2011,3 +2011,27 @@ dialog .draft-list {
     overscroll-behavior: contain;
   }
 }
+
+.ticket-part {
+  display: flex;
+  align-items: center;
+  position: relative;
+  margin-top: 0.5em;
+}
+.ticket-part svg {
+  position: absolute;
+  pointer-events: none;
+  left: 0.75em;
+}
+.ticket-part svg:last-child {
+  left: auto;
+  right: 0.75em;
+}
+.editor .ticket-part select {
+  padding-inline: 2.25em;
+  appearance: none;
+  text-overflow: ellipsis;
+}
+.archive-projects .row.archive-part {
+  padding-left: 2em;
+}

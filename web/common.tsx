@@ -127,8 +127,8 @@ export function Sheet({
       tabIndex={-1}
       aria-label={title}
       onCancel={(event) => {
-        if (close) close()
-        else event.preventDefault()
+        event.preventDefault()
+        close?.()
       }}
       onKeyDown={(e) => {
         if (e.key !== 'Tab' || e.defaultPrevented) return
@@ -190,7 +190,7 @@ export function StandingLink({ task }: { task: { key: string; name: string } }) 
   )
 }
 
-export function Project({ id }: { id: string }) {
+export function Project({ id, part }: { id: string; part?: string }) {
   const p = projects.value.find((p) => p.id === id)
   // A move changes project counts but leaves the label and icon intact.
   return useMemo(
@@ -205,10 +205,10 @@ export function Project({ id }: { id: string }) {
             {p?.prefix[0] || '?'}
           </span>
         )}
-        <span>{p?.label || 'Hidden project'}</span>
+        <span>{p?.label || 'Hidden project'}{part && ' / ' + part}</span>
       </span>
     ),
-    [id, p?.label, p?.prefix, p?.icon?.kind, p?.icon?.name, p?.icon?.color],
+    [id, part, p?.label, p?.prefix, p?.icon?.kind, p?.icon?.name, p?.icon?.color],
   )
 }
 
@@ -363,7 +363,7 @@ function MoveOptions({ id: key, held }: { id: string; held?: boolean }) {
   )
 }
 
-export function DeliveryState({ item, projectId }: { item?: Delivery | null; projectId?: string }) {
+export function DeliveryState({ item, projectId, subProjectId }: { item?: Delivery | null; projectId?: string; subProjectId?: number }) {
   const issue = deliveryIssue(item)
   if (!item) return null
   if (!issue) {
@@ -381,7 +381,7 @@ export function DeliveryState({ item, projectId }: { item?: Delivery | null; pro
       {(!missing || projectId) && (
         <div class="actions">
           {missing ? (
-            <button onClick={() => (chatProject.value = projectId!)}>Choose chat</button>
+            <button onClick={() => (chatProject.value = { projectId: projectId!, subProjectId })}>Choose chat</button>
           ) : (
             <>
               <button

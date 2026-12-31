@@ -54,6 +54,7 @@ export function createRequest(
       description,
       projectId,
       parentKey,
+      ...(!parentKey && data.projectId === projectId && data.subProjectId ? { subProjectId: data.subProjectId } : {}),
       status,
       priority,
       startAt: change.startAt ?? undefined,
@@ -140,6 +141,7 @@ export function tagsFor(data: Pick<DraftContent, 'tags' | 'tagInput'>) {
 
 type Fields = Pick<TicketDetail, 'title' | 'description' | 'tags'>
 interface EditBaseline extends Fields {
+  subProjectId?: number
   uncertainText?: EditTicketBody
   uncertainTags?: Set<string>
 }
@@ -170,8 +172,11 @@ export function missingFiles(files: Media[], attached: Media[]) {
   return files.map((f) => f.id).filter((id) => !existing.has(id))
 }
 
-export function editBaseline(item: Fields): EditBaseline {
-  return { title: item.title, description: item.description, tags: item.tags }
+export function editBaseline(item: Fields & Partial<Pick<TicketDetail, 'subProject'>>): EditBaseline {
+  return {
+    title: item.title, description: item.description, tags: item.tags,
+    ...(item.subProject && { subProjectId: item.subProject.id }),
+  }
 }
 
 // Advance only the local fields that each completed request covered. A retry can then
@@ -179,13 +184,20 @@ export function editBaseline(item: Fields): EditBaseline {
 export async function saveEdit(
   key: string,
   base: EditBaseline,
-  data: Fields & Pick<DraftContent, 'tagInput'>,
+  data: Fields & Pick<DraftContent, 'tagInput' | 'subProjectId'>,
   files: Media[],
   confirmChange: (message: string) => boolean,
   client: Pick<typeof api, 'ticket' | 'edit' | 'tags' | 'attach'> = api,
 ) {
   let live = await client.ticket(key)
   const { patch, conflicts } = textChanges(base, data, live)
+  const part = data.subProjectId ?? null
+  const current = live.subProject?.id ?? null
+  const attempted = base.uncertainText?.subProjectId
+  if (!live.parent && part !== current && (data.subProjectId !== base.subProjectId || attempted !== undefined)) {
+    patch.subProjectId = part
+    if (live.subProject?.id !== base.subProjectId && current !== attempted) conflicts.push('sub-project')
+  }
   if (conflicts.length && !confirmChange('Overwrite the newer ' + conflicts.join(' and ') + ' on ' + key + '?'))
     return false
   if (Object.keys(patch).length) {
@@ -196,12 +208,14 @@ export async function saveEdit(
         // The next read can show either side of this write, even if the user reverts it.
         if (patch.title !== undefined) base.title = live.title
         if (patch.description !== undefined) base.description = live.description
+        if (patch.subProjectId !== undefined) base.subProjectId = live.subProject?.id
         base.uncertainText = patch
       }
       throw error
     }
   }
   delete base.uncertainText
+  base.subProjectId = data.subProjectId
   base.title = data.title
   base.description = data.description
 

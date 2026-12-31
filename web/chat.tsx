@@ -1,18 +1,35 @@
-import { useState, useEffect } from 'preact/hooks'
-import type { Project, ProjectThread } from '../src/shared/types.ts'
+import { useState } from 'preact/hooks'
+import { LIMITS, type Project, type ProjectThread, type OrchestratorState, type SubProject } from '../src/shared/types.ts'
 import { api } from './api.ts'
 import { board, chatProject, projects, refresh } from './state.ts'
 import { Sheet, Time } from './common.tsx'
+import { areaName, chatStatus, partOf, waitingForChat } from './logic.ts'
 import { isWebLink, outsideLink } from './links.ts'
 import { Icon } from './icons.tsx'
+import { PartForm, useThreads } from './sub-project.tsx'
 
-export function ChatControls({ item, close }: { item: Project; close: () => void }) {
-  const chat = item.orchestrator
-  const waiting = board.value!.tickets.filter(
-    (t) => t.projectId === item.id && t.delivery?.reason === 'no_orchestrator',
-  ).length
-  const action = (chat ? 'Change' : 'Choose') + ' orchestrator for ' + item.label
-  const link = 'Open chat for ' + item.label
+export function ChatStatus({ area }: { area: OrchestratorState }) {
+  const status = chatStatus(area)
+  return (
+    <>
+      {status && <span class={'chat-status' + (area.chatStart === 'failed' ? ' failed' : '')}>{status}</span>}
+      {area.dispatcher?.lost && <span class="chat-status failed">Dispatcher lost</span>}
+    </>
+  )
+}
+
+interface Props {
+  item: Project
+  part?: SubProject
+}
+
+export function ChatControls({ item, part, close }: Props & { close: () => void }) {
+  const area = part ?? item
+  const chat = area.orchestrator
+  const name = areaName(item, part)
+  const waiting = waitingForChat(board.value!.tickets, item.id, part)
+  const action = (chat ? 'Change' : 'Choose') + ' orchestrator for ' + name
+  const link = 'Open chat for ' + name
   return (
     <>
       {chat && isWebLink(chat.link) && (
@@ -22,17 +39,17 @@ export function ChatControls({ item, close }: { item: Project; close: () => void
       )}
       <button
         class="chat-control"
-        aria-label={action}
+        aria-label={action + (waiting ? ', ' + waiting + ' waiting' : '')}
         title={action}
         onClick={() => {
           close()
-          chatProject.value = item.id
+          chatProject.value = { projectId: item.id, subProjectId: part?.id }
         }}
       >
         {chat ? <Icon name="edit" size={16} /> : (
           <>
-            {!!waiting && <span class="failed">{waiting} waiting</span>}
-            <Icon name="add-chat" size={18} />
+            {!!waiting && <span>{waiting} waiting</span>}
+            <Icon name={area.chatStart === 'starting' ? 'clock' : 'add-chat'} size={18} />
           </>
         )}
       </button>
@@ -41,47 +58,42 @@ export function ChatControls({ item, close }: { item: Project; close: () => void
 }
 
 export function ChatPicker() {
-  const item = projects.value.find((p) => p.id === chatProject.value)
-  return item ? <Chooser key={item.id} item={item} /> : null
+  const target = chatProject.value
+  const item = projects.value.find((p) => p.id === target?.projectId)
+  if (!target || !item) return null
+  const part = partOf(item, target.subProjectId)
+  if (target.subProjectId && !part) return null
+  const key = JSON.stringify(target)
+  return target.form
+    ? <PartForm key={key} item={item} part={part} />
+    : <Chooser key={key} item={item} part={part} />
 }
 
-function Chooser({ item }: { item: Project }) {
-  const chat = item.orchestrator
-  const [threads, setThreads] = useState<ProjectThread[] | null>(null)
+function Chooser({ item, part }: Props) {
+  const area = part ?? item
+  const chat = area.orchestrator
+  const name = areaName(item, part)
+  const { threads, loadingError, retry } = useThreads(item, part)
   const [error, setError] = useState('')
-  const [attempt, setAttempt] = useState(0)
   const [busy, setBusy] = useState(false)
+  const starting = area.chatStart === 'starting'
   const close = () => (chatProject.value = null)
-  useEffect(() => {
-    let active = true
-    api
-      .threads(item.id)
-      .then((result) => {
-        if (active) setThreads(result)
-      })
-      .catch((e) => {
-        if (active) setError(e.message)
-      })
-    return () => {
-      active = false
-    }
-  }, [attempt])
-  async function save(next: ProjectThread | null) {
-    if (busy) return
-    if (
-      !confirm(
-        next
-          ? 'Send Todo tickets and comments for ' + item.label + ' to “' + (next.title || 'Untitled chat') + '”?'
-          : 'Clear the orchestrator chat for ' + item.label + '?',
-      )
-    )
-      return
+  async function save(next: ProjectThread | 'new' | null) {
+    if (busy || starting) return
+    const question = next === 'new'
+      ? 'Start a new orchestrator chat with full access for ' + name + '?'
+      : next
+        ? 'Send Todo tickets and comments for ' + name + ' to “' + (next.title || 'Untitled chat') + '”?'
+        : 'Clear the orchestrator chat for ' + name + '?'
+    if (!confirm(question)) return
+    const target = chatProject.value
     setBusy(true)
     setError('')
     try {
-      await api.orchestrator(item.id, next?.id ?? null)
+      if (next === 'new') await api.startChat(item.id, part?.id)
+      else await api.orchestrator(item.id, next?.id ?? null, part?.id)
       await refresh()
-      if (chatProject.value === item.id) close()
+      if (chatProject.value === target) close()
     } catch (error) {
       setError((error as Error).message)
     } finally {
@@ -89,42 +101,50 @@ function Chooser({ item }: { item: Project }) {
     }
   }
   return (
-    <Sheet title={item.label + ' orchestrator'} close={close}>
-      {error && (
-        <div class="error" role="alert">
-          {error}
-          {!threads && (
+    <Sheet title={name + ' orchestrator'} close={busy ? undefined : close}>
+      <div class="chat-actions">
+        {part ? (
+          <button class="row" disabled={busy}
+            onClick={() => (chatProject.value = { projectId: item.id, subProjectId: part.id, form: 'edit' })}>
+            <Icon name="edit" size={17} /> Edit sub-project
+          </button>
+        ) : !item.hidden && item.subProjects.length < LIMITS.subProjects && (
+          <button class="row" disabled={busy} onClick={() => (chatProject.value = { projectId: item.id, form: 'new' })}>
+            <Icon name="plus" size={17} /> New sub-project
+          </button>
+        )}
+        <ChatStatus area={area} />
+        {!item.hidden && !chat && !starting && (
+          <button class="row" disabled={busy} onClick={() => void save('new')}>
+            <Icon name="add-chat" size={17} /> New chat
+          </button>
+        )}
+      </div>
+      {error && <div class="error" role="alert">{error}</div>}
+      {!starting && (
+        <>
+          {loadingError && <div class="error" role="alert">{loadingError}<button onClick={retry}>Retry</button></div>}
+          {!threads && !loadingError && <p>Loading chats…</p>}
+          {threads?.map((t) => (
             <button
-              onClick={() => {
-                setError('')
-                setAttempt(attempt + 1)
-              }}
+              key={t.id}
+              class="row thread-choice"
+              disabled={busy}
+              aria-pressed={t.id === chat?.id}
+              onClick={() => (t.id === chat?.id ? close() : void save(t))}
             >
-              Retry
+              <span>{t.title || 'Untitled chat'}</span>
+              <Time date={t.updatedAt} />
+              {t.id === chat?.id && <Icon name="check" />}
+            </button>
+          ))}
+          {(chat || area.inactiveOrchestrator) && (
+            <button class="row failed" disabled={busy} onClick={() => void save(null)}>
+              Clear chat
             </button>
           )}
-        </div>
+        </>
       )}
-      {(chat || item.inactiveOrchestrator) && (
-        <button class="row failed" disabled={busy} onClick={() => void save(null)}>
-          Clear chat
-        </button>
-      )}
-      {!threads && !error && <p>Loading chats…</p>}
-      {threads?.length === 0 && <p>No chats</p>}
-      {threads?.map((t) => (
-        <button
-          key={t.id}
-          class="row thread-choice"
-          disabled={busy}
-          aria-pressed={t.id === chat?.id}
-          onClick={() => (t.id === chat?.id ? close() : void save(t))}
-        >
-          <span>{t.title || 'Untitled chat'}</span>
-          <Time date={t.updatedAt} />
-          {t.id === chat?.id && <Icon name="check" />}
-        </button>
-      ))}
     </Sheet>
   )
 }

@@ -17,6 +17,8 @@ import {
   ticketsByKey,
   questions,
   project,
+  subProject,
+  chatProject,
   boardProjects,
   boardContent,
   selectProject,
@@ -68,6 +70,16 @@ function Filters({ tickets, issues, search, setSearch, children }: FilterProps) 
           <Mark size={26} />
         </a>
         <ProjectMenu selector />
+        {subProject.value && (
+          <button
+            class="manage-part"
+            aria-label={'Manage ' + boardProjects.value.find((p) => p.id === project.value)?.label + ' / ' + subProject.value.name}
+            title="Manage sub-project"
+            onClick={() => (chatProject.value = { projectId: project.value, subProjectId: subProject.value!.id })}
+          >
+            <Icon name="more" />
+          </button>
+        )}
         <div class="grow" />
         <div class="tools">
           <button
@@ -358,6 +370,9 @@ function TicketCard({ item, sparse, moved, badge }: CardProps) {
               <Icon name="failed" size={15} />
               <span>{issue}</span>
             </span>
+          )}
+          {item.subProject && !subProject.value && (
+            <span class="card-part"><Icon name="parts" size={14} />{item.subProject.name}</span>
           )}
           <span>{item.key}</span>
           {!overview && item.tags.map((name) => <span class="tag">{name}</span>)}
@@ -893,12 +908,12 @@ export function Board() {
         {phone && question}
       </Filters>
       {phone && !grouped.value && statuses.size > 1 && <ColumnLinks tickets={visible} />}
-      <StandingList
+      {!subProject.value && <StandingList
         phone={phone}
         key={project.value}
         tasks={board.value!.standing.filter((t) => !project.value || t.projectId === project.value)}
         all={!project.value}
-      />
+      />}
       {!visible.length && !current ? (
         <div class="empty board-empty">
           <span class="empty-mark">

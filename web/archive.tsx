@@ -11,7 +11,7 @@ import {
   projects,
   preferences,
 } from './state.ts'
-import { tagsOf } from './logic.ts'
+import { areaName, partOf, tagsOf } from './logic.ts'
 import { Icon } from './icons.tsx'
 import { Project, projectItems, Dial, dateLabel, ProgressMark, useKeptOrder } from './common.tsx'
 
@@ -44,7 +44,19 @@ function ArchiveSetting() {
 function Filters() {
   const [values, setValues] = useState(archiveQuery.value)
   const listed = useKeptOrder(projects.value)
+  const selected = listed.find((p) => p.id === values.projectId)
+  const active = partOf(selected, Number(values.subProjectId))
+  function choose(projectId: string, id?: number) {
+    const next = { ...values, projectId }
+    if (id) next.subProjectId = String(id)
+    else delete next.subProjectId
+    setValues(next)
+  }
   useEffect(() => {
+    if (values.subProjectId && !active) {
+      choose(values.projectId!)
+      return
+    }
     if (values === archiveQuery.value) return
     const timer = window.setTimeout(() => {
       archiveQuery.value = values
@@ -53,7 +65,7 @@ function Filters() {
       void loadArchive()
     }, 150)
     return () => window.clearTimeout(timer)
-  }, [values])
+  }, [values, active?.id])
   const tags = tagsOf([...(board.value?.tickets ?? []), ...(archived.value?.items ?? [])])
   return (
     <div class="archive-filters">
@@ -68,30 +80,47 @@ function Filters() {
         />
       </label>
       <div class="archive-projects">
-        <button class="row" aria-pressed={!values.projectId} onClick={() => setValues({ ...values, projectId: '' })}>
+        <button class="row" aria-pressed={!values.projectId} onClick={() => choose('')}>
           <Icon name="board" size={18} />
           All projects
         </button>
         {projectItems(listed, (p) => (
-          <button
-            key={p.id}
-            class="row"
-            aria-pressed={p.id === values.projectId}
-            onClick={() => setValues({ ...values, projectId: p.id })}
-          >
-            <Project id={p.id} />
-          </button>
+          <div key={p.id}>
+            <button
+              class="row"
+              aria-pressed={p.id === values.projectId && !active}
+              aria-label={p.subProjects.length ? p.label + ', whole project' : p.label}
+              onClick={() => choose(p.id)}
+            >
+              <Project id={p.id} />
+            </button>
+            {p.subProjects.map((part) => (
+              <button class="row archive-part" key={part.id} aria-label={areaName(p, part)}
+                aria-pressed={part.id === active?.id} onClick={() => choose(p.id, part.id)}>
+                <Icon name="parts" size={16} /> {part.name}
+              </button>
+            ))}
+          </div>
         ))}
       </div>
       <label class="archive-project">
         <select
           aria-label="Project"
-          value={values.projectId ?? ''}
-          onChange={(e) => setValues({ ...values, projectId: e.currentTarget.value })}
+          value={JSON.stringify([values.projectId ?? '', active?.id])}
+          onChange={(e) => {
+            const [projectId, id] = JSON.parse(e.currentTarget.value)
+            choose(projectId, id)
+          }}
         >
-          <option value="">All projects</option>
+          <option value={JSON.stringify(['', null])}>All projects</option>
           {projectItems(listed, (p) => (
-            <option key={p.id} value={p.id}>{p.label}</option>
+            !p.subProjects.length ? <option key={p.id} value={JSON.stringify([p.id, null])}>{p.label}</option> :
+            <optgroup key={p.id} label={p.label}>
+              <option value={JSON.stringify([p.id, null])}>{p.label}{p.subProjects.length ? ' (whole project)' : ''}</option>
+              {p.subProjects.map((part) => (
+                <option key={part.id} value={JSON.stringify([p.id, part.id])}>{areaName(p, part)}</option>
+              ))}
+            </optgroup>
           ))}
         </select>
         <Icon name="down" size={16} />
@@ -123,7 +152,7 @@ function Entry({ item }: { item: TicketSummary }) {
     <div class="archive-entry">
       <a href={'/t/' + item.key}>
         <div class="line">
-          <Project id={item.projectId} />
+          <Project id={item.projectId} part={item.subProject?.name} />
           <span class="archive-key">
             {item.key}
             <ProgressMark value={item.progress} />
