@@ -21,7 +21,6 @@ const MAX_AGE_MS = 24 * 3_600_000
 const RETRY_MS = [10_000, 60_000, 300_000, 1_800_000]
 const MAX_RETRY_AFTER_MS = 3_600_000
 const KEPT_JOBS_MS = 7 * 24 * 3_600_000
-const TEST_PAUSE_MS = 5000
 
 interface SubscriptionRow {
   id: number
@@ -117,8 +116,6 @@ export function createPush(app: App, send: PushRequest) {
   const authorization = keys && createVapid(keys)
   /** Jobs whose request runs now, so that a second start does not take them again. */
   const onTheWay = new Set<number>()
-  /** By endpoint hash. */
-  const testedAt = new Map<string, number>()
 
   /** Sends all due jobs. */
   function pump(): void {
@@ -241,19 +238,6 @@ export function createPush(app: App, send: PushRequest) {
         app.db.run('DELETE FROM push_subscriptions WHERE id = ?', subscriptionByHash(app, endpointHash).id)
         app.db.changed('notifications')
       })
-    },
-
-    async sendTest(actor: Actor, endpointHash: string): Promise<void> {
-      requireHuman(actor)
-      requireKeys(keys)
-      const subscription = subscriptionByHash(app, endpointHash)
-      for (const [hash, time] of testedAt) if (Date.now() - time >= TEST_PAUSE_MS) testedAt.delete(hash)
-      if (testedAt.has(endpointHash)) throw conflict('Wait 5 seconds before the next test')
-      testedAt.set(endpointHash, Date.now())
-      const outcome = await deliver(subscription, { title: 'T3 Kanban', body: 'Push works', path: '/n', tag: 'test' })
-      app.db.tx(() => saveOutcome(app, subscription, outcome))
-      if (outcome.state === 'gone') throw new AppError('bad_gateway', 'The subscription of this device has expired')
-      if (outcome.state !== 'sent') throw new AppError('bad_gateway', `Push failed: ${outcome.error}`)
     },
   }
 }
