@@ -12,8 +12,8 @@ import { Board, CHAT, DEMO, errorOf, GARDEN, settle, waitFor, type Response } fr
 const CHATS = [CHAT, DISPATCHER, 'second', 'third', 'gardener', 'worker']
 
 /** A project with an orchestrator chat, and other threads. */
-async function openBoard(t: TestContext, hasDispatcher = false): Promise<Board> {
-  const board = await Board.create(t)
+async function openBoard(t: TestContext, hasDispatcher = false, allowStart = false): Promise<Board> {
+  const board = await Board.create(t, { allowStart })
   board.t3.behave({ turn: { status: 'completed' } })
   await board.registerChat()
   for (const id of ['second', 'third']) board.t3.addThread({ id, projectId: DEMO, title: id })
@@ -348,7 +348,7 @@ test('tickets, drafts and the archive of a sub-project', async (t) => {
 })
 
 test('the command', async (t) => {
-  const board = await openBoard(t)
+  const board = await openBoard(t, false, true)
   const run = async (thread: string, args: string[], input?: string) => {
     const { code, stdout, stderr } = await runCli(board.home, args, { thread, ...(input === undefined ? {} : { input }) })
     return code === 0 ? stdout.trimEnd() : `${code} ${stderr.trimEnd()}`
@@ -433,15 +433,15 @@ test('the command', async (t) => {
   board.t3.endThread('second', 'archived_at')
   assert.equal((await run(CHAT, ['orchestrator'])).split('\n')[1], `${archived} the board keeps its messages for the next dispatcher`)
 
-  // The start waits for the list of the threads, so no thread starts in this test.
+  // Hold the launch while both commands read its state.
   board.t3.endThread('second', 'archived_at', false)
   board.t3.settle('second')
-  board.t3.behave({ list: { isHeld: true } })
+  board.t3.behave({ start: { isHeld: true } })
   const { id } = (await project(board)).subProjects[0]!
   await board.web('POST', `/api/projects/${DEMO}/orchestrator/start`, { subProjectId: id })
   assert.equal(
     (await run(CHAT, ['dispatcher', '--sub-project', 'Web'])).split('\n')[1],
-    'The board starts an orchestrator chat. All messages wait for the new chat.',
+    'The board launches the orchestrator. All messages wait for it.',
   )
-  assert.equal((await run(CHAT, ['orchestrator'])).split('\n')[1], 'Sub-project Web: the board starts an orchestrator chat for it')
+  assert.equal((await run(CHAT, ['orchestrator'])).split('\n')[1], 'Sub-project Web: the board launches an orchestrator for it')
 })

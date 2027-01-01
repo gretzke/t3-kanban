@@ -25,7 +25,7 @@ Exit codes: 0 ok, 1 server error, 2 wrong usage, 3 conflict, 4 not found, 5 serv
 const QUESTION_NOTE = 'Only the user can answer, on the board.'
 const DISPATCHER_NOTE = '"dispatcher hand-over" is the same command as "dispatcher renew", for a dispatcher with old instructions.'
 const SUB_PROJECT_NOTE = `PATH is relative to the project folder. In edit, --folder replaces the whole list, and "--folder none" empties it.
-The board starts an orchestrator chat for a new sub-project, except with --no-chat.
+The board launches an orchestrator for a new sub-project, except with --no-chat.
 Use --user-asked only if the user said it. Only the user can delete a sub-project, on the board.`
 const STANDING_NOTE = `TIME is a number with m, h or d, for example 15m, 2h or 1d.
 --check reads the script from FILE once. A later change of the file changes nothing.
