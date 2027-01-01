@@ -18,6 +18,7 @@ function browser(t: TestContext, { chromium = true, hasPush = true } = {}) {
     checks: 0,
     save: true,
     reachable: false,
+    beforeList: async () => {},
   }
   const manager = {
     endpoint: '',
@@ -84,6 +85,7 @@ function browser(t: TestContext, { chromium = true, hasPush = true } = {}) {
     async fetch(url: string, options: RequestInit) {
       switch (url) {
         case '/api/push':
+          await server.beforeList()
           return Response.json({
             available: true, publicKey: 'key', subscriptions: server.hashes.map((endpointHash) => ({ endpointHash })),
           })
@@ -302,6 +304,76 @@ test('a save error keeps the switch usable', async (t) => {
   assert.equal(p.noPush.value, false)
   assert.equal(p.busy.value, false)
   assert.equal(manager.endpoint, '')
+})
+
+test('a tap reuses a silent subscription still pending after the limit', async (t) => {
+  const { open, manager, server, passLimit } = browser(t)
+  const p = await open()
+  const hold = Promise.withResolvers<void>()
+  manager.before = () => hold.promise
+  const testing = p.testPush()
+  await passLimit()
+  await testing
+  assert.equal(server.checks, 1)
+  const tap = p.turnOn()
+  await setImmediate()
+  hold.resolve()
+  await tap
+  assert.equal(manager.calls, 1)
+  assert.ok(manager.endpoint)
+  assert.deepEqual(server.hashes, [hash(manager.endpoint)])
+})
+
+test('a permission question leaves the other tab free to save', async (t) => {
+  const { open, manager, permission, server } = browser(t)
+  const a = await open()
+  const b = await open()
+  permission.permission = 'default'
+  const question = Promise.withResolvers<void>()
+  manager.before = () => question.promise
+  const asking = a.turnOn()
+  await setImmediate()
+  manager.before = async () => {}
+  permission.permission = 'granted'
+  const tap = b.turnOn()
+  await setImmediate()
+  assert.equal(server.posts, 1)
+  await tap
+  assert.deepEqual(server.hashes, [hash(manager.endpoint)])
+  question.reject(new DOMException('Denied', 'NotAllowedError'))
+  await asking
+  assert.equal(a.busy.value, false)
+})
+
+test('a delayed final list does not clear busy for the next tap', async (t) => {
+  const { open, manager, server } = browser(t)
+  const p = await open()
+  const list = Promise.withResolvers<void>()
+  const started = Promise.withResolvers<void>()
+  server.beforeList = () => {
+    started.resolve()
+    return list.promise
+  }
+  const first = p.turnOn()
+  await started.promise
+  assert.equal(p.busy.value, false)
+  const hold = Promise.withResolvers<void>()
+  manager.before = () => hold.promise
+  const second = p.turnOn()
+  list.resolve()
+  await first
+  assert.equal(p.busy.value, true)
+  hold.resolve()
+  await second
+  assert.equal(p.busy.value, false)
+})
+
+test('an error taking the subscription lock clears busy', async (t) => {
+  const { open, navigator } = browser(t)
+  const p = await open()
+  navigator.locks.request = async () => { throw new Error('Lock failed') }
+  await assert.rejects(p.turnOn(), /Lock failed/)
+  assert.equal(p.busy.value, false)
 })
 
 test('a silent test with an unclear error runs only once per page', async (t) => {

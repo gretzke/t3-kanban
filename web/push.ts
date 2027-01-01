@@ -113,8 +113,14 @@ async function hashOf(endpoint: string) {
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')
 }
 
-async function subscribe(manager: PushManager) {
-  return manager.subscribe({ userVisibleOnly: true, applicationServerKey: push.value!.publicKey! })
+// The browser can still be working on a request after the time limit.
+let pending: Promise<PushSubscription> | undefined
+
+function subscribe(manager: PushManager) {
+  pending ??= manager.subscribe({ userVisibleOnly: true, applicationServerKey: push.value!.publicKey! }).finally(() => {
+    pending = undefined
+  })
+  return pending
 }
 
 let isTested = false
@@ -137,26 +143,28 @@ export async function testPush() {
 
 export async function turnOn() {
   const manager = registration!.pushManager
-  // Safari can ask only on the first call after the tap. Handle a rejection while the lock is pending.
+  // Safari can ask only on the first call after the tap. The question must not hold either lock.
   const asking = Notification.permission !== 'granted' ? subscribe(manager) : null
-  void asking?.catch(() => {})
   busy.value = true
   beginLoad()
+  let changing = false
   try {
-    // Two tabs can get different addresses. Take push-subscribe before push, and hold only the first for the question.
+    const answer = asking && (await support.follow(asking, loadPush))
+    // Two tabs can get different addresses. Take push-subscribe before push.
     await locked('push-subscribe', async () => {
       if (support.missing.value) return
-      const result = await support.follow(asking ?? subscribe(manager), loadPush)
+      const result = answer ?? (await support.follow(subscribe(manager), loadPush))
+      changing = true
       await change(async () => {
-        if (subscribed(result)) await saveSubscription(manager)
+        if (checkSubscriptionResult(result)) await saveSubscription(manager)
       })
     })
   } finally {
-    busy.value = false
+    if (!changing) busy.value = false
   }
 }
 
-function subscribed(result: 'works' | 'none' | Error) {
+function checkSubscriptionResult(result: 'works' | 'none' | Error) {
   if (result === 'works') return true
   if (result === 'none' || result.name === 'NotAllowedError') return false
   throw result
@@ -167,7 +175,7 @@ async function saveSubscription(manager: PushManager) {
   let subscription = await manager.getSubscription()
   if (!subscription) {
     const retry = subscribe(manager)
-    if (!subscribed(await support.follow(retry, loadPush))) return
+    if (!checkSubscriptionResult(await support.follow(retry, loadPush))) return
     subscription = await retry
   }
   const { endpoint, keys } = subscription.toJSON()
