@@ -75,6 +75,7 @@ function browser(t: TestContext, { chromium = true, hasPush = true } = {}) {
     window: hasPush ? { PushManager: manager } : {},
     Notification: permission,
     location: { pathname: '/n', search: '' },
+    history: { state: null },
     performance: { now: () => now },
     localStorage: {
       getItem: (key: string) => storage.get(key) ?? null,
