@@ -163,7 +163,7 @@ function Filters({ tickets, issues, search, setSearch, children }: FilterProps) 
           {issues.map((item) => (
             <a key={item.key} class="issue-link" href={('question' in item ? '/q/' : '/t/') + item.key}>
               <div class="line">
-                <Project id={item.projectId} />
+                <Project id={item.projectId} part={item.subProject?.name} />
                 <span class="grow" />
                 <span class="failed">{deliveryIssue(item.delivery)}</span>
               </div>
@@ -396,9 +396,7 @@ function TicketCard({ item, sparse, moved, badge }: CardProps) {
               <span>{issue}</span>
             </span>
           )}
-          {item.subProject && !subProject.value && (
-            <span class="card-part"><Icon name="sub-project" size={14} />{item.subProject.name}</span>
-          )}
+          <PartName item={item} />
           <span>{item.key}</span>
           {!overview && item.tags.map((name) => <span class="tag">{name}</span>)}
           {item.progress && <ProgressMark value={item.progress} />}
@@ -662,6 +660,17 @@ function QuickReply({
   )
 }
 
+/** For a place that does not repeat the project. Nothing if the board shows only this sub-project. */
+function PartName({ item }: { item: Pick<TicketSummary | Question, 'subProject'> }) {
+  if (!item.subProject || subProject.value) return null
+  return (
+    <span class="card-part">
+      <Icon name="sub-project" size={14} />
+      <span>{item.subProject.name}</span>
+    </span>
+  )
+}
+
 function TicketDocs({ item }: { item: TicketSummary }) {
   const [docs, setDocs] = useState<DocSummary[]>([])
   useEffect(() => {
@@ -808,7 +817,7 @@ function Decisions({
                   <Icon name="link" size={14} />
                 </a>
               ) : (
-                <Project id={current.projectId} />
+                <Project id={current.projectId} part={current.subProject?.name} />
               )}
               {!reply.receipt && !reply.closed && current.blocking && (
                 <span class="block" role="img" aria-label="Work blocked">
@@ -830,6 +839,7 @@ function Decisions({
                 </div>
               )}
             </div>
+            {project.value && <PartName item={current} />}
             <h3 ref={heading} tabIndex={-1} aria-live="polite">
               <button disabled={reply.busy || !!reply.closed} onClick={details}>
                 {current.question}
@@ -866,7 +876,7 @@ function Decisions({
               }}
             >
               <span>
-                {!project.value && <Project id={q.projectId} />}
+                {project.value ? <PartName item={q} /> : <Project id={q.projectId} part={q.subProject?.name} />}
                 {q.blocking && <span class="waiting">Work blocked</span>}
                 <strong>{q.question}</strong>
               </span>

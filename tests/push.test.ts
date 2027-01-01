@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { createDecipheriv, createECDH, createHash, createPublicKey, hkdfSync, randomBytes, verify } from 'node:crypto'
+import { createHash, createPublicKey, verify } from 'node:crypto'
 import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import type { ServerResponse } from 'node:http'
 import { createServer } from 'node:https'
@@ -29,41 +29,11 @@ import { addComment, createTicket, moveTicket, ticketByKey } from '../src/server
 import type { PushState } from '../src/shared/types.ts'
 import { deviceLabel, isIos } from '../web/device.ts'
 import { Board, createFakeT3, DEMO, send, temporaryFolder, waitFor } from './harness.ts'
+import { Device } from './push-device.ts'
 
 const AGENT: Actor = { type: 'agent', threadId: 'agent-1' }
 const LOCAL = 'http://127.0.0.1:4999'
 const PUBLIC = 'https://my-mac.example.ts.net:8443'
-
-/** A browser that is subscribed at a push service. */
-class Device {
-  readonly #ecdh = createECDH('prime256v1')
-  readonly #auth = randomBytes(16)
-  readonly endpoint: string
-
-  constructor(endpoint: string) {
-    this.endpoint = endpoint
-    this.#ecdh.generateKeys()
-  }
-
-  body(label = 'iPhone') {
-    const keys = { p256dh: this.#ecdh.getPublicKey('base64url'), auth: this.#auth.toString('base64url') }
-    return { endpoint: this.endpoint, keys, label }
-  }
-
-  read(message: Buffer) {
-    const [salt, sender, content] = [message.subarray(0, 16), message.subarray(21, 86), message.subarray(86)]
-    const derive = (secret: Buffer, from: Buffer, info: Buffer | string, length: number) =>
-      Buffer.from(hkdfSync('sha256', secret, from, info, length))
-    const info = Buffer.concat([Buffer.from('WebPush: info\0'), this.#ecdh.getPublicKey(), sender])
-    const secret = derive(this.#ecdh.computeSecret(sender), this.#auth, info, 32)
-    const key = derive(secret, salt, 'Content-Encoding: aes128gcm\0', 16)
-    const decipher = createDecipheriv('aes-128-gcm', key, derive(secret, salt, 'Content-Encoding: nonce\0', 12))
-    decipher.setAuthTag(content.subarray(-16))
-    const plain = Buffer.concat([decipher.update(content.subarray(0, -16)), decipher.final()])
-    assert.equal(plain.at(-1), 2)
-    return JSON.parse(plain.subarray(0, -1).toString('utf8'))
-  }
-}
 
 interface Received {
   url: string

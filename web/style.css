@@ -200,6 +200,20 @@ header {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* The sub-project is at the end, so a cut label would lose it. */
+.project[data-sub-project] > span:last-child {
+  display: block;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 620px) {
+  .line:has(> .project[data-sub-project]) {
+    flex-wrap: wrap;
+  }
+  .line > .project[data-sub-project] {
+    flex-basis: 100%;
+  }
+}
 .glyph {
   color: var(--accent);
   flex: none;

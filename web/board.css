@@ -170,6 +170,12 @@
   color: inherit;
   font-weight: 680;
 }
+.slip .project[data-sub-project] {
+  flex-shrink: 1;
+  @media (max-width: 620px) {
+    padding-top: 6px;
+  }
+}
 .slip .glyph {
   color: inherit;
 }
@@ -1557,10 +1563,22 @@ body.dragging .drop-shelf {
   color: var(--muted);
 }
 
+.card-part {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.55;
+}
 .meta .card-part {
   min-width: 0;
   max-width: 100%;
-  color: var(--accent);
+  font-size: inherit;
+}
+.slip .card-part {
+  color: inherit;
 }
 .branch .meta:has(.card-part) {
   flex-basis: 100%;

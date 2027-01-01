@@ -299,7 +299,7 @@ From iOS 18.4, a tap opens the correct page. An older version can open the start
 
 Each push goes through the push service of the browser, for example the one of Apple, Google or Mozilla. The server encrypts the text for your device, so the push service cannot read it. The push service sees the address of the device, the time, the size and the public key of the board. A push arrives without Tailscale, but the page opens only in your tailnet.
 
-The lock screen can show the text of a push. It has the key and the start of the question or of the ticket title. A push for a new question also has the name of the project. The text never has the context of a question, an answer or an error text.
+The lock screen can show the text of a push. It has the key and the start of the question or of the ticket title. A push for a new question also has the name of the project and of the [sub-project](#sub-projects). The text never has the context of a question, an answer or an error text.
 
 The private key for push is in `~/.kanban/push-key.json`. If you delete this file, the server makes a new key at the next start. You must then turn on push again on each device. If the file is damaged, push is off, and the log names the file.
 
@@ -472,7 +472,9 @@ An urgent message does not interrupt a running turn. A busy chat gets it as its 
 
 Your comment on a ticket goes to the orchestrator chat of the project, whatever the column. A comment of an agent stays on the board.
 
-An agent asks a question with 2 to 4 prepared answers. You choose one or write your own. The agent continues with other work, and the answer arrives in its thread.
+An agent asks a question with 2 to 4 prepared answers. You choose one or write your own. The agent continues with other work, and the answer arrives in its thread. A question shows the project and the [sub-project](#sub-projects) that it comes from.
+
+"Chat about this" opens the orchestrator chat in T3 Code, or without one the chat that asked. The input of the chat then has the start of a message with the key of the question. The button sends nothing, and the question stays open.
 
 In the answer field, Enter sends the answer and Shift+Enter makes a new line. After an answer, the board opens the next open question. On a device with only a touch keyboard, Enter makes a new line. The comment field of a ticket follows the same keys. In the ticket form, Command+Enter or Ctrl+Enter creates the ticket from each field.
 

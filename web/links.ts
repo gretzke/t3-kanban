@@ -21,3 +21,10 @@ export function outsideLink(link: string, device: Device = navigator) {
   const href = isMac(device) ? appLink(link) : null
   return href ? { href } : { href: link, target: '_blank', rel: 'noopener noreferrer' }
 }
+
+/** Opens the thread with the text in its input. T3 Code sends nothing. A link that is not one of a thread stays as it is. */
+export function draftLink(link: string, text: string, device: Device = navigator) {
+  const outside = outsideLink(link, device)
+  // A thread link has no query and no hash.
+  return appLink(link) ? { ...outside, href: outside.href + '?prompt=' + encodeURIComponent(text) } : outside
+}

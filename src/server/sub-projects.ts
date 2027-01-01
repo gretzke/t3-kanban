@@ -181,7 +181,10 @@ export function editSubProject(app: App, actor: Actor, area: Area, changes: Edit
       subProjectId,
     )
     app.db.changed('projects')
-    if (name !== old.name) app.db.changed('tickets')
+    if (name === old.name) return
+    app.db.changed('tickets')
+    app.db.changed('questions')
+    app.db.changed('notifications')
   })
   return viewOf(app, projectId, subProjectId)
 }
@@ -206,6 +209,8 @@ export function deleteSubProject(app: App, actor: Actor, id: number): void {
     app.db.run('UPDATE sub_projects SET deleted_at = :time, updated_at = :time WHERE id = :id', { time: now(), id })
     makeBoardMessagesDue(app, area.projectId)
     reportReceivers(app)
+    // Also a question without a ticket loses the name.
+    app.db.changed('notifications')
     app.log('info', 'sub-project.deleted', logFieldsOf(area))
   })
 }
