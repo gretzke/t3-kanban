@@ -1,6 +1,6 @@
 import type { Project, SubProject } from '../src/shared/types.ts'
 import { api } from './api.ts'
-import { areaName, withProject } from './logic.ts'
+import { areaName, isBoard, withProject } from './logic.ts'
 import { board, focusChat, openArea, path, project, projectSheet, refresh, subProject } from './state.ts'
 
 export async function launch(item: Project, part?: SubProject) {
@@ -21,7 +21,7 @@ export async function launch(item: Project, part?: SubProject) {
     return
   }
   // A retry replaces the focused button. Only move focus on the board that requested it.
-  if (!projectSheet.value && path.value === '/' && project.value === item.id && subProject.value?.id === part?.id) {
+  if (!projectSheet.value && isBoard(path.value) && project.value === item.id && subProject.value?.id === part?.id) {
     focusChat.value = true
   }
 }

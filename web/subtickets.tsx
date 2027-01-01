@@ -18,7 +18,7 @@ import { newWithTitle } from './draft-session.ts'
 import { isComposing } from './answers.ts'
 import { PriorityMark } from './priority.tsx'
 import { Icon } from './icons.tsx'
-import { chatWait, deliveryIssue, parentChoices } from './logic.ts'
+import { chatWait, deliveryIssue, isBoard, parentChoices } from './logic.ts'
 import { act, board, go, moving, projects, questions, refresh, ticket, path } from './state.ts'
 
 export function ParentLink({ parent }: { parent: TicketRef }) {
@@ -152,7 +152,7 @@ function usePartQueue({ key, projectId }: TicketDetail) {
       }
     } finally {
       sending.delete(key)
-      if (path.peek() === '/t/' + key || path.peek() === '/') void refresh()
+      if (path.peek() === '/t/' + key || isBoard(path.peek())) void refresh()
     }
   }
 

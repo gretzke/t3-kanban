@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { fakeBrowser } from './fake-page.ts'
 import {
   LIMITS,
   type BoardState,
@@ -518,23 +519,8 @@ test('a launch response keeps unrelated changes and cannot replace a newer launc
 })
 
 test('launch opens the requested board without waiting for refresh and respects navigation and live updates', async (t) => {
-  const location = { pathname: '/t/A-1', search: '' }
-  const confirmations: string[] = []
-  const browser = {
-    location,
-    history: { pushState: (_state: unknown, _title: string, url: string) => (location.pathname = url) },
-    window: { scrollTo: () => {} },
-    confirm: (question: string) => confirmations.push(question) > 0,
-  }
-  for (const [name, value] of Object.entries(browser)) {
-    const own = Object.getOwnPropertyDescriptor(globalThis, name)
-    Object.defineProperty(globalThis, name, { value, configurable: true })
-    t.after(() => {
-      if (own) Object.defineProperty(globalThis, name, own)
-      else Reflect.deleteProperty(globalThis, name)
-    })
-  }
-  const { board, boardSearch, projectSheet, path, subProject, focusChat, setBoardView } = await import('../web/state.ts')
+  const { confirmations } = fakeBrowser(t, '/t/A-1')
+  const { board, boardSearch, projectSheet, path, subProject, focusChat, selectProject } = await import('../web/state.ts')
   const { launch } = await import('../web/launch.ts')
   const held = () => new Promise<never>(() => {})
   const refresh = t.mock.method(api, 'state', held)
@@ -554,7 +540,7 @@ test('launch opens the requested board without waiting for refresh and respects 
   await good
   assert.deepEqual(confirmations, ['Launch an orchestrator with full access for Audio / Player?'])
   assert.deepEqual(request.mock.calls[0].arguments, [project.id, player.id])
-  assert.equal(path.value, '/')
+  assert.equal(path.value, '/b/A/2-player')
   assert.equal(boardSearch.value, '')
   assert.equal(projectSheet.value, null)
   assert.equal(subProject.value?.chatStart, 'starting')
@@ -562,7 +548,9 @@ test('launch opens the requested board without waiting for refresh and respects 
   assert.equal(focusChat.value, true)
   assert.equal(refresh.mock.callCount(), 1)
 
-  setBoardView('')
+  selectProject('')
+  assert.equal(path.value, '/')
+  assert.equal(refresh.mock.callCount(), 2)
   board.value = initial
   projectSheet.value = target
   const late = launch(project, player)
@@ -570,7 +558,7 @@ test('launch opens the requested board without waiting for refresh and respects 
   board.value = registered
   projectSheet.value = { projectId: project.id }
   await late
-  assert.equal(refresh.mock.callCount(), 2)
+  assert.equal(refresh.mock.callCount(), 3)
   assert.equal(board.value, registered)
   assert.deepEqual(projectSheet.value, { projectId: project.id })
   assert.equal(focusChat.value, false)
@@ -581,13 +569,13 @@ test('launch opens the requested board without waiting for refresh and respects 
   })
   await assert.rejects(launch(project, player), { status: 409 })
   assert.equal(projectSheet.value, target)
-  assert.equal(refresh.mock.callCount(), 3)
+  assert.equal(refresh.mock.callCount(), 4)
   request.mock.mockImplementationOnce(async () => {
     throw new Unreachable('lost response')
   })
   await assert.rejects(launch(project, player), Unreachable)
   assert.equal(projectSheet.value, target)
-  assert.equal(refresh.mock.callCount(), 4)
+  assert.equal(refresh.mock.callCount(), 5)
 
   projectSheet.value = null
   board.value = initial
@@ -598,15 +586,17 @@ test('launch opens the requested board without waiting for refresh and respects 
   assert.equal(focusChat.value, false)
 
   board.value = initial
-  setBoardView(project.id, player.id)
+  selectProject(project.id, player.id)
   const retry = launch(project, player)
-  setBoardView(project.id, editor.id)
+  selectProject(project.id, editor.id)
   await retry
+  assert.equal(path.value, '/b/A/1-editor')
   assert.equal(focusChat.value, false)
 
   board.value = initial
-  setBoardView(project.id, player.id)
+  selectProject(project.id, player.id)
   await launch(project, player)
+  assert.equal(path.value, '/b/A/2-player')
   assert.equal(focusChat.value, true)
 })
 
