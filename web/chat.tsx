@@ -1,4 +1,4 @@
-import { useState } from 'preact/hooks'
+import { useCallback, useRef, useState } from 'preact/hooks'
 import type { Project, ProjectThread, OrchestratorState, SubProject, ThreadRef } from '../src/shared/types.ts'
 import { api } from './api.ts'
 import { board, projectSheet, projects, refresh } from './state.ts'
@@ -23,9 +23,9 @@ interface Props {
   part?: SubProject
 }
 
-export function BoardChat({ id, part }: { id: string; part?: SubProject }) {
+export function BoardChat({ id }: { id: string }) {
   const item = projects.value.find((p) => p.id === id)
-  return item ? <ChatControls item={item} {...projectChat(item, part)} /> : null
+  return item ? <ChatControls item={item} {...projectChat(item)} /> : null
 }
 
 interface ControlProps extends Props {
@@ -42,15 +42,26 @@ export function ChatControls({ item, part, chat = (part ?? item).orchestrator, c
   const link = 'Open chat for ' + name
   const href = chat?.link
   const canOpen = isWebLink(href)
+  // Live registration swaps a focused button for a link, or the reverse.
+  const focused = useRef(false)
+  const keepFocus = useCallback((node: HTMLElement | null) => {
+    if (!node) return
+    if (focused.current) node.focus({ preventScroll: true })
+    return () => {
+      focused.current = document.activeElement === node
+    }
+  }, [])
+  const ref = close ? undefined : keepFocus
   return (
     <>
       {canOpen && (
-        <a class="chat-control" aria-label={link} title={(close && chat?.title) || link} {...outsideLink(href)}>
+        <a ref={ref} class="chat-control" aria-label={link} title={(close && chat?.title) || link} {...outsideLink(href)}>
           <Icon name="comment" size={17} />
         </a>
       )}
       {(close || !canOpen) && (
         <button
+          ref={ref}
           class="chat-control"
           aria-label={action + (waiting ? ', ' + waiting + ' waiting' : '')}
           title={action}

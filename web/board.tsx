@@ -34,13 +34,23 @@ import {
   problem,
   loadError,
 } from './state.ts'
-import { areaName, chatStatus, deliveryIssue, groups, tagsOf, place, openQuestions, openQuestionsByTicket } from './logic.ts'
+import {
+  areaName,
+  chatStatus,
+  deliveryIssue,
+  groups,
+  tagsOf,
+  place,
+  openQuestions,
+  openQuestionsByTicket,
+  projectChat,
+} from './logic.ts'
 import { ProgressMark, Project, Sheet, Dial, Switch, useMediaQuery } from './common.tsx'
 import { api } from './api.ts'
 import { ignoreRepeat } from './answers.ts'
 import { moveFocus } from './device.ts'
 import { AnswerSheet, Recommended, choices, useAnswer, Receipt, useQuestionView, pendingAnswer } from './inbox.tsx'
-import { BoardChat } from './chat.tsx'
+import { BoardChat, ChatControls } from './chat.tsx'
 import { ProjectMenu } from './project-menu.tsx'
 import { motion, reducedMotion, enter } from './motion.ts'
 import { formatDate } from './dates.ts'
@@ -65,24 +75,27 @@ function Filters({ tickets, issues, search, setSearch, children }: FilterProps) 
   const [dialog, setDialog] = useState('')
   const [searching, setSearching] = useState(!!search)
   const close = () => setDialog('')
+  const item = selectedProject.value
   const part = subProject.value
+  const target = item && projectChat(item, part)
+  const starting = part?.chatStart === 'starting' && target?.chat
   const failed = part?.chatStart === 'failed' || !!part?.dispatcher?.lost
-  return (
-    <header class="filters">
+  const row = (
+    <div class="filter-row">
       <div class="filter-controls">
         <a class="board-mark" aria-label="T3 Kanban" href="/">
           <Mark size={26} />
         </a>
         <ProjectMenu selector />
-        {project.value && <BoardChat id={project.value} part={part} />}
-        {selectedProject.value && part && (
+        {item && <ChatControls item={item} {...target} />}
+        {item && part && (
           <button
             class={failed ? 'manage-part failed' : 'manage-part'}
-            aria-label={'Manage ' + areaName(selectedProject.value, part)}
+            aria-label={'Manage ' + areaName(item, part)}
             title={part.dispatcher?.lost ? 'Dispatcher lost' : chatStatus(part) || 'Manage sub-project'}
             onClick={() => (projectSheet.value = { projectId: project.value, subProjectId: part.id })}
           >
-            <Icon name={failed ? 'failed' : 'more'} />
+            <Icon name={failed ? 'failed' : starting ? 'clock' : 'more'} />
           </button>
         )}
         <div class="grow" />
@@ -124,6 +137,11 @@ function Filters({ tickets, issues, search, setSearch, children }: FilterProps) 
           <Icon name="close" size={16} />
         </button>
       )}
+    </div>
+  )
+  return (
+    <header class="filters">
+      {row}
       {searching && (
         <input
           autoFocus

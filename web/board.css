@@ -566,16 +566,15 @@
   }
 }
 @media (min-width: 850px) {
-  /* Let long names and tags shrink. If there are extra rows, keep the tools with the title. */
-  .single .filters:not(:has(input, .issues)) {
-    flex-wrap: nowrap;
+  .filter-row {
+    display: flex;
+    align-items: center;
+    gap: inherit;
+    width: 100%;
   }
-  .single .filters .reset {
+  .filter-row .reset {
     flex: none;
     max-width: 25%;
-  }
-  .single .filters:has(input, .issues) .tools {
-    order: 0;
   }
   .filter span {
     display: inline;
@@ -1004,7 +1003,8 @@ dialog:has(.tag-list) [role='switch'] {
   }
 }
 @media (max-width: 849px) {
-  .filters {
+  .filters,
+  .filter-row {
     display: contents;
   }
   .filter-controls {
