@@ -7,8 +7,12 @@ import { pruneAnswers, type Answers } from './answers.ts'
 import { settingsStore } from './settings.ts'
 import { resourceRequests } from './requests.ts'
 import { liveChannel } from './channel.ts'
+import { isHomeScreenApp } from './device.ts'
 import {
   type Area,
+  areaAt,
+  boardPath,
+  isBoard,
   partOf,
   archivePages,
   boardRows,
@@ -21,8 +25,28 @@ import {
   visibleOnBoard,
 } from './logic.ts'
 
+function initialPath() {
+  const route = routePath(location.pathname, location.search)
+  if (route !== '/' || !isHomeScreenApp()) return route
+  const navigation = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
+  if (navigation?.type !== 'navigate') return route
+  try {
+    const last = localStorage.getItem('last-board')
+    if (last?.startsWith('/b/')) {
+      history.replaceState(history.state, '', last)
+      return last
+    }
+  } catch {
+    // Storage can be blocked.
+  }
+  return route
+}
+
 export const now = signal(Date.now())
-export const path = signal(routePath(location.pathname, location.search))
+export const path = signal(initialPath())
+/** On a detail page a reload can recover the board from the preceding history entry. */
+const from: string = history.state?.from ?? ''
+export const boardRoute = signal(isBoard(path.value) ? path.value : isBoard(from) ? from : '/')
 export const board = signal<BoardState | null>(null)
 export const ticketsByKey = computed(() => new Map(board.value?.tickets.map((t) => [t.key, t])))
 export const projects = computed(() => board.value?.projects ?? [])
@@ -36,7 +60,7 @@ export const drafts = signal<Draft[] | null>(null)
 export const questions = signal<Question[] | null>(null)
 export const question = signal<Question | { key: string; missing: true } | null>(null)
 export const notices = signal<Notification[] | null>(null)
-const selection = signal<Area>({ projectId: '' })
+const selection = computed(() => areaAt(boardRoute.value, boardProjects.value))
 export const project = computed(() => selection.value.projectId)
 export const selectedProject = computed(() => projects.value.find((p) => p.id === project.value))
 export const subProject = computed(() => partOf(selectedProject.value, selection.value.subProjectId))
@@ -74,11 +98,32 @@ effect(() => {
   if (key && board.value && !onBoard(key)) moving.value = null
 })
 
-// Resolve names and availability against the newest snapshot, including while a sheet is open.
+// A rename or a removal changes the address without navigating away from the current page.
 effect(() => {
   if (!board.value) return
-  const current = selection.value
-  if (current.subProjectId && !subProject.value) setBoardView(current.projectId)
+  const route = boardPath(selectedProject.value, subProject.value)
+  const current = boardRoute.value
+  if (route !== current) {
+    if (route.split('/').length < current.split('/').length) focusChat.value = false
+    if (isBoard(path.value)) {
+      history.replaceState(history.state, '', route)
+      path.value = route
+    }
+    boardRoute.value = route
+  }
+  if (isBoard(path.value) && isHomeScreenApp()) store('last-board', route)
+})
+
+let previousArea: Area = { projectId: '' }
+effect(() => {
+  if (!board.value) return
+  const area = selection.value
+  if (previousArea.projectId !== area.projectId || previousArea.subProjectId !== area.subProjectId) tag.value = ''
+  previousArea = area
+})
+
+effect(() => {
+  if (!board.value) return
   const sheet = projectSheet.value
   if (sheet) {
     const p = projects.value.find((p) => p.id === sheet.projectId)
@@ -86,17 +131,19 @@ effect(() => {
   }
 })
 
-export function setBoardView(projectId: string, subProjectId?: number) {
-  batch(() => {
-    focusChat.value = false
-    selection.value = { projectId, subProjectId }
-    tag.value = ''
-  })
+export function boardOf(item: { projectId: string; subProject?: { id: number } | null }) {
+  const project = boardProjects.value.find((p) => p.id === item.projectId)
+  return boardPath(project, partOf(project, item.subProject?.id))
 }
 
 export function selectProject(id: string, subProjectId?: number) {
-  setBoardView(id, subProjectId)
-  if (!id) return
+  tag.value = ''
+  focusChat.value = false
+  const project = projects.value.find((p) => p.id === id)
+  const route = boardPath(project, partOf(project, subProjectId))
+  if (path.value === route) window.scrollTo(0, 0)
+  else go(route)
+  if (!project) return
   rememberProject(id)
   // Only the order of the projects depends on it, so a failure does not matter.
   api.opened(id).catch(() => {})
@@ -106,19 +153,20 @@ export function openArea(projectId: string, subProjectId?: number) {
   batch(() => {
     projectSheet.value = null
     boardSearch.value = ''
+    const before = path.value
     selectProject(projectId, subProjectId)
-    if (path.value !== '/') go('/')
-    else {
-      window.scrollTo(0, 0)
-      void refresh()
-    }
+    if (path.value === before) void refresh()
     focusChat.value = true
   })
 }
 
 export function rememberProject(id: string) {
+  store('project', id)
+}
+
+function store(key: string, value: string) {
   try {
-    localStorage.setItem('project', id)
+    localStorage.setItem(key, value)
   } catch {
     /* A full or blocked storage must not stop the choice. */
   }
@@ -159,7 +207,11 @@ function navigate() {
   if (!projectSheet.value?.form) projectSheet.value = null
   doc.value = null
   standing.value = null
-  path.value = routePath(location.pathname, location.search)
+  batch(() => {
+    const route = routePath(location.pathname, location.search)
+    path.value = route
+    if (isBoard(route)) boardRoute.value = route
+  })
   moving.value = null
   problem.value = ''
   beginAction()
@@ -226,13 +278,13 @@ export async function refresh(change?: ChangeEvent) {
   }
   if (route.startsWith('/s/') && (standing.value?.key !== key || changed('standing', change?.standingKeys)))
     work.push(requests.load(api.standing(key), standing))
-  if ((route === '/' || route === '/archive') && (!change || change.topics.includes('settings')))
+  if ((isBoard(route) || route === '/archive') && (!change || change.topics.includes('settings')))
     work.push(requests.load(api.settings(), preferences.settings, undefined, { clearOn404: false }))
   if (route === '/archive' && (changed('tickets') || changed('questions'))) work.push(loadArchive())
   if (route.startsWith('/d/') && shouldLoadDoc(doc.value?.ticketKey, change)) {
     work.push(requests.load(api.doc(key, new URLSearchParams(search).get('version')), doc))
   }
-  if ((route === '/' || route.startsWith('/q')) && (!questions.value || changed('questions'))) work.push(loadQuestions())
+  if ((isBoard(route) || route.startsWith('/q')) && (!questions.value || changed('questions'))) work.push(loadQuestions())
   if (route.startsWith('/q/') && (question.value?.key !== key || changed('questions', change?.questionKeys))) {
     const detail = api
       .question(key)
@@ -254,7 +306,6 @@ export async function refresh(change?: ChangeEvent) {
       live.loaded()
     })
   }
-  if (board.value && project.value && !boardProjects.value.some((p) => p.id === project.value)) selectProject('')
 }
 
 function noAnswer() {
@@ -339,7 +390,7 @@ export function move(key: string, status: Status, before?: string | null) {
       }
     }
     if (moving.value?.key === key) moving.value = null
-    if (path.value === '/') lastMove.value = key
+    if (isBoard(path.value)) lastMove.value = key
   })
 }
 
@@ -386,8 +437,9 @@ export function removeTicket(item: TicketDetail) {
       }
     }
     if (path.value !== page) return
-    const destination = latest.parent ? '/t/' + latest.parent.key : '/'
-    if (latest.parent && history.state?.from === destination) {
+    const from = history.state?.from
+    const destination = latest.parent ? '/t/' + latest.parent.key : isBoard(from) ? from : boardOf(latest)
+    if (from === destination) {
       // Wait for navigation before act() refreshes the current page.
       await new Promise<void>((resolve) => {
         window.addEventListener('popstate', () => resolve(), { once: true })

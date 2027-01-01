@@ -16,6 +16,7 @@ import {
   act,
   back,
   boardContent,
+  boardOf,
   answerDrafts,
   go,
   notices,
@@ -41,7 +42,7 @@ import {
 } from './push.ts'
 import { Icon } from './icons.tsx'
 import { Gallery } from './media.tsx'
-import { deliveryIssue, openQuestions, ticketQueue } from './logic.ts'
+import { deliveryIssue, isBoard, openQuestions, ticketQueue } from './logic.ts'
 import { enter } from './motion.ts'
 import { moveFocus, touchOnly } from './device.ts'
 import { Markdown } from './markdown.ts'
@@ -399,7 +400,7 @@ function origin(q: Question) {
   const all = questions.value ?? []
   if (everywhere) return { queue: openQuestions(all) }
   const { related } = boardContent.value
-  if (from === '/' && related.some((r) => r.key === q.key)) return { from, queue: openQuestions(related) }
+  if (isBoard(from) && related.some((r) => r.key === q.key)) return { from, queue: openQuestions(related) }
   if (q.ticketKey && from === '/t/' + q.ticketKey) return { from, queue: ticketQueue(all, q.ticketKey) }
   return { from: from === '/q' ? from : undefined, queue: openQuestions(all) }
 }
@@ -425,7 +426,7 @@ function pageFlow(q: Question): AnswerFlow {
 export function QuestionPage({ item: q }: { item: QuestionView }) {
   return (
     <article class="page question-page">
-      <PageHeader title={q.key} to="/q">
+      <PageHeader title={q.key} to={boardOf(q)}>
         {!isOpen(q) && <ChatLink item={q} />}
         {!(q.notice && q.status === 'open') && (
           <button aria-label="Delete question" onClick={() => removeQuestion(q.key)}>

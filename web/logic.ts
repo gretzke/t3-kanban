@@ -103,6 +103,32 @@ export interface Area {
   subProjectId?: number
 }
 
+/** The address of the overview, a project or a sub-project. */
+export function boardPath(project?: Pick<Project, 'prefix'>, part?: Pick<SubProject, 'id' | 'name'>): string {
+  if (!project) return '/'
+  const path = '/b/' + project.prefix
+  if (!part) return path
+  const name = part.name.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').normalize('NFC').toLowerCase()
+  const slug = name.match(/[\p{L}\p{M}\p{N}]+/gu)?.join('-')
+  return path + '/' + part.id + (slug ? '-' + encodeURIComponent(slug) : '')
+}
+
+export function isBoard(route: string | undefined): boolean {
+  return route === '/' || /^\/b(\/|$)/.test(route ?? '')
+}
+
+export function areaAt(route: string, projects: Project[]): Area {
+  const [, kind, prefix, segment] = route.split('/')
+  if (kind !== 'b' || !prefix) return { projectId: '' }
+  const key = prefix.toUpperCase()
+  const project = projects.find((p) => p.prefix.toUpperCase() === key)
+  if (!project) return { projectId: '' }
+  // Only the number identifies the part. A link can have its old name.
+  const id = segment?.match(/^(\d+)(?:-|$)/)?.[1]
+  const part = partOf(project, Number(id))
+  return part ? { projectId: project.id, subProjectId: part.id } : { projectId: project.id }
+}
+
 export function partOf(project: Project | undefined, id?: number) {
   return project?.subProjects.find((part) => part.id === id)
 }
