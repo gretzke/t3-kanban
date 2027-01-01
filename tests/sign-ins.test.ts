@@ -195,6 +195,18 @@ test('done tells each waiter of both projects once, except for its caller', asyn
   await sent('main', 'first', 'other')
 })
 
+test('the same waiter gets one message for each completed sign-in of the same name', async (t) => {
+  const { world, ended, sent, done, t3 } = await open(t)
+  for (let round = 1; round <= 2; round++) {
+    assert.equal(ended('main').isNew, true)
+    assert.equal(ended('first').role, 'wait')
+    assert.equal(done('main'), 1)
+    await sent(...Array<string>(round).fill('first'))
+    assert.equal(t3.messages('first').length, round)
+    world.advance(MINUTE)
+  }
+})
+
 test('the successor of a dispatcher waits too and gets only one message', async (t) => {
   const { board, ended, sent, done, t3 } = await open(t, [null, 'Web'])
   board.addDispatcher(null, 'old')
