@@ -151,7 +151,7 @@ The board sends new work to one chat of the project, the orchestrator chat. If t
 - Tell a chat of the project that it is the orchestrator now. It then runs `kanban orchestrator register --user-asked`.
 - Open “Board” in the web app. Use the chat button next to the project or sub-project to choose a chat or start one with “New chat”. Use the pencil to change it.
 
-On the board, tap the chat button next to the project name to open its chat.
+On the board, tap the chat button next to the project name to open its chat. If only the sub-projects have a chat, the button opens the chat of a sub-project, or a list if there are several. In the overview, it opens the chat of the sub-project directly if all tickets below the project name belong to it.
 
 The option `--user-asked` states a fact: you said it in this chat. Without the option the command refuses, so that no chat becomes the orchestrator on its own. A chat that is registered already does not need it.
 
