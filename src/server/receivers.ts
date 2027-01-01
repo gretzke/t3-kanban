@@ -1,5 +1,5 @@
 import type { App } from './app.ts'
-import type { AreaId } from './areas.ts'
+import { mainPart, type AreaId } from './areas.ts'
 import { stateOfChat } from './chats.ts'
 import type { ChatState } from './t3-db.ts'
 
@@ -29,8 +29,8 @@ const either = (condition: string, name: string) => `CASE WHEN ${condition} THEN
  *
  * A message to a settled chat would reopen it, and that is the decision of the user. So a settled chat gets nothing,
  * and its dispatcher neither. A dispatcher works on if its chat is gone. But a sub-project whose dispatcher is lost too
- * has nobody, and then the main part gets its messages. While the board starts a chat that somebody ordered, all
- * messages of the area wait for it.
+ * has nobody, and then the main part gets its messages. While the board starts a chat that somebody ordered, the
+ * messages of the area wait for it. A sign-in request goes to a working chat instead.
  *
  * It joins each table by its key, so that one message needs no list of all areas.
  */
@@ -69,6 +69,16 @@ export const withReceivers = (source: string) => `
 
 const ONE_AREA = 'SELECT :project AS area_project_id, :area AS area_sub_project_id'
 const RECEIVING = `SELECT receiving_id AS id FROM (${withReceivers(ONE_AREA)})`
+
+/** A chat that can ask the user, even if a dispatcher gets its tickets. */
+export function workingChat(app: App, area: AreaId): { area: AreaId; chat: string } | null {
+  const row = app.db.get<{ own_works_chat: string | null; main_works_chat: string | null }>(
+    `SELECT own_works_chat, main_works_chat FROM (${withReceivers(ONE_AREA)}) WHERE hidden = 0`,
+    { project: area.projectId, area: area.subProjectId },
+  )
+  if (row?.own_works_chat) return { area, chat: row.own_works_chat }
+  return row?.main_works_chat ? { area: mainPart(area.projectId), chat: row.main_works_chat } : null
+}
 
 /** The area whose chat or dispatcher gets the tickets of this one now. Null is the main part. */
 export function receivingArea(app: App, { projectId, subProjectId }: AreaId): number | null {

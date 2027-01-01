@@ -25,6 +25,9 @@ import {
   type Project,
   type Question,
   type SearchHit,
+  type SignIn,
+  type SignInDone,
+  type SignInReport,
   type StandingCheck,
   type StandingDetail,
   type StandingEnd,
@@ -51,6 +54,8 @@ import {
   questionLine,
   questionList,
   questionText,
+  signInDoneText,
+  signInList,
   standingLine,
   standingList,
   standingText,
@@ -637,6 +642,33 @@ export const COMMANDS: Record<string, Command> = {
       const path = `${questionPath(args[0]!)}/withdraw`
       const question = await client.send<Question>('POST', path, { reason: values.text('reason') })
       return { json: question, text: questionLine(question) }
+    },
+  },
+  'sign-in ended': {
+    usage: 'sign-in ended NAME [--note TEXT|-]',
+    options: { note: text },
+    args: [1, 1],
+    async run({ client, args, values }) {
+      const body = { name: args[0], note: await textOrInput(values.text('note')) }
+      const report = await client.send<SignInReport>('POST', '/agent/sign-ins', body)
+      return { json: report, text: report.instructions }
+    },
+  },
+  'sign-in done': {
+    usage: 'sign-in done NAME',
+    args: [1, 1],
+    async run({ client, args }) {
+      const path = `/agent/sign-ins/${encodeURIComponent(args[0]!)}/done`
+      const done = await client.send<SignInDone>('POST', path)
+      return { json: done, text: signInDoneText(done) }
+    },
+  },
+  'sign-in list': {
+    usage: 'sign-in list',
+    args: [0, 0],
+    async run({ client }) {
+      const entries = await client.get<SignIn[]>('/agent/sign-ins')
+      return { json: entries, text: signInList(entries) }
     },
   },
   'standing create': {

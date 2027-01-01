@@ -129,14 +129,22 @@ export function insertDispatcher(app: App, area: AreaId, threadId: string, buffe
     return
   }
   app.db.run(
-    `INSERT OR REPLACE INTO dispatchers (thread_id, project_id, sub_project_id, buffers_json, registered_at)
-     VALUES (?, ?, ?, ?, ?)`,
+    `INSERT INTO dispatchers (thread_id, project_id, sub_project_id, buffers_json, registered_at)
+     VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(thread_id) DO UPDATE SET project_id = excluded.project_id, sub_project_id = excluded.sub_project_id,
+       buffers_json = excluded.buffers_json, registered_at = excluded.registered_at, lost_reason = NULL,
+       lost_since = NULL, lost_run_id = NULL, alert_id = NULL, wake_id = NULL, wakes = 0`,
     threadId,
     area.projectId,
     area.subProjectId,
     JSON.stringify(buffers),
     now(),
   )
+}
+
+/** The dispatcher got the new instructions, or the board emptied its context. */
+export function receivedSignInRule(app: App, threadId: string): void {
+  app.db.run('UPDATE dispatchers SET needs_sign_in_rule = 0 WHERE thread_id = ?', threadId)
 }
 
 export function treeOf(app: App, { projectId, subProjectId }: AreaId): DispatcherTree {

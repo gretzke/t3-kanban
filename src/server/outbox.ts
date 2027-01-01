@@ -19,6 +19,7 @@ import {
   keepsAll,
   MAX_WAKES,
   nextLoss,
+  receivedSignInRule,
   refreshWakes,
   reportReceivers,
   saveLoss,
@@ -32,6 +33,8 @@ import {
   newReference,
   noteMessage,
   roleMessage,
+  signInDoneMessage,
+  signInMessage,
   stallMessage,
   subProjectMessage,
   wakeMessage,
@@ -57,6 +60,7 @@ import {
 } from './projects.ts'
 import { answerOf, questionByNumber } from './questions.ts'
 import { receivingArea, withReceivers } from './receivers.ts'
+import { KEPT_WAIT_MS, lostSignIns, signInOfMessage, type Waiter } from './sign-in-entries.ts'
 import { isAwake, isStillStalled, type Stall, type StallRow } from './stalls.ts'
 import { MAX_SENDS, stepBeforeRepeat, type StartFacts, type Step } from './start-step.ts'
 import {
@@ -96,22 +100,31 @@ const INTERNAL_ERROR = 'Internal error. See logs/server.log.'
  * What a board message is about: tickets, tickets that were started by their time, agents that stalled, a message of
  * the chat to its dispatcher, the loss of the dispatcher, a new sub-project for the main orchestrator, or what the chat
  * of a sub-project is responsible for. Clear is the command that empties the context of a dispatcher, and wake is the
- * message that starts it again. The kinds never share a message.
+ * message that starts it again. An ended sign-in has one request and one message for each waiter when it is done.
+ * The kinds never share a message.
  */
-type News = 'tickets' | 'starts' | 'stalls' | 'notes' | 'loss' | 'sub_project' | 'role' | 'clear' | 'wake'
+type News =
+  | 'tickets' | 'starts' | 'stalls' | 'notes' | 'loss' | 'sub_project' | 'role' | 'clear' | 'wake'
+  | 'sign_in' | 'sign_in_done'
 
 /** No screen shows these, so they never fail and never need the user. They wait until their arrival is certain. */
-const UNTIL_ARRIVAL: (News | null)[] = ['stalls', 'notes', 'loss', 'sub_project', 'role', 'clear', 'wake']
+const UNTIL_ARRIVAL: (News | null)[] = [
+  'stalls', 'notes', 'loss', 'sub_project', 'role', 'clear', 'wake', 'sign_in', 'sign_in_done',
+]
 /** The Mac must be online before their send, because the turn would only fail. */
-const NEEDS_CONNECTION: (News | null)[] = ['starts', 'loss', 'clear', 'wake']
+const NEEDS_CONNECTION: (News | null)[] = ['starts', 'loss', 'clear', 'wake', 'sign_in']
 
 interface MessageRow {
   id: number
   kind: 'board' | 'answer'
   project_id: string
-  /** The part of the project that the message is about. Null for the main part and for an answer. */
+  /** The part of the project that the message is about. Null for the main part and for a message with an asker. */
   sub_project_id: number | null
   question_number: number | null
+  waiter_id: string | null
+  /** The thread that asked a question or waited for a sign-in. */
+  asker_id: string | null
+  has_sign_in_rule: number
   /** Target of the last attempt. */
   thread_id: string | null
   /** The area of this target at that time. Null is the main part. */
@@ -160,7 +173,7 @@ interface MessageRow {
   waits_for_input: number
   /** Null for an answer. */
   news: News | null
-  /** The text of a note, the command of a clear message, or the WakeReason of a wake message. */
+  /** A note, a clear command, a WakeReason or the name of a sign-in that is done. */
   body: string | null
   /** The note is of a dispatcher that handed over, and not of the chat. */
   from_dispatcher: number
@@ -174,16 +187,17 @@ interface MessageRow {
   created_at: string
 }
 
-/** The messages with their area. For an answer it is the one of the thread that asked, if that is or was its chat or dispatcher. */
-const MESSAGES = `SELECT messages.*, questions.thread_id AS asker_id, asker.lost_reason AS asker_loss,
-      CASE WHEN question_number IS NULL THEN messages.project_id
+/** For an answer or a sign-in that is done, use the area whose chat or dispatcher the asker is or was. */
+const ASKER = 'COALESCE(questions.thread_id, messages.waiter_id)'
+const MESSAGES = `SELECT messages.*, ${ASKER} AS asker_id, asker.lost_reason AS asker_loss,
+      CASE WHEN ${ASKER} IS NULL THEN messages.project_id
         ELSE COALESCE(former.chat_of, asker.project_id) END AS area_project_id,
-      CASE WHEN question_number IS NULL THEN messages.sub_project_id
+      CASE WHEN ${ASKER} IS NULL THEN messages.sub_project_id
         WHEN former.thread_id IS NOT NULL THEN former.chat_sub_project_id
         ELSE asker.sub_project_id END AS area_sub_project_id
     FROM messages LEFT JOIN questions ON questions.number = question_number
-      LEFT JOIN dispatchers asker ON asker.thread_id = questions.thread_id
-      LEFT JOIN threads former ON former.thread_id = questions.thread_id AND former.chat_of IS NOT NULL`
+      LEFT JOIN dispatchers asker ON asker.thread_id = ${ASKER}
+      LEFT JOIN threads former ON former.thread_id = ${ASKER} AND former.chat_of IS NOT NULL`
 
 /**
  * Tickets and comments go to the receiver of their area, see receivers.ts. News about the agents of an area stay in
@@ -191,16 +205,18 @@ const MESSAGES = `SELECT messages.*, questions.thread_id AS asker_id, asker.lost
  * the registered one, also if it is lost, but they wait for a settled chat and for one that somebody ordered.
  *
  * An answer goes to the thread that asked. But if that is or was the chat or the dispatcher of an area, it goes to the
- * thread that now gets the messages of this area. The question can be about another project. The chat of a hidden
- * project gets only its own answers. Without a receiver the answer goes to the thread that asked, except if that one
- * does no work now: it handed over, or it is the registered chat, or the user settled the registered chat, or the board
- * starts a new chat.
+ * thread that now gets the messages of this area. The question can be about another project. A hidden project keeps
+ * the reply with its own chat if that chat asked. Without a receiver the answer goes to the thread that asked, except
+ * if it handed over, it is the registered chat, the user settled the registered chat or the board starts a new chat.
+ * The same rules apply to a sign-in that is done, but a working chat that waited gets the message itself. A request
+ * to open the dialog goes only to the chat of its area.
  */
 const SELECT_MESSAGE = `SELECT m.*, d.thread_id IS NOT NULL AS to_dispatcher, d.lost_reason AS target_loss,
     target IS NOT NULL AND area_sub_project_id IS NOT NULL AND target_area_id IS NULL
       AND target IN (main_works_chat, main_works_dispatcher) AS is_for_main
   FROM (SELECT *,
-      CASE WHEN question_number IS NOT NULL THEN CASE
+      CASE WHEN asker_id IS NOT NULL THEN CASE
+          WHEN news = 'sign_in_done' AND hidden = 0 AND own_works_chat = asker_id THEN asker_id
           WHEN area_project_id IS NULL THEN asker_id
           WHEN hidden = 1 AND own_chat = asker_id THEN own_works_chat
           ELSE COALESCE(to_works_dispatcher, CASE WHEN hidden = 0 THEN to_works_chat END,
@@ -208,11 +224,11 @@ const SELECT_MESSAGE = `SELECT m.*, d.thread_id IS NOT NULL AS to_dispatcher, d.
               AND asker_loss IS NOT 'handed_over' THEN asker_id END) END
         WHEN news = 'notes' AND from_dispatcher = 0 THEN own_works_dispatcher
         WHEN news IN ('stalls', 'notes') THEN COALESCE(own_works_dispatcher, own_works_chat)
-        WHEN news IN ('loss', 'role') THEN own_works_chat
+        WHEN news IN ('loss', 'role', 'sign_in') THEN own_works_chat
         WHEN news IN ('clear', 'wake') THEN CASE WHEN own_state IS NOT 'settled' AND NOT own_ordered THEN own_dispatcher END
         WHEN news = 'sub_project' THEN COALESCE(main_works_dispatcher, main_works_chat)
         ELSE COALESCE(to_works_dispatcher, to_works_chat) END AS target,
-      CASE WHEN news IN ('stalls', 'notes', 'loss', 'role', 'clear', 'wake') THEN area_sub_project_id
+      CASE WHEN news IN ('stalls', 'notes', 'loss', 'role', 'clear', 'wake', 'sign_in') THEN area_sub_project_id
         WHEN news = 'sub_project' THEN NULL ELSE receiving_id END AS target_area_id,
       EXISTS (SELECT 1 FROM message_items i JOIN tickets t ON t.id = i.ticket_id WHERE i.message_id = messages.id
         AND i.comment_id IS NULL AND i.is_obsolete = 0 AND t.priority = 'urgent' AND t.archived_at IS NULL) AS is_urgent
@@ -407,6 +423,32 @@ export function lastNotes(app: App, area: AreaId, count: number): DispatcherNote
     }))
 }
 
+/** Sign-in messages are due at once. The change event wakes the outbox after the transaction. */
+export function addSignInRequest(app: App, area: AreaId): number {
+  const id = insertMessage(app, 'board', area, null, 'sign_in')
+  app.db.changed('projects')
+  return id
+}
+
+export function cancelSignInRequest(app: App, id: number | null): void {
+  if (id === null || !app.db.get("SELECT 1 FROM messages WHERE id = ? AND news = 'sign_in' AND state = 'pending'", id)) return
+  cancelMessage(app, id)
+  app.db.changed('projects')
+}
+
+export function addSignInDone(app: App, name: string, waiters: Waiter[], callerId: string | null): number {
+  let told = 0
+  for (const waiter of waiters) {
+    const area = { projectId: waiter.project_id, subProjectId: null }
+    const id = insertMessage(app, 'board', area, null, 'sign_in_done')
+    app.db.run('UPDATE messages SET waiter_id = ?, body = ? WHERE id = ?', waiter.thread_id, name, id)
+    if (callerId !== null && messageById(app, id)!.target === callerId) cancelMessage(app, id)
+    else told++
+  }
+  if (told > 0) app.db.changed('projects')
+  return told
+}
+
 /** Asks the orchestrator chat for a new dispatcher. Only the user orders it. In the transaction of the caller. */
 export function addLoss(app: App, area: AreaId, dispatcherId: string): void {
   const id = insertMessage(app, 'board', area, null, 'loss')
@@ -495,11 +537,11 @@ export function cancelRole(app: App, { subProjectId }: AreaId): void {
   for (const { id } of waiting) cancelMessage(app, id)
 }
 
-/** The sub-project gets deleted, so nobody needs its messages about its agents and about itself. */
+/** The sub-project gets deleted, so its reports and requests for a dialog are no longer necessary. */
 export function cancelReports(app: App, { projectId, subProjectId }: AreaId): void {
   const waiting = app.db.all<MessageRow>(
     `${SELECT_MESSAGE} WHERE m.project_id = ? AND m.sub_project_id IS ? AND m.state = 'pending'
-       AND m.news IN ('stalls', 'notes', 'loss', 'sub_project', 'role', 'clear', 'wake')`,
+       AND m.news IN ('stalls', 'notes', 'loss', 'sub_project', 'role', 'clear', 'wake', 'sign_in')`,
     projectId,
     subProjectId,
   )
@@ -651,11 +693,11 @@ function hasNoNews(app: App, messageId: number): boolean {
 }
 
 /**
- * The only definition of what is still worth a message. A ticket that left Todo, that a thread
+ * Which tickets still need a message. A ticket that left Todo, that a thread
  * claimed or that is archived is not. But an attempted message can arrive late. It keeps an archived
  * ticket until the worker has looked for the arrival, so that a restore does not announce the ticket
  * again. That a ticket became urgent is worth a message while it is urgent and in Todo or In progress.
- * A board message without items is cancelled.
+ * A ticket message without items is cancelled.
  */
 export function dropStaleItems(app: App, messageId: number, arrivalChecked = false): void {
   const stale = app.db.all<{ ticket_id: number }>(
@@ -786,11 +828,21 @@ export function refreshChats(app: App): void {
   app.db.tx(() => {
     const areas = areasWithChat(app)
     const changed = saveChatStates(app, [...new Set(areas.map(({ chat }) => chat))])
-    if (changed.length === 0) return
-    const projects = areas.filter(({ chat }) => changed.includes(chat)).map(({ projectId }) => projectId)
-    for (const id of new Set(projects)) makeBoardMessagesDue(app, id)
-    reportReceivers(app)
+    if (changed.length > 0) {
+      const projects = areas.filter(({ chat }) => changed.includes(chat)).map(({ projectId }) => projectId)
+      for (const id of new Set(projects)) makeBoardMessagesDue(app, id)
+      reportReceivers(app)
+    }
+    endLostSignIns(app)
   })
+}
+
+/** Only another report can open it again. Keep the waiters for a late answer. */
+export function endLostSignIns(app: App): void {
+  for (const row of lostSignIns(app, Date.now())) {
+    app.db.run('UPDATE sign_ins SET is_open = 0 WHERE name = ?', row.name)
+    cancelSignInRequest(app, row.message_id)
+  }
 }
 
 /**
@@ -1278,9 +1330,8 @@ function openMessages(app: App): MessageRow[] {
 }
 
 /**
- * All waiting answers, all messages with started tickets, stalls or a loss, because one can wait long and holds back
- * no other. Of the messages with tickets and of the notes only the first open one of each project and receiver. Only if
- * there is a thread that can get them and that does not wait for its start.
+ * Only messages with a receiver that does not wait for its start. For tickets and notes only the first open one of
+ * each project and receiver. Other messages can wait long without holding back the next one.
  */
 function nextMessages(app: App, open: MessageRow[]): MessageRow[] {
   const first = new Set<string>()
@@ -1443,9 +1494,9 @@ function beginSend(
     app.db.run(
       `UPDATE messages SET state = 'sending', thread_id = :thread, receiver_sub_project_id = :area, attempt_at = :time,
          first_attempt_at = MIN(COALESCE(first_attempt_at, :time), :time), attempts = attempts + 1, send_anyway = 0,
-         waits_for_input = 0, error = NULL, updated_at = :time
+         waits_for_input = 0, error = NULL, has_sign_in_rule = :rule, updated_at = :time
        WHERE id = :id`,
-      { thread: threadId, area: message.target_area_id, time: now(), id },
+      { thread: threadId, area: message.target_area_id, rule: Number(needsSignInRule(app, message)), time: now(), id },
     )
     if (message.news === 'starts') countSend(app, id)
     reportChange(app, message)
@@ -1474,8 +1525,29 @@ function isStartReady(app: App, message: MessageRow): boolean {
   return messageById(app, message.id)!.state === 'pending'
 }
 
-/** Whether a message about agents is still true. All others are ready. In the transaction of the caller. */
+/** Whether a report still applies. All others are ready. In the transaction of the caller. */
 function isReportReady(app: App, message: MessageRow): boolean {
+  if (message.news === 'sign_in') {
+    const row = signInOfMessage(app, message.id)
+    if (row?.is_open && row.dialog_thread_id === message.target) return true
+    cancelMessage(app, message.id)
+    return false
+  }
+  if (message.news === 'sign_in_done') {
+    // Two waiters can have the same receiver, also after a later change of the dispatcher.
+    const heard = app.db.get(
+      `SELECT 1 FROM messages WHERE news = 'sign_in_done' AND body = ? AND thread_id = ?
+         AND state IN ('sending', 'sent') AND attempt_at >= ? AND id <> ?`,
+      message.body,
+      message.target,
+      message.created_at,
+      message.id,
+    )
+    const expired = Date.now() - Date.parse(message.created_at) > KEPT_WAIT_MS
+    if (!heard && !expired && app.t3db.chatState(message.target!) !== 'gone') return true
+    cancelMessage(app, message.id)
+    return false
+  }
   if (message.news === 'stalls') return isStallReady(app, message)
   if (message.news === 'loss') return isLossReady(app, message)
   if (isWake(message)) return isWakeReady(app, message)
@@ -1690,7 +1762,7 @@ async function settleSend(app: App, message: MessageRow, error: string, urgent: 
     if (arrived) finishSend(app, current, urgent)
     else if (isWake(current) && isForAnother(app, current)) cancelWake(app, current.id)
     // Its area cannot get a message any more.
-    else if (UNTIL_ARRIVAL.includes(current.news) && current.area_deleted) cancelReport(app, current)
+    else if (current.area_deleted && current.news !== 'sign_in_done' && UNTIL_ARRIVAL.includes(current.news)) cancelReport(app, current)
     else if (arrived === false && wasSentToLostReceiver(app, current)) takeBack(app, current)
     else if (UNTIL_ARRIVAL.includes(current.news)) postpone(app, current, arrived === null ? UNCERTAIN : error)
     else if (arrived === null) finish(app, current, 'uncertain', UNCERTAIN)
@@ -1722,7 +1794,7 @@ function isReceiverSettled(app: App, { area_project_id: projectId, receiver_sub_
   return chat !== null && savedState(app, chat) === 'settled'
 }
 
-/** A message about agents that nobody wants any more. */
+/** A report that nobody wants any more. */
 function cancelReport(app: App, message: MessageRow): void {
   if (message.news === 'stalls') cancelStallMessage(app, message.id)
   else if (message.news === 'loss') cancelLossMessage(app, message.id)
@@ -1847,8 +1919,10 @@ function finish(app: App, message: MessageRow, state: 'sent' | 'failed' | 'uncer
     message.id,
   )
   if (state === 'failed') dropStaleItems(app, message.id)
-  if (state === 'sent') endDeliveryNotifications(app, message.id)
-  else {
+  if (state === 'sent') {
+    if (message.has_sign_in_rule || message.news === 'clear') receivedSignInRule(app, message.thread_id!)
+    endDeliveryNotifications(app, message.id)
+  } else {
     if (message.news === 'starts') for (const start of startsOfMessage(app, message.id)) makeLate(app, start.ticket_id)
     notifyUser(app, message.id)
   }
@@ -1923,13 +1997,19 @@ function itemsOf(app: App, messageId: number): ItemRow[] {
   )
 }
 
+/** Only dispatchers that registered before the sign-in commands need the new rule. */
+function needsSignInRule(app: App, message: MessageRow): boolean {
+  if (!message.to_dispatcher || isWake(message)) return false
+  return app.db.get('SELECT 1 FROM dispatchers WHERE thread_id = ? AND needs_sign_in_rule = 1', message.target) !== undefined
+}
+
 /** Null if the target is neither a chat nor a dispatcher. */
 function endOf(app: App, message: MessageRow): End | null {
   const target = message.target!
   if (message.to_dispatcher) {
-    return { receiver: 'dispatcher', full: fullContextOf(app, target) }
+    return { receiver: 'dispatcher', full: fullContextOf(app, target), signInRule: needsSignInRule(app, message) }
   }
-  if (message.kind !== 'board' && !isOrchestratorChat(app, target)) return null
+  if (message.asker_id !== null && !isOrchestratorChat(app, target)) return null
   return { receiver: 'chat', offer: app.config.dispatcher === 'offer' && hadNoDispatcher(app, message) }
 }
 
@@ -1968,7 +2048,7 @@ function isOrchestratorChat(app: App, threadId: string): boolean {
   return app.db.get(`SELECT 1 FROM ${AREAS} WHERE hidden = 0 AND chat = ?`, threadId) !== undefined
 }
 
-/** What a thread is or was that does not get the answer to its own question. */
+/** What a thread is or was if another one gets its answer or the news of its sign-in. */
 function roleOf(app: App, threadId: string): 'chat' | 'former-chat' | 'dispatcher' {
   if (isOrchestratorChat(app, threadId)) return 'chat'
   return isDispatcher(app, threadId) ? 'dispatcher' : 'former-chat'
@@ -1977,6 +2057,15 @@ function roleOf(app: App, threadId: string): 'chat' | 'former-chat' | 'dispatche
 function textOf(app: App, message: MessageRow): string {
   // Another text after /compact makes it a normal message.
   if (message.news === 'clear') return message.body === '/clear' ? `/clear ${message.ref}` : message.body!
+  if (message.news === 'sign_in') {
+    const row = signInOfMessage(app, message.id)!
+    const reporter = threadRef(app, row.reporter_id)
+    return signInMessage(app.command, row.name, projectLabel(app, row.project_id), reporter.link ?? reporter.id, row.note, message.ref)
+  }
+  if (message.news === 'sign_in_done') {
+    const asker = message.waiter_id === message.target ? null : roleOf(app, message.waiter_id!)
+    return signInDoneMessage(app.command, message.body!, asker, endOf(app, message), message.ref)
+  }
   const isAlive = message.kind === 'board' && !message.area_deleted
   const label = areaLabel(app, { projectId: message.project_id, name: isAlive ? message.area_name : null })
   // The main orchestrator gets the message, although it is about a sub-project.

@@ -23,6 +23,8 @@ WHEN is a date and time such as 2030-01-04T01:00. Without an offset it is the lo
 Exit codes: 0 ok, 1 server error, 2 wrong usage, 3 conflict, 4 not found, 5 server not reachable.`
 
 const QUESTION_NOTE = 'Only the user can answer, on the board.'
+const SIGN_IN_NOTE =
+  'NAME is short and the same for all callers, for example codex, claude or github. Two accounts need two names, for example claude-work.'
 const DISPATCHER_NOTE = '"dispatcher hand-over" is the same command as "dispatcher renew", for a dispatcher with old instructions.'
 const SUB_PROJECT_NOTE = `PATH is relative to the project folder. In edit, --folder replaces the whole list, and "--folder none" empties it.
 The board launches an orchestrator for a new sub-project, except with --no-chat.
@@ -67,7 +69,7 @@ async function main(argv: string[]): Promise<void> {
   else print(output.text)
 }
 
-const COMMAND_GROUPS = ['tag', 'question', 'orchestrator', 'dispatcher', 'doc', 'commit', 'standing', 'sub-project']
+const COMMAND_GROUPS = ['tag', 'question', 'sign-in', 'orchestrator', 'dispatcher', 'doc', 'commit', 'standing', 'sub-project']
 
 /** The first word, or the first two for a group. Options can stand before and between them. */
 function commandName(argv: string[]): string {
@@ -105,6 +107,7 @@ function helpFor(name: string): string {
     .map(([, command]) => `  kanban ${command.usage}`)
   const lines = [name === '' ? 'Kanban board for T3 Code projects.\n' : '', 'Usage:', ...usages, '']
   if (group === 'question') lines.push(QUESTION_NOTE, '')
+  if (group === 'sign-in') lines.push(SIGN_IN_NOTE, '')
   if (group === 'dispatcher') lines.push(DISPATCHER_NOTE, '')
   if (group === 'sub-project') lines.push(SUB_PROJECT_NOTE, '')
   if (group === 'standing') return [...lines, GLOBAL_HELP, '', STANDING_NOTE].join('\n').trimStart()

@@ -47,6 +47,14 @@ export function optionalText(fields: Fields, name: string, max: number): string 
   return fields[name] === undefined ? undefined : textField(fields, name, max)
 }
 
+export function signInName(value: unknown): string {
+  const name = typeof value === 'string' ? value.trim().toLowerCase() : ''
+  if (name.length > LIMITS.signInName || !/^[a-z0-9][a-z0-9-]*$/.test(name)) {
+    throw badRequest(`Use a sign-in name like codex or claude-work, at most ${LIMITS.signInName} characters.`)
+  }
+  return name
+}
+
 /** A text that is not empty after the trim. */
 export function requiredText(fields: Fields, name: string, max: number): string {
   const value = textField(fields, name, max).trim()

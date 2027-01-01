@@ -95,6 +95,18 @@ export function areasOfProject(app: App, projectId: string): Area[] {
   return allAreas(app, 'project_id = ?', projectId)
 }
 
+/** Registered chats above the thread, nearest first. Null if T3 Code cannot be read. */
+export function chatsAbove(app: App, projectId: string, threadId: string): { area: Area; buffers: string[] }[] | null {
+  const found: { area: Area; buffers: string[] }[] = []
+  for (const area of areasOfProject(app, projectId)) {
+    if (area.chat === null) continue
+    const buffers = app.t3db.threadsAbove(threadId, area.chat)
+    if (buffers === null) return null
+    if (buffers !== 'outside') found.push({ area, buffers })
+  }
+  return found.sort((a, b) => a.buffers.length - b.buffers.length)
+}
+
 /** All areas with a registered chat. */
 export function areasWithChat(app: App): (Area & { chat: string })[] {
   return allAreas(app, 'chat IS NOT NULL') as (Area & { chat: string })[]
