@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import { HUMAN, type Actor, type App } from '../src/server/app.ts'
 import { archiveTicket, restoreTicket } from '../src/server/archive.ts'
+import { loadConfig } from '../src/server/config.ts'
 import { MIGRATIONS, openDatabase, type Db } from '../src/server/db.ts'
 import {
   boardCounts,
@@ -45,7 +46,7 @@ class Inbox {
     this.push = createPush(app, async () => {
       this.sent++
       return { status: 201, reason: null, retryAfter: null }
-    })
+    }, async () => false)
     this.push.subscribe(HUMAN, 'http://127.0.0.1:4999', { endpoint: PHONE, keys: receiver(), label: 'Phone' })
     const report = app.db.onChange
     app.db.onChange = (event) => {
@@ -474,7 +475,7 @@ for (const isRead of [false, true]) {
 
     const db = await openDatabase(home)
     t.after(() => db.close())
-    const app = { home, db, log: () => {} } as unknown as App
+    const app = { home, db, config: loadConfig(home).config, log: () => {} } as unknown as App
     const expected = ROWS.filter(([, stays]) => stays).map(([reason]) => reason)
     assert.deepEqual(listNotifications(app).map(({ title }) => title).reverse(), expected)
     assert.equal(boardCounts(app).unreadNotifications, isRead ? 0 : expected.length)
@@ -489,7 +490,7 @@ for (const isRead of [false, true]) {
     const push = createPush(app, async () => {
       sent++
       return { status: 201, reason: null, retryAfter: null }
-    })
+    }, async () => false)
     push.tick()
     const jobs = () => db.all<{ title: string; state: string }>('SELECT title, state FROM push_jobs j JOIN notifications n ON n.id = j.notification_id ORDER BY n.id')
     await waitFor('the pushes', () => jobs().every(({ state }) => state !== 'pending'))

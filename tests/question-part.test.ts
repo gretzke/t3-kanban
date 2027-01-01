@@ -38,7 +38,7 @@ function phoneOf(a: AreaApp): () => Promise<string[]> {
   const push = createPush(a.app, async (_endpoint, _headers, body) => {
     pushes.push(device.read(body).notification)
     return { status: 201, reason: null, retryAfter: null }
-  })
+  }, async () => false)
   push.subscribe(HUMAN, 'http://127.0.0.1:4999', device.body())
   return async () => {
     push.pump()
