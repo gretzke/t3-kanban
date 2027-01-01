@@ -595,6 +595,18 @@ test('launch opens the requested board without waiting for refresh and respects 
   assert.equal(board.value.projects[0].subProjects[1].chatStart, 'starting')
   assert.equal(boardSearch.value, 'keep this search')
   assert.equal(focusChat.value, false)
+
+  board.value = initial
+  setBoardView(project.id, player.id)
+  const retry = launch(project, player)
+  setBoardView(project.id, editor.id)
+  await retry
+  assert.equal(focusChat.value, false)
+
+  board.value = initial
+  setBoardView(project.id, player.id)
+  await launch(project, player)
+  assert.equal(focusChat.value, true)
 })
 
 test('the launch request has a time limit', async (t) => {

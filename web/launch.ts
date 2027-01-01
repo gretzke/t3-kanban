@@ -1,7 +1,7 @@
 import type { Project, SubProject } from '../src/shared/types.ts'
 import { api } from './api.ts'
 import { areaName, withProject } from './logic.ts'
-import { board, openArea, projectSheet, refresh } from './state.ts'
+import { board, focusChat, openArea, path, project, projectSheet, refresh, subProject } from './state.ts'
 
 export async function launch(item: Project, part?: SubProject) {
   const target = projectSheet.value
@@ -15,6 +15,8 @@ export async function launch(item: Project, part?: SubProject) {
     throw error
   }
   if (board.value) board.value = withProject(board.value, answer, item, part?.id)
-  // A retry on the board uses act for its refresh. A navigation during the request wins.
-  if (target && projectSheet.value === target) openArea(item.id, part?.id)
+  if (projectSheet.value !== target) return
+  if (target) return openArea(item.id, part?.id)
+  // A retry replaces the focused button. Only move focus on the board that requested it.
+  if (path.value === '/' && project.value === item.id && subProject.value?.id === part?.id) focusChat.value = true
 }
