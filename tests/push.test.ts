@@ -651,6 +651,25 @@ test('a failed push shows its error on the device and in the log', async (t) => 
   assert.match(log, / warn push\.failed subscription=2 error="403 BadJwtToken"\n/)
 })
 
+test('the connection check sends an empty request and takes any answer', async (t) => {
+  const app = await createApp(t)
+  const requests: Parameters<PushRequest>[] = []
+  const send: PushRequest = async (...args) => {
+    requests.push(args)
+    if (requests.length > 1) throw new Error('Offline')
+    return { status: 404, reason: null, retryAfter: null }
+  }
+  const push = createPush(app, send, async () => false)
+  const address = 'https://fcm.googleapis.com/'
+  assert.ok(isPushEndpoint(address))
+  assert.equal(await push.isReachable(), true)
+  assert.deepEqual(requests, [[address, {}, Buffer.alloc(0)]])
+  assert.equal(await push.isReachable(), false)
+  assert.equal(requests.length, 2)
+  assert.deepEqual(jobs(app), [])
+  assert.deepEqual(push.state().subscriptions, [])
+})
+
 test('the list of devices', async (t) => {
   const { app, push } = await setUp(t)
   const first = new Device('https://web.push.apple.com/0')
@@ -726,6 +745,11 @@ test('the routes, the key file and the service worker of a real server', async (
       JSON.stringify(body ?? {}),
     )
 
+  const check = (headers: Record<string, string>) => board.webRaw('POST', '/api/push/check', {}, headers)
+  assert.equal((await check({ Origin: '' })).status, 403)
+  assert.equal((await check({ 'X-Kanban': '' })).status, 403)
+  assert.equal((await check({ 'Content-Type': 'text/plain' })).status, 415)
+
   // No notification in this test, because this server would use the real push services.
   const phone = new Device('https://web.push.apple.com/phone').body()
   const mac = new Device('https://web.push.apple.com/mac').body('Mac Safari')
@@ -757,6 +781,7 @@ test('the routes, the key file and the service worker of a real server', async (
 
   for (const [method, path] of [
     ['GET', '/push'],
+    ['POST', '/push/check'],
     ['POST', '/push/subscriptions'],
     ['DELETE', `/push/subscriptions/${hashOf(mac.endpoint)}`],
   ] as const) {

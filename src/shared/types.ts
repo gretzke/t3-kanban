@@ -580,6 +580,12 @@ export interface PushDevice {
   lastError: string | null
 }
 
+/** POST /api/push/check */
+export interface PushCheck {
+  /** The server reaches the push service of Chromium. */
+  reachable: boolean
+}
+
 /** GET /api/push */
 export interface PushState {
   /** False if the server cannot use its push key. */
