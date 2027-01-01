@@ -30,6 +30,7 @@ function read(browser: PushBrowser): State | undefined {
 
 export function pushSupport(browser: PushBrowser) {
   let state = read(browser)
+  let timedOut = false
   const missing = signal(state === 'none')
 
   function remember(result: State) {
@@ -46,6 +47,7 @@ export function pushSupport(browser: PushBrowser) {
   const works = () => state === 'works'
 
   async function silence(subscribing: Promise<unknown>, onLate: () => void, wasOffline: boolean): Promise<State | Error> {
+    timedOut = true
     let succeeded = false
     void subscribing.then(() => {
       succeeded = true
@@ -86,9 +88,9 @@ export function pushSupport(browser: PushBrowser) {
       if (result === 'works') return remember('works')
       if (!browser.isChromium || result.name !== 'AbortError') return result
       if (result.message.includes('push service not available')) return remember('none')
-      // Offline retries take longer. A previous success rules out a missing service.
+      // After a timeout the next tap can get the old request's answer.
       if (
-        browser.isDesktopChromium && !works() && browser.isAllowed() &&
+        !timedOut && browser.isDesktopChromium && !works() && browser.isAllowed() &&
         (allowedSince === undefined || browser.now() - allowedSince < 2000) &&
         result.message.includes('push service error')
       ) return remember('none')

@@ -156,6 +156,19 @@ test('an offline interval does not make a late service error count as instant', 
   assert.equal(p.read().entry, null)
 })
 
+test('a late error on a reused subscription does not count as an instant answer', async () => {
+  const p = page({ isConnected: async () => false })
+  await p.pass(90_000)
+  assert.deepEqual(await p.answer, new Error(timeout))
+  const retry = p.follow(p.promise, () => {})
+  await p.pass(1000)
+  const error = abort(failed)
+  p.reject(error)
+  assert.equal(await retry, error)
+  assert.equal(p.missing.value, false)
+  assert.equal(p.read().entry, null)
+})
+
 test('silence without proof of a connection or with a previous success stays an error', async () => {
   const cases: [Partial<PushBrowser>, string?][] = [
     [{ isConnected: async () => false }],
