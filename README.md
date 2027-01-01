@@ -220,6 +220,8 @@ In “Board”, choose “New sub-project” below the project. Enter a name, th
 
 Select a project to see the whole project, or a sub-project to see its tickets and questions. “New ticket” uses the selected sub-project. You can change it when you create or edit the ticket. To edit or delete a sub-project, open the menu next to its name on the board and choose “Edit sub-project”.
 
+Each board has its own address, for example `/b/DEMO` for a project and `/b/DEMO/3-web` for a sub-project. You can bookmark it. A reload stays on the same board. The app on the home screen opens the last board.
+
 You can also tell an orchestrator chat of the project to create one. A responsibility or a folder is necessary:
 
 ```sh

@@ -22,6 +22,7 @@ import {
   projectSheet,
   boardProjects,
   boardContent,
+  boardRoute,
   selectProject,
   tag,
   boardSearch,
@@ -57,11 +58,6 @@ import { StartLabel } from './start.tsx'
 import { PriorityMark } from './priority.tsx'
 import { Icon, Mark } from './icons.tsx'
 
-function showProject(id: string) {
-  selectProject(id)
-  window.scrollTo(0, 0)
-}
-
 interface FilterProps {
   children?: ComponentChildren
   tickets: TicketSummary[]
@@ -76,11 +72,12 @@ function Filters({ tickets, issues, search, setSearch, children }: FilterProps) 
   const close = () => setDialog('')
   const item = selectedProject.value
   const part = subProject.value
+  useLayoutEffect(close, [project.value, part?.id])
   const failed = launchFailed(part) || !!part?.dispatcher?.lost
   const row = (
     <div class="filter-row">
       <div class="filter-controls">
-        <a class="board-mark" aria-label="T3 Kanban" href="/">
+        <a class="board-mark" aria-label="T3 Kanban" href={boardRoute.value}>
           <Mark size={26} />
         </a>
         <ProjectMenu selector />
@@ -372,7 +369,7 @@ function TicketCard({ item, sparse, moved, badge }: CardProps) {
         <button
           class="card-project"
           onClick={() => {
-            showProject(item.projectId)
+            selectProject(item.projectId)
           }}
         >
           <Project id={item.projectId} />
@@ -541,7 +538,7 @@ function Column({
           <div key={id} class={id ? 'branch' : 'pile'}>
             {id && (
               <div class="branch-heading">
-                <button class="branch-head" onClick={() => showProject(id)}>
+                <button class="branch-head" onClick={() => selectProject(id)}>
                   <Project id={id} />
                   <Icon name="next" size={14} />
                 </button>
@@ -895,6 +892,7 @@ export function Board() {
   }
   const [focus, setFocus] = useState('')
   const [sheet, setSheet] = useState('')
+  useLayoutEffect(() => setSheet(''), [project.value, subProject.value?.id])
   const moved = lastMove.value
   useEffect(() => {
     if (moved && lastMove.peek() === moved) lastMove.value = null

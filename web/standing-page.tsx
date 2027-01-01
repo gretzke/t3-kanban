@@ -3,7 +3,7 @@ import type { PrCheck, StandingDetail, StandingContent } from '../src/shared/typ
 import { PageHeader, Project, Sheet, Time, useMediaQuery } from './common.tsx'
 import { Icon } from './icons.tsx'
 import { api } from './api.ts'
-import { refresh, standing, path } from './state.ts'
+import { boardOf, refresh, standing, path } from './state.ts'
 import { shortStart, startChange, startInput } from './schedule.ts'
 import {
   InstructionSource,
@@ -320,7 +320,7 @@ export function StandingPage({ live }: { live: StandingDetail }) {
     <article class="page standing-page">
       <PageHeader
         title={editing && !ended ? 'Change ' + key : key}
-        to="/"
+        to={boardOf(live)}
         onBack={editing && !ended ? () => edit(false) : undefined}
       >
         {canEnd && (
