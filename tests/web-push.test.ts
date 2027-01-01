@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
+import { setImmediate } from 'node:timers/promises'
 import { runInNewContext } from 'node:vm'
 import { LIMITS, type PushState } from '../src/shared/types.ts'
 import { endedPushes, isStaleSubscription } from '../web/logic.ts'
@@ -58,6 +59,11 @@ Object.defineProperty(OldURL, 'canParse', { value: undefined })
 type Work = Promise<unknown>
 type Shown = { tag: string; close: () => void }
 
+async function assertPending(work: Work) {
+  const settled = await Promise.race([work.then(() => true), setImmediate(false)])
+  assert.equal(settled, false, 'The push ended before the clean-up or its time limit')
+}
+
 /** Runs the service worker with the given open pages and records what it does. */
 function startWorker(...pages: string[]) {
   const done: unknown[][] = []
@@ -85,6 +91,10 @@ function startWorker(...pages: string[]) {
   }))
   const self = {
     location: { origin: ORIGIN },
+    fetch: async (url: unknown) => {
+      requests.push(url)
+      throw new Error('No network')
+    },
     addEventListener: (type: string, listener: (event: object) => void) => listeners.set(type, listener),
     clients: { matchAll: async () => windows, openWindow: async (url: string) => done.push(['open', url]) },
     registration,
@@ -100,10 +110,7 @@ function startWorker(...pages: string[]) {
     navigator,
     URL: OldURL,
     setTimeout: (fire: () => void, ms: number) => timers.push({ fire, ms }),
-    fetch: async (url: unknown) => {
-      requests.push(url)
-      throw new Error('No network')
-    },
+    fetch: self.fetch,
   })
   const fire = async (type: string, event: object) => {
     let work: Work | undefined
@@ -230,10 +237,22 @@ for (const kind of ['normal', 'declarative']) {
     const worker = startWorker()
     worker.registration.getNotifications = () => new Promise(() => {})
     const work = push(worker, ids)
-    await new Promise<void>((resolve) => setImmediate(resolve))
+    await assertPending(work)
     const [timer] = worker.timers
     assert.ok(timer && timer.ms <= 1000)
     timer.fire()
     assert.deepEqual(await work, display)
+  })
+
+  test(`a ${kind} push waits for the list and closes ended notifications before the timer fires`, async () => {
+    const worker = startWorker()
+    worker.shown.add('n1')
+    const list = worker.registration.getNotifications
+    const pending = Promise.withResolvers<Shown[]>()
+    worker.registration.getNotifications = () => pending.promise
+    const work = push(worker, ids)
+    await assertPending(work)
+    pending.resolve(list())
+    assert.deepEqual(await work, [...display, ['close', 'n1']])
   })
 }
