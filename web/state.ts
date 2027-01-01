@@ -29,7 +29,8 @@ function initialPath() {
   const route = routePath(location.pathname, location.search)
   if (route !== '/' || !isHomeScreenApp()) return route
   const navigation = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
-  if (navigation?.type !== 'navigate') return route
+  // iOS may report a reload when reopening the app. Only history traversal must keep the overview.
+  if (navigation?.type === 'back_forward') return route
   try {
     const last = localStorage.getItem('last-board')
     if (last?.startsWith('/b/')) {
@@ -42,11 +43,15 @@ function initialPath() {
   return route
 }
 
+function boardForPage(route: string, fallback: string) {
+  if (isBoard(route)) return route
+  const from: string = history.state?.from ?? ''
+  return isBoard(from) ? from : fallback
+}
+
 export const now = signal(Date.now())
 export const path = signal(initialPath())
-/** On a detail page a reload can recover the board from the preceding history entry. */
-const from: string = history.state?.from ?? ''
-export const boardRoute = signal(isBoard(path.value) ? path.value : isBoard(from) ? from : '/')
+export const boardRoute = signal(boardForPage(path.value, '/'))
 export const board = signal<BoardState | null>(null)
 export const ticketsByKey = computed(() => new Map(board.value?.tickets.map((t) => [t.key, t])))
 export const projects = computed(() => board.value?.projects ?? [])
@@ -210,7 +215,7 @@ function navigate() {
   batch(() => {
     const route = routePath(location.pathname, location.search)
     path.value = route
-    if (isBoard(route)) boardRoute.value = route
+    boardRoute.value = boardForPage(route, boardRoute.value)
   })
   moving.value = null
   problem.value = ''
@@ -446,5 +451,6 @@ export function removeTicket(item: TicketDetail) {
         history.back()
       })
     } else go(destination, true)
+    if (ticket.value?.key === key) ticket.value = null
   })
 }
