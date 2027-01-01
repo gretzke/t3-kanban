@@ -72,6 +72,7 @@ function Filters({ tickets, issues, search, setSearch, children }: FilterProps) 
   const close = () => setDialog('')
   const item = selectedProject.value
   const part = subProject.value
+  useLayoutEffect(close, [project.value, part?.id])
   const failed = launchFailed(part) || !!part?.dispatcher?.lost
   const row = (
     <div class="filter-row">
@@ -891,6 +892,7 @@ export function Board() {
   }
   const [focus, setFocus] = useState('')
   const [sheet, setSheet] = useState('')
+  useLayoutEffect(() => setSheet(''), [project.value, subProject.value?.id])
   const moved = lastMove.value
   useEffect(() => {
     if (moved && lastMove.peek() === moved) lastMove.value = null
