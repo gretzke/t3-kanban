@@ -40,6 +40,7 @@ import { api } from './api.ts'
 import { ignoreRepeat } from './answers.ts'
 import { moveFocus } from './device.ts'
 import { AnswerSheet, Recommended, choices, useAnswer, Receipt, useQuestionView, pendingAnswer } from './inbox.tsx'
+import { BoardChat } from './chat.tsx'
 import { ProjectMenu } from './project-menu.tsx'
 import { motion, reducedMotion, enter } from './motion.ts'
 import { formatDate } from './dates.ts'
@@ -73,6 +74,7 @@ function Filters({ tickets, issues, search, setSearch, children }: FilterProps) 
           <Mark size={26} />
         </a>
         <ProjectMenu selector />
+        {project.value && <BoardChat id={project.value} part={part} />}
         {selectedProject.value && part && (
           <button
             class={failed ? 'manage-part failed' : 'manage-part'}
@@ -80,7 +82,7 @@ function Filters({ tickets, issues, search, setSearch, children }: FilterProps) 
             title={part.dispatcher?.lost ? 'Dispatcher lost' : chatStatus(part) || 'Manage sub-project'}
             onClick={() => (projectSheet.value = { projectId: project.value, subProjectId: part.id })}
           >
-            <Icon name={failed ? 'failed' : part.chatStart === 'starting' ? 'clock' : 'more'} />
+            <Icon name={failed ? 'failed' : 'more'} />
           </button>
         )}
         <div class="grow" />
@@ -524,15 +526,13 @@ function Column({
         .map(([id, items]) => (
           <div key={id} class={id ? 'branch' : 'pile'}>
             {id && (
-              <button
-                class="branch-head"
-                onClick={() => {
-                  showProject(id)
-                }}
-              >
-                <Project id={id} />
-                <Icon name="next" size={14} />
-              </button>
+              <div class="branch-heading">
+                <button class="branch-head" onClick={() => showProject(id)}>
+                  <Project id={id} />
+                  <Icon name="next" size={14} />
+                </button>
+                <BoardChat id={id} />
+              </div>
             )}
             {items.map((item) => (
               <div

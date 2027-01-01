@@ -137,10 +137,19 @@ function registeredChat(area?: OrchestratorState): ThreadRef | null {
   return area?.inactiveOrchestrator?.reason === 'settled' ? area.inactiveOrchestrator : null
 }
 
+/** Keep the selected area for the chooser when neither area has a chat. */
+export function projectChat(project: Project, part?: SubProject) {
+  const own = registeredChat(part)
+  if (own) return { chat: own, part }
+  const chat = registeredChat(project)
+  return { chat, part: chat ? undefined : part }
+}
+
 /** The chat for the user to talk about the ticket or the question. The thread that claimed or asked only counts without one. */
 export function linkedChat(item: TicketSummary | Question, projects: Project[]): ThreadRef | null {
   const project = projects.find((p) => p.id === item.projectId)
-  return registeredChat(partOf(project, item.subProject?.id)) ?? registeredChat(project) ?? item.thread
+  if (!project) return item.thread
+  return projectChat(project, partOf(project, item.subProject?.id)).chat ?? item.thread
 }
 
 /** A pending message can be waiting for either this chat or the main one. */

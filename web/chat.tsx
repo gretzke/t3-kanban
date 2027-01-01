@@ -3,7 +3,7 @@ import type { Project, ProjectThread, OrchestratorState, SubProject } from '../s
 import { api } from './api.ts'
 import { board, projectSheet, projects, refresh } from './state.ts'
 import { Sheet, Time } from './common.tsx'
-import { areaName, canAddPart, chatStatus, partOf, waitingForChat } from './logic.ts'
+import { areaName, canAddPart, chatStatus, partOf, projectChat, waitingForChat } from './logic.ts'
 import { isWebLink, outsideLink } from './links.ts'
 import { Icon } from './icons.tsx'
 import { PartForm, useThreads } from './sub-project.tsx'
@@ -23,38 +23,50 @@ interface Props {
   part?: SubProject
 }
 
-export function ChatControls({ item, part, close }: Props & { close: () => void }) {
+export function BoardChat({ id, part }: { id: string; part?: SubProject }) {
+  const item = projects.value.find((p) => p.id === id)
+  return item ? <ChatControls item={item} part={part} /> : null
+}
+
+export function ChatControls({ item, part: selected, close }: Props & { close?: () => void }) {
+  // The menu always offers a chooser for this exact area, even when the board links to its parent.
+  const { chat, part } = close
+    ? { chat: (selected ?? item).orchestrator, part: selected }
+    : projectChat(item, selected)
   const area = part ?? item
-  const chat = area.orchestrator
   const name = areaName(item, part)
-  const waiting = waitingForChat(board.value!.tickets, item.id, part)
+  const waiting = close ? waitingForChat(board.value!.tickets, item.id, part) : 0
   const action = (chat ? 'Change' : 'Choose') + ' orchestrator for ' + name
   const link = 'Open chat for ' + name
+  const href = chat?.link
+  const canOpen = isWebLink(href)
   return (
     <>
-      {chat && isWebLink(chat.link) && (
-        <a class="chat-control" aria-label={link} title={chat.title || link} {...outsideLink(chat.link)}>
+      {canOpen && (
+        <a class="chat-control" aria-label={link} title={(close && chat?.title) || link} {...outsideLink(href)}>
           <Icon name="comment" size={17} />
         </a>
       )}
-      <button
-        class="chat-control"
-        aria-label={action + (waiting ? ', ' + waiting + ' waiting' : '')}
-        title={action}
-        onClick={() => {
-          close()
-          projectSheet.value = { projectId: item.id, subProjectId: part?.id }
-        }}
-      >
-        {chat ? (
-          <Icon name="edit" size={16} />
-        ) : (
-          <>
-            {!!waiting && <span>{waiting} waiting</span>}
-            <Icon name={area.chatStart === 'starting' ? 'clock' : 'add-chat'} size={18} />
-          </>
-        )}
-      </button>
+      {(close || !canOpen) && (
+        <button
+          class="chat-control"
+          aria-label={action + (waiting ? ', ' + waiting + ' waiting' : '')}
+          title={action}
+          onClick={() => {
+            close?.()
+            projectSheet.value = { projectId: item.id, subProjectId: part?.id }
+          }}
+        >
+          {chat ? (
+            <Icon name="edit" size={16} />
+          ) : (
+            <>
+              {!!waiting && <span>{waiting} waiting</span>}
+              <Icon name={area.chatStart === 'starting' ? 'clock' : 'add-chat'} size={18} />
+            </>
+          )}
+        </button>
+      )}
     </>
   )
 }

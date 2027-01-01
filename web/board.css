@@ -425,11 +425,14 @@
   --track: color-mix(in srgb, var(--accent) 25%, var(--line));
   margin: 0 0 12px;
 }
+.branch-heading {
+  display: flex;
+  align-items: center;
+  margin-top: -6px;
+}
 .branch-head {
   display: flex;
   gap: 7px;
-  margin-top: -6px;
-  max-width: 100%;
   padding-right: 7px;
   color: var(--muted);
 }
@@ -818,6 +821,13 @@ dialog:has(.tag-list) [role='switch'] {
   z-index: 1;
   pointer-events: none;
 }
+.filter-controls > .chat-control {
+  color: var(--accent);
+}
+.filter-controls > .chat-control svg {
+  width: 21px;
+  height: 21px;
+}
 .filter-controls {
   display: contents;
 }
@@ -1143,8 +1153,10 @@ dialog:has(.tag-list) [role='switch'] {
   .branch {
     margin: 0;
   }
-  .branch-head {
+  .branch-heading {
     margin: 0;
+  }
+  .branch-head {
     gap: 4px;
   }
   .branch .project {
@@ -1231,6 +1243,9 @@ dialog:has(.tag-list) [role='switch'] {
   }
 }
 @container (max-width: 350px) {
+  .board-mark:has(~ .chat-control) {
+    display: none;
+  }
   .project-menu {
     padding: 0 6px;
     font-size: 14px;
