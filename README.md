@@ -172,7 +172,7 @@ The board launches an orchestrator in two cases only:
 
 ### Dispatcher
 
-Each message of the board starts a turn in the orchestrator chat, also while you talk with it. A dispatcher prevents that. It is a background agent below the orchestrator chat that gets the messages of the board in place of the chat. Then only you start turns in the chat. The only exception is a message that you order with `Start again`, see below. A dispatcher is optional.
+Each message of the board starts a turn in the orchestrator chat, also while you talk with it. A dispatcher prevents that. It is a background agent below the orchestrator chat that gets the messages of the board in place of the chat. Then only you start turns in the chat. There are two exceptions: a message that you order with `Start again`, see below, and an [ended sign-in](#ended-sign-in). A dispatcher is optional.
 
 T3 Code wakes an agent when an agent that it started ends a turn. So the dispatcher must not be directly below the chat. An agent between them, the buffer, takes these wakes and does nothing else:
 
@@ -190,6 +190,7 @@ If the orchestrator chat is settled in T3 Code, the dispatcher gets nothing and 
 | [Stalled agent](#agents) | Dispatcher |
 | Answer to a question of the chat, or of a dispatcher of the project | Dispatcher |
 | Answer to a question of another agent | That agent |
+| [Ended sign-in](#ended-sign-in) | Orchestrator chat |
 | Renewal and wake of the dispatcher | Dispatcher |
 | `Start again` for a lost dispatcher | Dispatcher or orchestrator chat, see below |
 
@@ -352,7 +353,7 @@ launchctl kickstart -k gui/$(id -u)/io.github.t3-kanban
 | `allowChildOrchestrator` | `false` | Lets a delegated thread be the orchestrator chat, only for tests |
 | `dispatcher` | `"off"` | `"offer"` asks the orchestrator chat of each project and [sub-project](#sub-projects) that never had a [dispatcher](#dispatcher) to set one up |
 | `dispatcherMaxTokens` | `100000` | Size of the context, in tokens, from which a [dispatcher](#dispatcher) gets an empty one, or hands over to a fresh dispatcher. From 80000 to 10000000, because a fresh dispatcher can have 60000 to 75000 tokens after one small ticket |
-| `connectionChecks` | an address of Apple and one of Google | Addresses that show whether the Mac is online. The board asks them only while a ticket with a start time is due and not late, before it sends such a ticket, before it launches an orchestrator, before it renews or wakes a [dispatcher](#dispatcher), before it asks the orchestrator chat for a new one, and before each run of an active [standing task](#standing-tasks). The request is a `GET` without data about you, your projects or the board. The operator of the address sees the IP address of your Mac. An address must not contain a user name or a password. `[]` switches the check off, and the board then always counts as online |
+| `connectionChecks` | an address of Apple and one of Google | Addresses that show whether the Mac is online. The board asks them only while a ticket with a start time is due and not late, before it sends such a ticket, before it launches an orchestrator, before it renews or wakes a [dispatcher](#dispatcher), before it asks the orchestrator chat for a new one or for an [ended sign-in](#ended-sign-in), and before each run of an active [standing task](#standing-tasks). The request is a `GET` without data about you, your projects or the board. The operator of the address sees the IP address of your Mac. An address must not contain a user name or a password. `[]` switches the check off, and the board then always counts as online |
 | `workerCommand` | `claude -p` with only the approved permissions | Program and arguments of the worker of a new [standing task](#standing-tasks), as a list of texts. `{model}`, `{tools}`, `{settings}` and `{schema}` are replaced at each start |
 | `workerModel` | `sonnet` | Model of the worker |
 | `workerEnv` | `{}` | Environment of the check and of the worker, for example `CLAUDE_CONFIG_DIR`. Without a `PATH` the board uses the usual folders for programs |
@@ -493,6 +494,14 @@ If the server cannot read the database, it does not send the message again. The 
 
 A thread that has an open request in T3 Code gets no message from the board, because T3 Code would use the message as the answer to that request. The board waits until the request is closed. If a request opens between this check and the send, the message can still answer it. The `t3` command has no way to prevent that.
 
+### Ended sign-in
+
+Agents stop if a sign-in ends that only you can do, for example to Codex, Claude or GitHub. More than one project can notice that at the same time. You get one T3 Code dialog for all of them.
+
+An agent reports the ended sign-in with `kanban sign-in ended codex`. The board sends one message to the orchestrator chat of its project or sub-project, also if there is a dispatcher, and this chat opens the dialog. Each later report of the same name joins the first one, also from another project. When the chat runs `kanban sign-in done codex`, each thread that waits gets one message and continues. All agents must use the same name, and two accounts need two names, for example `claude-work`.
+
+If no orchestrator chat works, the command tells the agent to open the dialog itself. A report ends after 8 hours, or when its chat is settled, archived or replaced. The next report then asks you again.
+
 ### Sub-tickets
 
 A sub-ticket has its own key and belongs to the project of its parent. Only one level is possible.
@@ -601,16 +610,16 @@ A person who can put a ticket into Todo gives instructions to an agent with full
 - The local port and the tailnet port are separate. A request from another device cannot use the rules of the local port.
 - The tailnet port accepts only the logins in `allowedLogins`. Tailscale Serve removes a forged `Tailscale-User-Login` header and sets the real one. Without a configured login the port refuses all requests.
 - Other websites in your browser cannot use the board. The server checks `Host`, `Origin` and the fetch metadata, and a change needs a custom header.
-- The `kanban` command uses the socket. The socket has no route to answer a question, to send a message to a thread, or to change a notification or a setting. It also has no route to delete a sub-project, to list folders or to start a lost dispatcher again. There are six exceptions. The server sends a ticket with a start time to the orchestrator chat when it is due. It sends a ticket from a standing task that you started. The orchestrator chat, and a dispatcher that handed over, can send a message to the present dispatcher. The present dispatcher can order an empty context for its own thread. In a project with sub-projects, a ticket in Todo that comes from an agent can go to the orchestrator of its part. An agent that creates a sub-project can launch one orchestrator for it, at most 5 in 24 hours for each project. The main orchestrator gets one message about a new sub-project that it did not create itself, with the name and the responsibility that the agent wrote. The thread id comes from the caller, also when a chat or a dispatcher registers. So each process of your user on this Mac can give another one.
+- The `kanban` command uses the socket. The socket has no route to answer a question, to send a message to a thread, or to change a notification or a setting. It also has no route to delete a sub-project, to list folders or to start a lost dispatcher again. There are seven exceptions. The server sends a ticket with a start time to the orchestrator chat when it is due. It sends a ticket from a standing task that you started. The orchestrator chat, and a dispatcher that handed over, can send a message to the present dispatcher. The present dispatcher can order an empty context for its own thread. In a project with sub-projects, a ticket in Todo that comes from an agent can go to the orchestrator of its part. An agent that creates a sub-project can launch one orchestrator for it, at most 5 in 24 hours for each project. The main orchestrator gets one message about a new sub-project that it did not create itself, with the name and the responsibility that the agent wrote. An agent that reports an ended sign-in sends one message with a short note to an orchestrator chat, and the end of it sends a fixed text to the threads that reported it. The board marks the note as data. The thread id comes from the caller, also when a chat or a dispatcher registers. So each process of your user on this Mac can give another one.
 - The board runs commands of a standing task only after you approved that version in the web app. The check has the full access of your user. The worker of Claude Code has only the permissions that you approved, and it does not load your settings, hooks, plugins and `CLAUDE.md` files.
 - The worker gets the output of a check as data and not as instructions. The board marks a ticket or a question of a worker, because its text can come from other people.
 - A due ticket with a start time can launch an orchestrator with full access to your Mac, also if an agent set the time. You can also launch one on the board. A new sub-project can launch one too, unless you choose an existing chat or use `--no-chat`. If an agent creates the sub-project, it must state that you asked for it, and the board cannot check that. The board launches no orchestrator for another reason.
-- The server asks the addresses in `connectionChecks` whether the Mac is online, but only for due tickets with a start time, before it launches an orchestrator, for the renewal, the wake or the replacement of a dispatcher and for active standing tasks. The request has no data of yours.
+- The server asks the addresses in `connectionChecks` whether the Mac is online, but only for due tickets with a start time, before it launches an orchestrator, for the renewal, the wake or the replacement of a dispatcher, before it asks a chat for an ended sign-in and for active standing tasks. The request has no data of yours.
 - The server sends push requests only to the known push services of Apple, Google, Mozilla and Microsoft.
 - For a sub-project the server reads names of folders in the folder of the project. It opens no file there and follows no link to the outside. Only you can get the list of folders.
 - An uploaded file never runs script in the origin of the board. HTML, SVG and PDF files are only downloads.
 - The `kanban` command reads the git repository. The server never does. No argument reaches git as an option or through a shell.
-- The log contains no text of tickets, comments, docs, questions, answers and standing tasks.
+- The log contains no text of tickets, comments, docs, questions, answers, standing tasks and notes of sign-ins.
 
 These risks remain:
 
@@ -669,6 +678,9 @@ kanban question ask QUESTION --option TEXT --option TEXT [...] [--recommend N] [
 kanban question list [--all] [--status open|answered|withdrawn]
 kanban question show Q-KEY
 kanban question withdraw Q-KEY [--reason TEXT]
+kanban sign-in ended NAME [--note TEXT|-]
+kanban sign-in done NAME
+kanban sign-in list
 kanban standing create NAME --instructions TEXT|- (--check FILE|- | --prs [--repo OWNER/NAME]... [--author LOGIN|@me]
                        [--on EVENT]... [--with-bots]) [--every TIME] [--allow RULE]...
                        [--model M] [--env NAME=VALUE]... [--worker JSON] [--max-starts N]
