@@ -290,8 +290,10 @@ const text = async (board: Board, path: string) => (await board.webRaw('GET', pa
 
 async function checkPages(board: Board, theme: BoardTheme): Promise<void> {
   assert.deepEqual((await board.state()).theme, theme)
-  for (const path of ['/', '/t/DEMO-1', '/index.html']) {
-    const page = await text(board, path)
+  for (const path of ['/', '/b/DEMO', '/b/DEMO/3-web', '/t/DEMO-1', '/index.html']) {
+    const response = await board.webRaw('GET', path)
+    assert.equal(response.status, 200, path)
+    const page = response.body.toString('utf8')
     assert.ok(page.includes(`${themeHead(theme)}</head>`), path)
     assert.equal(page.match(/theme-color/g)!.length, 2)
   }
