@@ -380,6 +380,9 @@ body:has(.composer) .alert {
   max-width: calc(94vw - var(--left) - var(--right));
   z-index: 9;
 }
+body:has(dialog .load-error) .alert {
+  display: none;
+}
 .connection button:focus-visible {
   outline-color: currentColor;
   outline-offset: -3px;

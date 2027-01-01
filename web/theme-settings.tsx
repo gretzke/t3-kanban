@@ -32,7 +32,7 @@ export function ThemeSettings({ close }: { close: () => void }) {
           {errors.appearance && <p class="error" role="alert">{errors.appearance}</p>}
         </div>
       ) : loadError.value ? (
-        <div role="alert">{loadError.value} <button onClick={reconnect}>Retry</button></div>
+        <div class="load-error" role="alert">{loadError.value} <button onClick={reconnect}>Retry</button></div>
       ) : (
         <p role="status">Loading…</p>
       )}

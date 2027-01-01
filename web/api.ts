@@ -42,10 +42,19 @@ export class Failure extends Error {
   }
 }
 
+export const UNREACHABLE = "Can't reach the board"
+
+/** No answer arrived. The server can still have done the work, so it is no Failure. */
+export class Unreachable extends Error {
+  constructor(cause: unknown) {
+    super(UNREACHABLE, { cause })
+  }
+}
+
 /** Browsers refuse a larger body in a request that outlives its page. */
 const KEEPALIVE_BYTES = 60_000
-/** The form for a new ticket waits for these requests, and one without an end would block it. */
-const DRAFT_LIMIT_MS = 30_000
+/** The form for a new ticket and the recovery of a page wait for these requests. One without an end would block them. */
+const LIMIT_MS = 30_000
 
 interface RequestOptions {
   outlivesPage?: boolean
@@ -64,21 +73,29 @@ async function request<T>(
     headers: method === 'GET' ? {} : { 'X-Kanban': '1', 'Content-Type': 'application/json' },
     body: text,
     keepalive: outlivesPage && new TextEncoder().encode(text ?? '').length < KEEPALIVE_BYTES,
-    signal: hasLimit ? AbortSignal.timeout(DRAFT_LIMIT_MS) : null,
+    signal: hasLimit ? AbortSignal.timeout(LIMIT_MS) : null,
+  }).catch((error) => {
+    throw new Unreachable(error)
   })
   if (!response.ok) throw new Failure(response.status, await response.json().catch(() => undefined))
-  return response.status === 204 ? (undefined as T) : response.json()
+  if (response.status === 204) return undefined as T
+  return response.json().catch((error) => {
+    // An answer arrived, but it is not JSON.
+    throw error instanceof SyntaxError ? error : new Unreachable(error)
+  })
 }
 
+const load = <T>(path: string) => request<T>(path, 'GET', undefined, { hasLimit: true })
+
 export const api = {
-  standing: (key: string) => request<StandingDetail>('standing/' + key),
+  standing: (key: string) => load<StandingDetail>('standing/' + key),
   editStanding: (key: string, body: EditStandingBody) => request<StandingDetail>('standing/' + key, 'PATCH', body),
   startStanding: (key: string, version: number) =>
     request<StandingDetail>('standing/' + key + '/start', 'POST', { version, showsEnd: true }),
   standingAction: (key: string, action: 'run' | 'pause' | 'end', until?: string) =>
     request<StandingDetail>('standing/' + key + '/' + action, 'POST', { until }),
-  drafts: () => request<Draft[]>('drafts', 'GET', undefined, { hasLimit: true }),
-  draft: (id: string) => request<Draft>('drafts/' + encodeURIComponent(id), 'GET', undefined, { hasLimit: true }),
+  drafts: () => load<Draft[]>('drafts'),
+  draft: (id: string) => load<Draft>('drafts/' + encodeURIComponent(id)),
   saveDraft: (id: string, body: SaveDraftBody) =>
     request<Draft>('drafts/' + encodeURIComponent(id), 'PUT', body, { outlivesPage: true }),
   deleteDraft: (id: string, version: number, writer: string, seq: number) =>
@@ -88,20 +105,20 @@ export const api = {
       undefined,
       { outlivesPage: true },
     ),
-  state: () => request<BoardState>('state'),
+  state: () => load<BoardState>('state'),
   archive: (query: ArchiveQuery) =>
-    request<TicketSummary[]>('archive?' + new URLSearchParams(query as Record<string, string>)),
+    load<TicketSummary[]>('archive?' + new URLSearchParams(query as Record<string, string>)),
   archiveTicket: (key: string, action: 'archive' | 'restore') =>
     request<TicketDetail>('tickets/' + key + '/' + action, 'POST', {}),
-  settings: () => request<Settings>('settings'),
+  settings: () => load<Settings>('settings'),
   saveSettings: (settings: Partial<Settings>) => request<Settings>('settings', 'PUT', settings),
   doc: (key: string, version: string | null) =>
-    request<Doc>('docs/' + key + (version === null ? '' : '?version=' + encodeURIComponent(version))),
+    load<Doc>('docs/' + key + (version === null ? '' : '?version=' + encodeURIComponent(version))),
   deleteDoc: (key: string) => request('docs/' + key, 'DELETE'),
-  ticket: (key: string) => request<TicketDetail>('tickets/' + key),
-  questions: () => request<Question[]>('questions'),
-  question: (key: string) => request<Question>('questions/' + key),
-  notifications: () => request<Notification[]>('notifications'),
+  ticket: (key: string) => load<TicketDetail>('tickets/' + key),
+  questions: () => load<Question[]>('questions'),
+  question: (key: string) => load<Question>('questions/' + key),
+  notifications: () => load<Notification[]>('notifications'),
   read: (id?: number) => request('notifications/read', 'POST', id ? { ids: [id] } : { all: true }),
   clear: (id?: number) => request('notifications' + (id ? '/' + id : ''), 'DELETE'),
   push: () => request<PushState>('push'),

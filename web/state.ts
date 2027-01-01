@@ -1,11 +1,12 @@
 import { batch, signal, computed, effect } from '@preact/signals'
 import type { BoardState, StandingDetail, Doc, ChangeEvent, Question, Notification, TicketDetail, Status } from '../src/shared/types.ts'
 import type { ArchiveQuery, Draft, TicketSummary } from '../src/shared/types.ts'
-import { api, Failure } from './api.ts'
+import { api, Failure, Unreachable, UNREACHABLE } from './api.ts'
 import { prepareGallery } from './media-size.ts'
 import { pruneAnswers, type Answers } from './answers.ts'
 import { settingsStore } from './settings.ts'
 import { resourceRequests } from './requests.ts'
+import { liveChannel } from './channel.ts'
 import {
   type Area,
   partOf,
@@ -52,10 +53,8 @@ export const boardContent = computed(() => {
 })
 export const lastMove = signal<string | null>(null)
 export const grouped = signal(false)
-export const loadError = signal('')
-export const offline = signal(false)
-/** Counts how often the live channel opened. */
-export const connections = signal(0)
+/** A request got no answer, and no full load was good since then. */
+const unreachable = signal(false)
 export const problem = signal('')
 export const projectSheet = signal<(Area & { form?: 'new' | 'edit'; chats?: true }) | null>(null)
 export const preferences = settingsStore(api.saveSettings, refresh)
@@ -120,10 +119,24 @@ export function back(fallback: string) {
   else go(fallback, true)
 }
 
-const requests = resourceRequests((message) => (loadError.value = message))
-export const archiveError = signal('')
-const archiveRequests = resourceRequests((message) => (archiveError.value = message))
+const requests = resourceRequests(noAnswer)
+export const loadError = requests.message
+export const archiveError = computed(() => requests.errors.value.get(archived) ?? '')
+const live = liveChannel({
+  connect: api.events,
+  load: () => refresh(),
+  recovered: reloadBrokenImages,
+  changed: (data) => void refresh(JSON.parse(data)),
+})
+export const { offline, connections } = live
+/** The one message of the page. `unreachable` keeps it steady while a navigation clears the errors. */
+export const message = computed(
+  () => problem.value || preferences.alert.value || loadError.value || (unreachable.value ? UNREACHABLE : ''),
+)
+/** The live connection is lost, and nothing else says so. */
+export const interrupted = computed(() => offline.value && !message.value)
 const beginAction = currentRequest()
+const beginFullLoad = currentRequest()
 
 function navigate() {
   if (!projectSheet.value?.form) projectSheet.value = null
@@ -134,10 +147,10 @@ function navigate() {
   problem.value = ''
   beginAction()
   requests.clear()
-  archiveRequests.clear()
   beginArchive()
   loadingArchive.value = false
   window.scrollTo(0, 0)
+  if (offline.value) live.resume()
   void refresh()
 }
 
@@ -148,7 +161,7 @@ export async function loadArchive(append = false) {
   const filters = archiveQuery.value
   const previous = archived.value?.items ?? []
   loadingArchive.value = true
-  await archiveRequests.load(archivePages(api.archive, filters, previous, append, active), archived)
+  await requests.load(archivePages(api.archive, filters, previous, append, active), archived)
   if (active()) loadingArchive.value = false
 }
 
@@ -166,6 +179,7 @@ function loadQuestions() {
 }
 
 export async function refresh(change?: ChangeEvent) {
+  const isCurrent = change ? undefined : beginFullLoad()
   const route = path.value
   const [page, search] = route.split('?')
   const key = encodeURIComponent(page.split('/')[2] ?? '')
@@ -185,13 +199,14 @@ export async function refresh(change?: ChangeEvent) {
       changed('tickets', change?.ticketKeys) ||
       changed('questions') ||
       change?.topics.includes('projects'))
-  )
-    work.push(
-      requests.load(api.ticket(key).then(prepareGallery), ticket, (detail) => {
-        // The child summaries omit answer delivery. Load one list for the entire parent.
-        if (detail.subtickets.length) void loadQuestions()
-      }),
-    )
+  ) {
+    let parts: Promise<void> | undefined
+    const detail = requests.load(api.ticket(key).then(prepareGallery), ticket, (detail) => {
+      // The child summaries omit answer delivery. Load one list for the entire parent.
+      if (detail.subtickets.length) parts = loadQuestions()
+    })
+    work.push(detail.then(() => parts))
+  }
   if (route.startsWith('/s/') && (standing.value?.key !== key || changed('standing', change?.standingKeys)))
     work.push(requests.load(api.standing(key), standing))
   if ((route === '/' || route === '/archive') && (!change || change.topics.includes('settings')))
@@ -215,45 +230,37 @@ export async function refresh(change?: ChangeEvent) {
   if (route === '/n' && (!notices.value || !change || change.topics.includes('notifications')))
     work.push(requests.load(api.notifications(), notices))
   await Promise.all(work)
+  if (isCurrent?.()) {
+    // In one step, so that "Reconnecting…" does not show in between.
+    batch(() => {
+      unreachable.value = false
+      live.loaded()
+    })
+  }
   if (board.value && project.value && !boardProjects.value.some((p) => p.id === project.value)) selectProject('')
 }
 
-let channel: EventSource | undefined
-let reconnectTimer: number | undefined
+function noAnswer() {
+  // A load with a lost request is not good.
+  beginFullLoad()
+  unreachable.value = true
+  live.lost()
+}
 
-function openChannel() {
-  window.clearTimeout(reconnectTimer)
-  channel?.close()
-  const events = api.events()
-  channel = events
-  events.onopen = () => {
-    if (channel !== events) return
-    offline.value = false
-    connections.value++
-    void refresh()
-  }
-  events.onerror = () => {
-    if (channel !== events) return
-    offline.value = true
-    // EventSource retries interrupted streams itself, but a rejected handshake can close it for good.
-    if (events.readyState === EventSource.CLOSED) {
-      window.clearTimeout(reconnectTimer)
-      reconnectTimer = window.setTimeout(openChannel, 3000)
-    }
-  }
-  events.addEventListener('change', (event) => {
-    if (channel === events) void refresh(JSON.parse(event.data))
-  })
+/** A browser does not load an image again that failed while the server was not reachable. */
+function reloadBrokenImages() {
+  for (const img of document.images) if (img.complete && !img.naturalWidth && img.src) img.src = img.src
 }
 
 export function reconnect() {
-  if (!channel || offline.value || channel.readyState === EventSource.CLOSED) openChannel()
+  live.resume()
   void refresh()
 }
 
 export function connect() {
   window.setInterval(() => (now.value = Date.now()), 60000)
   window.addEventListener('popstate', navigate)
+  window.addEventListener('online', reconnect)
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) {
       now.value = Date.now()
@@ -276,8 +283,19 @@ export async function act(
   try {
     await run()
   } catch (error) {
-    if (onError) onError(error as Error)
-    else if (current()) problem.value = (error as Error).message
+    if (onError) {
+      onError(error as Error)
+      // A form that is gone shows its error here.
+      if (problem.value === UNREACHABLE) {
+        batch(() => {
+          problem.value = ''
+          noAnswer()
+        })
+      }
+    } else if (current()) {
+      if (error instanceof Unreachable) noAnswer()
+      else problem.value = (error as Error).message
+    }
     return false
   }
   done?.()

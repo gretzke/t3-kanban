@@ -7,7 +7,7 @@ import { deleteDraft, getDraft, listDrafts, saveDraft } from '../src/server/draf
 import { AppError } from '../src/server/errors.ts'
 import { createTicket } from '../src/server/tickets.ts'
 import type { Draft, DraftContent, Media } from '../src/shared/types.ts'
-import { api, Failure } from '../web/api.ts'
+import { api, Failure, Unreachable } from '../web/api.ts'
 import { createDraftSync, isLost, NoticeShown, type DraftEffects, type DraftSync } from '../web/draft-sync.ts'
 import { blankContent } from '../web/forms.ts'
 import { temporaryFolder } from './harness.ts'
@@ -1050,7 +1050,11 @@ test('each request that the form waits for ends after 30 seconds as a lost answe
     () => api.deleteDraft('a', 1, 'b', 2),
     () => api.create({ clientId: 'a', projectId: 'demo', title: 'Bread', draft: { id: 'a', version: 1 } }),
   ])
-    await assert.rejects(request, (error: Error) => error.name === 'TimeoutError' && isLost(error))
+    await assert.rejects(request, (error) => {
+      assert.ok(error instanceof Unreachable)
+      assert.equal((error.cause as Error).name, 'TimeoutError')
+      return isLost(error)
+    })
 })
 
 /** A request that never arrives, but the form learns it only later. */

@@ -9,8 +9,8 @@ import {
   connect,
   go,
   loadError,
-  archiveError,
-  offline,
+  interrupted,
+  message,
   notices,
   path,
   problem,
@@ -108,7 +108,7 @@ function Content() {
 function App() {
   const route = path.value
   const dismiss = problem.value ? () => (problem.value = '') : preferences.alert.value ? preferences.dismiss : null
-  const error = problem.value || preferences.alert.value || archiveError.value || loadError.value
+  const text = message.value || (interrupted.value && (route !== '/' || !board.value) ? 'Reconnecting…' : '')
   const previous = useRef(route)
   const main = useRef<HTMLElement>(null)
   useLayoutEffect(() => {
@@ -125,9 +125,9 @@ function App() {
       <main ref={main}>
         <Content />
       </main>
-      {(error || (offline.value && (route !== '/' || !board.value))) && (
+      {text && (
         <div class="alert" role="alert">
-          {error || 'Reconnecting…'}
+          {text}
           {dismiss ? (
             <button aria-label="Dismiss" onClick={dismiss}>
               <Icon name="close" />
