@@ -254,7 +254,7 @@ export function orchestratorText(info: OrchestratorInfo): string {
 
 /** The chat of a sub-project, or who gets its tickets. */
 function chatNote({ orchestrator, inactiveOrchestrator, dispatcher, chatStart }: SubProject): string {
-  if (chatStart === 'starting') return 'the board starts an orchestrator chat for it'
+  if (chatStart === 'starting') return 'the board launches an orchestrator for it'
   if (orchestrator) return threadName(orchestrator)
   const toMain = 'so the main one gets its tickets'
   if (!inactiveOrchestrator) return `no orchestrator chat, ${toMain}`
@@ -322,7 +322,7 @@ const SETTLED_PART =
 /** Why the dispatcher gets nothing now. */
 function waitNote(info: DispatcherInfo): string | false {
   const { chatStart, inactiveOrchestrator } = partOf(info)
-  if (chatStart === 'starting') return 'The board starts an orchestrator chat. All messages wait for the new chat.'
+  if (chatStart === 'starting') return 'The board launches the orchestrator. All messages wait for it.'
   if (inactiveOrchestrator?.reason !== 'settled') return false
   return `The orchestrator chat is settled in T3 Code. ${info.subProject ? SETTLED_PART : SETTLED_MAIN}`
 }

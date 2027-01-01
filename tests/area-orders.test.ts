@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
 import { HUMAN } from '../src/server/app.ts'
 import { startOrchestrator } from '../src/server/orchestrator.ts'
@@ -6,12 +9,12 @@ import { listProjects } from '../src/server/projects.ts'
 import { createSubProject } from '../src/server/sub-projects.ts'
 import type { OrchestratorState } from '../src/shared/types.ts'
 import { agentIn, AreaApp, type Part } from './area-app.ts'
-import { Board, DEMO, errorOf, settle, waitFor } from './harness.ts'
+import { Board, DEMO, errorOf, GARDEN, settle, waitFor } from './harness.ts'
 import { HOUR, MINUTE, until } from './schedule-app.ts'
 
 /** The board starts a chat because somebody ordered one. */
 
-const STARTING = 'The board is starting an orchestrator chat for Web.'
+const STARTING = 'The board is launching the orchestrator for Web.'
 
 async function open(t: TestContext, chats: Part[] = [null]): Promise<AreaApp> {
   const a = await AreaApp.open(t, chats)
@@ -50,7 +53,7 @@ test('a new sub-project gets one chat with its title and its role, and then its 
   const key = a.create(null, { subProjectId: view.id })
   await a.run()
   const { state, reason, error } = a.delivery(key)!
-  assert.deepEqual([state, reason, error], ['pending', 'no_orchestrator', 'The board is starting an orchestrator chat for Shop front.'])
+  assert.deepEqual([state, reason, error], ['pending', 'no_orchestrator', 'The board is launching the orchestrator for Shop front.'])
   assert.deepEqual([a.world.starts, a.textsOf('main')], [0, ['Demo has a new sub-project: Shop front']])
   assert.match(a.t3.messages('main')[0]!, /\nThe board starts an orchestrator chat for it\.\n/)
 
@@ -126,7 +129,7 @@ test('an agent can order 5 chats in 24 hours', async (t) => {
   await assert.rejects(create('Part 6', 'new'), {
     code: 'conflict',
     message:
-      'The board started 5 chats for this project in 24 hours. Use --no-chat, or ask the user to start the chat on the board.',
+      'The board launched 5 orchestrators for this project in 24 hours. Use --no-chat, or ask the user to launch the orchestrator on the board.',
   })
   assert.equal(listProjects(a.app)[0]!.subProjects.length, 7)
   await create('Part 6', null)
@@ -240,7 +243,7 @@ test('a new chat of the main part replaces a settled one, and its dispatcher end
   await a.run()
   const chat = a.area(null).chat!
   assert.deepEqual([started(a), a.area(null).dispatcher], [[chat], null])
-  assert.equal(a.t3.thread(chat)!.title, 'Orchestrator')
+  assert.equal(a.t3.thread(chat)!.title, 'Demo orchestrator')
   assert.match(
     a.t3.messages(chat)[0]!,
     /^The user started this chat on the kanban board\. The board registers it as the orchestrator chat of Demo\.\n\nDo nothing yet\./,
@@ -344,6 +347,110 @@ test('an order that is not possible', async (t) => {
   assert.deepEqual(states(a), [])
 })
 
+test('an order starts without a list even when list is held', async (t) => {
+  const a = await open(t)
+  a.t3.behave({ list: { isHeld: true } })
+  order(a, 'Web')
+  const check = a.world.schedule.check(new Date())
+  await until('the first call', () => a.world.starts > 0 || a.t3.calls('list').length > 0)
+  const calls = [a.world.starts, a.t3.calls('list').length]
+  a.t3.behave({})
+  await check
+  assert.deepEqual(calls, [1, 0])
+})
+
+test('an order for Web starts during a held start for the main part', async (t) => {
+  const a = await open(t, [])
+  a.t3.behave({ start: { isHeld: true } })
+  order(a, null)
+  const main = a.world.schedule.check(new Date())
+  await until('the main start', () => a.world.starts === 1)
+  order(a, 'Web')
+  const web = a.world.schedule.check(new Date())
+  let finished = false
+  void web.then(() => (finished = true))
+  await until('the second start or the end of the check', () => finished || a.world.starts === 2)
+  const beforeRelease = a.world.starts
+  a.t3.behave({})
+  await Promise.all([main, web])
+  assert.equal(beforeRelease, 2)
+  assert.equal(a.world.starts, 2)
+  assert.deepEqual([a.area(null).chat, a.area('Web').chat].sort(), started(a).sort())
+  assert.equal(started(a).length, 2)
+})
+
+test('an order starts during the held list of a due ticket of the same project', async (t) => {
+  const a = await open(t, [])
+  a.t3.behave({ list: { isHeld: true } })
+  a.world.scheduled('Table')
+  a.world.advance(MINUTE)
+  const due = a.world.schedule.check(new Date())
+  await until('the due list', () => a.t3.calls('list').length === 1)
+  order(a, null)
+  await a.world.schedule.check(new Date())
+  const beforeRelease = a.world.starts
+  a.t3.behave({})
+  await due
+  await a.minutes(2)
+  assert.equal(beforeRelease, 1)
+  assert.equal(a.world.starts, 1)
+  assert.deepEqual(keysOf(a, a.area(null).chat!), ['+DEMO-1'])
+})
+
+test('a second check skips the running due start', async (t) => {
+  const a = await open(t, [])
+  const wait = t.mock.method(a.app.t3, 'waitForOldStart', async () => {})
+  a.t3.behave({ start: { isHeld: true } })
+  a.world.scheduled('Table')
+  a.world.advance(MINUTE)
+  const due = a.world.schedule.check(new Date())
+  await until('the due start', () => a.world.starts === 1)
+  await a.world.schedule.check(new Date())
+  a.t3.behave({})
+  await due
+  await a.deliver()
+  assert.equal(wait.mock.callCount(), 0)
+  assert.equal(a.world.starts, 1)
+  assert.deepEqual(states(a), ['started'])
+})
+
+test('registration and the link appear together after show', async (t) => {
+  const a = await open(t, [])
+  a.t3.behave({ show: { isHeld: true } })
+  order(a, null)
+  const check = a.world.schedule.check(new Date())
+  await until('the link lookup', () => a.t3.calls('show').length > 0)
+  const during = stateOf(a, null)
+  a.t3.behave({})
+  await check
+  await a.deliver()
+  assert.deepEqual([during.chatStart, during.orchestrator], ['starting', null])
+  const chat = stateOf(a, null).orchestrator!
+  assert.equal(chat.link, 'https://app.example.com/threads/' + chat.id)
+})
+
+test('a failed link lookup still registers the chat', async (t) => {
+  const a = await open(t, [])
+  a.t3.behave({ show: { fail: 'before' } })
+  order(a, null)
+  await a.run()
+  assert.equal(stateOf(a, null).orchestrator!.id, started(a)[0])
+})
+
+test('an unclear launch checks the thread again after the link lookup', async (t) => {
+  const a = await open(t, [])
+  a.t3.behave({ start: { fail: 'after' }, show: { isHeld: true } })
+  order(a, null)
+  const running = a.run()
+  await until('the recovery lookup', () => a.t3.calls('show').length === 1)
+  a.settle(started(a)[0]!)
+  a.t3.behave({})
+  await running
+  assert.equal(a.area(null).chat, null)
+  assert.deepEqual(states(a), ['started'])
+  assert.equal(a.world.starts, 1)
+})
+
 /* On a real server. */
 
 for (const [moment, behavior] of Object.entries({
@@ -372,3 +479,99 @@ for (const [moment, behavior] of Object.entries({
     assert.equal(errorOf(refused).message, 'Demo / Größe – Übersicht has an orchestrator chat. Clear it first.')
   })
 }
+
+test('an order starts while three sends are still held', async (t) => {
+  const senders = ['garden', 'market', 'studio']
+  const projects = [DEMO, ...senders].map((id) => ({ id, title: id, root: '/tmp/' + id }))
+  const board = await Board.create(t, { allowStart: true, timing: { startCheckMs: HOUR, t3CallMs: 5 * MINUTE }, projects })
+  for (const id of senders) await board.registerChat(id, id)
+  board.t3.behave({ send: { isHeld: true } })
+  for (const projectId of senders) await board.createTicket('Table', { projectId })
+  await waitFor('three sends', () => board.t3.calls('send').length === 3)
+  await board.web('POST', `/api/projects/${DEMO}/orchestrator/start`)
+  await waitFor('the start while the sends are held', () => board.t3.calls('start').length === 1)
+  assert.equal(board.row<{ n: number }>("SELECT COUNT(*) AS n FROM messages WHERE state = 'sending'").n, 3)
+  assert.deepEqual(senders.flatMap((id) => board.t3.messages(id)), [])
+  board.t3.behave({})
+  await waitFor('the three messages', () => senders.every((id) => board.t3.messages(id).length === 1))
+})
+
+test('a restart waits for the old process and uses both saved titles', async (t) => {
+  const board = await Board.create(t, { allowStart: true, timing: { startCheckMs: HOUR, t3CallMs: 5 * MINUTE } })
+  // Simulate an order saved before project names were part of the title.
+  async function restartWithOrder(project: string) {
+    await board.kill()
+    const db = new DatabaseSync(join(board.home, 'kanban.db'))
+    try {
+      db.prepare(`INSERT INTO chat_starts (project_id, ref, title, state, origin, attempt_at)
+                  VALUES (?, ?, 'Orchestrator', 'requested', 'user', ?)`).run(project, crypto.randomUUID(), new Date().toISOString())
+    } finally {
+      db.close()
+    }
+    await board.start()
+  }
+  board.t3.behave({ start: { isHeldAfter: true } })
+  await restartWithOrder(DEMO)
+  const left = await waitFor('the first thread', () => board.t3.startedThreads(DEMO)[0])
+  await restartWithOrder(GARDEN)
+  const other = await waitFor('the other thread during recovery', () => board.t3.startedThreads(GARDEN)[0])
+  const chats = async () => (await board.state()).projects.map((p) => p.orchestrator?.id)
+  assert.deepEqual(await chats(), [undefined, undefined])
+  assert.deepEqual(board.t3.calls('start').map((args) => args[3]), ['Orchestrator', 'Orchestrator'])
+  board.t3.behave({})
+  await waitFor('both registrations', async () => (await chats()).every(Boolean))
+  assert.deepEqual((await chats()).sort(), [left, other].sort())
+  assert.equal(board.t3.calls('start').length, 2)
+})
+
+test('SIGKILL during a main launch with a long title and special characters leaves one chat', async (t) => {
+  const title = 'Größe "A" $(x) – ' + 'Ü'.repeat(250)
+  const board = await Board.create(t, {
+    projects: [{ id: DEMO, title, root: '/tmp/demo' }],
+    allowStart: true,
+    timing: { startCheckMs: HOUR, t3CallMs: 5 * MINUTE },
+  })
+  board.t3.behave({ start: { isHeld: true } })
+  await board.web('POST', `/api/projects/${DEMO}/orchestrator/start`)
+  await waitFor('the start', () => board.t3.calls('start').length === 1)
+  await board.kill()
+  await board.start()
+  await waitFor('the match of the old process', () =>
+    readFileSync(join(board.home, 'logs/server.log'), 'utf8').includes(' info chat.waiting-for-process '),
+  )
+  board.t3.behave({})
+  const id = await waitFor('the registration', async () => (await board.state()).projects[0]!.orchestrator?.id)
+  assert.deepEqual(board.t3.startedThreads(DEMO), [id])
+  assert.equal(board.t3.calls('start').length, 1)
+  assert.equal(board.t3.thread(id)!.title, title.slice(0, 187) + ' orchestrator')
+})
+
+test('SIGTERM during show leaves the launch open until recovery gets the link', async (t) => {
+  const board = await Board.create(t, { allowStart: true, timing: { startCheckMs: HOUR, t3CallMs: 5 * MINUTE } })
+  board.t3.behave({ show: { isHeld: true } })
+  await board.web('POST', `/api/projects/${DEMO}/orchestrator/start`)
+  await waitFor('the first lookup', () => board.t3.calls('show').length === 1)
+  const stopped = board.kill('SIGTERM')
+  await waitFor('the closed listener', async () => {
+    try {
+      await board.state()
+      return false
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === 'ECONNREFUSED'
+    }
+  })
+  board.t3.behave({})
+  await stopped
+  assert.equal(board.row<{ state: string }>('SELECT state FROM chat_starts').state, 'starting')
+  board.t3.behave({ show: { isHeld: true } })
+  await board.start()
+  await waitFor('the recovery lookup', () => board.t3.calls('show').length === 2)
+  const project = async () => (await board.state()).projects.find(({ id }) => id === DEMO)!
+  const during = await project()
+  board.t3.behave({})
+  assert.deepEqual([during.chatStart, during.orchestrator], ['starting', null])
+  const chat = await waitFor('registration with the link', async () => (await project()).orchestrator)
+  assert.equal(chat.link, 'https://app.example.com/threads/' + chat.id)
+  assert.deepEqual(board.t3.startedThreads(DEMO), [chat.id])
+  assert.equal(board.t3.calls('start').length, 1)
+})

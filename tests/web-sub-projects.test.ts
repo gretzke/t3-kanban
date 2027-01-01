@@ -10,7 +10,7 @@ import {
   type TicketDetail,
   type TicketSummary,
 } from '../src/shared/types.ts'
-import { Failure } from '../web/api.ts'
+import { api, Failure, Unreachable } from '../web/api.ts'
 import {
   blankContent,
   createRequest,
@@ -27,9 +27,12 @@ import {
   boardRows,
   canAddPart,
   chatStatus,
+  launchFailed,
   chatWait,
   filter,
   firstWithoutChat,
+  headerChat,
+  launchState,
   keepOrder,
   movedBoard,
   partChats,
@@ -38,6 +41,7 @@ import {
   tagsOf,
   waitingForChat,
   withCreatedPart,
+  withProject,
 } from '../web/logic.ts'
 
 const thread = { id: 'editor-chat', link: null, title: null }
@@ -231,9 +235,9 @@ test('pending starts and settled chats are neutral, a handover is not a lost dis
   assert.equal(chatStatus(editor), '')
   const settled = { ...player, inactiveOrchestrator: { ...thread, reason: 'settled' as const } }
   assert.equal(chatStatus(settled), 'Chat settled')
-  assert.equal(chatStatus({ ...settled, chatStart: 'failed' }), 'Chat start failed')
+  assert.equal(chatStatus({ ...settled, chatStart: 'failed' }), 'Launch failed')
   const starting = { ...project, chatStart: 'starting' as const }
-  assert.equal(chatWait(pending, starting, player.id), 'Starting chat…')
+  assert.equal(chatWait(pending, starting, player.id), 'Launching…')
   assert.equal(chatWait(pending, starting, editor.id), null)
   assert.deepEqual(boardRows([other], [], '', '', project.id, { part: player, projects: [starting] }).issues, [])
   assert.deepEqual(boardRows([other], [], '', '', project.id, { part: player, projects: [project] }).issues, [other])
@@ -253,7 +257,7 @@ test('a failed or gone sub-project chat takes precedence over a settled main cha
   for (const [part, wait] of [
     [{ ...editor, inactiveOrchestrator: gone }, null],
     [{ ...editor, chatStart: 'failed' }, null],
-    [{ ...editor, chatStart: 'starting' }, 'Starting chat…'],
+    [{ ...editor, chatStart: 'starting' }, 'Launching…'],
     [{ ...editor, inactiveOrchestrator: settled }, 'Chat settled'],
     [{ ...editor }, 'Chat settled'],
   ] as const) {
@@ -468,4 +472,149 @@ test('deleting a choice after an uncertain edit leaves other fields editable', a
   assert.deepEqual(editAssignment(after, item, player.id), { part: editor, subProjectId: undefined })
   assert.ok(await save(after))
   assert.deepEqual(patches, [{ title: 'Cut', subProjectId: player.id }, { title: 'Cut' }])
+})
+
+test('the launch strip is empty without an order and offers retry only in a visible project', () => {
+  const launching = { ...player, chatStart: 'starting' as const }
+  const failed = { ...player, chatStart: 'failed' as const }
+  assert.equal(launchState(editor, false), null)
+  assert.equal(launchState(player, false), null)
+  assert.equal(chatStatus(launching), 'Launching…')
+  assert.deepEqual(launchState(launching, false), { icon: 'clock', text: 'Launching…', retry: false })
+  assert.deepEqual(launchState(failed, false), { icon: 'failed', text: 'Launch failed', retry: true })
+  assert.deepEqual(launchState(failed, true), { icon: 'failed', text: 'Launch failed', retry: false })
+})
+
+test('a reopened orchestrator hides an earlier launch failure', () => {
+  const reopened = { ...editor, chatStart: 'failed' as const }
+  assert.equal(launchFailed(reopened), false)
+  assert.deepEqual([chatStatus(reopened), launchState(reopened, false)], ['', null])
+})
+
+test('only the header follows the launch when a different chat is available', () => {
+  const item = { ...project, orchestrator: thread }
+  const part = { ...player, chatStart: 'starting' as const }
+  assert.deepEqual(headerChat(item, part), { chat: null, part, several: false })
+  assert.equal(boardChat(item, part).chat, thread)
+  assert.equal(headerChat(item, player).chat, thread)
+  const starting = { ...project, chatStart: 'starting' as const }
+  assert.equal(boardChat(starting).chat, thread)
+  assert.equal(headerChat(starting).chat, null)
+})
+
+test('a launch response keeps unrelated changes and cannot replace a newer launch state or registration', () => {
+  const answer = { ...project, subProjects: [editor, { ...player, chatStart: 'starting' as const }] }
+  const newer = { ...project, title: 'Updated', subProjects: [{ ...editor, name: 'Mix' }, player] }
+  const board = { projects: [newer], tickets: all } as BoardState
+  const result = withProject(board, answer, project, player.id)
+  assert.deepEqual(result.projects[0], { ...newer, subProjects: [newer.subProjects[0], answer.subProjects[1]] })
+  assert.equal(result.tickets, all)
+  const failed = { ...board, projects: [{ ...newer, subProjects: [{ ...player, chatStart: 'failed' as const }] }] }
+  assert.equal(withProject(failed, answer, project, player.id), failed)
+  const registered = { ...board, projects: [{ ...newer, orchestrator: thread }] }
+  assert.equal(withProject(registered, { ...project, chatStart: 'starting' }, project), registered)
+  const removed = { ...board, projects: [{ ...newer, subProjects: [] }] }
+  assert.equal(withProject(removed, answer, project, player.id), removed)
+})
+
+test('launch opens the requested board without waiting for refresh and respects navigation and live updates', async (t) => {
+  const location = { pathname: '/t/A-1', search: '' }
+  const confirmations: string[] = []
+  const browser = {
+    location,
+    history: { pushState: (_state: unknown, _title: string, url: string) => (location.pathname = url) },
+    window: { scrollTo: () => {} },
+    confirm: (question: string) => confirmations.push(question) > 0,
+  }
+  for (const [name, value] of Object.entries(browser)) {
+    const own = Object.getOwnPropertyDescriptor(globalThis, name)
+    Object.defineProperty(globalThis, name, { value, configurable: true })
+    t.after(() => {
+      if (own) Object.defineProperty(globalThis, name, own)
+      else Reflect.deleteProperty(globalThis, name)
+    })
+  }
+  const { board, boardSearch, projectSheet, path, subProject, focusChat, setBoardView } = await import('../web/state.ts')
+  const { launch } = await import('../web/launch.ts')
+  const held = () => new Promise<never>(() => {})
+  const refresh = t.mock.method(api, 'state', held)
+  t.mock.method(api, 'settings', held)
+  t.mock.method(api, 'questions', held)
+  t.mock.method(api, 'opened', async () => {})
+  const request = t.mock.method(api, 'startChat', async () => ({
+    ...project, subProjects: [editor, { ...player, chatStart: 'starting' as const }],
+  }))
+  const initial = { projects: [project], tickets: all } as BoardState
+  board.value = initial
+  boardSearch.value = 'audio'
+  const target = { projectId: project.id, subProjectId: player.id }
+  projectSheet.value = target
+  const good = launch(project, player)
+  board.value = { ...initial, tickets: [] }
+  await good
+  assert.deepEqual(confirmations, ['Launch an orchestrator with full access for Audio / Player?'])
+  assert.deepEqual(request.mock.calls[0].arguments, [project.id, player.id])
+  assert.equal(path.value, '/')
+  assert.equal(boardSearch.value, '')
+  assert.equal(projectSheet.value, null)
+  assert.equal(subProject.value?.chatStart, 'starting')
+  assert.deepEqual(board.value.tickets, [])
+  assert.equal(focusChat.value, true)
+  assert.equal(refresh.mock.callCount(), 1)
+
+  setBoardView('')
+  board.value = initial
+  projectSheet.value = target
+  const late = launch(project, player)
+  const registered = { ...initial, projects: [{ ...project, subProjects: [editor, { ...player, orchestrator: thread }] }] }
+  board.value = registered
+  projectSheet.value = { projectId: project.id }
+  await late
+  assert.equal(refresh.mock.callCount(), 2)
+  assert.equal(board.value, registered)
+  assert.deepEqual(projectSheet.value, { projectId: project.id })
+  assert.equal(focusChat.value, false)
+
+  projectSheet.value = target
+  request.mock.mockImplementationOnce(async () => {
+    throw new Failure(409)
+  })
+  await assert.rejects(launch(project, player), { status: 409 })
+  assert.equal(projectSheet.value, target)
+  assert.equal(refresh.mock.callCount(), 3)
+  request.mock.mockImplementationOnce(async () => {
+    throw new Unreachable('lost response')
+  })
+  await assert.rejects(launch(project, player), Unreachable)
+  assert.equal(projectSheet.value, target)
+  assert.equal(refresh.mock.callCount(), 4)
+
+  projectSheet.value = null
+  board.value = initial
+  boardSearch.value = 'keep this search'
+  await launch(project, player)
+  assert.equal(board.value.projects[0].subProjects[1].chatStart, 'starting')
+  assert.equal(boardSearch.value, 'keep this search')
+  assert.equal(focusChat.value, false)
+
+  board.value = initial
+  setBoardView(project.id, player.id)
+  const retry = launch(project, player)
+  setBoardView(project.id, editor.id)
+  await retry
+  assert.equal(focusChat.value, false)
+
+  board.value = initial
+  setBoardView(project.id, player.id)
+  await launch(project, player)
+  assert.equal(focusChat.value, true)
+})
+
+test('the launch request has a time limit', async (t) => {
+  const controller = new AbortController()
+  const limit = t.mock.method(AbortSignal, 'timeout', () => controller.signal)
+  const sent = t.mock.method(globalThis, 'fetch', async () => Response.json(project))
+  await api.startChat(project.id)
+  assert.equal(limit.mock.callCount(), 1)
+  assert.equal(sent.mock.calls[0].arguments[1]?.signal, controller.signal)
 })

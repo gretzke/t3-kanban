@@ -142,7 +142,7 @@ Create a sub-project only if the user said it in this chat. Never use `--user-as
 kanban sub-project create NAME --user-asked --responsible-for "TEXT" --folder PATH
 ```
 
-The board starts a new chat for it and registers that chat. With `--no-chat` it starts none, and the main orchestrator gets the tickets. A project can have 20 sub-projects, and agents can start 5 chats for a project in 24 hours. While the board starts the chat, the tickets of the sub-project wait for it. Only the user can delete a sub-project, on the board.
+The board launches an orchestrator chat for it and registers that chat. With `--no-chat` it launches none, and the main orchestrator gets the tickets. A project can have 20 sub-projects, and agents can launch 5 chats for a project in 24 hours. While the board launches the chat, the tickets of the sub-project wait for it. Only the user can delete a sub-project, on the board.
 
 If the user makes this existing chat the orchestrator of a part of the project:
 

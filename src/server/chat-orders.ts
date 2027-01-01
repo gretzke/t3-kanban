@@ -18,7 +18,6 @@ const DAY_MS = 24 * 3_600_000
 /** For each project in 24 hours. The user has no limit. */
 const MAX_AGENT_ORDERS = 5
 const MAX_TITLE = 200
-export const MAIN_TITLE = 'Orchestrator'
 
 export interface ChatStart {
   id: number
@@ -64,7 +63,7 @@ export function orderChat(app: App, area: Area, origin: 'user' | 'agent'): void 
       area.projectId,
       area.subProjectId,
       newReference(),
-      titleOf(app, area),
+      chatTitle(app, area),
       origin,
       now(),
     )
@@ -74,9 +73,10 @@ export function orderChat(app: App, area: Area, origin: 'user' | 'agent'): void 
 }
 
 /** A title that starts with a minus would be an option of the t3 command. */
-function titleOf(app: App, { projectId, name }: Area): string {
-  if (name === null) return MAIN_TITLE
-  return cutToLine(`${projectById(app, projectId).title} ${name} orchestrator`.replace(/^[-\s]+/, ''), MAX_TITLE)
+export function chatTitle(app: App, { projectId, name }: Pick<Area, 'projectId' | 'name'>): string {
+  const suffix = name === null ? ' orchestrator' : ` ${name} orchestrator`
+  const project = cutToLine(projectById(app, projectId).title, MAX_TITLE - suffix.length)
+  return (project + suffix).replace(/^[-\s]+/, '')
 }
 
 function checkAgentLimit(app: App, projectId: string): void {
@@ -87,8 +87,8 @@ function checkAgentLimit(app: App, projectId: string): void {
   )!
   if (count < MAX_AGENT_ORDERS) return
   throw conflict(
-    `The board started ${MAX_AGENT_ORDERS} chats for this project in 24 hours. ` +
-      'Use --no-chat, or ask the user to start the chat on the board.',
+    `The board launched ${MAX_AGENT_ORDERS} orchestrators for this project in 24 hours. ` +
+      'Use --no-chat, or ask the user to launch the orchestrator on the board.',
   )
 }
 

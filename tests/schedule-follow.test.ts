@@ -561,7 +561,7 @@ test('three due tickets without a chat start one chat, and one message has all t
   await world.run(MINUTE)
   await world.run(MINUTE)
   assert.deepEqual([world.starts, world.sends], [1, 1])
-  assert.deepEqual(world.t3.calls('start'), [['thread', 'start', '--title', 'Orchestrator', '--json', DEMO, '-']])
+  assert.deepEqual(world.t3.calls('start'), [['thread', 'start', '--title', 'Demo orchestrator', '--json', DEMO, '-']])
   const chat = world.chat()!
   const [welcome, message] = world.t3.messages(chat) as [string, string]
   assert.match(

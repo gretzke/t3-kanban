@@ -410,7 +410,7 @@ test('the button cannot ask a chat that does not work, and there must be a loss 
   refused('Choose an orchestrator chat first.')
   app.archive(CHAT, false)
   world.app.db.run("INSERT INTO chat_starts (project_id, ref, state, origin, attempt_at) VALUES (?, 'kb-ordered', 'requested', 'user', '')", DEMO)
-  refused('The board is starting an orchestrator chat for Demo.')
+  refused('The board is launching the orchestrator for Demo.')
   world.app.db.run("UPDATE chat_starts SET state = 'failed'")
   removeDispatcher(world.app, agent(CHAT), projectById(world.app, DEMO))
   refused('Demo has no dispatcher.')

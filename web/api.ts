@@ -140,7 +140,7 @@ export const api = {
   orchestrator: (id: string, threadId: string | null, subProjectId?: number) =>
     request<Project>('projects/' + encodeURIComponent(id) + '/orchestrator', 'PUT', { threadId, subProjectId }),
   startChat: (id: string, subProjectId?: number) =>
-    request<Project>('projects/' + encodeURIComponent(id) + '/orchestrator/start', 'POST', { subProjectId }),
+    request<Project>('projects/' + encodeURIComponent(id) + '/orchestrator/start', 'POST', { subProjectId }, { hasLimit: true }),
   repairDispatcher: (id: string, subProjectId?: number) =>
     request<Project>('projects/' + encodeURIComponent(id) + '/dispatcher/repair', 'POST', { subProjectId }),
   attach: (key: string, mediaIds: string[]) => request('tickets/' + key + '/media', 'POST', { mediaIds }),

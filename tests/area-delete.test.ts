@@ -120,7 +120,7 @@ test('no delete while the board starts the chat, and an order that waits is drop
   a.app.db.run("UPDATE chat_starts SET state = 'starting'")
   assert.throws(() => a.delete('Web'), {
     code: 'conflict',
-    message: 'The board is starting a chat for this sub-project. Try again in a minute.',
+    message: 'The board is launching the orchestrator of this sub-project. Try again in a minute.',
   })
   a.app.db.run("UPDATE chat_starts SET state = 'requested'")
   a.create('Web')

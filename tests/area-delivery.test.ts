@@ -164,7 +164,7 @@ const SETUPS: Record<string, Setup> = {
       startOrchestrator(a.app, HUMAN, DEMO, null)
     },
     receiver: null,
-    error: 'The board is starting an orchestrator chat for Demo.',
+    error: 'The board is launching the orchestrator for Demo.',
   },
   'the sub-project is archived, and the board starts a chat for main': {
     chats: ['Web'],
@@ -174,7 +174,7 @@ const SETUPS: Record<string, Setup> = {
       startOrchestrator(a.app, HUMAN, DEMO, null)
     },
     receiver: null,
-    error: 'The board is starting an orchestrator chat for Demo.',
+    error: 'The board is launching the orchestrator for Demo.',
   },
   'no sub-project, and main is settled next to a sub-project that works': {
     part: null,
