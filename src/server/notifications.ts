@@ -301,6 +301,22 @@ export function boardCounts(app: App): Counts {
   )!
 }
 
+/** More ids can make a push too large. */
+const MAX_UNREAD_IDS = 100
+
+/** A notification never becomes unread again, so an id from `from` to `to` that is not in `unread` is over for good. */
+export function unreadIds(app: App): { unread: number[]; from: number; to: number } {
+  const unread = app.db
+    .all<{ id: number }>(
+      'SELECT id FROM notifications WHERE read_at IS NULL AND deleted_at IS NULL ORDER BY id DESC LIMIT ?',
+      MAX_UNREAD_IDS,
+    )
+    .map(({ id }) => id)
+  const from = unread.length < MAX_UNREAD_IDS ? 0 : unread.at(-1)!
+  const { newest } = app.db.get<{ newest: number | null }>('SELECT MAX(id) AS newest FROM notifications')!
+  return { unread, from, to: newest ?? 0 }
+}
+
 export function readNotifications(app: App, actor: Actor, ids: number[] | 'all'): Counts {
   requireHuman(actor)
   return app.db.tx(() => {
