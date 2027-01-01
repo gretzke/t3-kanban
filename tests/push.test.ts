@@ -102,7 +102,7 @@ async function createApp(t: TestContext, home = temporaryFolder(t)): Promise<App
 async function setUp(t: TestContext) {
   const app = await createApp(t)
   const service = await pushService(t, app.home)
-  return { app, service, push: createPush(app, service.request) }
+  return { app, service, push: createPush(app, service.request, async () => false) }
 }
 
 function ask(app: App, question = 'Which colour?'): string {
@@ -504,7 +504,7 @@ test('a new worker sends what the old one did not send, and removes old jobs', a
   app.db.close()
 
   const next = { ...app, db: await openDatabase(app.home) }
-  const nextPush = createPush(next, service.request)
+  const nextPush = createPush(next, service.request, async () => false)
   nextPush.tick()
   await tried(next, 1)
   assert.equal(jobs(next)[0]!.state, 'sent')
@@ -587,12 +587,12 @@ test('a new key removes the subscriptions, and a broken key turns push off', asy
   const device = new Device('https://web.push.apple.com/abc')
   push.subscribe(HUMAN, LOCAL, device.body())
   const { publicKey } = push.state()
-  assert.equal(createPush(app, service.request).state().publicKey, publicKey)
+  assert.equal(createPush(app, service.request, async () => false).state().publicKey, publicKey)
 
   const other = JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), publicKey: newKeyPair().publicKey })
   for (const content of ['', 'SECRET{', 'null', '{}', other]) {
     writeFileSync(file, content)
-    const off = createPush(app, service.request)
+    const off = createPush(app, service.request, async () => false)
     assert.deepEqual({ ...off.state(), subscriptions: [] }, { available: false, publicKey: null, subscriptions: [] })
     assert.equal(off.state().subscriptions.length, 1)
     ask(app)
@@ -606,7 +606,7 @@ test('a new key removes the subscriptions, and a broken key turns push off', asy
   assert.doesNotMatch(log, /SECRET/)
 
   renameSync(file, join(app.home, 'old-key.json'))
-  const renewed = createPush(app, service.request).state()
+  const renewed = createPush(app, service.request, async () => false).state()
   assert.notEqual(renewed.publicKey, publicKey)
   assert.deepEqual(renewed.subscriptions, [])
 })

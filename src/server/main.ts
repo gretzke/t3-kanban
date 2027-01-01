@@ -2,7 +2,6 @@ import { chmodSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { themeHead } from '../shared/theme.ts'
-import { dayOf } from '../shared/time.ts'
 import { createAgentWatch } from './agents.ts'
 import type { App } from './app.ts'
 import { archiveDue } from './archive.ts'
@@ -17,8 +16,8 @@ import { takeLock } from './lock.ts'
 import { createLog } from './log.ts'
 import { resumePreviews, stopPreviews, sweepMedia } from './media.ts'
 import { shellWord } from './messages.ts'
-import { endStandingLimits } from './notifications.ts'
 import { createOutboxWorker, refreshChats } from './outbox.ts'
+import { createPresence } from './presence.ts'
 import { refreshProjects } from './projects.ts'
 import { createPush, requestPush } from './push.ts'
 import { agentRoutes } from './routes-agent.ts'
@@ -73,7 +72,7 @@ async function main(): Promise<void> {
     agentWatch: newWatchState(),
   }
 
-  const push = createPush(app, requestPush)
+  const push = createPush(app, requestPush, createPresence(log))
   const events = new Events()
   const listeners = await listen({
     config,
@@ -105,8 +104,6 @@ async function main(): Promise<void> {
     })
   }
   archiveDue(app, new Date())
-  // Before the first push, so that no push that waited since yesterday tells about an old limit.
-  endStandingLimits(app, dayOf(new Date()))
   outbox.recover()
   void runner.recover()
   void schedule.check(new Date())
