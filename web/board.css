@@ -908,7 +908,7 @@ dialog:has(.tag-list) [role='switch'] {
   .filters .reset {
     order: 0;
   }
-  .filters .tools {
+  .board:not(.single) .filters .tools {
     order: 1;
   }
   .filters input {
@@ -1018,6 +1018,7 @@ dialog:has(.tag-list) [role='switch'] {
     border-radius: 10px;
   }
   .project-selector {
+    display: flex;
     min-width: 0;
   }
   .project-menu,
