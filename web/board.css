@@ -27,6 +27,7 @@
 }
 .tools {
   display: flex;
+  flex: none;
   gap: 4px;
 }
 .tools button[aria-pressed='true'],
@@ -565,6 +566,17 @@
   }
 }
 @media (min-width: 850px) {
+  /* Let long names and tags shrink. If there are extra rows, keep the tools with the title. */
+  .single .filters:not(:has(input, .issues)) {
+    flex-wrap: nowrap;
+  }
+  .single .filters .reset {
+    flex: none;
+    max-width: 25%;
+  }
+  .single .filters:has(input, .issues) .tools {
+    order: 0;
+  }
   .filter span {
     display: inline;
   }
@@ -908,7 +920,7 @@ dialog:has(.tag-list) [role='switch'] {
   .filters .reset {
     order: 0;
   }
-  .board:not(.single) .filters .tools {
+  .filters .tools {
     order: 1;
   }
   .filters input {
@@ -1034,7 +1046,6 @@ dialog:has(.tag-list) [role='switch'] {
     box-shadow: var(--edge);
   }
   .tools {
-    flex: none;
     gap: 0;
   }
   .filters .reset {
@@ -1258,7 +1269,7 @@ dialog:has(.tag-list) [role='switch'] {
   }
 }
 @container (max-width: 350px) {
-  .board-mark:has(~ .chat-control) {
+  .single .board-mark {
     display: none;
   }
   .single .project-selector {

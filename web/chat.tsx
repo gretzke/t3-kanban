@@ -1,5 +1,5 @@
 import { useState } from 'preact/hooks'
-import type { Project, ProjectThread, OrchestratorState, SubProject } from '../src/shared/types.ts'
+import type { Project, ProjectThread, OrchestratorState, SubProject, ThreadRef } from '../src/shared/types.ts'
 import { api } from './api.ts'
 import { board, projectSheet, projects, refresh } from './state.ts'
 import { Sheet, Time } from './common.tsx'
@@ -25,14 +25,16 @@ interface Props {
 
 export function BoardChat({ id, part }: { id: string; part?: SubProject }) {
   const item = projects.value.find((p) => p.id === id)
-  return item ? <ChatControls item={item} part={part} /> : null
+  return item ? <ChatControls item={item} {...projectChat(item, part)} /> : null
 }
 
-export function ChatControls({ item, part: selected, close }: Props & { close?: () => void }) {
-  // The menu always offers a chooser for this exact area, even when the board links to its parent.
-  const { chat, part } = close
-    ? { chat: (selected ?? item).orchestrator, part: selected }
-    : projectChat(item, selected)
+interface ControlProps extends Props {
+  chat?: ThreadRef | null
+  /** In the menu the chooser stays next to the link and closes the menu. */
+  close?: () => void
+}
+
+export function ChatControls({ item, part, chat = (part ?? item).orchestrator, close }: ControlProps) {
   const area = part ?? item
   const name = areaName(item, part)
   const waiting = close ? waitingForChat(board.value!.tickets, item.id, part) : 0
