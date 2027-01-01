@@ -29,10 +29,8 @@ import {
   grouped,
   moving,
   move,
-  offline,
+  interrupted,
   reconnect,
-  problem,
-  loadError,
 } from './state.ts'
 import {
   areaName,
@@ -194,7 +192,7 @@ function Filters({ tickets, issues, search, setSearch, children }: FilterProps) 
           </div>
         </Sheet>
       )}
-      {offline.value && !problem.value && !loadError.value && (
+      {interrupted.value && (
         <div class="connection" role="alert">
           Reconnecting… <button onClick={reconnect}>Retry</button>
         </div>

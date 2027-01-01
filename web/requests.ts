@@ -1,9 +1,19 @@
-import { Failure } from './api.ts'
+import { computed, signal } from '@preact/signals'
+import { Failure, Unreachable } from './api.ts'
 
 // A board-only refresh must not supersede an in-flight detail request or clear its error.
-export function resourceRequests(showError: (message: string) => void) {
+export function resourceRequests(onUnreachable: () => void = () => {}) {
   const latest = new Map<object, Promise<unknown>>()
-  const errors = new Map<object, string>()
+  const errors = signal<ReadonlyMap<object, string>>(new Map())
+  const message = computed(() => [...new Set(errors.value.values())].join(' '))
+
+  function setError(dest: object, text?: string) {
+    if (text === undefined && !errors.value.has(dest)) return
+    const next = new Map(errors.value)
+    if (text === undefined) next.delete(dest)
+    else next.set(dest, text)
+    errors.value = next
+  }
 
   async function load<T>(
     get: Promise<T>,
@@ -17,21 +27,20 @@ export function resourceRequests(showError: (message: string) => void) {
       if (latest.get(dest) !== get) return
       dest.value = data
       accepted?.(data)
-      errors.delete(dest)
+      setError(dest)
     } catch (error) {
       if (latest.get(dest) !== get) return
       if (clearOn404 && error instanceof Failure && error.status === 404) dest.value = null
-      errors.set(dest, (error as Error).message)
+      if (error instanceof Unreachable) onUnreachable()
+      setError(dest, (error as Error).message)
     }
     latest.delete(dest)
-    showError([...errors.values()].join(' '))
   }
 
   function clear() {
     latest.clear()
-    errors.clear()
-    showError('')
+    errors.value = new Map()
   }
 
-  return { load, clear }
+  return { load, clear, errors, message }
 }

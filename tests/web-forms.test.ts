@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { Media, TicketDetail } from '../src/shared/types.ts'
-import { Failure } from '../web/api.ts'
+import { Failure, Unreachable } from '../web/api.ts'
 import {
   availableProject,
   blankContent,
@@ -20,6 +20,7 @@ const original = { title: 'Old', description: 'Original text', tags: ['red', 'bl
 
 test('ambiguous submissions lock the exact request, rejected ones stay editable', () => {
   assert.equal(needsExactRetry(new TypeError('Network interruption')), true)
+  assert.equal(needsExactRetry(new Unreachable(new TypeError('Failed to fetch'))), true)
   for (const status of [500, 502, 503]) assert.equal(needsExactRetry(new Failure(status)), true)
   for (const status of [400, 403, 409, 413]) assert.equal(needsExactRetry(new Failure(status)), false)
   const clientId = 'original'
