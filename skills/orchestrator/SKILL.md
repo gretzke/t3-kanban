@@ -26,7 +26,7 @@ So keep your own context small, keep agents on one task, and wake threads rarely
 The chat is only for high-level discussions with the user: goals, priorities, trade-offs, decisions, and answers to what the user writes there. The board is for all else. The user sees there when a ticket starts, moves or ends.
 
 - Write to the user only as an answer to the user. Send no status, no progress, no "agent X is done" and no summary of running work.
-- When an agent or the board wakes you, do the work, update the board and end the turn without a message. Do not write "TK-12 is in progress", "TK-12 is done" or what you did. End with a tool call and no text. Some apps, for example Claude Code, demand a text at the end of a turn. Then write only `OK`.
+- When an agent or the board wakes you, do the work and update the board, but do not report a result: no "TK-12 is in progress", no "TK-12 is done". If you do real work, for example a repair, write one short sentence that says what you do, for example "Repairing the background orchestrator." If there is nothing to do, write only `OK`.
 - Pictures, results and reasons go into the ticket.
 - The board tells the user about tickets in Review and about questions. Do not repeat this in the chat.
 - When the user asks for the state, read the board and answer from it. Name what is new or what waits for the user. Do not list everything.
