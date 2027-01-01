@@ -53,7 +53,7 @@ export function reportEnded(app: App, actor: Actor, project: ProjectRow, name: s
     const keep = old?.is_chat && canAsk(app, old)
     const asker = keep ? old.dialog_thread_id : chat?.chat ?? thread
     if (old) {
-      if (!old.is_chat) addWaiter(app, name, old.dialog_thread_id, old.project_id)
+      if (!old.is_chat) addWaiter(app, name, old.dialog_thread_id, old.project_id, old.asked_at)
       cancelSignInRequest(app, old.message_id)
     }
     const row: SignInRow = {
@@ -81,6 +81,7 @@ export function reportEnded(app: App, actor: Actor, project: ProjectRow, name: s
 
 export function reportDone(app: App, actor: Actor, name: string): SignInDone {
   const caller = actor.type === 'agent' ? actor.threadId : null
+  refreshChats(app)
   return app.db.tx(() => {
     const row = signInByName(app, name)
     let told = 0

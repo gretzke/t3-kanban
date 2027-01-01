@@ -145,6 +145,43 @@ test('a working chat takes over from an agent and the agent gets the end', async
   await sent('garden', 'first', 'other')
 })
 
+for (const days of [1, 20]) {
+  test(`a former asker reported ${days} ${days === 1 ? 'day' : 'days'} before another project took over`, async (t) => {
+    const { world, ended, done, sent } = await open(t, [])
+    assert.equal(ended('first').role, 'ask')
+    world.advance(days * 24 * HOUR)
+    world.registerChat('garden', GARDEN)
+    assert.equal(ended('other', 'codex', GARDEN).asker.id, 'garden')
+    await sent('garden')
+    const told = done('garden')
+    await sent('garden', 'other', ...(days === 1 ? ['first'] : []))
+    assert.equal(told, days === 1 ? 2 : 1)
+  })
+}
+
+test('done reaches a sub-project chat reopened just before the main chat calls done', async (t) => {
+  const { app, board, ended, done, sent } = await open(t, [null, 'Web'])
+  assert.equal(ended('main').role, 'ask')
+  assert.equal(ended('web').role, 'wait')
+  board.settle('web')
+  refreshChats(app)
+  board.settle('web', false)
+  const told = done('main')
+  await sent('web')
+  assert.equal(told, 1)
+})
+
+test('a former asker that reports again when a chat takes over gets the end', async (t) => {
+  const { world, ended, sent, done } = await open(t, [])
+  assert.equal(ended('first').role, 'ask')
+  world.advance(20 * 24 * HOUR)
+  world.registerChat('main')
+  assert.equal(ended('first').role, 'wait')
+  await sent('main')
+  assert.equal(done('main'), 1)
+  await sent('main', 'first')
+})
+
 test('done tells each waiter of both projects once, except for its caller', async (t) => {
   const { ended, sent, done, world } = await open(t)
   world.registerChat('garden', GARDEN)

@@ -51,14 +51,14 @@ export function saveSignIn(app: App, row: SignInRow): void {
   )
 }
 
-export function addWaiter(app: App, name: string, threadId: string, projectId: string): void {
+export function addWaiter(app: App, name: string, threadId: string, projectId: string, joinedAt = now()): void {
   app.db.run(
     `INSERT INTO sign_in_waiters (name, thread_id, project_id, joined_at) VALUES (?, ?, ?, ?)
-     ON CONFLICT(name, thread_id) DO UPDATE SET joined_at = excluded.joined_at`,
+     ON CONFLICT(name, thread_id) DO UPDATE SET joined_at = MAX(joined_at, excluded.joined_at)`,
     name,
     threadId,
     projectId,
-    now(),
+    joinedAt,
   )
 }
 
