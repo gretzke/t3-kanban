@@ -255,7 +255,7 @@ test('a chat that somebody ordered and a settled one hold the renewal back', asy
   a.app.db.run("INSERT INTO chat_starts (project_id, ref, state, origin, attempt_at) VALUES (?, 'kb-ordered', 'requested', 'user', '')", DEMO)
   await a.deliver()
   assert.equal(a.world.sends, 0)
-  assert.equal(a.delivery(key)!.error, 'The board is starting an orchestrator chat for Demo.')
+  assert.equal(a.delivery(key)!.error, 'The board is launching the orchestrator for Demo.')
   a.app.db.run("UPDATE chat_starts SET state = 'failed'")
   a.settle('main')
   await a.deliver()

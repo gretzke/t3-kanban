@@ -1122,7 +1122,7 @@ function chatProblem(app: App, message: MessageRow): string | null {
 
 const chatOf = (name: string | null) => `The orchestrator chat${name === null ? '' : ` of ${name}`}`
 export const settledText = (name: string | null): string => `${chatOf(name)} is settled in T3 Code.`
-export const orderedText = (label: string): string => `The board is starting an orchestrator chat for ${label}.`
+export const orderedText = (label: string): string => `The board is launching the orchestrator for ${label}.`
 
 /**
  * The user would lose a comment, or the chat gets or got a message about a ticket that is gone. The board shows no

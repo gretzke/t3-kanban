@@ -52,6 +52,7 @@ export function isThreadId(value: string): boolean {
 export class T3Cli {
   readonly #config: Config
   readonly #runFolder: string
+  readonly #children = new Set<number>()
   #running = 0
   readonly #waiting: (() => void)[] = []
   #stopped = false
@@ -63,8 +64,8 @@ export class T3Cli {
   }
 
   /** Runs several calls without a wait for a free place between them. */
-  async inOnePlace<T>(work: (t3: T3Calls) => Promise<T>): Promise<T> {
-    await this.#enter()
+  async inOnePlace<T>(work: (t3: T3Calls) => Promise<T>, { isUrgent = false } = {}): Promise<T> {
+    await this.#enter(isUrgent)
     try {
       return await work({
         showThread: (threadId) => this.#unlessStopped(this.#showThread(threadId)),
@@ -108,7 +109,7 @@ export class T3Cli {
   async #waitForOld(command: RegExp, startedAt: string): Promise<void> {
     const deadline = Date.parse(startedAt) + this.#config.timing.t3CallMs
     for (;;) {
-      const left = (await listProcesses()).filter((process) => command.test(process.command))
+      const left = (await listProcesses()).filter(({ pid, command: line }) => !this.#children.has(pid) && command.test(line))
       if (left.length === 0) return
       if (Date.now() >= deadline) left.forEach(({ pid }) => sendSignal(pid, 'SIGKILL'))
       await sleep(OLD_PROCESS_CHECK_MS)
@@ -199,15 +200,15 @@ export class T3Cli {
   }
 
   /** After a stop it never resolves. The worker leaves its state on disk for the recovery at the next start. */
-  async #enter(): Promise<void> {
+  async #enter(isUrgent: boolean): Promise<void> {
     if (this.#stopped) await new Promise<never>(() => {})
-    if (this.#running < MAX_PROCESSES) this.#running++
+    if (isUrgent || this.#running < MAX_PROCESSES) this.#running++
     else await new Promise<void>((resolve) => this.#waiting.push(resolve))
   }
 
   /** Gives the place to the next waiting call, or frees it. */
   #leave(): void {
-    const next = this.#stopped ? undefined : this.#waiting.shift()
+    const next = this.#stopped || this.#running > MAX_PROCESSES ? undefined : this.#waiting.shift()
     if (next) {
       next()
       return
@@ -227,6 +228,8 @@ export class T3Cli {
         env: { ...passedEnvironment(), PATH: '/usr/bin:/bin:/usr/sbin:/sbin' },
         stdio: [input, 'pipe', 'pipe'],
       })
+      const pid = child.pid
+      if (pid !== undefined) this.#children.add(pid)
       const stdout = child.stdout!
       const stderr = child.stderr!
       const output: Buffer[] = []
@@ -268,6 +271,7 @@ export class T3Cli {
       stderr.on('data', (chunk: Buffer) => (errorOutput = (errorOutput + chunk.toString('utf8')).slice(-8000)))
       child.on('error', (error) => finish({ ok: false, error: messageOf(error) }))
       child.on('exit', (exitCode) => {
+        if (pid !== undefined) this.#children.delete(pid)
         exitTimer = setTimeout(() => end(exitCode), CLOSE_DELAY_MS)
       })
       child.on('close', end)
@@ -275,10 +279,10 @@ export class T3Cli {
   }
 }
 
-/** ps can show characters outside of ASCII in another way, so each run of them in the command matches any characters. */
+/** ps can show characters outside of ASCII in another way, so each run of them in the command matches a run without spaces. */
 function endingWith(command: string): RegExp {
   const parts = command.split(/[^\x20-\x7e]+/).map((part) => part.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&'))
-  return new RegExp(`${parts.join('.*')}$`)
+  return new RegExp(`${parts.join('[^ ]*')}$`)
 }
 
 function startedThread(output: unknown): { threadId: string } {

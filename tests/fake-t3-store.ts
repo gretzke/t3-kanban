@@ -62,6 +62,8 @@ export interface Behavior {
   beforeMs?: number
   /** Wait before the effect until a later behavior does not have this. */
   isHeld?: boolean
+  /** Keep the command alive after its effect until this flag is cleared. */
+  isHeldAfter?: boolean
   /** Wait between the effect and the end of the process. */
   afterMs?: number
   /** Ends with an error before or after the effect. */
