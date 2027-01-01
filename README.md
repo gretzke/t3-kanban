@@ -96,7 +96,7 @@ cd t3-kanban
 ./install.sh
 ```
 
-Then open http://127.0.0.1:4170 and choose the main chat of a project. Your agents learn the board from [two skills](#skill-for-agents). To use the board on your phone, follow [Other devices](#other-devices).
+Then open http://127.0.0.1:4170 and choose the main chat of a project. Your agents learn the board from [two skills](#skill-for-agents). To use the board on your phone, follow [Other devices](#other-devices). If you use Claude, set “Compact idle threads” in the provider settings of T3 Code to “Before the cache expires (beta)”, because a thread with an expired cache reads its full context again at full price.
 
 An agent can also do all of this. Send it this text:
 

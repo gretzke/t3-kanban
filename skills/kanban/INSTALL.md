@@ -59,7 +59,19 @@ Each project has one orchestrator chat. It gets the new tickets and the comments
 
 Check: `kanban orchestrator` prints the chat.
 
-## 5. Tell the user
+## 5. Recommend the setting for idle threads
+
+Skip this step if the user has no Claude provider in T3 Code.
+
+An idle orchestrator chat becomes expensive when its prompt cache expires, because the next message reads the full context again at full price. T3 Code can compact a Claude thread above 200,000 tokens just before that.
+
+1. Run the command in the section "Compact idle threads" of `~/.kanban/app/skills/orchestrator/SKILL.md`. It prints only this setting. Do not print another value of the settings file.
+2. If a Claude provider has another value than `beforeCacheExpires`, recommend "Before the cache expires (beta)" to the user, with the reason. The place is Settings > Providers > Advanced > "Compact idle threads". Each Claude provider can have its own value.
+3. Change the setting only if the user says so. If the user says no, run `touch ~/.kanban/idle-compaction-declined`. Then no agent recommends it again.
+
+Check: the value is `beforeCacheExpires`, or the user knows the recommendation.
+
+## 6. Tell the user
 
 - The address on the Mac: http://127.0.0.1:4170
 - The address on the phone: `publicUrl` from `~/.kanban/config.json`

@@ -198,6 +198,36 @@ Check the context of the agent before you send it more work. `kanban agents` sho
 
 Your own thread has the same problem. Do not read long files, diffs, logs or pictures that an agent can judge. If your context is above 200k, make sure that the board, the docs and the memory hold everything, so that the chat can be compacted or replaced at any time.
 
+## Compact idle threads
+
+T3 Code can make an idle Claude thread shorter just before its prompt cache expires. A cold thread reads its full context again at full price, so this saves tokens. The user must select it.
+
+Check the setting one time, when the user makes this chat the orchestrator chat. Do it in a turn that the user started. If the board or an agent woke you, or if you are a dispatcher, do not check it and do not recommend it. A chat that was the orchestrator before does not check it.
+
+```sh
+node -e '
+const fs = require("node:fs"), home = require("node:os").homedir()
+if (fs.existsSync(home + "/.kanban/idle-compaction-declined")) { console.log("declined"); process.exit() }
+let s
+try { s = JSON.parse(fs.readFileSync(home + "/.t3/userdata/settings.json", "utf8")) }
+catch { console.log("unknown"); process.exit() }
+const old = s.compactIdleThreads
+console.log("default:", s.idleCompaction ?? (typeof old === "string" ? old : old ? "beforeCacheExpires" : "onReturn"))
+for (const [id, p] of Object.entries(s.providerInstances ?? {}))
+  if (p?.driver === "claudeAgent" && p.enabled !== false) console.log(id + ":", p.config?.idleCompaction ?? "default")
+'
+```
+
+The command prints only this setting. Do not print the file or another value of it. The values are `beforeCacheExpires`, `onReturn` ("When you return") and `off` ("Never"). A provider with `default` uses the value in the first line.
+
+- **Right**: the value of each Claude provider is `beforeCacheExpires`. Say nothing.
+- **`declined` or `unknown`**, or the user has no Claude provider: say nothing.
+- **Another value**: recommend it once, in one line at the end of your answer: "Tip: in T3 Code, set Settings > Providers > Advanced > Compact idle threads to "Before the cache expires (beta)", because a cold thread reads its full context again at full price." If only one provider has another value, name this provider.
+
+Only recommend it. Change the setting only if the user says so. If the user says no, run `touch ~/.kanban/idle-compaction-declined`, so that no other chat asks again. If the user does not answer, do not repeat it.
+
+The setting does not replace a small context. It works only for Claude threads above 200,000 tokens. A smaller thread stays as it is, and is still expensive to wake when it is cold. So the rules in "Fresh or continue" stay valid.
+
 ## Briefs
 
 A brief is short and points to files. It contains:
