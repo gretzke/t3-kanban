@@ -307,6 +307,8 @@ From iOS 18.4, a tap opens the correct page. An older version can open the start
 
 Each push goes through the push service of the browser, for example the one of Apple, Google or Mozilla. The server encrypts the text for your device, so the push service cannot read it. The push service sees the address of the device, the time, the size and the public key of the board. A push arrives without Tailscale, but the page opens only in your tailnet.
 
+Some browsers have no working push service, although they offer push. Then the switch is gray, and the reason shows when you point to it, tap it or move the keyboard focus to it. The browser keeps this result until its next version. If notifications are already allowed, the notifications screen finds this out without a tap. It makes a push subscription in the browser and removes it again. If a browser based on Chromium gives no answer for a minute, the server sends one empty request to the push service of Google, to see whether the connection is the reason.
+
 The lock screen can show the text of a push. It has the key and the start of the question or of the ticket title. A push for a new question also has the name of the project and of the [sub-project](#sub-projects). The text never has the context of a question, an answer or an error text.
 
 The private key for push is in `~/.kanban/push-key.json`. If you delete this file, the server makes a new key at the next start. You must then turn on push again on each device. If the file is damaged, push is off, and the log names the file.
