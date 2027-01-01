@@ -104,10 +104,11 @@ export async function openPage(t: TestContext, route: string, options: Options =
     /** Each answer shows it, so that a test can tell new data from old. */
     version: 1,
     hasParts: false,
+    deleted: false,
     /** A status, no answer, or an answer that never comes, by path. The path of the live connection is events. */
     faults: new Map<string, number | 'lost' | 'hang'>(),
     /** All data requests, without the query. */
-    requests: [] as string[],
+    requests: [] as { method: string; path: string }[],
     held: [] as (() => void)[],
     /** Answers the requests that hang. */
     release() {
@@ -159,7 +160,12 @@ export async function openPage(t: TestContext, route: string, options: Options =
     const subtickets = server.hasParts ? [{ ...ticket, key: 'DEMO-2' }] : []
     switch (path) {
       case 'state':
-        return { projects: server.projects, tickets: [ticket], standing: [], counts: { openQuestions: server.version } }
+        return {
+          projects: server.projects,
+          tickets: server.deleted ? [] : [ticket],
+          standing: [],
+          counts: { openQuestions: server.version },
+        }
       case 'settings':
         return { theme: 't3', appearance: 't3', archiveDoneDays: server.version }
       case 'questions':
@@ -175,18 +181,29 @@ export async function openPage(t: TestContext, route: string, options: Options =
     }
   }
 
-  async function fetch(url: string, { signal }: RequestInit) {
+  async function fetch(url: string, { signal, method = 'GET' }: RequestInit) {
     const path = url.replace('/api/', '').split('?')[0]!
-    server.requests.push(path)
+    server.requests.push({ method, path })
+    function respond() {
+      if (path === 'tickets/DEMO-1') {
+        if (server.deleted)
+          return Response.json({ error: { message: 'Ticket DEMO-1 does not exist' } }, { status: 404 })
+        if (method === 'DELETE') {
+          server.deleted = true
+          return new Response(null, { status: 204 })
+        }
+      }
+      return Response.json(answer(path))
+    }
     const fault = server.isDown ? 'lost' : (server.faults.get(path) ?? server.faults.get('*'))
     if (fault === 'lost') throw new TypeError('Failed to fetch')
     if (fault === 'hang')
       return new Promise<Response>((resolve, reject) => {
-        server.held.push(() => resolve(Response.json(answer(path))))
+        server.held.push(() => resolve(respond()))
         signal!.addEventListener('abort', () => reject(signal!.reason))
       })
     if (fault) return Response.json({ error: { code: 'internal', message: 'Trouble with ' + path } }, { status: fault })
-    return Response.json(answer(path))
+    return respond()
   }
 
   const browser = fakeBrowser(t, route, options, { fetch, EventSource: FakeEventSource })
@@ -214,7 +231,7 @@ export async function openPage(t: TestContext, route: string, options: Options =
       browser.reloadWindow()
       return load()
     },
-    opened: () => server.requests.filter((p) => p.endsWith('/opened')),
+    opened: () => server.requests.map((request) => request.path).filter((p) => p.endsWith('/opened')),
     server,
     sources,
     open: () => sources.filter((source) => source.readyState === 1),

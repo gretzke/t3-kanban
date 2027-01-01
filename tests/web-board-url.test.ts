@@ -51,6 +51,30 @@ test('Back after reloading a ticket returns to its source board, even for a tick
   assert.deepEqual(page.opened(), [])
 })
 
+for (const origin of ['/', '/b/DEMO', part])
+  test('a question remembers ' + origin + ' on Back, Forward and reload', async (t) => {
+    const page = await openPage(t, origin)
+    const { state } = page
+    const question = '/q/DEMO-Q1'
+    state.go(question)
+    state.selectProject('other')
+    await settle()
+    assert.equal(state.boardRoute.value, '/b/OTHER')
+    for (const [direction, path, board] of [
+      ['back', question, origin],
+      ['back', origin, origin],
+      ['forward', question, origin],
+      ['forward', '/b/OTHER', '/b/OTHER'],
+      ['back', question, origin],
+    ] as const) {
+      history[direction]()
+      await settle()
+      assert.equal(state.path.value, path)
+      assert.equal(state.boardRoute.value, board)
+    }
+    assert.equal((await page.reload()).boardRoute.value, origin)
+  })
+
 for (const [origin, detail] of [[ticket, '/t/DEMO-2'], [ticket, '/d/D-1'], ['/archive', ticket]])
   test('reload at ' + detail + ' from ' + origin + ' has no selected board', async (t) => {
     const page = await openPage(t, part)
@@ -150,10 +174,11 @@ for (const route of [ticket, '/q/DEMO-Q1', '/b/OTHER', '/'])
     assert.deepEqual(opened(), [])
   })
 
-for (const navigation of ['reload', 'back_forward'] as const)
-  test(navigation + ' at the overview stays there in the home screen app', async (t) => {
+for (const [navigation, expected] of [['reload', part], ['back_forward', '/']] as const)
+  test('home screen app at / opens ' + expected + ' on ' + navigation, async (t) => {
     const { paths } = await openPage(t, '/', { standalone: 'media', navigation, last: part })
-    assert.deepEqual(paths, ['/'])
+    assert.deepEqual(paths, [expected])
+    assert.equal(history.length, 1)
   })
 
 test('blocked storage does not prevent startup or a choice', async (t) => {
@@ -193,7 +218,7 @@ test('only a change of board clears the tag on Back, and the search stays', asyn
 
 for (const direct of [true, false])
   test('delete a ticket ' + (direct ? 'from a direct link' : 'opened from a board'), async (t) => {
-    const { state } = await openPage(t, direct ? ticket : '/')
+    const { state, server } = await openPage(t, direct ? ticket : '/')
     if (!direct) {
       state.selectProject('other')
       state.go(ticket)
@@ -201,12 +226,28 @@ for (const direct of [true, false])
     }
     state.removeTicket(state.ticket.value!)
     await settle()
+    assert.deepEqual(server.requests.filter((r) => r.method === 'DELETE'), [{ method: 'DELETE', path: 'tickets/DEMO-1' }])
     assert.equal(location.pathname, direct ? '/b/DEMO' : '/b/OTHER')
+    assert.equal(state.ticket.value, null)
+    assert.deepEqual(state.board.value?.tickets, [])
+    assert.equal(state.message.value, '')
     if (direct) assert.equal(history.length, 1)
     else {
       history.back()
       await settle()
       assert.equal(location.pathname, '/')
+      history.forward()
+      await settle()
+      assert.equal(location.pathname, '/b/OTHER')
+      const seen: string[] = []
+      const stop = state.ticket.subscribe((item) => { if (item) seen.push(item.key) })
+      history.forward()
+      await settle()
+      stop()
+      assert.equal(location.pathname, ticket)
+      assert.deepEqual(seen, [])
+      assert.equal(state.ticket.value, null)
+      assert.equal(state.message.value, 'Ticket DEMO-1 does not exist')
     }
   })
 
