@@ -165,12 +165,12 @@ function isOrdered(app: App, { project_id: projectId, sub_project_id: subProject
 }
 
 /** Runs the command for the start that begin saves, and finds out what became of it. */
-async function runStart(app: App, projectId: string, begin: () => ChatStart | null, isUrgent: boolean): Promise<void> {
+async function runStart(app: App, projectId: string, begin: () => ChatStart | null, isOrder: boolean): Promise<void> {
   const unclear = await app.t3.inOnePlace(async (t3) => {
     // Check T3 before spending a limited try for a due ticket. An order can be retried on the board.
-    if (!isUrgent && !(await t3.listThreads(projectId)).ok) return null
+    if (!isOrder && !(await t3.listThreads(projectId)).ok) return null
     return tryStart(app, begin, t3)
-  }, { isUrgent })
+  }, { isUrgent: isOrder })
   if (unclear) await settle(app, unclear)
 }
 
