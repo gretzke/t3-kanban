@@ -215,6 +215,20 @@ Rules:
 - Never ask for a password, a token or another secret on the board.
 - Ask in the chat or in a dialog only if no ticket can continue without the answer, or if waiting causes data loss, a security problem, a production failure or unplanned cost.
 
+### The user wants to chat about a question
+
+The button "Chat about this" opens the orchestrator chat. The user then writes for example "I want to chat about Q-12".
+
+1. Run `kanban question show <Q-KEY>`. Read its context, its files and its ticket before you answer.
+2. Talk about it in the chat. Explain, compare the options and give your recommendation. The question stays open during the talk.
+3. Only the user closes the question. A talk without a clear decision is not an answer: leave the question open. Never choose an option in the place of the user.
+4. If the user decides in the chat, do this in this order:
+   1. Put the decision with the words of the user into the ticket with `kanban comment`.
+   2. Tell the thread that waits for the answer, because a withdrawal sends it no message: use `kanban dispatcher send "Q-12: ..."` if the project has a dispatcher. Without a dispatcher, send a message to the thread that asked, if it is not this chat.
+   3. Run `kanban question withdraw <Q-KEY> --reason "Decided in the chat: ..."`.
+5. If the user answers on the board instead, do nothing. The board sends the answer to the thread that asked.
+6. If a standing task asked the question, do not withdraw it. Ask the user to answer it on the board, because only this answer reaches the task.
+
 ## Design docs and rationale
 
 The board keeps the reasons for the code. Later agents find them from a file or a commit.
