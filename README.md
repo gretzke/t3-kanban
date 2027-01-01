@@ -292,7 +292,7 @@ If you read the notification, answer the question or move the ticket out of Revi
 
 The board counts you as present if the last input on the Mac was less than 2 minutes ago and the Mac is not locked. Without this information the push goes out at once. A browser that uses the local address of the board on this Mac gets its push without a wait.
 
-A notification goes away when its reason is over. The wait avoids many pushes for such notifications. A push that already arrived stays on the device until the next push or until you open the app there, because iOS allows no push without a visible notification. The next push closes the ones that are over if the browser of the device allows this in the background. An iPhone can keep a push that is less than 30 seconds old until the push after that. This is tested with Chromium, but not on an iPhone. The app also closes them when you open it. The badge of the icon also changes only with the next push or in the app.
+A notification goes away when its reason is over. The wait avoids many pushes for such notifications. A push that already arrived stays on the device until the next push or until you open the app there, because iOS allows no push without a visible notification. The next push closes the ones that are over if the browser of the device allows this in the background. This is tested with Chromium, but not on an iPhone. An iPhone can keep a push that is less than 30 seconds old until a later push. The app also closes the ones that are over when you open it. The badge of the icon also changes only with the next push or in the app.
 
 An iPhone or iPad needs iOS 16.4 or newer and the web app on the home screen:
 
