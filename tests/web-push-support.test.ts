@@ -122,19 +122,26 @@ test('the time of the permission question does not count', async () => {
   assert.equal(q.read().checks, 1)
 })
 
-test('silence needs 90 seconds after the last offline check', async () => {
+test('an offline interval skips the connection check without extending the wait', async () => {
   let online = true
   const p = page({ isOnline: () => online })
   await p.pass(30_000)
   online = false
   await p.pass(10_000)
-  await p.pass(10_000)
   online = true
-  await p.pass(89_999)
-  assert.equal(p.read().checks, 0)
-  await p.pass(1)
-  assert.equal(await p.answer, 'none')
-  assert.equal(p.read().checks, 1)
+  await p.pass(50_000)
+  assert.deepEqual(await Promise.race([p.answer, setImmediate('pending')]), new Error(timeout))
+  assert.deepEqual(p.read(), { checks: 0, late: 0, entry: null })
+  p.resolve()
+  await setImmediate()
+  assert.deepEqual(p.read(), { checks: 0, late: 1, entry: saved('works') })
+})
+
+test('an offline wait keeps a known missing service', async () => {
+  const p = page({ isOnline: () => false }, saved('none'))
+  await p.pass(90_000)
+  assert.equal(await Promise.race([p.answer, setImmediate('pending')]), 'none')
+  assert.deepEqual(p.read(), { checks: 0, late: 0, entry: saved('none') })
 })
 
 test('an offline interval does not make a late service error count as instant', async () => {

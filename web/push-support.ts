@@ -45,7 +45,7 @@ export function pushSupport(browser: PushBrowser) {
 
   const works = () => state === 'works'
 
-  async function silence(subscribing: Promise<unknown>, onLate: () => void): Promise<State | Error> {
+  async function silence(subscribing: Promise<unknown>, onLate: () => void, wasOffline: boolean): Promise<State | Error> {
     let succeeded = false
     void subscribing.then(() => {
       succeeded = true
@@ -53,7 +53,7 @@ export function pushSupport(browser: PushBrowser) {
       onLate()
     }, () => {})
     if (missing.value) return 'none'
-    if (browser.isDesktopChromium && !works()) {
+    if (!wasOffline && browser.isDesktopChromium && !works()) {
       let connected = false
       try {
         connected = await browser.isConnected()
@@ -73,13 +73,13 @@ export function pushSupport(browser: PushBrowser) {
     )
     // The question of the browser can stay open as long as the user needs.
     let allowedSince: number | undefined
-    let lastOffline = 0
+    let wasOffline = false
     for (;;) {
       const now = browser.now()
       if (allowedSince === undefined && browser.isAllowed()) allowedSince = now
-      if (!browser.isOnline()) lastOffline = now
-      if (allowedSince !== undefined && now - Math.max(allowedSince, lastOffline) >= SILENCE_MS) {
-        return silence(subscribing, onLate)
+      if (allowedSince !== undefined) {
+        if (!browser.isOnline()) wasOffline = true
+        if (now - allowedSince >= SILENCE_MS) return silence(subscribing, onLate, wasOffline)
       }
       const result = await Promise.race([answer, browser.wait(1000)])
       if (result === undefined) continue

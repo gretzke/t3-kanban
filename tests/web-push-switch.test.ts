@@ -277,21 +277,20 @@ for (const place of ['test', 'tap', 'retry']) {
   })
 }
 
-test('offline the browser skips the server check and remembers nothing', async (t) => {
-  const { open, manager, server, navigator, storage, passLimit } = browser(t)
+test('a tap that stays offline releases the lock after 90 seconds without a check', async (t) => {
+  const { open, manager, server, navigator, storage, locks, passLimit } = browser(t)
   navigator.onLine = false
   manager.before = () => new Promise(() => {})
   const p = await open()
   const tap = p.turnOn()
   await passLimit()
   await setImmediate()
-  assert.equal(p.busy.value, true)
+  assert.equal(p.busy.value, false)
+  assert.equal(locks.size, 0)
+  await tap
+  assert.equal(p.problem.value, 'The browser did not answer. Try again.')
   assert.equal(p.noPush.value, false)
   assert.equal(server.checks, 0)
-  navigator.onLine = true
-  await passLimit()
-  await tap
-  assert.equal(server.checks, 1)
   assert.equal(storage.has('push-support'), false)
 })
 
