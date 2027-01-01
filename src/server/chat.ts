@@ -1,7 +1,7 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { App } from './app.ts'
 import { areaOf, areaOfOrchestrator, isSameArea, logFieldsOf, mainPart, type Area } from './areas.ts'
-import { endStartOfChat, MAIN_TITLE, openStartOf, openStarts, type ChatStart } from './chat-orders.ts'
+import { chatTitle, endStartOfChat, openStartOf, openStarts, type ChatStart } from './chat-orders.ts'
 import { now } from './db.ts'
 import { messageOf } from './errors.ts'
 import { newChatMessage, newReference, orderedChatMessage } from './messages.ts'
@@ -27,18 +27,38 @@ const LIMITS = [
 /** The thread of a failed try can appear days later, for example after a long sleep. */
 const SEARCH_MS = 30 * 24 * HOUR_MS
 
-/** Carries on each start that is not done, without the ones in seen. Only one call of this and of ensureChat runs at a time. */
-export async function followStarts(app: App, seen: Set<number>, isStopped: () => boolean): Promise<void> {
-  for (const { id, project_id: projectId } of openStarts(app)) {
-    if (isStopped()) return
-    if (seen.has(id)) continue
-    seen.add(id)
+export interface ChatStarter {
+  /** Carries on all open starts that are not running yet, in parallel. */
+  followStarts(): Promise<void>
+  /** For a due ticket that waits. The schedule runs only one of these at a time. */
+  ensureChat(projectId: string): Promise<void>
+}
+
+export function createChatStarter(app: App, isStopped: () => boolean): ChatStarter {
+  // Only a starting row outside this set can belong to a previous server.
+  const running = new Set<number>()
+
+  async function follow({ id, project_id: project }: ChatStart) {
+    running.add(id)
     try {
       await followStart(app, id)
     } catch (error) {
-      // An error in one project does not stop the others.
-      app.log('error', 'schedule.error', { project: projectId, error: messageOf(error) })
+      app.log('error', 'schedule.error', { project, error: messageOf(error) })
+    } finally {
+      running.delete(id)
     }
+  }
+
+  return {
+    async followStarts() {
+      const starts = []
+      for (const start of openStarts(app)) {
+        if (isStopped()) break
+        if (!running.has(start.id)) starts.push(follow(start))
+      }
+      await Promise.all(starts)
+    },
+    ensureChat: (projectId) => ensureChat(app, projectId, running),
   }
 }
 
@@ -54,7 +74,9 @@ async function followStart(app: App, id: number): Promise<void> {
       if (state === 'live') return endStart(app, start, 'started')
       if (area.hidden || state === null) return
     }
-    await app.t3.waitForOldStart(start.project_id, start.title, start.attempt_at)
+    await app.t3.waitForOldStart(start.project_id, start.title, start.attempt_at, () => {
+      app.log('info', 'chat.waiting-for-process', logOf(start))
+    })
     if (isOrder && areaOfStart(app, start).hidden) return endStart(app, start, 'dropped')
     return settle(app, start)
   }
@@ -63,11 +85,11 @@ async function followStart(app: App, id: number): Promise<void> {
   for (const failed of failedStarts(app, area)) {
     if ((await adoptThread(app, failed)) !== 'missing') return
   }
-  if (await app.connection.isOnline()) await runStart(app, start.project_id, () => beginOrder(app, id))
+  if (await app.connection.isOnline()) await runStart(app, start.project_id, () => beginOrder(app, id), true)
 }
 
 /** For a due ticket that waits. */
-export async function ensureChat(app: App, projectId: string): Promise<void> {
+async function ensureChat(app: App, projectId: string, running: Set<number>): Promise<void> {
   const area = areaOf(app, projectId, null)
   if (area.hidden) return makeProjectLate(app, projectId)
   if (stateForDue(app, area) !== 'gone' || openStartOf(app, area)) return
@@ -75,7 +97,20 @@ export async function ensureChat(app: App, projectId: string): Promise<void> {
     if ((await adoptThread(app, failed)) !== 'missing') return
   }
   if (isLimitReached(app, projectId)) return makeWaitingLate(app, projectId)
-  if (await app.connection.isOnline()) await runStart(app, projectId, () => beginDue(app, projectId))
+  if (!(await app.connection.isOnline())) return
+  let id: number | undefined
+  try {
+    await runStart(app, projectId, () => {
+      const start = beginDue(app, projectId)
+      if (start) {
+        id = start.id
+        running.add(id)
+      }
+      return start
+    }, false)
+  } finally {
+    if (id !== undefined) running.delete(id)
+  }
 }
 
 /** The tickets of the project that need the main orchestrator chat. */
@@ -130,29 +165,31 @@ function isOrdered(app: App, { project_id: projectId, sub_project_id: subProject
 }
 
 /** Runs the command for the start that begin saves, and finds out what became of it. */
-async function runStart(app: App, projectId: string, begin: () => ChatStart | null): Promise<void> {
-  const unclear = await app.t3.inOnePlace((t3) => tryStart(app, projectId, begin, t3))
+async function runStart(app: App, projectId: string, begin: () => ChatStart | null, isOrder: boolean): Promise<void> {
+  const unclear = await app.t3.inOnePlace(async (t3) => {
+    // Check T3 before spending a limited try for a due ticket. An order can be retried on the board.
+    if (!isOrder && !(await t3.listThreads(projectId)).ok) return null
+    return tryStart(app, begin, t3)
+  }, { isUrgent: isOrder })
   if (unclear) await settle(app, unclear)
 }
 
 /** Returns the try if it is not clear whether it started a thread. */
-async function tryStart(
-  app: App,
-  projectId: string,
-  begin: () => ChatStart | null,
-  t3: T3Calls,
-): Promise<ChatStart | null> {
-  const listed = await t3.listThreads(projectId)
-  if (!listed.ok) return null
+async function tryStart(app: App, begin: () => ChatStart | null, t3: T3Calls): Promise<ChatStart | null> {
   const start = begin()
   if (!start) return null
+  app.log('info', 'chat.starting', logOf(start))
   const started = await t3.startThread(start.project_id, start.title, textOf(app, start))
   if (!started.ok) {
     app.log('warn', 'chat.unclear', { ...logOf(start), error: started.error })
     return start
   }
-  // The registration does not wait for the link.
-  if (register(app, start, started.data.threadId)) void showThread(app, started.data.threadId).catch(() => {})
+  // Publish the link with the registration. A failed lookup must not lose the chat.
+  try {
+    await showThread(app, started.data.threadId, t3)
+  } finally {
+    register(app, start, started.data.threadId)
+  }
   return null
 }
 
@@ -178,7 +215,7 @@ function beginDue(app: App, projectId: string): ChatStart | null {
       "INSERT INTO chat_starts (project_id, ref, title, state, attempt_at) VALUES (?, ?, ?, 'starting', ?)",
       projectId,
       attempt.ref,
-      MAIN_TITLE,
+      chatTitle(app, area),
       attempt.at,
     )
     return startById(app, id)
@@ -207,7 +244,7 @@ function beginOrder(app: App, id: number): ChatStart | null {
 
 function isWaitingThread(app: App, failed: ChatStart): boolean {
   const thread = threadOf(app, failed)
-  return thread === undefined || (thread !== null && thread.isLive && canAdopt(app, failed, thread.id) !== false)
+  return thread === undefined || (thread !== null && thread.isLive && canAdopt(app, failed, thread.id, true) !== false)
 }
 
 /** Null without the T3 database, because an unclear result could not be cleared up. */
@@ -245,16 +282,24 @@ async function adoptThread(app: App, start: ChatStart): Promise<'settled' | 'mis
   const thread = threadOf(app, start)
   if (thread === undefined) return 'unknown'
   if (thread === null) return 'missing'
-  const isForOrder = isOrdered(app, start)
-  const isUsable = thread.isLive && (!isForOrder || canAdopt(app, start, thread.id))
+  // A failed lookup still leaves a thread to register. The user can change it during the lookup.
+  if (thread.isLive) {
+    try {
+      await showThread(app, thread.id)
+    } catch (error) {
+      app.log('warn', 'chat.lookup-failed', { ...logOf(start), error: messageOf(error) })
+    }
+  }
+  const current = startById(app, start.id)
+  if (current.state !== start.state) return 'settled'
+  const isForOrder = isOrdered(app, current)
+  const isUsable = thread.isLive && canAdopt(app, current, thread.id, isForOrder)
   if (isUsable === null) return 'unknown'
   if (!isUsable) {
-    endStart(app, start, 'started')
-    return isForOrder && start.state === 'failed' ? 'missing' : 'settled'
+    endStart(app, current, 'started')
+    return isForOrder && current.state === 'failed' ? 'missing' : 'settled'
   }
-  if (!register(app, start, thread.id)) return 'unknown'
-  await showThread(app, thread.id)
-  return 'settled'
+  return register(app, current, thread.id) ? 'settled' : 'unknown'
 }
 
 /** The user chose the thread of the start for another area in the meantime. */
@@ -263,11 +308,11 @@ function isChatElsewhere(app: App, start: ChatStart, threadId: string): boolean 
   return other?.chat === threadId && !isSameArea(other, areaOfStart(app, start))
 }
 
-/** The user did not settle the thread, and it is not the chat of another area. Null if it is not known. */
-function canAdopt(app: App, start: ChatStart, threadId: string): boolean | null {
+/** A settled thread still counts for a due ticket. An order needs a live chat. */
+function canAdopt(app: App, start: ChatStart, threadId: string, isForOrder: boolean): boolean | null {
   if (isChatElsewhere(app, start, threadId)) return false
   const state = app.t3db.chatState(threadId)
-  return state && state === 'live'
+  return state && (state === 'live' || (!isForOrder && state === 'settled'))
 }
 
 /**

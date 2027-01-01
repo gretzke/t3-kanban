@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'preact/hooks'
+import { useCallback, useEffect, useRef, useState } from 'preact/hooks'
 import type {
   Project,
   ProjectThread,
@@ -8,13 +8,16 @@ import type {
   TicketSummary,
 } from '../src/shared/types.ts'
 import { api } from './api.ts'
-import { board, projectSheet, projects, refresh } from './state.ts'
+import { launch } from './launch.ts'
+import { act, board, focusChat, projectSheet, projects, refresh } from './state.ts'
 import { Sheet, Time } from './common.tsx'
 import {
   areaName,
   boardChat,
   canAddPart,
   chatStatus,
+  launchFailed,
+  launchState,
   partChats,
   partOf,
   projectChat,
@@ -28,7 +31,7 @@ export function ChatStatus({ area }: { area: OrchestratorState }) {
   const status = chatStatus(area)
   return (
     <>
-      {status && <span class={'chat-status' + (area.chatStart === 'failed' ? ' failed' : '')}>{status}</span>}
+      {status && <span class={'chat-status' + (launchFailed(area) ? ' failed' : '')}>{status}</span>}
       {area.dispatcher?.lost && <span class="chat-status failed">Dispatcher lost</span>}
     </>
   )
@@ -39,12 +42,41 @@ interface Props {
   part?: SubProject
 }
 
+export function LaunchState({ item, part }: Props) {
+  const state = launchState(part ?? item, item.hidden)
+  const [busy, setBusy] = useState(false)
+  async function retry() {
+    if (busy) return
+    setBusy(true)
+    await act(() => launch(item, part))
+    setBusy(false)
+  }
+  return (
+    <div class={state ? 'launch-state ' + state.icon : 'launch-empty'}>
+      <span role="status">
+        {state && <Icon name={state.icon} size={18} />}
+        {state?.text}
+      </span>
+      {state?.retry && (
+        <button
+          aria-label={'Try again to launch the orchestrator for ' + areaName(item, part)}
+          disabled={busy}
+          onClick={() => void retry()}
+        >
+          Try again
+        </button>
+      )}
+    </div>
+  )
+}
+
 export function BoardChat({ id, tickets }: { id: string; tickets: TicketSummary[] }) {
   const item = projects.value.find((p) => p.id === id)
   return item ? <ChatControls item={item} {...boardChat(item, undefined, tickets)} /> : null
 }
 
 interface ControlProps extends Props {
+  header?: boolean
   chat?: ThreadRef | null
   /** Only sub-projects have chats, and the user has to choose one. */
   several?: boolean
@@ -52,18 +84,28 @@ interface ControlProps extends Props {
   close?: () => void
 }
 
-export function ChatControls({ item, part, chat = (part ?? item).orchestrator, several, close }: ControlProps) {
+export function ChatControls({ header, item, part, chat = (part ?? item).orchestrator, several, close }: ControlProps) {
   const area = part ?? item
   const name = areaName(item, part)
   const waiting = close ? waitingForChat(board.value!.tickets, item.id, part) : 0
   const action = several ? item.label + ' chats' : (chat ? 'Change' : 'Choose') + ' orchestrator for ' + name
+  const status = header && area.chatStart === 'starting' ? chatStatus(area) : ''
   const link = 'Open chat for ' + name
   const href = chat?.link
   const canOpen = isWebLink(href)
+  const control = useRef<HTMLElement | null>(null)
+  const requested = header && focusChat.value
+  // After Sheet returns focus to its opener, also when the board mounts after the questions load.
+  useEffect(() => {
+    if (!requested || !focusChat.peek() || !control.current) return
+    control.current.focus({ preventScroll: true })
+    focusChat.value = false
+  }, [requested])
   // Live registration swaps a focused button for a link, or the reverse.
   const focused = useRef(false)
   const keepFocus = useCallback((node: HTMLElement | null) => {
     if (!node) return
+    control.current = node
     if (focused.current) node.focus({ preventScroll: true })
     return () => {
       focused.current = document.activeElement === node
@@ -81,7 +123,7 @@ export function ChatControls({ item, part, chat = (part ?? item).orchestrator, s
         <button
           ref={ref}
           class="chat-control"
-          aria-label={action + (waiting ? ', ' + waiting + ' waiting' : '')}
+          aria-label={[action, status, waiting && waiting + ' waiting'].filter(Boolean).join(', ')}
           title={action}
           onClick={() => {
             close?.()
@@ -173,19 +215,15 @@ function Chooser({ item, part }: Props) {
   const starting = area.chatStart === 'starting'
   const lost = area.dispatcher?.lost
   const close = () => (projectSheet.value = null)
-  async function save(next: ProjectThread | 'new' | null) {
+  async function save(next: ProjectThread | null) {
     if (busy || starting) return
-    const question =
-      next === 'new'
-        ? 'Start a new orchestrator chat with full access for ' + name + '?'
-        : next
-          ? 'Send Todo tickets and comments for ' + name + ' to “' + (next.title || 'Untitled chat') + '”?'
-          : 'Clear the orchestrator chat for ' + name + '?'
+    const question = next
+      ? 'Send Todo tickets and comments for ' + name + ' to “' + (next.title || 'Untitled chat') + '”?'
+      : 'Clear the orchestrator chat for ' + name + '?'
     if (!confirm(question)) return
     const target = projectSheet.value
     await change(async () => {
-      if (next === 'new') await api.startChat(item.id, part?.id)
-      else await api.orchestrator(item.id, next?.id ?? null, part?.id)
+      await api.orchestrator(item.id, next?.id ?? null, part?.id)
       await refresh()
       if (projectSheet.value === target) close()
     })
@@ -236,8 +274,8 @@ function Chooser({ item, part }: Props) {
           </button>
         )}
         {!item.hidden && !chat && !starting && (
-          <button class="row" disabled={busy} onClick={() => void save('new')}>
-            <Icon name="add-chat" size={17} /> New chat
+          <button class="row" disabled={busy} onClick={() => void change(() => launch(item, part))}>
+            <Icon name="add-chat" size={17} /> Launch orchestrator
           </button>
         )}
       </div>

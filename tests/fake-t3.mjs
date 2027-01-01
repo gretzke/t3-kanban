@@ -39,6 +39,7 @@ async function runWithBehavior(effect) {
   while (behavior.isHeld && fake.behavior(command).isHeld) await sleep(20)
   if (behavior.fail === 'before') fail(`fake ${command} failed before the effect`)
   const output = effect()
+  while (behavior.isHeldAfter && fake.behavior(command).isHeldAfter) await sleep(20)
   await sleep(behavior.afterMs ?? 0)
   if (behavior.fail === 'after') fail(`fake ${command} failed after the effect`)
   console.log(JSON.stringify(output))

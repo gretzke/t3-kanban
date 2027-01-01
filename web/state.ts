@@ -56,6 +56,7 @@ export const grouped = signal(false)
 /** A request got no answer, and no full load was good since then. */
 const unreachable = signal(false)
 export const problem = signal('')
+export const focusChat = signal(false)
 export const projectSheet = signal<(Area & { form?: 'new' | 'edit'; chats?: true }) | null>(null)
 export const preferences = settingsStore(api.saveSettings, refresh)
 export const archiveQuery = signal<ArchiveQuery & { subProjectId?: string }>({})
@@ -87,6 +88,7 @@ effect(() => {
 
 export function setBoardView(projectId: string, subProjectId?: number) {
   batch(() => {
+    focusChat.value = false
     selection.value = { projectId, subProjectId }
     tag.value = ''
   })
@@ -98,6 +100,20 @@ export function selectProject(id: string, subProjectId?: number) {
   rememberProject(id)
   // Only the order of the projects depends on it, so a failure does not matter.
   api.opened(id).catch(() => {})
+}
+
+export function openArea(projectId: string, subProjectId?: number) {
+  batch(() => {
+    projectSheet.value = null
+    boardSearch.value = ''
+    selectProject(projectId, subProjectId)
+    if (path.value !== '/') go('/')
+    else {
+      window.scrollTo(0, 0)
+      void refresh()
+    }
+    focusChat.value = true
+  })
 }
 
 export function rememberProject(id: string) {
@@ -139,6 +155,7 @@ const beginAction = currentRequest()
 const beginFullLoad = currentRequest()
 
 function navigate() {
+  focusChat.value = false
   if (!projectSheet.value?.form) projectSheet.value = null
   doc.value = null
   standing.value = null

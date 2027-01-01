@@ -12,7 +12,7 @@ import { Sheet } from './common.tsx'
 import { needsExactRetry, partRequest } from './forms.ts'
 import { Icon } from './icons.tsx'
 import { areaName, withCreatedPart } from './logic.ts'
-import { board, boardSearch, projectSheet, go, path, refresh, selectProject } from './state.ts'
+import { board, openArea, projectSheet, refresh } from './state.ts'
 import './sub-project.css'
 
 // The list for a new part is the main list minus the main orchestrator.
@@ -62,7 +62,7 @@ function ChatField({
       <label>
         Orchestrator
         <select value={value?.id ?? ''} onChange={(e) => choose(threads?.find((t) => t.id === e.currentTarget.value))}>
-          <option value="">New chat</option>
+          <option value="">Launch orchestrator</option>
           {missing && (
             <option value={value.id} disabled>
               {locked ? value.title || 'Untitled chat' : 'Chat unavailable'}
@@ -218,11 +218,7 @@ export function PartForm({ item, part }: { item: Project; part?: SubProject }) {
       }
       if (created && projectSheet.value === target && board.value) {
         board.value = withCreatedPart(board.value, item.id, created)
-        projectSheet.value = null
-        boardSearch.value = ''
-        selectProject(item.id, created.id)
-        if (path.value !== '/') return go('/')
-        window.scrollTo(0, 0)
+        return openArea(item.id, created.id)
       }
       await refresh()
       if (projectSheet.value === target) projectSheet.value = null

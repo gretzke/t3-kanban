@@ -149,7 +149,9 @@ Then open http://127.0.0.1:4170 on your Mac.
 The board sends new work to one chat of the project, the orchestrator chat. If the project has [sub-projects](#sub-projects), each of them can have its own one. You decide which chat this is. There are two ways:
 
 - Tell a chat of the project that it is the orchestrator now. It then runs `kanban orchestrator register --user-asked`.
-- Open “Board” in the web app. Use the chat button next to the project or sub-project to choose a chat or start one with “New chat”. Use the pencil to change it.
+- Open “Board” in the web app. Use the chat button next to the project or sub-project. Choose an existing chat or select “Launch orchestrator”. Use the pencil to change the chat.
+
+When you confirm the launch, the board of the project or sub-project opens. It shows “Launching…” until the chat link is ready. If you see “Launch failed”, select “Try again”. The board names the chat `<project> orchestrator` or `<project> <sub-project> orchestrator`. It can shorten a long project name to keep the title within 200 characters.
 
 On the board, tap the chat button next to the project name to open its chat. If only the sub-projects have a chat, the button opens the chat of a sub-project, or a list if there are several. In the overview, it opens the chat of the sub-project directly if all tickets below the project name belong to it.
 
@@ -163,7 +165,7 @@ A chat that is settled, archived or deleted in T3 Code is not the orchestrator c
 
 T3 Code can settle idle chats itself. The setting is "Auto-settle inactive threads", 7 days by default. With a [dispatcher](#dispatcher) the chat is often idle for a long time, and after a settle the board keeps all messages. So switch the setting off, or look at the chat before that time.
 
-The board starts a chat itself in two cases only:
+The board launches an orchestrator in two cases only:
 
 - A ticket with a [start time](#start-later) is due and the project has no orchestrator chat, or only an archived or deleted one. A settled chat causes no new chat.
 - You ask the board for a new chat, or an agent creates a [sub-project](#sub-projects) because you told it to. The new chat then replaces a settled, archived or deleted one.
@@ -213,7 +215,7 @@ This depends on how T3 Code wakes agents. T3 Code does not document that, and an
 
 A sub-project is a part of a project, for example the web app of a large repository. It has a name, a responsibility and folders. It can have its own orchestrator chat with its own [dispatcher](#dispatcher) and agents. The rest of the project is the main part. A project can have 20 sub-projects, one level deep.
 
-In “Board”, choose “New sub-project” below the project. Enter a name, then describe its responsibility or add a folder. Choose an existing chat or keep “New chat” to start one. The board opens the new sub-project.
+In “Board”, choose “New sub-project” below the project. Enter a name, then describe its responsibility or add a folder. Choose an existing chat or keep “Launch orchestrator”. The board opens the new sub-project. For a new orchestrator, it shows “Launching…” and then the chat link. If you see “Launch failed”, select “Try again”.
 
 Select a project to see the whole project, or a sub-project to see its tickets and questions. “New ticket” uses the selected sub-project. You can change it when you create or edit the ticket. To edit or delete a sub-project, open the menu next to its name on the board and choose “Edit sub-project”.
 
@@ -223,7 +225,7 @@ You can also tell an orchestrator chat of the project to create one. A responsib
 kanban sub-project create Web --user-asked --responsible-for "All pages of the shop" --folder apps/web
 ```
 
-The board then starts an orchestrator chat for the sub-project and tells it what it is responsible for. With `--no-chat` it starts none. An agent can start 5 chats for a project in 24 hours in this way.
+The board then launches an orchestrator for the sub-project and tells it what it is responsible for. Use `--no-chat` to skip the launch. An agent can launch 5 orchestrators for a project in 24 hours in this way.
 
 A chat that exists already can also be the orchestrator chat of a sub-project. Tell this chat, and it runs one of the next commands. The first one is for a sub-project that exists. The second one creates the sub-project. The command refuses a responsibility or a folder for a sub-project that exists. The main orchestrator chat stays as it is.
 
@@ -246,7 +248,7 @@ The first row of this table that is true decides who gets a ticket or a comment 
 
 | Sub-project | Receiver |
 |---|---|
-| The board starts a chat for it | Nobody. The messages wait for the new chat |
+| The board is launching its orchestrator | Nobody. The messages wait for the new chat |
 | Its chat is open | Its dispatcher, or its chat if it has no dispatcher |
 | Its chat is archived or deleted, and its dispatcher works | Its dispatcher |
 | Its chat is archived or deleted, and its dispatcher handed over | Nobody. The board keeps the messages for the next dispatcher |
@@ -350,7 +352,7 @@ launchctl kickstart -k gui/$(id -u)/io.github.t3-kanban
 | `allowChildOrchestrator` | `false` | Lets a delegated thread be the orchestrator chat, only for tests |
 | `dispatcher` | `"off"` | `"offer"` asks the orchestrator chat of each project and [sub-project](#sub-projects) that never had a [dispatcher](#dispatcher) to set one up |
 | `dispatcherMaxTokens` | `100000` | Size of the context, in tokens, from which a [dispatcher](#dispatcher) gets an empty one, or hands over to a fresh dispatcher. From 80000 to 10000000, because a fresh dispatcher can have 60000 to 75000 tokens after one small ticket |
-| `connectionChecks` | an address of Apple and one of Google | Addresses that show whether the Mac is online. The board asks them only while a ticket with a start time is due and not late, before it sends such a ticket, before it starts an orchestrator chat, before it renews or wakes a [dispatcher](#dispatcher), before it asks the orchestrator chat for a new one, and before each run of an active [standing task](#standing-tasks). The request is a `GET` without data about you, your projects or the board. The operator of the address sees the IP address of your Mac. An address must not contain a user name or a password. `[]` switches the check off, and the board then always counts as online |
+| `connectionChecks` | an address of Apple and one of Google | Addresses that show whether the Mac is online. The board asks them only while a ticket with a start time is due and not late, before it sends such a ticket, before it launches an orchestrator, before it renews or wakes a [dispatcher](#dispatcher), before it asks the orchestrator chat for a new one, and before each run of an active [standing task](#standing-tasks). The request is a `GET` without data about you, your projects or the board. The operator of the address sees the IP address of your Mac. An address must not contain a user name or a password. `[]` switches the check off, and the board then always counts as online |
 | `workerCommand` | `claude -p` with only the approved permissions | Program and arguments of the worker of a new [standing task](#standing-tasks), as a list of texts. `{model}`, `{tools}`, `{settings}` and `{schema}` are replaced at each start |
 | `workerModel` | `sonnet` | Model of the worker |
 | `workerEnv` | `{}` | Environment of the check and of the worker, for example `CLAUDE_CONFIG_DIR`. Without a `PATH` the board uses the usual folders for programs |
@@ -382,7 +384,7 @@ A move out of Backlog, a claim and the archive remove the time. The time is an i
 
 If the Mac sleeps, the server is off or there is no connection, the ticket starts when all of them are back. The start counts only when somebody claims the ticket or moves it out of Todo. If the turn of the chat fails before that, the board sends the ticket again after 1, 5, 30 and 120 minutes, and after a usage limit not before its end. It sends a ticket at most 5 times on its own, and each Retry sends it once more. It does not send it again if the turn completed or if you stopped it. If a turn was cancelled before it ran, the board does not send the ticket again, but you get a notification.
 
-If the project has no orchestrator chat, or if its chat is archived or deleted, the board starts one chat and registers it. A settled chat causes no new chat: the ticket waits until you reopen that chat or choose another one. A project that is archived in T3 Code gets no chat. A due ticket of a [sub-project](#sub-projects) starts a chat for the main part, and only if no orchestrator can get it and you settled none of the two chats. The board tries this at most once an hour and three times in 24 hours. You get one notification if a limit is reached, if a message does not arrive, or if nobody takes the ticket in 24 hours of online time.
+If the project has no orchestrator chat, or if its chat is archived or deleted, the board launches one orchestrator and registers it. A settled chat causes no new chat: the ticket waits until you reopen that chat or choose another one. A project that is archived in T3 Code gets no chat. A due ticket of a [sub-project](#sub-projects) launches an orchestrator for the main part, and only if no orchestrator can get it and you settled none of the two chats. The board tries this at most once an hour and three times in 24 hours. You get one notification if a limit is reached, if a message does not arrive, or if nobody takes the ticket in 24 hours of online time.
 
 ### Standing tasks
 
@@ -599,11 +601,11 @@ A person who can put a ticket into Todo gives instructions to an agent with full
 - The local port and the tailnet port are separate. A request from another device cannot use the rules of the local port.
 - The tailnet port accepts only the logins in `allowedLogins`. Tailscale Serve removes a forged `Tailscale-User-Login` header and sets the real one. Without a configured login the port refuses all requests.
 - Other websites in your browser cannot use the board. The server checks `Host`, `Origin` and the fetch metadata, and a change needs a custom header.
-- The `kanban` command uses the socket. The socket has no route to answer a question, to send a message to a thread, or to change a notification or a setting. It also has no route to delete a sub-project, to list folders or to start a lost dispatcher again. There are six exceptions. The server sends a ticket with a start time to the orchestrator chat when it is due. It sends a ticket from a standing task that you started. The orchestrator chat, and a dispatcher that handed over, can send a message to the present dispatcher. The present dispatcher can order an empty context for its own thread. In a project with sub-projects, a ticket in Todo that comes from an agent can go to the orchestrator of its part. An agent that creates a sub-project can start one chat for it, at most 5 in 24 hours for each project. The main orchestrator gets one message about a new sub-project that it did not create itself, with the name and the responsibility that the agent wrote. The thread id comes from the caller, also when a chat or a dispatcher registers. So each process of your user on this Mac can give another one.
+- The `kanban` command uses the socket. The socket has no route to answer a question, to send a message to a thread, or to change a notification or a setting. It also has no route to delete a sub-project, to list folders or to start a lost dispatcher again. There are six exceptions. The server sends a ticket with a start time to the orchestrator chat when it is due. It sends a ticket from a standing task that you started. The orchestrator chat, and a dispatcher that handed over, can send a message to the present dispatcher. The present dispatcher can order an empty context for its own thread. In a project with sub-projects, a ticket in Todo that comes from an agent can go to the orchestrator of its part. An agent that creates a sub-project can launch one orchestrator for it, at most 5 in 24 hours for each project. The main orchestrator gets one message about a new sub-project that it did not create itself, with the name and the responsibility that the agent wrote. The thread id comes from the caller, also when a chat or a dispatcher registers. So each process of your user on this Mac can give another one.
 - The board runs commands of a standing task only after you approved that version in the web app. The check has the full access of your user. The worker of Claude Code has only the permissions that you approved, and it does not load your settings, hooks, plugins and `CLAUDE.md` files.
 - The worker gets the output of a check as data and not as instructions. The board marks a ticket or a question of a worker, because its text can come from other people.
-- A due ticket with a start time can start a chat with full access to your Mac, also if an agent set the time. You can also start such a chat on the board. A new sub-project starts one too, except with `--no-chat`. If an agent creates the sub-project, it must state that you asked for it, and the board cannot check that. The board starts no chat for another reason.
-- The server asks the addresses in `connectionChecks` whether the Mac is online, but only for due tickets with a start time, before the start of a chat, for the renewal, the wake or the replacement of a dispatcher and for active standing tasks. The request has no data of yours.
+- A due ticket with a start time can launch an orchestrator with full access to your Mac, also if an agent set the time. You can also launch one on the board. A new sub-project can launch one too, unless you choose an existing chat or use `--no-chat`. If an agent creates the sub-project, it must state that you asked for it, and the board cannot check that. The board launches no orchestrator for another reason.
+- The server asks the addresses in `connectionChecks` whether the Mac is online, but only for due tickets with a start time, before it launches an orchestrator, for the renewal, the wake or the replacement of a dispatcher and for active standing tasks. The request has no data of yours.
 - The server sends push requests only to the known push services of Apple, Google, Mozilla and Microsoft.
 - For a sub-project the server reads names of folders in the folder of the project. It opens no file there and follows no link to the outside. Only you can get the list of folders.
 - An uploaded file never runs script in the origin of the board. HTML, SVG and PDF files are only downloads.

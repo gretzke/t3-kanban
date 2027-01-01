@@ -35,20 +35,21 @@ import {
 import {
   areaName,
   chatStatus,
+  launchFailed,
   deliveryIssue,
   groups,
   tagsOf,
   place,
   openQuestions,
   openQuestionsByTicket,
-  boardChat,
+  headerChat,
 } from './logic.ts'
 import { ProgressMark, Project, Sheet, Dial, Switch, useMediaQuery } from './common.tsx'
 import { api } from './api.ts'
 import { ignoreRepeat } from './answers.ts'
 import { moveFocus } from './device.ts'
 import { AnswerSheet, Recommended, choices, useAnswer, Receipt, useQuestionView, pendingAnswer } from './inbox.tsx'
-import { BoardChat, ChatControls } from './chat.tsx'
+import { BoardChat, ChatControls, LaunchState } from './chat.tsx'
 import { ProjectMenu } from './project-menu.tsx'
 import { motion, reducedMotion, enter } from './motion.ts'
 import { formatDate } from './dates.ts'
@@ -75,9 +76,7 @@ function Filters({ tickets, issues, search, setSearch, children }: FilterProps) 
   const close = () => setDialog('')
   const item = selectedProject.value
   const part = subProject.value
-  const target = item && boardChat(item, part)
-  const starting = part?.chatStart === 'starting' && target?.chat
-  const failed = part?.chatStart === 'failed' || !!part?.dispatcher?.lost
+  const failed = launchFailed(part) || !!part?.dispatcher?.lost
   const row = (
     <div class="filter-row">
       <div class="filter-controls">
@@ -85,7 +84,7 @@ function Filters({ tickets, issues, search, setSearch, children }: FilterProps) 
           <Mark size={26} />
         </a>
         <ProjectMenu selector />
-        {item && <ChatControls item={item} {...target} />}
+        {item && <ChatControls header item={item} {...headerChat(item, part)} />}
         {item && part && (
           <button
             class={failed ? 'manage-part failed' : 'manage-part'}
@@ -93,7 +92,7 @@ function Filters({ tickets, issues, search, setSearch, children }: FilterProps) 
             title={part.dispatcher?.lost ? 'Dispatcher lost' : chatStatus(part) || 'Manage sub-project'}
             onClick={() => (projectSheet.value = { projectId: project.value, subProjectId: part.id })}
           >
-            <Icon name={failed ? 'failed' : starting ? 'clock' : 'more'} />
+            <Icon name={failed ? 'failed' : 'more'} />
           </button>
         )}
         <div class="grow" />
@@ -156,6 +155,7 @@ function Filters({ tickets, issues, search, setSearch, children }: FilterProps) 
           }}
         />
       )}
+      {item && <LaunchState item={item} part={part} />}
       {dialog === 'Delivery issues' && (
         <Sheet title={dialog} close={close}>
           {issues.map((item) => (

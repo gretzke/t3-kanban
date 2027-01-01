@@ -35,10 +35,10 @@ export class AreaApp {
     this.#watch.check(new Date())
     const { t3 } = world.app
     const inOnePlace = t3.inOnePlace.bind(t3)
-    t3.inOnePlace = async (work) => {
+    t3.inOnePlace = async (work, options) => {
       this.#working++
       try {
-        return await inOnePlace(work)
+        return await inOnePlace(work, options)
       } finally {
         this.#working--
       }

@@ -196,7 +196,7 @@ export function deleteSubProject(app: App, actor: Actor, id: number): void {
   app.db.tx(() => {
     const area = subProjectArea(app, id)
     if (openStartOf(app, area)?.state === 'starting') {
-      throw conflict('The board is starting a chat for this sub-project. Try again in a minute.')
+      throw conflict('The board is launching the orchestrator of this sub-project. Try again in a minute.')
     }
     dropOrders(app, area)
     const tickets = app.db.all<TicketRow>(`${SELECT_TICKET} WHERE t.sub_project_id = ? ORDER BY t.archived_at IS NOT NULL, t.id`, id)
