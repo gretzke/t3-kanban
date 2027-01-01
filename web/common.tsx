@@ -35,12 +35,16 @@ export function Switch({
   checked,
   onChange,
   disabled,
+  ariaDisabled,
+  describedBy,
   inline,
 }: {
   label: string
   checked: boolean
   onChange: () => void
   disabled?: boolean
+  ariaDisabled?: boolean
+  describedBy?: string
   inline?: boolean
 }) {
   return (
@@ -50,6 +54,8 @@ export function Switch({
       role="switch"
       aria-label={label}
       aria-checked={checked}
+      aria-disabled={ariaDisabled || undefined}
+      aria-describedby={describedBy}
       disabled={disabled}
       onClick={onChange}
     >

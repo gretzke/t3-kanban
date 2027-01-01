@@ -33,12 +33,16 @@ import {
   canPush,
   loadPush,
   needsHomeScreen,
+  noPush,
   ownHash,
   push,
   removeDevice,
+  testPush,
   turnOff,
   turnOn,
 } from './push.ts'
+import { pushLine } from './push-support.ts'
+import { PushSwitch } from './push-switch.tsx'
 import { Icon } from './icons.tsx'
 import { Gallery } from './media.tsx'
 import { deliveryIssue, openQuestions, ticketQueue } from './logic.ts'
@@ -54,7 +58,6 @@ import {
   ChatLink,
   PageHeader,
   Sheet,
-  Switch,
   StandingLink,
 } from './common.tsx'
 
@@ -598,11 +601,20 @@ function Push() {
   const { available, subscriptions = [] } = push.value ?? {}
   const own = subscriptions.find((device) => device.endpointHash === ownHash.value)
   const others = subscriptions.filter((device) => device !== own)
+  const line = pushLine({
+    needsHomeScreen,
+    available,
+    canPush: canPush.value,
+    noPush: noPush.value,
+    blocked: blocked.value,
+    own: !!own,
+  })
   // Each change of a device also loads the notifications again.
   useEffect(() => void loadPush(), [notices.value])
+  useEffect(() => void testPush(), [push.value, canPush.value])
   return (
     <section class="push" aria-label="Push notifications">
-      {needsHomeScreen && (
+      {line === 'hint' && (
         <div class="line">
           <Icon name="bell" size={18} />
           <strong>Push</strong>
@@ -610,19 +622,18 @@ function Push() {
           <span class="hint">Add to Home Screen to turn on push</span>
         </div>
       )}
-      {available && canPush.value && (
-        <div class="line">
+      {line && line !== 'hint' && (
+        <div class={line === 'gray' ? 'line no-push' : 'line'}>
           <Icon name="bell" size={18} />
           <strong>Push</strong>
           <span class="grow" />
-          {blocked.value && !own ? (
+          {line === 'blocked' ? (
             <span class="blocked">Blocked in the system settings</span>
           ) : (
-            <Switch
-              inline
-              label="Push"
+            <PushSwitch
               checked={!!own}
-              disabled={busy.value}
+              busy={busy.value}
+              reason={line === 'gray' ? 'This browser does not support push notifications' : undefined}
               onChange={() => void (own ? turnOff(own.endpointHash) : turnOn())}
             />
           )}

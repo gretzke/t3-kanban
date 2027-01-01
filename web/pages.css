@@ -1312,6 +1312,30 @@ dialog .answer-body .gallery {
 .push > .error {
   margin: 0 0 8px 26px;
 }
+.push .no-push {
+  color: var(--muted);
+}
+.no-push .switch {
+  opacity: 0.5;
+}
+.push-switch {
+  position: relative;
+  display: flex;
+}
+.push-switch [role='tooltip'] {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  z-index: 2;
+  width: min(260px, 100vw - 32px);
+  padding: 9px 14px;
+  background: var(--text);
+  color: var(--paper);
+  border-radius: var(--control-radius);
+  font-size: 13px;
+  text-align: center;
+  text-wrap: balance;
+}
 .push [role='switch'] {
   min-width: 52px;
 }
