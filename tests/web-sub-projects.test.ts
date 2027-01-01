@@ -27,6 +27,7 @@ import {
   boardRows,
   canAddPart,
   chatStatus,
+  launchFailed,
   chatWait,
   filter,
   firstWithoutChat,
@@ -482,6 +483,12 @@ test('the launch strip is empty without an order and offers retry only in a visi
   assert.deepEqual(launchState(launching, false), { icon: 'clock', text: 'Launching…', retry: false })
   assert.deepEqual(launchState(failed, false), { icon: 'failed', text: 'Launch failed', retry: true })
   assert.deepEqual(launchState(failed, true), { icon: 'failed', text: 'Launch failed', retry: false })
+})
+
+test('a reopened orchestrator hides an earlier launch failure', () => {
+  const reopened = { ...editor, chatStart: 'failed' as const }
+  assert.equal(launchFailed(reopened), false)
+  assert.deepEqual([chatStatus(reopened), launchState(reopened, false)], ['', null])
 })
 
 test('only the header follows the launch when a different chat is available', () => {

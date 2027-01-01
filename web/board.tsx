@@ -35,6 +35,7 @@ import {
 import {
   areaName,
   chatStatus,
+  launchFailed,
   deliveryIssue,
   groups,
   tagsOf,
@@ -75,7 +76,7 @@ function Filters({ tickets, issues, search, setSearch, children }: FilterProps) 
   const close = () => setDialog('')
   const item = selectedProject.value
   const part = subProject.value
-  const failed = part?.chatStart === 'failed' || !!part?.dispatcher?.lost
+  const failed = launchFailed(part) || !!part?.dispatcher?.lost
   const row = (
     <div class="filter-row">
       <div class="filter-controls">

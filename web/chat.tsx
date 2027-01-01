@@ -16,6 +16,7 @@ import {
   boardChat,
   canAddPart,
   chatStatus,
+  launchFailed,
   launchState,
   partChats,
   partOf,
@@ -30,7 +31,7 @@ export function ChatStatus({ area }: { area: OrchestratorState }) {
   const status = chatStatus(area)
   return (
     <>
-      {status && <span class={'chat-status' + (area.chatStart === 'failed' ? ' failed' : '')}>{status}</span>}
+      {status && <span class={'chat-status' + (launchFailed(area) ? ' failed' : '')}>{status}</span>}
       {area.dispatcher?.lost && <span class="chat-status failed">Dispatcher lost</span>}
     </>
   )

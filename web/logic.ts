@@ -144,17 +144,22 @@ export function areaName(project: Project, part?: SubProject) {
   return part ? project.label + ' / ' + part.name : project.label
 }
 
+// Reopening the registered chat in T3 Code makes a previous failure irrelevant.
+export function launchFailed(area?: OrchestratorState) {
+  return area?.chatStart === 'failed' && !area.orchestrator
+}
+
 export function chatStatus(area: OrchestratorState) {
   if (area.chatStart === 'starting') return 'Launching…'
-  if (area.chatStart === 'failed') return 'Launch failed'
+  if (launchFailed(area)) return 'Launch failed'
   if (area.inactiveOrchestrator?.reason === 'settled') return 'Chat settled'
   if (area.inactiveOrchestrator?.reason === 'gone') return 'Chat archived or deleted'
   return ''
 }
 
 export function launchState(area: OrchestratorState, hidden: boolean) {
-  if (!area.chatStart) return null
-  const failed = area.chatStart === 'failed'
+  const failed = launchFailed(area)
+  if (!failed && area.chatStart !== 'starting') return null
   return { text: chatStatus(area), icon: failed ? 'failed' : 'clock', retry: failed && !hidden } as const
 }
 
