@@ -528,8 +528,10 @@ export function changeArea(app: App, actor: Actor, ticket: Pick<TicketRow, 'id'>
     tellNewArea(app, actor, id, receiver)
     reportMove(app, ticketById(app, id)!)
   }
-  // A question shows the sub-project of its ticket.
-  if (moved.length > 0) app.db.changed('questions')
+  if (moved.length === 0) return
+  // A question and a notification show the sub-project of their ticket.
+  app.db.changed('questions')
+  app.db.changed('notifications')
 }
 
 /** Returns false if the ticket already has this start time. */

@@ -139,6 +139,16 @@ export function subProjectOfThread(app: App, projectId: string, threadId: string
   return row ?? null
 }
 
+/** What a notification or a push is about: its ticket, or without one the thread that asked. Null for the main part. */
+export function subProjectOfItem(
+  app: App,
+  { projectId, ticketId, threadId }: { projectId: string; ticketId: number | null; threadId: string | null },
+): SubProjectRef | null {
+  if (ticketId === null) return threadId === null ? null : subProjectOfThread(app, projectId, threadId)
+  const { subProjectId } = areaOfTicket(app, ticketId)
+  return subProjectId === null ? null : { id: subProjectId, name: areaOf(app, projectId, subProjectId).name! }
+}
+
 /** The area that an agent means if it names none: its own one as the chat or a dispatcher, else the main part. */
 export function areaOfCaller(app: App, projectId: string, threadId: string | null): Area {
   const own = threadId === null ? undefined : (areaOfOrchestrator(app, threadId) ?? areaOfDispatcher(app, threadId))
@@ -153,7 +163,11 @@ export function saveAreaThreads(app: App, area: AreaId, chat: string | null, dis
      WHERE id = :id AND (orchestrator_thread_id IS NOT :chat OR dispatcher_thread_id IS NOT :dispatcher)`,
     { chat, dispatcher, id: id! },
   )
-  return changed > 0
+  if (changed === 0) return false
+  // A question without a ticket shows the sub-project of the thread that asked.
+  app.db.changed('questions')
+  app.db.changed('notifications')
+  return true
 }
 
 /** The log names the sub-project. */

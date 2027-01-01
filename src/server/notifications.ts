@@ -1,5 +1,6 @@
 import { LIMITS, type Counts, type Notification, type NotificationKind } from '../shared/types.ts'
 import { requireHuman, type Actor, type App } from './app.ts'
+import { subProjectOfItem } from './areas.ts'
 import { now } from './db.ts'
 import { notFound } from './errors.ts'
 import type { TicketRow } from './tickets.ts'
@@ -267,8 +268,8 @@ export function endStandingLimits(app: App, today: string): void {
 }
 
 export function listNotifications(app: App): Notification[] {
-  const rows = app.db.all<NotificationRow>(
-    `SELECT n.*, prefix || '-' || t.number AS ticket_key
+  const rows = app.db.all<NotificationRow & { about_ticket_id: number | null; thread_id: string | null }>(
+    `SELECT n.*, t.id AS about_ticket_id, q.thread_id, prefix || '-' || t.number AS ticket_key
      FROM notifications n
      LEFT JOIN questions q ON q.number = n.question_number
      LEFT JOIN tickets t ON t.id = COALESCE(n.ticket_id, q.ticket_id)
@@ -281,6 +282,7 @@ export function listNotifications(app: App): Notification[] {
     id: row.id,
     kind: row.kind,
     projectId: row.project_id,
+    subProject: subProjectOfItem(app, { projectId: row.project_id, ticketId: row.about_ticket_id, threadId: row.thread_id }),
     ticketKey: row.ticket_key,
     questionKey: row.question_number === null ? null : `Q-${row.question_number}`,
     standingKey: row.standing_id === null ? null : `S-${row.standing_id}`,
