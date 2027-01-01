@@ -211,7 +211,7 @@ This depends on how T3 Code wakes agents. T3 Code does not document that, and an
 
 A sub-project is a part of a project, for example the web app of a large repository. It has a name, a responsibility and folders. It can have its own orchestrator chat with its own [dispatcher](#dispatcher) and agents. The rest of the project is the main part. A project can have 20 sub-projects, one level deep.
 
-In “Board”, select the project, open the list again and choose “New sub-project”. Enter a name, then describe its responsibility or add a folder. Choose an existing chat or keep “New chat” to start one. The board opens the new sub-project.
+In “Board”, choose “New sub-project” below the project. Enter a name, then describe its responsibility or add a folder. Choose an existing chat or keep “New chat” to start one. The board opens the new sub-project.
 
 Select a project to see the whole project, or a sub-project to see its tickets and questions. “New ticket” uses the selected sub-project. You can change it when you create or edit the ticket. To edit or delete a sub-project, open the menu next to its name on the board and choose “Edit sub-project”.
 

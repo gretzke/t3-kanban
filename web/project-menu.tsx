@@ -1,7 +1,7 @@
 import type { TargetedKeyboardEvent } from 'preact'
 import { useLayoutEffect, useRef, useState } from 'preact/hooks'
-import { LIMITS, type Project as ProjectData, type SubProject } from '../src/shared/types.ts'
-import { areaName, chatStatus } from './logic.ts'
+import type { Project as ProjectData, SubProject } from '../src/shared/types.ts'
+import { areaName, canAddPart, chatStatus } from './logic.ts'
 import { ChatControls, ChatStatus } from './chat.tsx'
 import { Dial, Project, projectItems, Sheet, useKeptOrder, useMediaQuery } from './common.tsx'
 import { Icon } from './icons.tsx'
@@ -176,10 +176,7 @@ function ProjectList({ close }: { close: (restoreFocus?: boolean) => void }) {
       </button>
       <div class="project-grid" ref={grid} onScroll={(event) => (scroll.current = event.currentTarget.scrollTop)}>
         {projectItems(listed, (p) => {
-          const canAdd =
-            !p.hidden &&
-            p.subProjects.length < LIMITS.subProjects &&
-            (p.subProjects.length > 0 || p.id === project.value)
+          const canAdd = canAddPart(p)
           const rows = 1 + p.subProjects.length + Number(canAdd)
           return (
             <div

@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import type {
-  BoardState,
-  EditTicketBody,
-  Project,
-  Question,
-  SubProject,
-  TicketDetail,
-  TicketSummary,
+import {
+  LIMITS,
+  type BoardState,
+  type EditTicketBody,
+  type Project,
+  type Question,
+  type SubProject,
+  type TicketDetail,
+  type TicketSummary,
 } from '../src/shared/types.ts'
 import { Failure } from '../web/api.ts'
 import {
@@ -22,6 +23,7 @@ import {
 } from '../web/forms.ts'
 import {
   boardRows,
+  canAddPart,
   chatStatus,
   chatWait,
   filter,
@@ -109,6 +111,15 @@ test('the ticket decides first, then a registered chat or dispatcher, otherwise 
   assert.deepEqual(boardRows(tickets, questions, '', '', project.id, { part: editor }).related, own)
   assert.deepEqual(boardRows(tickets, questions, 'snap', '', project.id, { part: editor }).related, own.slice(0, 2))
   assert.equal(boardRows(all, questions, '', '', project.id).related.length, questions.length - 1)
+})
+
+test('each visible project below the limit can get a sub-project', () => {
+  const parts = (length: number) => Array.from({ length }, (_, id) => ({ ...player, id }))
+  assert.equal(canAddPart({ hidden: false, subProjects: [] }), true)
+  assert.equal(canAddPart({ hidden: false, subProjects: parts(LIMITS.subProjects - 1) }), true)
+  assert.equal(canAddPart({ hidden: false, subProjects: parts(LIMITS.subProjects) }), false)
+  assert.equal(canAddPart({ hidden: true, subProjects: [] }), false)
+  assert.equal(canAddPart({ hidden: true, subProjects: [player] }), false)
 })
 
 test('moves update only the affected counts and keep sub-tickets with the parent', () => {

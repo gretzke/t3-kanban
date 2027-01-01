@@ -107,6 +107,10 @@ export function partOf(project: Project | undefined, id?: number) {
   return project?.subProjects.find((part) => part.id === id)
 }
 
+export function canAddPart({ hidden, subProjects }: Pick<Project, 'hidden' | 'subProjects'>): boolean {
+  return !hidden && subProjects.length < LIMITS.subProjects
+}
+
 // Show the result of Create while a refresh is in flight. A live event may
 // already have supplied a newer name or registered the new chat.
 export function withCreatedPart(board: BoardState, id: string, created: SubProject): BoardState {

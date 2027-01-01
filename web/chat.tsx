@@ -1,15 +1,9 @@
 import { useState } from 'preact/hooks'
-import {
-  LIMITS,
-  type Project,
-  type ProjectThread,
-  type OrchestratorState,
-  type SubProject,
-} from '../src/shared/types.ts'
+import type { Project, ProjectThread, OrchestratorState, SubProject } from '../src/shared/types.ts'
 import { api } from './api.ts'
 import { board, projectSheet, projects, refresh } from './state.ts'
 import { Sheet, Time } from './common.tsx'
-import { areaName, chatStatus, partOf, waitingForChat } from './logic.ts'
+import { areaName, canAddPart, chatStatus, partOf, waitingForChat } from './logic.ts'
 import { isWebLink, outsideLink } from './links.ts'
 import { Icon } from './icons.tsx'
 import { PartForm, useThreads } from './sub-project.tsx'
@@ -131,8 +125,7 @@ function Chooser({ item, part }: Props) {
             <Icon name="edit" size={17} /> Edit sub-project
           </button>
         ) : (
-          !item.hidden &&
-          item.subProjects.length < LIMITS.subProjects && (
+          canAddPart(item) && (
             <button
               class="row"
               disabled={busy}
