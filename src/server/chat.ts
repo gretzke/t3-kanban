@@ -4,10 +4,11 @@ import { areaOf, areaOfOrchestrator, isSameArea, logFieldsOf, mainPart, type Are
 import { chatTitle, endStartOfChat, openStartOf, openStarts, type ChatStart } from './chat-orders.ts'
 import { now } from './db.ts'
 import { messageOf } from './errors.ts'
-import { newChatMessage, newReference, orderedChatMessage } from './messages.ts'
+import { newChatMessage, newReference, orderedChatMessage, withTokenSaverNotice } from './messages.ts'
 import { saveOrchestrator } from './orchestrator.ts'
 import { receiverOfTicket, refreshWaitingStarts } from './outbox.ts'
 import { areaLabel, projectLabel, showThread, subProjectById } from './projects.ts'
+import { isTokenSaverOn } from './settings.ts'
 import { makeLate, makeProjectLate, startsOfProject } from './starts.ts'
 import type { T3Calls } from './t3-cli.ts'
 import { searchStart } from './t3-db.ts'
@@ -196,9 +197,11 @@ async function tryStart(app: App, begin: () => ChatStart | null, t3: T3Calls): P
 function textOf(app: App, start: ChatStart): string {
   const { project_id: projectId, sub_project_id: subProjectId, ref } = start
   const label = projectLabel(app, projectId)
-  if (start.origin === 'due') return newChatMessage(label, ref)
   const role = subProjectId === null ? null : subProjectById(app, subProjectId)
-  return orderedChatMessage(app.command, areaLabel(app, areaOfStart(app, start)), label, role, ref)
+  const text = start.origin === 'due'
+    ? newChatMessage(label, ref)
+    : orderedChatMessage(app.command, areaLabel(app, areaOfStart(app, start)), label, role, ref)
+  return isTokenSaverOn(app) ? withTokenSaverNotice(text, ref) : text
 }
 
 /** After all waits, because the Mac can sleep during them. */

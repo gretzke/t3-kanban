@@ -579,12 +579,23 @@ export interface BoardState {
   theme: BoardTheme
 }
 
+export const TOKEN_SAVER_CHOICES = ['off', 'on'] as const
+export type TokenSaverChoice = (typeof TOKEN_SAVER_CHOICES)[number]
+
+/** GET /agent/token-saver. */
+export interface TokenSaver {
+  isOn: boolean
+  notice: string | null
+  rules: string[]
+}
+
 /** GET and PUT /api/settings. A PUT with some of the values changes only these. */
 export interface Settings {
   /** Days in Done until a ticket goes to the archive, from 1 to 3650. Null means never. */
   archiveDoneDays: number | null
   theme: ThemeChoice
   appearance: AppearanceChoice
+  tokenSaver: TokenSaverChoice
 }
 
 /**

@@ -19,7 +19,7 @@ import {
 import { addStall, addWake, agentsNow, endLoss, refreshDispatcher } from './outbox.ts'
 import { threadRef, type ProjectRow } from './projects.ts'
 import { isAwake, stallOf } from './stalls.ts'
-import { ACTIVE_STATUSES, SchemaError, type T3Agent } from './t3-agents.ts'
+import { isAgentBusy, reasonToWait, SchemaError, waitsForLimit, type T3Agent } from './t3-agents.ts'
 import { agentsSince, renewalCommand, type LastTurn } from './t3-db.ts'
 
 /** The agents of the orchestrator chats, and the watch that finds the ones that stalled and the dispatchers that are lost. */
@@ -81,14 +81,9 @@ export function busyAgentsBelow(app: App, threadId: string, time: Date): string[
   // An agent can start between the two reads, so only one of them has it.
   const busy = [
     ...agents.filter((agent) => waitsForLimit(agent, time.getTime())),
-    ...recent.filter((agent) => isBusy(agent, time.getTime())),
+    ...recent.filter((agent) => isAgentBusy(agent, time.getTime())),
   ]
   return [...new Map(busy.map(({ threadId: id, title }) => [id, cutToLine(title, MAX_TITLE)])).values()]
-}
-
-/** It works now, or it waits for something that starts it again. */
-function isBusy(agent: T3Agent, time: number): boolean {
-  return ACTIVE_STATUSES.includes(agent.run.status) || reasonToWait(agent, time) !== null
 }
 
 function isAtWork({ state }: Agent): boolean {
@@ -106,7 +101,7 @@ function toAgent(agent: T3Agent, tree: DispatcherTree, time: number): Agent | nu
   const parentTitle = parentTitleOf(agent, tree)
   const waitsFor = reasonToWait(agent, time)
   const isDispatcher = agent.threadId === tree.dispatcher
-  if (!agent.isRecent && !isBusy(agent, time) && !isDispatcher) return null
+  if (!agent.isRecent && !isAgentBusy(agent, time) && !isDispatcher) return null
   const state = waitsFor === null ? stateOf(run.status) : 'waiting'
   return {
     threadId: agent.threadId,
@@ -122,18 +117,6 @@ function toAgent(agent: T3Agent, tree: DispatcherTree, time: number): Agent | nu
     cacheExpiresAt: agent.cacheExpiresAt,
     cacheWarm: agent.cacheExpiresAt === null ? null : Date.parse(agent.cacheExpiresAt) > time,
   }
-}
-
-function waitsForLimit({ limitResetAt }: T3Agent, time: number): boolean {
-  return limitResetAt !== null && Date.parse(limitResetAt) > time
-}
-
-function reasonToWait(agent: T3Agent, time: number): Agent['waitsFor'] {
-  if (agent.hasRequest || agent.run.status === 'waiting') return 'user'
-  if (waitsForLimit(agent, time)) return 'limit'
-  if (ACTIVE_STATUSES.includes(agent.run.status)) return null
-  if (agent.isRecent && agent.hasBackgroundTask) return 'background'
-  return agent.isActiveBelow ? 'agents' : null
 }
 
 function stateOf(status: string): AgentState {

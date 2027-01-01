@@ -3,9 +3,9 @@ import { HUMAN, requireHuman, type Actor, type App } from './app.ts'
 import { now } from './db.ts'
 import { conflict } from './errors.ts'
 import { endReviewNotification, notifyReview } from './notifications.ts'
-import { addTicketItem, dropTicketItem, wasAnnounced } from './outbox.ts'
+import { addTicketItem, addTokenSaverNews, dropTicketItem, wasAnnounced } from './outbox.ts'
 import { SEARCH_TEXTS, wordsOf } from './search.ts'
-import { getSettings, writeSettings } from './settings.ts'
+import { getSettings, isTokenSaverOn, writeSettings } from './settings.ts'
 import { endStart } from './starts.ts'
 import { normalizeTag } from './tags.ts'
 import {
@@ -141,7 +141,9 @@ export function listArchive(app: App, filter: ArchiveFilter): TicketSummary[] {
 export function setSettings(app: App, actor: Actor, change: Partial<Settings>): Settings {
   requireHuman(actor)
   return app.db.tx(() => {
+    const wasOn = isTokenSaverOn(app)
     writeSettings(app, change)
+    if (isTokenSaverOn(app) !== wasOn) addTokenSaverNews(app)
     if (change.archiveDoneDays !== undefined) archiveDue(app, new Date())
     return getSettings(app)
   })

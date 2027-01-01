@@ -37,6 +37,7 @@ import {
   type Tag,
   type TicketDetail,
   type TicketSummary,
+  type TokenSaver,
   type UpdateDocResult,
 } from '../shared/types.ts'
 import { CliError, usageError, type Client } from './client.ts'
@@ -138,7 +139,23 @@ const standingPath = (key: string) => `/agent/standing/${encodeURIComponent(key)
 const subProjectPath = (name: string) => `/agent/sub-projects/${encodeURIComponent(name)}`
 const ticketOutput = (ticket: TicketDetail): Output => ({ json: ticket, text: ticketLine(ticket) })
 
+async function withTokenSaver(client: Client, values: Values, output: Output): Promise<Output> {
+  if (values.flag('json')) return output
+  // A failure to read the notice must not make a successful claim look like a failure.
+  const mode = await client.get<TokenSaver>('/agent/token-saver').catch(() => null)
+  return mode?.notice ? { ...output, text: `${mode.notice}\n\n${output.text}` } : output
+}
+
 export const COMMANDS: Record<string, Command> = {
+  'token-saver': {
+    usage: 'token-saver',
+    args: [0, 0],
+    async run({ client }) {
+      const mode = await client.get<TokenSaver>('/agent/token-saver')
+      const rules = mode.rules.map((rule) => `- ${rule}`).join('\n')
+      return { json: mode, text: `Token saver mode is ${mode.isOn ? 'on' : 'off'}.\n\nRules while it is on:\n${rules}` }
+    },
+  },
   list: {
     usage:
       'list [--all] [--archived] [--scheduled] [--parent KEY] [--sub-project NAME|none] [--whole-project] [--status S]... ' +
@@ -184,7 +201,8 @@ export const COMMANDS: Record<string, Command> = {
       const limit = values.text('limit')
       if (limit !== undefined) query.set('limit', limit)
       const tickets = await client.get<TicketSummary[]>(`/agent/tickets?${query}`)
-      return { json: tickets, text: parent === undefined ? ticketList(tickets) : subticketList(tickets) }
+      const text = parent === undefined ? ticketList(tickets) : subticketList(tickets)
+      return withTokenSaver(client, values, { json: tickets, text })
     },
   },
   show: {
@@ -262,7 +280,8 @@ export const COMMANDS: Record<string, Command> = {
     args: [1, 1],
     async run({ client, args, values }) {
       const body = { takeover: values.flag('takeover') }
-      return ticketOutput(await client.send('POST', `${ticketPath(args[0]!)}/claim`, body))
+      const ticket = await client.send<TicketDetail>('POST', `${ticketPath(args[0]!)}/claim`, body)
+      return withTokenSaver(client, values, ticketOutput(ticket))
     },
   },
   move: {

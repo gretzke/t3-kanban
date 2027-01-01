@@ -1,5 +1,5 @@
 import { APPEARANCE_CHOICES, THEME_CHOICES } from '../shared/theme.ts'
-import { LIMITS, type Settings } from '../shared/types.ts'
+import { LIMITS, TOKEN_SAVER_CHOICES, type Settings, type TokenSaverChoice } from '../shared/types.ts'
 import type { App } from './app.ts'
 import { badRequest } from './errors.ts'
 import type { Fields } from './input.ts'
@@ -9,23 +9,34 @@ import type { Fields } from './input.ts'
 const DEFAULT_DAYS = 7
 const NEVER = 'never'
 
+function tokenSaverChoice(app: App): TokenSaverChoice {
+  const saved = savedValue(app, 'tokenSaver')
+  return TOKEN_SAVER_CHOICES.find((choice) => choice === saved) ?? 'off'
+}
+
+export function isTokenSaverOn(app: App): boolean {
+  return tokenSaverChoice(app) === 'on'
+}
+
 export function getSettings(app: App): Settings {
   const days = savedValue(app, 'archiveDoneDays')
   const theme = savedValue(app, 'theme')
   const appearance = savedValue(app, 'appearance')
   return {
     archiveDoneDays: days === NEVER ? null : Number(days ?? DEFAULT_DAYS),
+    tokenSaver: tokenSaverChoice(app),
     theme: THEME_CHOICES.find((choice) => choice === theme) ?? 't3',
     appearance: APPEARANCE_CHOICES.find((choice) => choice === appearance) ?? 't3',
   }
 }
 
 /** Writes only the given values. */
-export function writeSettings(app: App, { archiveDoneDays: days, theme, appearance }: Partial<Settings>): void {
+export function writeSettings(app: App, { archiveDoneDays: days, theme, appearance, tokenSaver }: Partial<Settings>): void {
   app.db.tx(() => {
     if (days !== undefined) saveValue(app, 'archiveDoneDays', days === null ? NEVER : String(days))
     if (theme !== undefined) saveValue(app, 'theme', theme)
     if (appearance !== undefined) saveValue(app, 'appearance', appearance)
+    if (tokenSaver !== undefined) saveValue(app, 'tokenSaver', tokenSaver)
     app.db.changed('settings')
     if (theme !== undefined || appearance !== undefined) app.db.changed('theme')
   })
@@ -39,8 +50,11 @@ export function settingsFields(fields: Fields): Partial<Settings> {
   if (fields.appearance !== undefined) {
     change.appearance = choiceValue('appearance', fields.appearance, APPEARANCE_CHOICES)
   }
+  if (fields.tokenSaver !== undefined) {
+    change.tokenSaver = choiceValue('tokenSaver', fields.tokenSaver, TOKEN_SAVER_CHOICES)
+  }
   if (Object.keys(change).length === 0) {
-    throw badRequest('Send one or more of "archiveDoneDays", "theme" and "appearance"')
+    throw badRequest('Send one or more of "archiveDoneDays", "theme", "appearance" and "tokenSaver"')
   }
   return change
 }
