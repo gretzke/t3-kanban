@@ -120,16 +120,42 @@ export function withCreatedPart(board: BoardState, id: string, created: SubProje
   return { ...board, projects: board.projects.map((p) => (p === project ? { ...p, subProjects } : p)) }
 }
 
+// A live update can arrive before the launch response. Keep unrelated changes and any newer chat.
+export function withProject(board: BoardState, answer: Project, before: Project, id?: number): BoardState {
+  const project = board.projects.find((p) => p.id === answer.id)
+  if (!project) return board
+  const area = (p: Project) => (id === undefined ? p : partOf(p, id))
+  const initial = area(before)
+  const current = area(project)
+  const result = area(answer)
+  if (!initial || !current || !result) return board
+  if (initial.chatStart !== current.chatStart || initial.orchestrator?.id !== current.orchestrator?.id) return board
+  let updated = answer
+  if (project !== before) {
+    const { chatStart } = result
+    updated = id === undefined
+      ? { ...project, chatStart }
+      : { ...project, subProjects: project.subProjects.map((part) => (part.id === id ? { ...part, chatStart } : part)) }
+  }
+  return { ...board, projects: board.projects.map((p) => (p === project ? updated : p)) }
+}
+
 export function areaName(project: Project, part?: SubProject) {
   return part ? project.label + ' / ' + part.name : project.label
 }
 
 export function chatStatus(area: OrchestratorState) {
-  if (area.chatStart === 'starting') return 'Starting chat…'
-  if (area.chatStart === 'failed') return 'Chat start failed'
+  if (area.chatStart === 'starting') return 'Launching…'
+  if (area.chatStart === 'failed') return 'Launch failed'
   if (area.inactiveOrchestrator?.reason === 'settled') return 'Chat settled'
   if (area.inactiveOrchestrator?.reason === 'gone') return 'Chat archived or deleted'
   return ''
+}
+
+export function launchState(area: OrchestratorState, hidden: boolean) {
+  if (!area.chatStart) return null
+  const failed = area.chatStart === 'failed'
+  return { text: chatStatus(area), icon: failed ? 'failed' : 'clock', retry: failed && !hidden } as const
 }
 
 function registeredChat(area?: OrchestratorState): ThreadRef | null {
@@ -167,6 +193,12 @@ export function boardChat(project: Project, part?: SubProject, tickets: Pick<Tic
   return { chat: only?.chat ?? null, part: only?.part, several: !only && chats.length > 1 }
 }
 
+// The selected area owns the header while it launches, even if another chat can take its tickets.
+export function headerChat(project: Project, part?: SubProject) {
+  if ((part ?? project).chatStart === 'starting') return { chat: null, part, several: false }
+  return boardChat(project, part)
+}
+
 /** The chat for the user to talk about the ticket or the question. The thread that claimed or asked only counts without one. */
 export function linkedChat(item: TicketSummary | Question, projects: Project[]): ThreadRef | null {
   const project = projects.find((p) => p.id === item.projectId)
@@ -180,9 +212,9 @@ export function chatWait(delivery: Delivery | null | undefined, project?: Projec
   const part = partOf(project, id)
   // A new order takes precedence over the old chat. Otherwise the server
   // reports the part's inactive chat before looking at the main chat.
-  if (part?.chatStart === 'starting') return 'Starting chat…'
+  if (part?.chatStart === 'starting') return 'Launching…'
   if (part?.orchestrator) return null
-  if (project.chatStart === 'starting') return 'Starting chat…'
+  if (project.chatStart === 'starting') return 'Launching…'
   const area = part?.inactiveOrchestrator || part?.chatStart === 'failed' ? part : project
   return area.chatStart !== 'failed' && area.inactiveOrchestrator?.reason === 'settled' ? 'Chat settled' : null
 }
