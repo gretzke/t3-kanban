@@ -39,7 +39,7 @@ export async function startPush() {
   await loadPush()
 }
 
-/** No push can remove an older one while the app is closed, so the open app closes those whose reason is over. */
+/** The next push closes the ended ones only where the browser lets it, and it can take hours, so the open app closes them too. */
 async function closeEnded() {
   try {
     // Before the list, so that a push that arrives in between is not missing in it.

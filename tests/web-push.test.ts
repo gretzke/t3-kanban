@@ -56,10 +56,27 @@ class OldURL extends URL {}
 Object.defineProperty(OldURL, 'canParse', { value: undefined })
 
 type Work = Promise<unknown>
+type Shown = { tag: string; close: () => void }
 
 /** Runs the service worker with the given open pages and records what it does. */
 function startWorker(...pages: string[]) {
   const done: unknown[][] = []
+  const shown = new Set<string>()
+  const requests: unknown[] = []
+  const timers: { fire: () => void; ms: number }[] = []
+  const registration = {
+    showNotification: async (title: string, options: { body?: string; tag?: string; data: { navigate?: string } }) => {
+      done.push(['show', title, options.body, options.tag, options.data.navigate])
+      if (options.tag) shown.add(options.tag)
+    },
+    getNotifications: async (): Promise<Shown[]> => [...shown].map((tag) => ({
+      tag,
+      close: () => {
+        done.push(['close', tag])
+        shown.delete(tag)
+      },
+    })),
+  }
   const listeners = new Map<string, (event: object) => void>()
   const windows = pages.map((url) => ({
     url,
@@ -70,10 +87,7 @@ function startWorker(...pages: string[]) {
     location: { origin: ORIGIN },
     addEventListener: (type: string, listener: (event: object) => void) => listeners.set(type, listener),
     clients: { matchAll: async () => windows, openWindow: async (url: string) => done.push(['open', url]) },
-    registration: {
-      showNotification: async (title: string, options: { body?: string; tag?: string; data: { navigate?: string } }) =>
-        done.push(['show', title, options.body, options.tag, options.data.navigate]),
-    },
+    registration,
   }
   const navigator = {
     setAppBadge: async (count: number) => {
@@ -85,17 +99,28 @@ function startWorker(...pages: string[]) {
     self,
     navigator,
     URL: OldURL,
+    setTimeout: (fire: () => void, ms: number) => timers.push({ fire, ms }),
+    fetch: async (url: unknown) => {
+      requests.push(url)
+      throw new Error('No network')
+    },
   })
   const fire = async (type: string, event: object) => {
     let work: Work | undefined
     listeners.get(type)!({ ...event, waitUntil: (promise: Work) => (work = promise) })
+    assert.ok(work)
     await work
+    assert.deepEqual(requests, [])
     return done
   }
   return {
+    shown,
+    registration,
+    timers,
     click: (navigate?: string) =>
       fire('notificationclick', { notification: { data: { navigate }, close: () => done.push(['close']) } }),
     push: (text: string) => fire('push', { data: { json: () => JSON.parse(text) } }),
+    declarative: (notification: object) => fire('push', { data: null, notification }),
   }
 }
 
@@ -144,3 +169,71 @@ test('each push shows a notification, also with a broken message', async () => {
     assert.deepEqual(shown, ['show', 'T3 Kanban', undefined, undefined, undefined], text)
   }
 })
+
+for (const kind of ['normal', 'declarative']) {
+  const push = (worker: ReturnType<typeof startWorker>, data: unknown, tag = 'n5') => {
+    const notification = { title: 'Demo', body: 'Which colour?', tag, navigate: ORIGIN, data }
+    return kind === 'declarative'
+      ? worker.declarative(notification)
+      : worker.push(JSON.stringify({ notification, app_badge: '2' }))
+  }
+  const display = kind === 'declarative' ? [] : [['show', 'Demo', 'Which colour?', 'n5', ORIGIN], ['badge', 2]]
+  const ids = { unread: [5, 3], from: 0, to: 6 }
+
+  test(`a ${kind} push closes only the ended notifications that it covers`, async () => {
+    const worker = startWorker()
+    const other = ['', 'n', 'n1x', 'question-1', '1']
+    for (const tag of ['n1', 'n2', 'n3', 'n4', 'n5', 'n6', 'n7', ...other]) worker.shown.add(tag)
+    assert.deepEqual(await push(worker, ids), [
+      ...display,
+      ['close', 'n1'], ['close', 'n2'], ['close', 'n4'], ['close', 'n6'],
+    ])
+    assert.deepEqual([...worker.shown], ['n3', 'n5', 'n7', ...other])
+  })
+
+  test(`a late ${kind} push leaves a newer push on the device`, async () => {
+    const worker = startWorker()
+    await push(worker, { unread: [8], from: 0, to: 8 }, 'n8')
+    if (kind === 'declarative') worker.shown.add('n8')
+    await push(worker, { unread: [5], from: 0, to: 5 })
+    assert.ok(worker.shown.has('n8'))
+  })
+
+  test(`a ${kind} push leaves ids below the list and never closes itself`, async () => {
+    const worker = startWorker()
+    for (const tag of ['n19', 'n21', 'n22']) worker.shown.add(tag)
+    await push(worker, { unread: [20], from: 20, to: 22 }, 'n22')
+    assert.deepEqual([...worker.shown], ['n19', 'n22'])
+  })
+
+  test(`a ${kind} push with missing or broken data closes nothing`, async () => {
+    for (const data of [undefined, null, {}, { unread: null, from: 0, to: 9 }, 'broken']) {
+      const worker = startWorker()
+      worker.shown.add('n1')
+      assert.deepEqual(await push(worker, data), display)
+    }
+  })
+
+  test(`errors when listing or closing notifications do not stop a ${kind} push`, async () => {
+    const fail = (): never => {
+      throw new Error('Not available')
+    }
+    for (const list of [undefined, fail, async () => fail(), async () => [{ tag: 'n1', close: fail }]]) {
+      const worker = startWorker()
+      if (list) worker.registration.getNotifications = list
+      else Reflect.deleteProperty(worker.registration, 'getNotifications')
+      assert.deepEqual(await push(worker, ids), display)
+    }
+  })
+
+  test(`a ${kind} push waits at most a second for the shown notifications`, async () => {
+    const worker = startWorker()
+    worker.registration.getNotifications = () => new Promise(() => {})
+    const work = push(worker, ids)
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    const [timer] = worker.timers
+    assert.ok(timer && timer.ms <= 1000)
+    timer.fire()
+    assert.deepEqual(await work, display)
+  })
+}
