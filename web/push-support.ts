@@ -8,6 +8,7 @@ export interface PushBrowser {
   isDesktopChromium: boolean
   storage(): Pick<Storage, 'getItem' | 'setItem'>
   isAllowed(): boolean
+  isOnline(): boolean
   isConnected(): Promise<boolean>
   wait(ms: number): Promise<void>
   now(): number
@@ -15,6 +16,8 @@ export interface PushBrowser {
 
 type State = 'works' | 'none'
 const KEY = 'push-support'
+/** A first subscription on a busy computer took 54 seconds. */
+const SILENCE_MS = 90_000
 
 function read(browser: PushBrowser): State | undefined {
   try {
@@ -70,9 +73,14 @@ export function pushSupport(browser: PushBrowser) {
     )
     // The question of the browser can stay open as long as the user needs.
     let allowedSince: number | undefined
+    let lastOffline = 0
     for (;;) {
-      if (allowedSince === undefined && browser.isAllowed()) allowedSince = browser.now()
-      if (allowedSince !== undefined && browser.now() - allowedSince >= 60_000) return silence(subscribing, onLate)
+      const now = browser.now()
+      if (allowedSince === undefined && browser.isAllowed()) allowedSince = now
+      if (!browser.isOnline()) lastOffline = now
+      if (allowedSince !== undefined && now - Math.max(allowedSince, lastOffline) >= SILENCE_MS) {
+        return silence(subscribing, onLate)
+      }
       const result = await Promise.race([answer, browser.wait(1000)])
       if (result === undefined) continue
       if (result === 'works') return remember('works')

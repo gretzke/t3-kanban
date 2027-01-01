@@ -54,6 +54,6 @@ export function viewportGaps(
 
 export function isDesktopChromium(device: object) {
   if (!('userAgentData' in device)) return false
-  const data = device.userAgentData as { mobile: boolean; brands: { brand: string }[] }
-  return data?.mobile === false && !data.brands.some(({ brand }) => brand.includes('Edge'))
+  const data = device.userAgentData as { mobile: boolean; platform: string; brands: { brand: string }[] }
+  return data?.mobile === false && data.platform !== 'Android' && !data.brands.some(({ brand }) => brand.includes('Edge'))
 }

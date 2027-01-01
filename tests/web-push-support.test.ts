@@ -30,6 +30,7 @@ function page(options: Partial<PushBrowser> = {}, entry: string | null = null) {
       },
     }),
     isAllowed: () => true,
+    isOnline: () => true,
     isConnected: async () => ++checks > 0,
     now: () => time,
     wait: (ms) => {
@@ -52,11 +53,14 @@ function page(options: Partial<PushBrowser> = {}, entry: string | null = null) {
 }
 
 test('the time and silence count only on desktop Chromium outside Edge', () => {
-  const device = (mobile: boolean, brand: string) => ({ userAgentData: { mobile, brands: [{ brand: 'Chromium' }, { brand }] } })
+  const device = (mobile: boolean, brand: string, platform = 'Linux') => ({
+    userAgentData: { mobile, platform, brands: [{ brand: 'Chromium' }, { brand }] },
+  })
   assert.equal(isDesktopChromium({}), false)
   assert.equal(isDesktopChromium(device(false, 'Browser')), true)
   assert.equal(isDesktopChromium(device(false, 'Microsoft Edge')), false)
   assert.equal(isDesktopChromium(device(true, 'Browser')), false)
+  assert.equal(isDesktopChromium(device(false, 'Browser', 'Android')), false)
 })
 
 test('a success corrects a stored result in this version', async () => {
@@ -111,11 +115,38 @@ test('the time of the permission question does not count', async () => {
   await q.pass(120_000)
   allowed = true
   await q.pass(1000)
-  await q.pass(59_999)
+  await q.pass(89_999)
   assert.equal(q.read().checks, 0)
   await q.pass(1)
   assert.equal(await q.answer, 'none')
   assert.equal(q.read().checks, 1)
+})
+
+test('silence needs 90 seconds after the last offline check', async () => {
+  let online = true
+  const p = page({ isOnline: () => online })
+  await p.pass(30_000)
+  online = false
+  await p.pass(10_000)
+  await p.pass(10_000)
+  online = true
+  await p.pass(89_999)
+  assert.equal(p.read().checks, 0)
+  await p.pass(1)
+  assert.equal(await p.answer, 'none')
+  assert.equal(p.read().checks, 1)
+})
+
+test('an offline interval does not make a late service error count as instant', async () => {
+  let online = true
+  const p = page({ isOnline: () => online })
+  online = false
+  await p.pass(30_000)
+  online = true
+  const error = abort(failed)
+  p.reject(error)
+  assert.equal(await p.answer, error)
+  assert.equal(p.read().entry, null)
 })
 
 test('silence without proof of a connection or with a previous success stays an error', async () => {
@@ -128,7 +159,7 @@ test('silence without proof of a connection or with a previous success stays an 
   ]
   for (const [options, entry = null] of cases) {
     const p = page(options, entry)
-    await p.pass(60_000)
+    await p.pass(90_000)
     assert.deepEqual(await p.answer, new Error(timeout))
     p.reject(abort(unavailable))
     await setImmediate()
@@ -140,7 +171,7 @@ test('silence without proof of a connection or with a previous success stays an 
 test('silence checks the connection once unless the missing service is known, and a late success counts', async () => {
   for (const entry of [null, saved('none')]) {
     const p = page({}, entry)
-    await p.pass(60_000)
+    await p.pass(90_000)
     assert.equal(await p.answer, 'none')
     assert.ok(p.missing.value)
     assert.deepEqual(p.read(), { checks: entry ? 0 : 1, late: 0, entry: saved('none') })
@@ -156,7 +187,7 @@ test('silence checks the connection once unless the missing service is known, an
 test('a late success wins during the connection check', async () => {
   const check = Promise.withResolvers<boolean>()
   const p = page({ isConnected: () => check.promise })
-  await p.pass(60_000)
+  await p.pass(90_000)
   p.resolve()
   check.resolve(true)
   assert.equal(await p.answer, 'works')

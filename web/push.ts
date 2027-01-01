@@ -14,7 +14,8 @@ const support = pushSupport({
   isDesktopChromium: isDesktopChromium(navigator),
   storage: () => localStorage,
   isAllowed: () => Notification.permission === 'granted',
-  isConnected: async () => navigator.onLine && (await api.checkPush()).reachable,
+  isOnline: () => navigator.onLine,
+  isConnected: async () => (await api.checkPush()).reachable,
   wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   now: () => performance.now(),
 })

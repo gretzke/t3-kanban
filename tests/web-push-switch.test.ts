@@ -120,12 +120,12 @@ function browser(t: TestContext, { chromium = true, hasPush = true } = {}) {
     await page.startPush()
     return { ...page, problem }
   }
-  async function minute() {
+  async function passLimit() {
     await setImmediate()
-    now += 60_000
-    t.mock.timers.tick(60_000)
+    now += 90_000
+    t.mock.timers.tick(90_000)
   }
-  return { manager, server, permission, navigator, locks, storage, open, minute }
+  return { manager, server, permission, navigator, locks, storage, open, passLimit }
 }
 
 test('the silent test needs permission, runs once and never sends its subscription', async (t) => {
@@ -256,15 +256,15 @@ test('a test skips the lock of a tap in another tab', async (t) => {
 })
 
 for (const place of ['test', 'tap', 'retry']) {
-  test('a pending subscription releases both locks after a minute in the ' + place, async (t) => {
-    const { open, manager, server, locks, minute } = browser(t)
+  test('a pending subscription releases both locks after 90 seconds in the ' + place, async (t) => {
+    const { open, manager, server, locks, passLimit } = browser(t)
     const p = await open()
     if (place === 'retry') manager.getSubscription = async () => null
     manager.before = async () => {
       if (place !== 'retry' || manager.calls > 1) await new Promise(() => {})
     }
     const result = place === 'test' ? p.testPush() : p.turnOn()
-    await minute()
+    await passLimit()
     await result
     assert.equal(locks.size, 0)
     assert.equal(p.busy.value, false)
@@ -276,15 +276,20 @@ for (const place of ['test', 'tap', 'retry']) {
 }
 
 test('offline the browser skips the server check and remembers nothing', async (t) => {
-  const { open, manager, server, navigator, storage, minute } = browser(t)
+  const { open, manager, server, navigator, storage, passLimit } = browser(t)
   navigator.onLine = false
   manager.before = () => new Promise(() => {})
   const p = await open()
   const tap = p.turnOn()
-  await minute()
-  await tap
+  await passLimit()
+  await setImmediate()
+  assert.equal(p.busy.value, true)
   assert.equal(p.noPush.value, false)
   assert.equal(server.checks, 0)
+  navigator.onLine = true
+  await passLimit()
+  await tap
+  assert.equal(server.checks, 1)
   assert.equal(storage.has('push-support'), false)
 })
 
@@ -297,4 +302,27 @@ test('a save error keeps the switch usable', async (t) => {
   assert.equal(p.noPush.value, false)
   assert.equal(p.busy.value, false)
   assert.equal(manager.endpoint, '')
+})
+
+test('a silent test with an unclear error runs only once per page', async (t) => {
+  const { open, manager, storage } = browser(t)
+  const p = await open()
+  manager.before = async () => { throw new Error('No connection') }
+  await p.testPush()
+  assert.equal(storage.has('push-support'), false)
+  await p.testPush()
+  assert.equal(manager.calls, 1)
+})
+
+test('silence with a reachable service stores none and turns the switch gray', async (t) => {
+  const { open, manager, server, storage, passLimit } = browser(t)
+  server.reachable = true
+  manager.before = () => new Promise(() => {})
+  const p = await open()
+  const testing = p.testPush()
+  await passLimit()
+  await testing
+  assert.equal(server.checks, 1)
+  assert.ok(p.noPush.value)
+  assert.deepEqual(JSON.parse(storage.get('push-support')!), { version: 'Browser 1', state: 'none' })
 })
