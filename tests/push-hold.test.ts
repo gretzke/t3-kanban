@@ -24,7 +24,7 @@ const QUESTION = {
 
 function inbox(world: ScheduleApp, origin = PUBLIC) {
   const { app } = world
-  // Only the push worker runs in these tests.
+  // The test decides when each worker runs.
   app.db.onChange = () => {}
   const sent: string[] = []
   const signal = { reads: 0, present: async () => true, status: 201 }
@@ -345,19 +345,45 @@ test('after sleep the push worker sees the end of a task and of the day before t
   const late = new Date()
   late.setHours(23, 58, 0, 0)
   t.mock.timers.setTime(late.getTime())
-  const key = tasks.create({ end: { kind: 'after', minutes: 5 } })
+  const end = { kind: 'after' as const, minutes: 5 }
+  const key = tasks.create({ end })
   tasks.start(key)
+  const changed = tasks.create({ end })
+  tasks.start(changed)
   const limited = tasks.create()
   tasks.start(limited)
   const box = inbox(tasks.world)
   askStandingQuestion(box.app, tasks.row(key), QUESTION)
-  editStanding(box.app, AGENT, key, { name: 'Changed task' })
+  editStanding(box.app, AGENT, changed, { name: 'Changed task' })
   box.app.db.tx(() => notifyStandingLimit(box.app, { ...tasks.row(limited), name: 'Check' }, 20, dayOf(late)))
   await box.pump()
   assert.deepEqual(box.jobs, ['pending', 'pending', 'pending'])
   await box.tick(5 * MINUTE)
   assert.deepEqual(box.jobs, ['skipped', 'skipped', 'skipped'])
   assert.deepEqual(box.sent, [])
+})
+
+test('the daily limit still gets a push while the last worker waits past the end', async (t) => {
+  const tasks = await StandingApp.open(t)
+  const morning = new Date()
+  morning.setHours(33, 0, 0, 0)
+  t.mock.timers.setTime(morning.getTime())
+  tasks.worker.answer({ result: { result: 'done', log: 'Done' } })
+  tasks.worker.news('First')
+  const key = await tasks.started({ end: { kind: 'after', minutes: 17 }, intervalMinutes: 15, maxStartsPerDay: 1 })
+  const box = inbox(tasks.world)
+  tasks.worker.news('Last')
+  await tasks.pass(15 * MINUTE)
+  await box.pump()
+  assert.deepEqual(box.jobs, ['pending'])
+  await tasks.pass(3 * MINUTE)
+  const { state, isEnding, waitsFor } = tasks.task(key)
+  assert.deepEqual([state, isEnding, waitsFor], ['active', true, 'daily_limit'])
+  assert.deepEqual(tasks.waiting(key), ['Last'])
+  await box.tick(0)
+  assert.deepEqual(box.sent, [])
+  await box.tick(2 * MINUTE)
+  assert.deepEqual(box.sent, ['/phone'])
 })
 
 test('a failure that ended the task still gets its push after the end time', async (t) => {

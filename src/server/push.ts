@@ -419,8 +419,9 @@ function textOf(app: App, notificationId: number): PushText | null {
      LEFT JOIN tickets t ON t.id = n.ticket_id
      LEFT JOIN projects p ON p.id = t.project_id
      WHERE n.id = ? AND n.read_at IS NULL AND n.deleted_at IS NULL AND n.created_at > ?
-       -- The runner removes old notifications before it reports a failure that ended the task.
-       AND (st.ends_at IS NULL OR st.ends_at > ? OR st.state = 'ended')`,
+       -- After the end nobody can answer a question or start a paused task.
+       -- An active task can still wait for its last worker, and a failure can be reported after the end.
+       AND (st.ends_at <= ? AND (q.number IS NOT NULL OR st.state = 'paused')) IS NOT TRUE`,
     notificationId,
     new Date(Date.now() - MAX_AGE_MS).toISOString(),
     now(),
