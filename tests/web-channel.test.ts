@@ -92,11 +92,12 @@ test('a good load ends the recovery', async (t) => {
   const { promise, resolve } = Promise.withResolvers<void>()
   page.load = () => promise
   const opened = last().open()
-  assert.equal(live.offline.value, false)
+  assert.equal(live.offline.value, true)
   assert.equal(live.connections.value, 1)
   assert.equal(page.recoveries, 0)
   resolve()
   await opened
+  assert.equal(live.offline.value, false)
   assert.deepEqual([page.loads, page.recoveries], [1, 1])
   pass(600_000)
   assert.equal(sources.length, 2)

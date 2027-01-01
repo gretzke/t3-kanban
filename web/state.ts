@@ -53,7 +53,7 @@ export const boardContent = computed(() => {
 })
 export const lastMove = signal<string | null>(null)
 export const grouped = signal(false)
-/** A request of this page got no answer, and the board did not load again since then. */
+/** A request got no answer, and no full load was good since then. */
 const unreachable = signal(false)
 export const problem = signal('')
 export const projectSheet = signal<(Area & { form?: 'new' | 'edit'; chats?: true }) | null>(null)
@@ -125,7 +125,7 @@ export const archiveError = computed(() => requests.errors.value.get(archived) ?
 const live = liveChannel({
   connect: api.events,
   load: () => refresh(),
-  recovered,
+  recovered: reloadBrokenImages,
   changed: (data) => void refresh(JSON.parse(data)),
 })
 export const { offline, connections } = live
@@ -136,6 +136,7 @@ export const message = computed(
 /** The live connection is lost, and nothing else says so. */
 export const interrupted = computed(() => offline.value && !message.value)
 const beginAction = currentRequest()
+const beginFullLoad = currentRequest()
 
 function navigate() {
   if (!projectSheet.value?.form) projectSheet.value = null
@@ -178,6 +179,7 @@ function loadQuestions() {
 }
 
 export async function refresh(change?: ChangeEvent) {
+  const isCurrent = change ? undefined : beginFullLoad()
   const route = path.value
   const [page, search] = route.split('?')
   const key = encodeURIComponent(page.split('/')[2] ?? '')
@@ -228,17 +230,26 @@ export async function refresh(change?: ChangeEvent) {
   if (route === '/n' && (!notices.value || !change || change.topics.includes('notifications')))
     work.push(requests.load(api.notifications(), notices))
   await Promise.all(work)
+  if (isCurrent?.()) {
+    // In one step, so that "Reconnecting…" does not show in between.
+    batch(() => {
+      unreachable.value = false
+      live.loaded()
+    })
+  }
   if (board.value && project.value && !boardProjects.value.some((p) => p.id === project.value)) selectProject('')
 }
 
 function noAnswer() {
+  // A load with a lost request is not good.
+  beginFullLoad()
   unreachable.value = true
   live.lost()
 }
 
-function recovered() {
-  unreachable.value = false
-  if (problem.value === UNREACHABLE) problem.value = ''
+/** A browser does not load an image again that failed while the server was not reachable. */
+function reloadBrokenImages() {
+  for (const img of document.images) if (img.complete && !img.naturalWidth && img.src) img.src = img.src
 }
 
 export function reconnect() {
@@ -272,8 +283,14 @@ export async function act(
   try {
     await run()
   } catch (error) {
-    if (onError) onError(error as Error)
-    else if (current()) {
+    if (onError) {
+      onError(error as Error)
+      // A form that is gone shows its error here.
+      if (problem.value === UNREACHABLE) {
+        problem.value = ''
+        noAnswer()
+      }
+    } else if (current()) {
       if (error instanceof Unreachable) noAnswer()
       else problem.value = (error as Error).message
     }

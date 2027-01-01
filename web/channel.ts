@@ -8,6 +8,7 @@ interface ChannelActions {
   connect: () => EventSource
   /** Loads everything that the page shows. Calls `lost` if the server is not reachable. */
   load: () => Promise<void>
+  /** The connection is open, and the load after it is complete. */
   recovered: () => void
   changed: (data: string) => void
 }
@@ -30,11 +31,11 @@ export function liveChannel({ connect, load, recovered, changed }: ChannelAction
     events.onopen = async () => {
       if (channel !== events) return
       clearTimeout(timer)
-      offline.value = false
       connections.value++
       await load()
       if (channel !== events) return
       failures = 0
+      offline.value = false
       recovered()
     }
     events.onerror = () => {
@@ -64,5 +65,10 @@ export function liveChannel({ connect, load, recovered, changed }: ChannelAction
     open()
   }
 
-  return { offline, connections, lost, resume }
+  /** A full load was good, so an open connection is not lost, even if its own load still runs. */
+  function loaded() {
+    if (channel?.readyState === 1) offline.value = false
+  }
+
+  return { offline, connections, lost, resume, loaded }
 }

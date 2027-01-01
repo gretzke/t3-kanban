@@ -21,7 +21,7 @@ async function openPage(t: TestContext, route: string, { isDown = false } = {}) 
     /** Each answer shows it, so that a test can tell new data from old. */
     version: 1,
     hasParts: false,
-    /** A status, no answer, or an answer that never comes, by path. */
+    /** A status, no answer, or an answer that never comes, by path. The path of the live connection is events. */
     faults: new Map<string, number | 'lost' | 'hang'>(),
     /** All data requests, without the query. */
     requests: [] as string[],
@@ -45,7 +45,9 @@ async function openPage(t: TestContext, route: string, { isDown = false } = {}) 
       setImmediate(() => {
         if (this.readyState === 2) return
         if (server.isDown) return this.interrupt()
-        this.readyState = server.faults.has('events') ? 2 : 1
+        const fault = server.faults.get('events')
+        if (fault === 'hang') return
+        this.readyState = fault ? 2 : 1
         if (this.readyState === 1) this.onopen?.()
         else this.onerror?.()
       })
@@ -99,7 +101,7 @@ async function openPage(t: TestContext, route: string, { isDown = false } = {}) 
   const visit = (_state: unknown, _title: string, url: string) => {
     ;[location.pathname, location.search] = [url.split('?')[0]!, url.includes('?') ? '?' + url.split('?')[1] : '']
   }
-  const document = Object.assign(new EventTarget(), { hidden: false })
+  const document = Object.assign(new EventTarget(), { hidden: false, images: [] })
   const timers = { setTimeout, clearTimeout, setInterval }
   const window = Object.assign(new EventTarget(), timers, { scrollTo: () => {} })
   const browser = {
@@ -180,7 +182,7 @@ test('the board comes back after the next wait, and then nothing asks again', as
 test('the message stays the same from attempt to attempt, also during a navigation', async (t) => {
   const { state, server, sources, pass } = await openPage(t, '/', { isDown: true })
   const texts: string[] = []
-  t.after(effect(() => void texts.push(state.message.value)))
+  t.after(effect(() => void texts.push(state.message.value || (state.interrupted.value ? 'Reconnecting…' : ''))))
   await pass(15)
   assert.equal(sources.length, 4)
   state.go('/q')
@@ -198,11 +200,13 @@ for (const event of ['online', 'visible'] as const)
     const page = await openPage(t, '/', { isDown: true })
     await page.pass(20)
     page.server.isDown = false
+    // The data must not wait for the live connection.
+    page.server.faults.set('events', 'hang')
     page[event]()
     await settle()
+    assert.equal(page.open().length, 0)
     assert.equal(page.state.board.value?.counts.openQuestions, 1)
     assert.equal(page.state.message.value, '')
-    assert.equal(page.open().length, 1)
   })
 
 test('two signals in the same moment leave one connection', async (t) => {
@@ -254,6 +258,36 @@ test('the board comes back after a proxy refused the live connection', async (t)
   assert.equal(state.board.value?.counts.openQuestions, 2)
 })
 
+test('good data ends the message while a proxy still refuses the live connection', async (t) => {
+  const { state, server, pass } = await openPage(t, '/', { isDown: true })
+  server.isDown = false
+  server.faults.set('events', 502)
+  await pass(3)
+  assert.equal(state.message.value, UNREACHABLE)
+  state.reconnect()
+  await settle()
+  assert.deepEqual([state.message.value, state.interrupted.value], ['', true])
+  await pass(60)
+  assert.deepEqual([state.message.value, state.interrupted.value], ['', true])
+})
+
+test('connections that drop before the data arrives keep one steady message', async (t) => {
+  const { state, server, sources, open, pass } = await openPage(t, '/')
+  server.stop()
+  const shown: string[] = []
+  t.after(effect(() => void shown.push(state.message.value || String(state.interrupted.value))))
+  server.isDown = false
+  server.faults.set('*', 'hang')
+  const { length } = sources
+  for (let second = 0; second < 50; second++) {
+    await pass(1)
+    for (const source of open()) source.interrupt()
+  }
+  assert.ok(sources.length >= length + 4)
+  assert.ok(state.connections.value >= 5)
+  assert.deepEqual(shown, ['true'])
+})
+
 type State = Awaited<ReturnType<typeof openPage>>['state']
 
 for (const [name, route, shown, hasParts] of [
@@ -281,7 +315,7 @@ for (const [name, route, shown, hasParts] of [
   })
 
 test('the recovery of a ticket waits for the questions of its sub-tickets', async (t) => {
-  const { state, server, pass } = await openPage(t, '/')
+  const { state, server, open, pass } = await openPage(t, '/')
   server.hasParts = true
   state.go('/t/DEMO-1')
   await settle()
@@ -292,19 +326,24 @@ test('the recovery of a ticket waits for the questions of its sub-tickets', asyn
   server.isDown = false
   server.faults.set('questions', 'hang')
   await pass(2)
-  assert.equal(state.offline.value, false)
+  assert.equal(open().length, 1)
   assert.equal(state.message.value, UNREACHABLE)
+  server.faults.clear()
+  state.reconnect()
+  await settle()
+  // A later good load does not wait for the one that hangs.
+  assert.deepEqual([state.message.value, state.interrupted.value], ['', false])
 })
 
 test('a load that hangs ends, and the timer runs again', async (t) => {
-  const { state, server, pass } = await openPage(t, '/', { isDown: true })
+  const { state, server, open, pass } = await openPage(t, '/', { isDown: true })
   server.isDown = false
   server.faults.set('state', 'hang')
   await pass(2)
-  assert.equal(state.offline.value, false)
+  assert.equal(open().length, 1)
   assert.equal(state.message.value, UNREACHABLE)
   await pass(30)
-  assert.equal(state.offline.value, true)
+  assert.equal(open().length, 0)
   assert.equal(state.message.value, UNREACHABLE)
   server.faults.clear()
   await pass(4)
@@ -324,14 +363,24 @@ test('an action without an answer shows the message of the page until the board 
   assert.equal(state.message.value, '')
 })
 
-test('a form can show that text as its problem, and it also goes away', async (t) => {
-  const { state, server, pass } = await openPage(t, '/')
-  server.stop()
+test('a form that is gone hands its lost request to the page', async (t) => {
+  const { state, server, sources, pass } = await openPage(t, '/')
+  server.faults.set('state', 'lost')
   await state.act(() => api.state(), undefined, (error) => (state.problem.value = error.message))
-  assert.equal(state.problem.value, UNREACHABLE)
-  server.isDown = false
-  await pass(3)
+  assert.deepEqual([state.message.value, state.problem.value], [UNREACHABLE, ''])
+  server.faults.clear()
+  await pass(2)
   assert.equal(state.message.value, '')
+  assert.equal(sources.length, 2)
+})
+
+test('a form that shows a lost request itself changes nothing on the page', async (t) => {
+  const { state, server, sources, pass } = await openPage(t, '/')
+  server.faults.set('state', 'lost')
+  await state.act(() => api.state(), undefined, () => {})
+  await pass(10)
+  assert.equal(state.message.value, '')
+  assert.equal(sources.length, 1)
 })
 
 test('an action that the server refuses keeps its text', async (t) => {
