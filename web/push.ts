@@ -84,7 +84,7 @@ export async function loadPush() {
 
 async function check(isLatest: () => boolean) {
   if (!isLatest()) return
-  const manager = registration?.pushManager
+  const manager = hasPush ? registration?.pushManager : undefined
   const state = await api.push()
   const subscription = (await manager?.getSubscription()) ?? null
   let hash = subscription && (await hashOf(subscription.endpoint))

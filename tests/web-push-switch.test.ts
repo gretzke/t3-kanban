@@ -52,7 +52,7 @@ function browser(t: TestContext, { chromium = true, hasPush = true } = {}) {
     serviceWorker: {
       addEventListener() {},
       register() {},
-      ready: { pushManager: hasPush ? manager : undefined, getNotifications: async () => [] },
+      ready: { pushManager: manager, getNotifications: async () => [] },
     },
     locks: {
       async request(name: string, options: LockOptions, run: (lock: object | null) => Promise<void>) {
@@ -183,8 +183,11 @@ test('without Chromium the test does not run', async (t) => {
 })
 
 test('without PushManager the switch is gray', async (t) => {
-  const { open } = browser(t, { hasPush: false })
-  assert.ok((await open()).noPush.value)
+  const { open, permission } = browser(t, { hasPush: false })
+  permission.permission = 'denied'
+  const p = await open()
+  assert.ok(p.noPush.value)
+  assert.equal(p.blocked.value, false)
 })
 
 test('a tap asks at once and a missing service gives no error or post', async (t) => {
