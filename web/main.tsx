@@ -2,10 +2,12 @@ import { effect } from '@preact/signals'
 import { render } from 'preact'
 import { useLayoutEffect, useRef } from 'preact/hooks'
 import { viewportGaps } from './device.ts'
+import { isBoard } from './logic.ts'
 import { enter } from './motion.ts'
 import {
   doc,
   board,
+  boardRoute,
   connect,
   go,
   loadError,
@@ -42,7 +44,7 @@ function Navigation() {
   const inArchive = route === '/archive' || (route.startsWith('/t/') && !!ticket.value?.archivedAt)
   return (
     <header class="mast">
-      <a class="brand" href="/">
+      <a class="brand" href={boardRoute.value}>
         <Mark size={32} />
         T3 Kanban
       </a>
@@ -50,7 +52,7 @@ function Navigation() {
         <ProjectMenu
           current={
             !inArchive &&
-            (route === '/' || route.startsWith('/t/') || route.startsWith('/d/') || route.startsWith('/s/'))
+            (isBoard(route) || route.startsWith('/t/') || route.startsWith('/d/') || route.startsWith('/s/'))
           }
         />
         <a href="/q" aria-current={route.startsWith('/q') ? 'page' : undefined}>
@@ -81,10 +83,10 @@ function Content() {
   const missing = item && 'missing' in item
   const detail = useQuestionView(key, missing ? undefined : item)
   if (!board.value) return loadError.value ? null : <Loading />
-  const waitingForQuestions = (route === '/' || route === '/q') && !questions.value
+  const waitingForQuestions = (isBoard(route) || route === '/q') && !questions.value
   const waitingForNotices = route === '/n' && !notices.value
   if (!loadError.value && (waitingForQuestions || waitingForNotices)) return <Loading />
-  if (route === '/') return <Board />
+  if (isBoard(route)) return <Board />
   if (route === '/archive') return <Archive />
   if (route.startsWith('/new')) return <NewTicket />
   if (route === '/q') return <Questions />
@@ -96,7 +98,7 @@ function Content() {
   return loadError.value || missing ? (
     <div class="empty">
       {missing && <h2>Question not found</h2>}
-      <a class="action" href="/">
+      <a class="action" href={boardRoute.value}>
         Back to board
       </a>
     </div>
@@ -108,13 +110,14 @@ function Content() {
 function App() {
   const route = path.value
   const dismiss = problem.value ? () => (problem.value = '') : preferences.alert.value ? preferences.dismiss : null
-  const text = message.value || (interrupted.value && (route !== '/' || !board.value) ? 'Reconnecting…' : '')
+  const text = message.value || (interrupted.value && (!isBoard(route) || !board.value) ? 'Reconnecting…' : '')
   const previous = useRef(route)
   const main = useRef<HTMLElement>(null)
   useLayoutEffect(() => {
     // The address of the form changes while the user types.
     const isSameForm = route.startsWith('/new') && previous.current.startsWith('/new')
-    if (previous.current !== route && !isSameForm && ['/', '/q', '/n', '/archive', '/new'].includes(route)) {
+    const enteringBoard = isBoard(route) && !isBoard(previous.current)
+    if (previous.current !== route && !isSameForm && (enteringBoard || ['/q', '/n', '/archive', '/new'].includes(route))) {
       enter(main.current!, { opacity: 0.4 })
     }
     previous.current = route

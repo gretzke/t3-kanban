@@ -23,7 +23,8 @@ import {
   problem,
   project,
   subProject,
-  setBoardView,
+  boardRoute,
+  boardOf,
   projects,
   rememberProject,
   ticketsByKey,
@@ -193,7 +194,7 @@ export function NewTicket() {
         <div>
           <div class="draft-preview" inert />
           <div class="editor page">
-            <PageHeader title="New ticket" to="/" />
+            <PageHeader title="New ticket" to={boardRoute.value} />
             <Loading />
           </div>
         </div>
@@ -285,7 +286,7 @@ function TicketForm({
       active = false
     }
   }, [parentKey, !!candidate])
-  const home = parent ? '/t/' + parent.key : '/'
+  const home = parent ? '/t/' + parent.key : boardRoute.value
   const titleField = useRef<HTMLTextAreaElement>(null)
   const form = useRef<HTMLFormElement>(null)
   // A second submit can come before the next render.
@@ -418,7 +419,6 @@ function TicketForm({
       const result = await create(intent.request)
       if (!result || !form.current?.isConnected) return
       if (projectId) rememberProject(projectId)
-      if (project.value && project.value !== projectId) setBoardView(projectId)
       leaveFocus()
       go('/t/' + result.key, true)
     }, undefined, data.startInput ? showCreateError : undefined)
@@ -813,7 +813,7 @@ export function Ticket({ item: t }: { item: TicketDetail }) {
       {choosing && <ParentPicker item={t} close={() => setChoosing(false)} />}
       {editing && <TicketForm item={t} cancel={() => setEditing(false)} />}
       <article hidden={editing} class={'page ticket' + (fresh ? ' fresh' : '')}>
-        <PageHeader title={t.key} to={t.parent ? '/t/' + t.parent.key : t.archivedAt ? '/archive' : '/'}>
+        <PageHeader title={t.key} to={t.parent ? '/t/' + t.parent.key : t.archivedAt ? '/archive' : boardOf(t)}>
           <ChatLink item={t} />
           <button class="ticket-menu" aria-label="Jump to comments" onClick={jumpToComments}>
             <Icon name="comment" size={19} />

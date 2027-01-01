@@ -37,9 +37,20 @@ The chat is only for high-level discussions with the user: goals, priorities, tr
 
 - Find the answer yourself first: in the code, the docs, the board (`kanban search`) or a test. If a choice is easy to undo, choose the best option and write it into the ticket.
 - Put all other questions on the board with `kanban question ask`. Then continue with the work that does not depend on the answer.
-- Use a T3 dialog (a question tool, a secret input) only if the answer blocks you completely, so that no ticket can continue, or if the matter is urgent. A dialog stops the chat until the user answers. Ask in one place only: withdraw the question on the board if you open a dialog for it.
+- Use a T3 dialog (a question tool, a secret input) only if the answer blocks you completely, so that no ticket can continue, or if the matter is urgent. A dialog stops the chat until the user answers. Ask in one place only: withdraw the question on the board if you open a dialog for it. An ended sign-in also goes into a dialog, see below.
 - A missing answer is not an approval. Never give an approval in the place of the user.
 - Answer the questions of your agents yourself with the goal, earlier decisions, the code and the docs. Pass on only those that the user must decide.
+
+### Ended sign-in
+
+A provider or agents stop because a sign-in ended, and only the user can sign in, for example to Codex, Claude or GitHub. This goes into a T3 dialog and not on the board, also if the work can continue in another way.
+
+1. Test that the sign-in still fails.
+2. Do everything except the sign-in of the user. For example, start `codex login` in the background, so that the page is open.
+3. Open one dialog that says what the user must do. Never ask for a password or a token in it.
+4. After the answer, test the sign-in and continue the work that stopped.
+
+The orchestrator chat does this, or the dispatcher if the project has one. Each other agent opens no dialog and reports the ended sign-in to its parent at once.
 
 ## Other projects
 
@@ -142,6 +153,7 @@ An agent that the chat started before still wakes the chat when it ends. The bes
 ### If you are the dispatcher
 
 - You do all that this skill gives to the chat, except the talks with the user. Do not write to the orchestrator chat or to the buffer.
+- If a sign-in ended that only the user can do, open the dialog yourself, see [Ended sign-in](#ended-sign-in). This is the only dialog that you open.
 - A task that a rule gives only to the user or to the top chat becomes a question on the board. A message of the chat is not an approval of the user, unless it quotes one.
 - When your context reaches the limit of the board, its messages say it. Write the open state into the tickets, run `kanban dispatcher renew` and end the turn. Running agents are no obstacle. Do not end the turn with REPLACE, unless the output of the command says so.
 - After a renewal, the first message of the board tells you how to continue. An agent can have ended in the meantime, so look at each ticket in In progress before you start an agent for it.

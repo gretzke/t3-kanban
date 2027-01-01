@@ -216,6 +216,7 @@ Rules:
 - If the question is not open any more, run `kanban question withdraw <Q-KEY> --reason "..."`.
 - Never ask for a password, a token or another secret on the board.
 - Ask in the chat or in a dialog only if no ticket can continue without the answer, or if waiting causes data loss, a security problem, a production failure or unplanned cost.
+- Do not put an ended sign-in on the board if only the user can sign in and a provider or agents stop because of it, for example Codex, Claude or GitHub. Ask for it in a dialog, also if the work can continue in another way. See "Ended sign-in" in the `orchestrator` skill. A child agent opens no dialog: it reports the ended sign-in to its parent at once.
 
 ### The user wants to chat about a question
 

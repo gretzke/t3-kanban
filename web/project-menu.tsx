@@ -1,11 +1,11 @@
 import type { TargetedKeyboardEvent } from 'preact'
 import { useLayoutEffect, useRef, useState } from 'preact/hooks'
 import type { Project as ProjectData, SubProject } from '../src/shared/types.ts'
-import { areaName, canAddPart, chatStatus } from './logic.ts'
+import { areaName, canAddPart, chatStatus, isBoard } from './logic.ts'
 import { ChatControls, ChatStatus } from './chat.tsx'
 import { Dial, Project, projectItems, Sheet, useKeptOrder, useMediaQuery } from './common.tsx'
 import { Icon } from './icons.tsx'
-import { boardProjects, projectSheet, go, path, project, selectProject, selectedProject, subProject } from './state.ts'
+import { boardProjects, projectSheet, path, project, selectProject, selectedProject, subProject } from './state.ts'
 import './project-menu.css'
 
 // Only the grid should move when a key brings another choice into view.
@@ -148,10 +148,8 @@ function ProjectList({ close }: { close: (restoreFocus?: boolean) => void }) {
     return () => cancelAnimationFrame(frame)
   }, [])
   function choose(id: string, detail: number, part?: number) {
-    close(detail === 0 && path.value === '/')
+    close(detail === 0 && isBoard(path.value))
     selectProject(id, part)
-    if (path.value === '/') window.scrollTo(0, 0)
-    else go('/')
   }
   return (
     <div

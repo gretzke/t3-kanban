@@ -16,6 +16,10 @@ export function isMac(device: Device) {
   return platform(device) === 'Mac'
 }
 
+export function isHomeScreenApp() {
+  return matchMedia('(display-mode: standalone)').matches || ('standalone' in navigator && navigator.standalone === true)
+}
+
 /** Without a mouse or trackpad. The answer can change while the app is open. */
 export const touchOnly = () => !matchMedia('(any-pointer: fine)').matches
 
