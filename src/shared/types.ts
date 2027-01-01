@@ -134,7 +134,7 @@ export interface SignInReport {
 
 export interface SignInDone {
   name: string
-  /** The threads that get a message. */
+  /** The threads that waited, without the caller. */
   told: number
 }
 

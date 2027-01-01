@@ -500,7 +500,7 @@ Agents stop if a sign-in ends that only you can do, for example to Codex, Claude
 
 An agent reports the ended sign-in with `kanban sign-in ended codex`. The board sends one message to the orchestrator chat of its project or sub-project, also if there is a dispatcher, and this chat opens the dialog. Each later report of the same name joins the first one, also from another project. When the chat runs `kanban sign-in done codex`, each thread that waits gets one message and continues. All agents must use the same name, and two accounts need two names, for example `claude-work`.
 
-If no orchestrator chat works, the command tells the agent to open the dialog itself. A report ends after 8 hours, or when its chat is settled, archived or replaced. The next report then asks you again.
+If no orchestrator chat works, the command tells the agent to open the dialog itself. If an agent of a project with a working chat reports the same name later, that chat asks you again, because T3 Code can hide the dialog of a background thread. A report ends after 8 hours, or when its chat is settled, archived or replaced. The next report then asks you again.
 
 ### Sub-tickets
 
