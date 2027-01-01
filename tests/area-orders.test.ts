@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
@@ -535,6 +536,9 @@ test('SIGKILL during a main launch with a long title and special characters leav
   await waitFor('the start', () => board.t3.calls('start').length === 1)
   await board.kill()
   await board.start()
+  await waitFor('the match of the old process', () =>
+    readFileSync(join(board.home, 'logs/server.log'), 'utf8').includes(' info chat.waiting-for-process '),
+  )
   board.t3.behave({})
   const id = await waitFor('the registration', async () => (await board.state()).projects[0]!.orchestrator?.id)
   assert.deepEqual(board.t3.startedThreads(DEMO), [id])

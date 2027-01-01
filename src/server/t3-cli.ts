@@ -101,16 +101,18 @@ export class T3Cli {
     return this.#waitForOld(endingWith(`thread send ${threadId} - --json`), startedAt)
   }
 
-  waitForOldStart(projectId: string, title: string, startedAt: string): Promise<void> {
-    return this.#waitForOld(endingWith(`thread start --title ${title} --json ${projectId} -`), startedAt)
+  waitForOldStart(projectId: string, title: string, startedAt: string, onWait?: () => void): Promise<void> {
+    return this.#waitForOld(endingWith(`thread start --title ${title} --json ${projectId} -`), startedAt, onWait)
   }
 
   /** Waits for a call that a killed server left behind. After the time of a call it stops the process. */
-  async #waitForOld(command: RegExp, startedAt: string): Promise<void> {
+  async #waitForOld(command: RegExp, startedAt: string, onWait?: () => void): Promise<void> {
     const deadline = Date.parse(startedAt) + this.#config.timing.t3CallMs
     for (;;) {
       const left = (await listProcesses()).filter(({ pid, command: line }) => !this.#children.has(pid) && command.test(line))
       if (left.length === 0) return
+      onWait?.()
+      onWait = undefined
       if (Date.now() >= deadline) left.forEach(({ pid }) => sendSignal(pid, 'SIGKILL'))
       await sleep(OLD_PROCESS_CHECK_MS)
     }

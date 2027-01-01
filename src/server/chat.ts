@@ -74,7 +74,9 @@ async function followStart(app: App, id: number): Promise<void> {
       if (state === 'live') return endStart(app, start, 'started')
       if (area.hidden || state === null) return
     }
-    await app.t3.waitForOldStart(start.project_id, start.title, start.attempt_at)
+    await app.t3.waitForOldStart(start.project_id, start.title, start.attempt_at, () => {
+      app.log('info', 'chat.waiting-for-process', logOf(start))
+    })
     if (isOrder && areaOfStart(app, start).hidden) return endStart(app, start, 'dropped')
     return settle(app, start)
   }
