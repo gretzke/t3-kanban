@@ -71,8 +71,15 @@ fieldset {
 html {
   /* Stop Safari from moving the viewport and its bars at either end. */
   overscroll-behavior-y: none;
-  scroll-padding-top: calc(145px + var(--pan));
-  scroll-padding-bottom: calc(68px + var(--nav) + var(--keyboard));
+  /* The space that the bars and the keyboard cover. */
+  --covered-top: calc(145px + var(--pan));
+  --covered-bottom: calc(68px + var(--nav) + var(--keyboard));
+  scroll-padding-block: var(--covered-top) var(--covered-bottom);
+}
+/* After each input Safari moves the caret out of the scroll padding. A pinned field does not move
+   with the page, so the page would scroll with each character. Add each new pinned box with a field here. */
+html:has(:is(dialog, .composer, .archive-filters, .decision-pane):focus-within) {
+  scroll-padding-block: 0;
 }
 button,
 a,
@@ -646,14 +653,17 @@ dialog:focus {
     justify-content: center;
   }
   html {
-    scroll-padding-top: calc(68px + var(--bar-top));
-    scroll-padding-bottom: calc(80px + var(--bottom) + var(--keyboard));
+    --covered-top: calc(68px + var(--bar-top));
+    --covered-bottom: calc(80px + var(--bottom) + var(--keyboard));
   }
   html:has(.archive.page) {
-    scroll-padding-top: calc(192px + var(--bar-top));
+    --covered-top: calc(192px + var(--bar-top));
     @media (max-width: 500px) {
-      scroll-padding-top: calc(236px + var(--bar-top));
+      --covered-top: calc(236px + var(--bar-top));
     }
+  }
+  html:has(.composer:focus-within) .comment {
+    scroll-margin-bottom: var(--covered-bottom);
   }
   :is(.inbox, .archive) > header {
     position: sticky;
