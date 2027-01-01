@@ -586,6 +586,8 @@ export const MIGRATIONS = [
   ALTER TABLE messages DROP COLUMN news;
   ALTER TABLE messages RENAME COLUMN new_news TO news;
   CREATE INDEX messages_wakes ON messages(thread_id, attempt_at) WHERE news = 'wake';
+  -- Check whether this thread already heard that the sign-in is done.
+  CREATE INDEX messages_sign_ins ON messages(thread_id, attempt_at) WHERE news = 'sign_in_done';
   -- The thread that waited for a sign-in.
   ALTER TABLE messages ADD COLUMN waiter_id TEXT;
   -- The last attempt told the dispatcher the new rule for sign-ins.

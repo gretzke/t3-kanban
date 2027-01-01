@@ -1525,6 +1525,10 @@ function isStartReady(app: App, message: MessageRow): boolean {
   return messageById(app, message.id)!.state === 'pending'
 }
 
+/** Two waiters can have the same receiver, also after a later change of the dispatcher. */
+export const HEARD_SIGN_IN_DONE = `SELECT 1 FROM messages WHERE news = 'sign_in_done' AND body = ? AND thread_id = ?
+  AND state IN ('sending', 'sent') AND attempt_at >= ? AND id <> ?`
+
 /** Whether a report still applies. All others are ready. In the transaction of the caller. */
 function isReportReady(app: App, message: MessageRow): boolean {
   if (message.news === 'sign_in') {
@@ -1534,15 +1538,7 @@ function isReportReady(app: App, message: MessageRow): boolean {
     return false
   }
   if (message.news === 'sign_in_done') {
-    // Two waiters can have the same receiver, also after a later change of the dispatcher.
-    const heard = app.db.get(
-      `SELECT 1 FROM messages WHERE news = 'sign_in_done' AND body = ? AND thread_id = ?
-         AND state IN ('sending', 'sent') AND attempt_at >= ? AND id <> ?`,
-      message.body,
-      message.target,
-      message.created_at,
-      message.id,
-    )
+    const heard = app.db.get(HEARD_SIGN_IN_DONE, message.body, message.target, message.created_at, message.id)
     const expired = Date.now() - Date.parse(message.created_at) > KEPT_WAIT_MS
     if (!heard && !expired && app.t3db.chatState(message.target!) !== 'gone') return true
     cancelMessage(app, message.id)
