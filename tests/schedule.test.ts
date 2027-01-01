@@ -108,6 +108,7 @@ test('the update of a database of version 3 keeps all rows, and the database gua
   assert.ok(tickets!.every(({ draft_id: draft }) => draft === null))
   assert.ok([...tickets!, ...messages!].every(({ sub_project_id: id }) => id === null))
   assert.ok(messages!.every(({ receiver_sub_project_id: id }) => id === null))
+  assert.ok(messages!.every((row) => row.waiter_id === null && row.has_sign_in_rule === 0))
   assert.ok(items!.every((row) => row.is_moved === 0 && row.is_obsolete === 0))
   const without = (key: string, list: Record<string, unknown>[]) => list.map(({ [key]: _, ...row }) => row)
   const oldTickets = ['priority', 'start_at', 'standing_id', 'standing_version', 'draft_id', 'sub_project_id'].reduce((list, key) => without(key, list), tickets!)
@@ -115,7 +116,7 @@ test('the update of a database of version 3 keeps all rows, and the database gua
     [
       without('last_opened_at', without('dispatcher_thread_id', projects!)),
       oldTickets,
-      ['news', 'body', 'from_dispatcher', 'sub_project_id', 'receiver_sub_project_id'].reduce((list, key) => without(key, list), messages!),
+      ['news', 'body', 'from_dispatcher', 'sub_project_id', 'receiver_sub_project_id', 'waiter_id', 'has_sign_in_rule'].reduce((list, key) => without(key, list), messages!),
       ['is_change', 'is_moved', 'is_obsolete'].reduce((list, key) => without(key, list), items!),
     ],
     before,

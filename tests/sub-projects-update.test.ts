@@ -90,13 +90,13 @@ test('the update of a database of version 13 keeps all rows, and what waits goes
   old.close()
 
   const updated = await openDatabase(board.home)
-  assert.deepEqual(tablesOf(updated), [...tables, 'sub_projects'].sort())
+  assert.deepEqual(tablesOf(updated), [...tables, 'sub_projects', 'sign_ins', 'sign_in_waiters'].sort())
   assert.deepEqual(rowsOf(updated, 'sub_projects'), [])
   const added: Record<string, Row> = {
     tickets: { sub_project_id: null },
-    messages: { sub_project_id: null, receiver_sub_project_id: null },
+    messages: { sub_project_id: null, receiver_sub_project_id: null, waiter_id: null, has_sign_in_rule: 0 },
     message_items: { is_moved: 0, is_obsolete: 0 },
-    dispatchers: { sub_project_id: null, wake_id: null, wakes: 0 },
+    dispatchers: { sub_project_id: null, wake_id: null, wakes: 0, needs_sign_in_rule: 1 },
     threads: { chat_sub_project_id: null },
     chat_starts: { sub_project_id: null, title: 'Orchestrator', origin: 'due' },
   }

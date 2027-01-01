@@ -106,7 +106,7 @@ test('the update of a database of version 9 keeps the dispatchers with their los
 
   const updated = await openDatabase(home)
   const saved = () => updated.all<object>('SELECT * FROM dispatchers ORDER BY thread_id').map((row) => ({ ...row }))
-  assert.deepEqual(saved(), rows.map((row) => ({ ...row, alert_id: null, sub_project_id: null, wake_id: null, wakes: 0 })))
+  assert.deepEqual(saved(), rows.map((row) => ({ ...row, alert_id: null, sub_project_id: null, wake_id: null, wakes: 0, needs_sign_in_rule: 1 })))
   assert.deepEqual(
     updated.all<object>('SELECT news, body, state, from_dispatcher FROM messages ORDER BY id').map((row) => ({ ...row })),
     [
