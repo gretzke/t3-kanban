@@ -7,6 +7,7 @@ import {
   areaOfDispatcher,
   areaOfOrchestrator,
   areasOfProject,
+  chatsAbove,
   isDeleted,
   isSameArea,
   logFieldsOf,
@@ -51,14 +52,14 @@ import { ownChatOf } from './receivers.ts'
 import { renewalCommand } from './t3-db.ts'
 
 /**
- * The background agent below the orchestrator chat that gets the messages of the board in its place, so that only the
- * user starts a turn of the chat.
+ * The background agent below the orchestrator chat that gets its messages, except for an ended sign-in and a request
+ * of the user for a new dispatcher.
  */
 
 const MAX_NOTES = 10
 const MAX_AGENTS = 5
 
-/** Without an area the one of the thread. */
+/** The dispatcher and the notes of the chat. Without an area, use the one of the thread. */
 export function dispatcherInfo(app: App, project: ProjectRow, threadId: string | null, named?: AreaId): DispatcherInfo {
   // The user can have reopened or settled the chat a moment ago.
   refreshChats(app)
@@ -112,16 +113,13 @@ export function registerDispatcher(app: App, actor: Actor, project: ProjectRow, 
 
 /** The area of the nearest registered chat above the thread, and the agents between them. */
 function areaAbove(app: App, project: ProjectRow, threadId: string): { area: Area; buffers: string[] } {
-  const areas = areasOfProject(app, project.id).filter(({ chat }) => chat !== null)
-  const label = projectLabel(app, project.id)
-  if (areas.length === 0) throw conflict(`${label} has no orchestrator chat. Only the user makes a chat the orchestrator.`)
-  const found = areas.flatMap((area) => {
-    const buffers = app.t3db.threadsAbove(threadId, area.chat!)
-    if (buffers === null) throw new AppError('unavailable', UNREADABLE_THREADS)
-    return buffers === 'outside' ? [] : [{ area, buffers }]
-  })
-  const nearest = found.sort((a, b) => a.buffers.length - b.buffers.length)[0]
+  const found = chatsAbove(app, project.id, threadId)
+  if (found === null) throw new AppError('unavailable', UNREADABLE_THREADS)
+  const nearest = found[0]
   if (!nearest) {
+    const areas = areasOfProject(app, project.id).filter(({ chat }) => chat !== null)
+    const label = projectLabel(app, project.id)
+    if (areas.length === 0) throw conflict(`${label} has no orchestrator chat. Only the user makes a chat the orchestrator.`)
     throw forbidden(
       areas.length === 1
         ? `Only an agent below the orchestrator chat of ${areaLabel(app, areas[0]!)} can be its dispatcher.`
@@ -202,7 +200,7 @@ function checkPause(app: App, threadId: string): void {
 const minutes = (count: number) => `${count} ${count === 1 ? 'minute' : 'minutes'}`
 
 /**
- * Until the next dispatcher registers, the board keeps all messages. While an agent of this one works, T3 Code does not
+ * The board keeps its messages until the next dispatcher registers. While an agent of this one works, T3 Code does not
  * wake the buffer, so nothing would start the next one.
  */
 function handOver(app: App, threadId: string): void {

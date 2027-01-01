@@ -18,6 +18,8 @@ import type {
   Project,
   Question,
   SearchHit,
+  SignIn,
+  SignInDone,
   StandingCheck,
   StandingContent,
   StandingDetail,
@@ -178,6 +180,22 @@ export function commentText(comment: Comment): string {
   ]
     .filter((line) => line !== '')
     .join('\n')
+}
+
+export function signInDoneText({ name, told }: SignInDone): string {
+  return told === 0
+    ? `No other thread waits for the sign-in ${name}.`
+    : `The board tells ${told} ${told === 1 ? 'thread' : 'threads'}.`
+}
+
+export function signInList(entries: SignIn[]): string {
+  const time = Date.now()
+  const lines = entries.map(({ name, askedAt, asker, isThisThread, waiting, project, note }) => {
+    const chat = threadName(asker) + (isThisThread ? '  (this chat)' : '')
+    const count = `${waiting} ${waiting === 1 ? 'thread waits' : 'threads wait'}`
+    return `${name}  asked ${duration(time - Date.parse(askedAt))} ago  ${chat}  ${count}  ${project}${note ? `\n  ${note}` : ''}`
+  })
+  return lines.length === 0 ? 'No sign-in waits for the user' : lines.join('\n')
 }
 
 export function questionLine(question: Question): string {

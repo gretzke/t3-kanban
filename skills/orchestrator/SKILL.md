@@ -43,14 +43,27 @@ The chat is only for high-level discussions with the user: goals, priorities, tr
 
 ### Ended sign-in
 
-A provider or agents stop because a sign-in ended, and only the user can sign in, for example to Codex, Claude or GitHub. This goes into a T3 dialog and not on the board, also if the work can continue in another way.
+A provider or agents stop because a sign-in ended, and only the user can sign in, for example to Codex, Claude or GitHub. This goes into a T3 dialog and not on the board, also if the work can continue in another way. The user gets one dialog for all projects, so report it to the board first:
 
-1. Test that the sign-in still fails.
-2. Do everything except the sign-in of the user. For example, start `codex login` in the background, so that the page is open.
-3. Open one dialog that says what the user must do. Never ask for a password or a token in it.
-4. After the answer, test the sign-in and continue the work that stopped.
+```sh
+kanban sign-in ended codex --note "codex exec says: not logged in"
+```
 
-The orchestrator chat does this, or the dispatcher if the project has one. Each other agent opens no dialog and reports the ended sign-in to its parent at once.
+NAME is short and the same for all callers: `codex`, `claude`, `github`. Two accounts of one provider need two names, for example `claude-work`. Write no password and no token into the note.
+
+The output tells you what to do:
+
+- You ask the user. This is the case in the orchestrator chat, or if no chat works. A dispatcher or another background agent opens no dialog also then, because the user does not see it well. It does steps 1 and 2, asks for the sign-in with `kanban question ask --blocking`, and does steps 4 and 5 after the answer. The orchestrator chat does these steps:
+  1. Test that the sign-in still fails. If it works, go to step 5.
+  2. Do everything except the sign-in of the user. For example, start `codex login` in the background, so that the page is open.
+  3. Open one dialog that says what the user must do. Never ask for a password, a code or a token in it.
+  4. After the answer, test the sign-in again. If it still fails, say so in a new dialog.
+  5. Run `kanban sign-in done codex`. The board then tells all agents that wait.
+- Another thread asks. Open no dialog and write no question on the board. Continue with work that does not need the sign-in. Your thread gets one message when it is done. If the sign-in still fails in a later turn without that message, run the command again.
+
+If the board sends this task to the orchestrator chat, do the steps of the message, also if the project has a dispatcher. `kanban sign-in list` shows for which sign-ins the user is asked now.
+
+If you find that a reported sign-in works again, run `kanban sign-in done NAME`, whoever reported it.
 
 ## Other projects
 
@@ -153,7 +166,7 @@ An agent that the chat started before still wakes the chat when it ends. The bes
 ### If you are the dispatcher
 
 - You do all that this skill gives to the chat, except the talks with the user. Do not write to the orchestrator chat or to the buffer.
-- If a sign-in ended that only the user can do, open the dialog yourself, see [Ended sign-in](#ended-sign-in). This is the only dialog that you open.
+- If a sign-in ended that only the user can do, run `kanban sign-in ended NAME`, see [Ended sign-in](#ended-sign-in). The board tells the orchestrator chat, and the chat opens the dialog. Open no dialog yourself. If the output says that you ask the user, because no chat works, ask with `kanban question ask --blocking`. You get a message when the sign-in is done.
 - A task that a rule gives only to the user or to the top chat becomes a question on the board. A message of the chat is not an approval of the user, unless it quotes one.
 - When your context reaches the limit of the board, its messages say it. Write the open state into the tickets, run `kanban dispatcher renew` and end the turn. Running agents are no obstacle. Do not end the turn with REPLACE, unless the output of the command says so.
 - After a renewal, the first message of the board tells you how to continue. An agent can have ended in the meantime, so look at each ticket in In progress before you start an agent for it.

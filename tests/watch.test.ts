@@ -539,7 +539,7 @@ test('a database of version 4 keeps all messages, and none of them is about stal
   old.close()
 
   const db = await openDatabase(home)
-  assert.deepEqual(rows(db), before.map(({ is_start: isStart, ...row }) => ({ ...row, news: isStart ? 'starts' : 'tickets', body: null, from_dispatcher: 0, sub_project_id: null, receiver_sub_project_id: null })))
+  assert.deepEqual(rows(db), before.map(({ is_start: isStart, ...row }) => ({ ...row, news: isStart ? 'starts' : 'tickets', body: null, from_dispatcher: 0, sub_project_id: null, receiver_sub_project_id: null, waiter_id: null, has_sign_in_rule: 0 })))
   assert.deepEqual(db.all('SELECT * FROM agent_stalls'), [])
   assert.match(readdirSync(`${home}/backups`).join(), /^kanban-v4-[^,]+\.db$/)
   assert.deepEqual({ ...db.get<object>('PRAGMA integrity_check') }, { integrity_check: 'ok' })

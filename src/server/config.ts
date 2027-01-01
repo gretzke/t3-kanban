@@ -35,6 +35,8 @@ const DEFAULT_TIMING = {
   renewalPauseMs: 1_800_000,
   /** Between two looks at the state of the orchestrator chats. */
   chatCheckMs: 10_000,
+  /** How long a dialog for an ended sign-in counts. */
+  signInMs: 28_800_000,
   /** Between two looks at the standing tasks. */
   standingMs: 10_000,
   /** Wait before the one retry after a login problem of a check or a worker. */

@@ -551,6 +551,50 @@ export const MIGRATIONS = [
   -- For the time of the last renewal.
   CREATE INDEX messages_wakes ON messages(thread_id, attempt_at) WHERE news = 'wake';
   `,
+  `
+  -- A sign-in that ended and that only the user can do, until somebody says that it is done.
+  CREATE TABLE sign_ins (
+    -- In lower case.
+    name TEXT PRIMARY KEY,
+    -- The project that noticed it.
+    project_id TEXT NOT NULL REFERENCES projects(id),
+    reporter_id TEXT NOT NULL,
+    note TEXT NOT NULL,
+    -- The thread that opens the dialog. In outbox.ts asker_id is the thread that gets an answer.
+    dialog_thread_id TEXT NOT NULL,
+    -- 1 if the asker is an orchestrator chat. 0 if the caller asks itself, because no chat works.
+    is_chat INTEGER NOT NULL CHECK (is_chat IN (0, 1)),
+    -- The message to this chat. Null if the asker ran the command itself.
+    message_id INTEGER REFERENCES messages(id) ON DELETE SET NULL,
+    asked_at TEXT NOT NULL,
+    -- 0 after its time, or after its asker was lost. The next report then asks again.
+    is_open INTEGER NOT NULL DEFAULT 1 CHECK (is_open IN (0, 1))
+  );
+  -- The threads that get a message when it is done.
+  CREATE TABLE sign_in_waiters (
+    name TEXT NOT NULL REFERENCES sign_ins(name) ON DELETE CASCADE,
+    thread_id TEXT NOT NULL,
+    project_id TEXT NOT NULL REFERENCES projects(id),
+    joined_at TEXT NOT NULL,
+    PRIMARY KEY (name, thread_id)
+  );
+  DROP INDEX messages_wakes;
+  ALTER TABLE messages ADD COLUMN new_news TEXT
+    CHECK (new_news IN ('tickets', 'starts', 'stalls', 'notes', 'loss', 'sub_project', 'role', 'clear', 'wake',
+      'sign_in', 'sign_in_done'));
+  UPDATE messages SET new_news = news;
+  ALTER TABLE messages DROP COLUMN news;
+  ALTER TABLE messages RENAME COLUMN new_news TO news;
+  CREATE INDEX messages_wakes ON messages(thread_id, attempt_at) WHERE news = 'wake';
+  -- Check whether this thread already heard that the sign-in is done.
+  CREATE INDEX messages_sign_ins ON messages(thread_id, attempt_at) WHERE news = 'sign_in_done';
+  -- The thread that waited for a sign-in.
+  ALTER TABLE messages ADD COLUMN waiter_id TEXT;
+  -- The last attempt told the dispatcher the new rule for sign-ins.
+  ALTER TABLE messages ADD COLUMN has_sign_in_rule INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE dispatchers ADD COLUMN needs_sign_in_rule INTEGER NOT NULL DEFAULT 0;
+  UPDATE dispatchers SET needs_sign_in_rule = 1;
+  `,
 ]
 
 export async function openDatabase(home: string, migrations: string[] = MIGRATIONS): Promise<Db> {

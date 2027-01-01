@@ -27,6 +27,9 @@ export const LIMITS = {
   description: 50_000,
   comment: 50_000,
   question: 1000,
+  signInName: 40,
+  signInNote: 500,
+  signIns: 10,
   context: 10_000,
   option: 200,
   answer: 10_000,
@@ -102,6 +105,39 @@ export interface ThreadRef {
   title: string | null
 }
 
+/** A sign-in that ended. The user is asked in one thread for all projects. */
+export interface SignIn {
+  name: string
+  askedAt: string
+  /** The thread with the dialog. */
+  asker: ThreadRef
+  /** The calling thread is the asker. */
+  isThisThread: boolean
+  /** The label of the project that noticed it. */
+  project: string
+  note: string
+  /** The threads that get a message when it is done. */
+  waiting: number
+}
+
+export interface SignInReport {
+  name: string
+  /** The caller opens the dialog, or it waits for a message. */
+  role: 'ask' | 'wait'
+  /** False if the user was asked before this call. */
+  isNew: boolean
+  askedAt: string
+  asker: ThreadRef
+  /** What the caller does now. */
+  instructions: string
+}
+
+export interface SignInDone {
+  name: string
+  /** The threads that waited, without the caller. */
+  told: number
+}
+
 /** Who gets the messages of the main part of a project or of a sub-project. */
 export interface OrchestratorState {
   /** The chat that gets new Todo tickets and comments of the user. Null also if it does not count now. */
@@ -109,7 +145,7 @@ export interface OrchestratorState {
   /** The registered chat while it does not count: settled in T3 Code, or archived or deleted (gone). */
   inactiveOrchestrator: (ThreadRef & { reason: 'settled' | 'gone' }) | null
   /**
-   * The agent below that chat that gets the messages in its place. While it is lost, or after it handed over, the board
+   * The agent below that chat that gets its work messages. While it is lost, or after it handed over, the board
    * keeps them. POST /api/projects/:id/dispatcher/repair starts a lost one again.
    */
   dispatcher: (ThreadRef & { lost: DispatcherLoss | null; hasHandedOver?: true }) | null
