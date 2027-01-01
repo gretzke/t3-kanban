@@ -15,8 +15,13 @@ export async function launch(item: Project, part?: SubProject) {
     throw error
   }
   if (board.value) board.value = withProject(board.value, answer, item, part?.id)
-  if (projectSheet.value !== target) return
-  if (target) return openArea(item.id, part?.id)
+  if (target) {
+    if (projectSheet.value === target) openArea(item.id, part?.id)
+    else void refresh()
+    return
+  }
   // A retry replaces the focused button. Only move focus on the board that requested it.
-  if (path.value === '/' && project.value === item.id && subProject.value?.id === part?.id) focusChat.value = true
+  if (!projectSheet.value && path.value === '/' && project.value === item.id && subProject.value?.id === part?.id) {
+    focusChat.value = true
+  }
 }

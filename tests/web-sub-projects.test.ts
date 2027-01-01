@@ -570,6 +570,7 @@ test('launch opens the requested board without waiting for refresh and respects 
   board.value = registered
   projectSheet.value = { projectId: project.id }
   await late
+  assert.equal(refresh.mock.callCount(), 2)
   assert.equal(board.value, registered)
   assert.deepEqual(projectSheet.value, { projectId: project.id })
   assert.equal(focusChat.value, false)
@@ -580,13 +581,13 @@ test('launch opens the requested board without waiting for refresh and respects 
   })
   await assert.rejects(launch(project, player), { status: 409 })
   assert.equal(projectSheet.value, target)
-  assert.equal(refresh.mock.callCount(), 2)
+  assert.equal(refresh.mock.callCount(), 3)
   request.mock.mockImplementationOnce(async () => {
     throw new Unreachable('lost response')
   })
   await assert.rejects(launch(project, player), Unreachable)
   assert.equal(projectSheet.value, target)
-  assert.equal(refresh.mock.callCount(), 3)
+  assert.equal(refresh.mock.callCount(), 4)
 
   projectSheet.value = null
   board.value = initial
