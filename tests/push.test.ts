@@ -14,7 +14,14 @@ import { openDatabase } from '../src/server/db.ts'
 import { Events } from '../src/server/events.ts'
 import type { Call } from '../src/server/http.ts'
 import { createLog } from '../src/server/log.ts'
-import { notifyNotDelivered, notifyNotStarted, notifyStandingFailed, notifyStandingLimit, readNotifications } from '../src/server/notifications.ts'
+import {
+  deleteNotification,
+  notifyNotDelivered,
+  notifyNotStarted,
+  notifyStandingFailed,
+  notifyStandingLimit,
+  readNotifications,
+} from '../src/server/notifications.ts'
 import { projectById, refreshProjects } from '../src/server/projects.ts'
 import { createVapid, encrypt, newKeyPair, publicKeyOf } from '../src/server/push-crypto.ts'
 import { isPushEndpoint } from '../src/server/push-endpoint.ts'
@@ -23,10 +30,11 @@ import { askQuestion } from '../src/server/questions.ts'
 import { humanRoutes } from '../src/server/routes-human.ts'
 import { newWatchState } from '../src/server/stalls.ts'
 import { createStanding } from '../src/server/standing.ts'
+import { insertSubProject } from '../src/server/sub-projects.ts'
 import { T3Cli } from '../src/server/t3-cli.ts'
 import { T3Db } from '../src/server/t3-db.ts'
 import { addComment, createTicket, moveTicket, ticketByKey } from '../src/server/tickets.ts'
-import type { PushState } from '../src/shared/types.ts'
+import { LIMITS, type PushState } from '../src/shared/types.ts'
 import { deviceLabel, isIos } from '../web/device.ts'
 import { Board, createFakeT3, DEMO, send, temporaryFolder, waitFor } from './harness.ts'
 import { Device } from './push-device.ts'
@@ -302,7 +310,15 @@ test('each notification goes to each device, with the address of its own origin'
       payloads,
       texts.map(([title, body, path], index) => ({
         web_push: 8030,
-        notification: { title, body, navigate: origin + path, tag: `n${index + 1}` },
+        mutable: true,
+        notification: {
+          title,
+          body,
+          navigate: origin + path,
+          tag: `n${index + 1}`,
+          mutable: true,
+          data: { unread: [5, 4, 3, 2, 1], from: 0, to: 5 },
+        },
         app_badge: '5',
       })),
     )
@@ -314,6 +330,82 @@ test('each notification goes to each device, with the address of its own origin'
     assert.equal(JSON.parse(Buffer.from(claims, 'base64url').toString()).aud, new URL(device.endpoint).origin)
   }
   assert.ok(push.state().subscriptions.every((device) => device.lastSuccessAt !== null))
+})
+
+test('a push lists only unread notifications and covers the newest hidden one', async (t) => {
+  const { app, service, push } = await setUp(t)
+  const phone = new Device('https://web.push.apple.com/phone')
+  ask(app)
+  ask(app)
+  readNotifications(app, HUMAN, [1])
+  push.subscribe(HUMAN, LOCAL, phone.body())
+  ask(app)
+  ask(app)
+  deleteNotification(app, HUMAN, 4)
+  push.pump()
+  await waitFor('send', () => jobs(app)[0].state === 'sent')
+  assert.equal(service.received.length, 1)
+  const { notification } = phone.read(service.received[0].body)
+  assert.deepEqual(notification.data, { unread: [3, 2], from: 0, to: 4 })
+})
+
+test('a retry has the unread ids at the time of the retry, even after 100 newer notifications', async (t) => {
+  for (const newer of [1, 101]) {
+    const { app, service, push } = await setUp(t)
+    const phone = new Device('https://web.push.apple.com/phone')
+    ask(app)
+    push.subscribe(HUMAN, LOCAL, phone.body())
+    ask(app)
+    service.answer = (response) => response.writeHead(500).end()
+    push.pump()
+    await tried(app, 1)
+    assert.deepEqual(phone.read(service.received[0].body).notification.data, { unread: [2, 1], from: 0, to: 2 })
+
+    readNotifications(app, HUMAN, [1])
+    makeDue(app)
+    for (let i = 0; i < newer; i++) ask(app)
+    app.db.run("UPDATE push_jobs SET next_try_at = '9999' WHERE attempts = 0")
+    service.answer = (response) => response.writeHead(201).end()
+    push.pump()
+    await waitFor('retry', () => jobs(app)[0].state === 'sent')
+    const { notification } = phone.read(service.received[1].body)
+    assert.equal(notification.tag, 'n2')
+    const to = 2 + newer
+    const unread = Array.from({ length: Math.min(newer + 1, 100) }, (_, i) => to - i)
+    assert.deepEqual(notification.data, { unread, from: newer === 1 ? 0 : 4, to })
+  }
+})
+
+test('a push with long texts and seven-digit ids fits and has at most 100 unread ids', async (t) => {
+  const { app, service, push } = await setUp(t)
+  const phone = new Device('https://web.push.apple.com/phone')
+  const project = '🌳'.repeat(20)
+  const name = '🌱'.repeat(LIMITS.subProjectName / 2)
+  app.db.run('UPDATE projects SET title = ? WHERE id = ?', project, DEMO)
+  const input = { name, responsibility: 'Web', folders: [] }
+  const part = app.db.tx(() => insertSubProject(app, projectById(app, DEMO), input))
+  app.db.run(
+    "INSERT INTO threads (thread_id, seen_at, chat_of, chat_sub_project_id) VALUES (?, '', ?, ?)",
+    AGENT.threadId, DEMO, part.subProjectId,
+  )
+  app.db.run("INSERT INTO sqlite_sequence (name, seq) VALUES ('notifications', 1000000)")
+  for (let i = 0; i < 98; i++) ask(app)
+  push.subscribe(HUMAN, LOCAL, phone.body())
+  for (const count of [99, 100, 101, 102]) {
+    const question = '\u0001'.repeat(count === 102 ? 120 : LIMITS.question)
+    const key = ask(app, question)
+    push.pump()
+    await tried(app, 1)
+    assert.equal(jobs(app).at(-1)!.state, 'sent')
+    const { body } = service.received.at(-1)!
+    assert.ok(body.length < 4096)
+    const { notification } = phone.read(body)
+    assert.equal(notification.title, `${key} ${project} / ${name}`)
+    assert.equal(notification.body, question.length === 120 ? question : '\u0001'.repeat(119) + '…')
+    const to = 1_000_000 + count
+    const unread = Array.from({ length: Math.min(count, 100) }, (_, i) => to - i)
+    assert.deepEqual(notification.data, { unread, from: count < 100 ? 0 : to - 99, to })
+  }
 })
 
 test('the push of a standing task', async (t) => {

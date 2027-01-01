@@ -9,7 +9,7 @@ import { requireHuman, type Actor, type App } from './app.ts'
 import { subProjectOfItem } from './areas.ts'
 import { now } from './db.ts'
 import { AppError, badRequest, conflict, messageOf, notFound } from './errors.ts'
-import { boardCounts, endStandingLimits } from './notifications.ts'
+import { boardCounts, endStandingLimits, unreadIds } from './notifications.ts'
 import type { IsAtComputer } from './presence.ts'
 import { projectLabel } from './projects.ts'
 import { createVapid, encrypt, newKeyPair, publicKeyOf, type KeyPair } from './push-crypto.ts'
@@ -206,11 +206,15 @@ export function createPush(app: App, send: PushRequest, isAtComputer: IsAtComput
   async function deliver(subscription: SubscriptionRow, text: PushText): Promise<Outcome> {
     const payload = JSON.stringify({
       web_push: 8030,
+      // Safari 18.4 to 26 reads it only in `notification` (webkit.org/b/297389), the standard only here.
+      mutable: true,
       notification: {
         title: text.title,
         body: text.body,
         navigate: subscription.origin + text.path,
         tag: text.tag,
+        mutable: true,
+        data: unreadIds(app),
       },
       app_badge: String(boardCounts(app).unreadNotifications),
     })
