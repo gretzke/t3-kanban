@@ -415,11 +415,12 @@ function textOf(app: App, notificationId: number): PushText | null {
        p.prefix || '-' || t.number AS ticket_key, t.title AS ticket_title
      FROM notifications n
      LEFT JOIN questions q ON q.number = n.question_number
-     LEFT JOIN standing_tasks st ON st.id = q.standing_id
+     LEFT JOIN standing_tasks st ON st.id = COALESCE(q.standing_id, n.standing_id)
      LEFT JOIN tickets t ON t.id = n.ticket_id
      LEFT JOIN projects p ON p.id = t.project_id
      WHERE n.id = ? AND n.read_at IS NULL AND n.deleted_at IS NULL AND n.created_at > ?
-       AND (st.ends_at IS NULL OR st.ends_at > ?)`,
+       -- The runner removes old notifications before it reports a failure that ended the task.
+       AND (st.ends_at IS NULL OR st.ends_at > ? OR st.state = 'ended')`,
     notificationId,
     new Date(Date.now() - MAX_AGE_MS).toISOString(),
     now(),

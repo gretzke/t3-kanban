@@ -3,10 +3,11 @@ import { test, type TestContext } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import { HUMAN } from '../src/server/app.ts'
 import { openDatabase } from '../src/server/db.ts'
-import { notifyStandingLimit, readNotifications } from '../src/server/notifications.ts'
+import { notifyStandingFailed, notifyStandingLimit, readNotifications } from '../src/server/notifications.ts'
 import { projectById } from '../src/server/projects.ts'
 import { createPush } from '../src/server/push.ts'
 import { answerQuestion, askQuestion, askStandingQuestion, withdrawQuestion } from '../src/server/questions.ts'
+import { editStanding, endByTime } from '../src/server/standing.ts'
 import { moveTicket } from '../src/server/tickets.ts'
 import { dayOf } from '../src/shared/time.ts'
 import { DEMO } from './harness.ts'
@@ -130,6 +131,7 @@ test('a rejected reading is logged and the push still goes out at the end of the
   assert.ok(box.world.logs.some(({ event }) => event === 'push.hold'))
   await box.tick(MINUTE)
   assert.equal(box.signal.reads, 2)
+  assert.deepEqual(box.sent, [])
   await box.tick(4 * MINUTE)
   assert.deepEqual(box.sent, ['/phone'])
 })
@@ -210,6 +212,7 @@ test('coming back to the computer does not delay a retry', async (t) => {
   assert.deepEqual(box.sent, ['/phone'])
   box.signal.present = async () => true
   box.signal.status = 201
+  await box.restart()
   await box.tick(9999)
   assert.deepEqual(box.sent, ['/phone'])
   await box.tick(1)
@@ -344,13 +347,31 @@ test('after sleep the push worker sees the end of a task and of the day before t
   t.mock.timers.setTime(late.getTime())
   const key = tasks.create({ end: { kind: 'after', minutes: 5 } })
   tasks.start(key)
+  const limited = tasks.create()
+  tasks.start(limited)
+  const box = inbox(tasks.world)
+  askStandingQuestion(box.app, tasks.row(key), QUESTION)
+  editStanding(box.app, AGENT, key, { name: 'Changed task' })
+  box.app.db.tx(() => notifyStandingLimit(box.app, { ...tasks.row(limited), name: 'Check' }, 20, dayOf(late)))
+  await box.pump()
+  assert.deepEqual(box.jobs, ['pending', 'pending', 'pending'])
+  await box.tick(5 * MINUTE)
+  assert.deepEqual(box.jobs, ['skipped', 'skipped', 'skipped'])
+  assert.deepEqual(box.sent, [])
+})
+
+test('a failure that ended the task still gets its push after the end time', async (t) => {
+  const tasks = await StandingApp.open(t, false)
+  const key = tasks.create({ end: { kind: 'after', minutes: 5 } })
+  tasks.start(key)
   const box = inbox(tasks.world)
   const task = tasks.row(key)
-  askStandingQuestion(box.app, task, QUESTION)
-  box.app.db.tx(() => notifyStandingLimit(box.app, { ...task, name: 'Check' }, 20, dayOf(late)))
+  tasks.world.advance(6 * MINUTE)
+  box.app.db.tx(() => {
+    endByTime(box.app, task.id)
+    notifyStandingFailed(box.app, { ...task, name: 'Check' }, 1, 3, 'Ended')
+  })
   await box.pump()
-  assert.deepEqual(box.jobs, ['pending', 'pending'])
   await box.tick(5 * MINUTE)
-  assert.deepEqual(box.sent, [])
-  assert.deepEqual(box.jobs, ['skipped', 'skipped'])
+  assert.deepEqual(box.sent, ['/phone'])
 })
