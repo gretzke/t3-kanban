@@ -286,7 +286,9 @@ The app from the Mac App Store has no `tailscale` command on the PATH. In that c
 
 The board can send a push to your devices for each new question, each review and each failed delivery. A review is a ticket without a parent that an agent moves to Review, or a ticket in Review that an agent restores from the archive. A sub-ticket sends no push for a review, and your own moves and restores send none. Turn on "Push" on the notifications screen of each device. A tap on the push opens the question or the ticket.
 
-If you work at the Mac when a notification arrives, its push waits up to 5 minutes. If you read the notification, answer the question or move the ticket out of Review in that time, no push goes out. The same applies if the reason for the notification ends in another way. If you leave the Mac or lock it, the push goes out soon after that.
+If you work at the Mac when a notification arrives, its push waits up to 5 minutes by default. You can change this time with [`pushHoldMinutes`](#config). The board checks every 30 seconds whether the wait is over.
+
+If you read the notification, answer the question or move the ticket out of Review during the wait, no push goes out. The same applies if the reason for the notification ends in another way. If you leave the Mac or lock it, the push goes out soon after that.
 
 The board counts you as present if the last input on the Mac was less than 2 minutes ago and the Mac is not locked. Without this information the push goes out at once. A browser that uses the local address of the board on this Mac gets its push without a wait.
 
