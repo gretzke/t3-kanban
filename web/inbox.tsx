@@ -45,7 +45,18 @@ import { deliveryIssue, openQuestions, ticketQueue } from './logic.ts'
 import { enter } from './motion.ts'
 import { moveFocus, touchOnly } from './device.ts'
 import { Markdown } from './markdown.ts'
-import { TicketName, Project, DeliveryState, Time, ChatLink, PageHeader, Sheet, Switch, StandingLink } from './common.tsx'
+import {
+  TicketName,
+  Project,
+  DeliveryState,
+  Time,
+  ChatAbout,
+  ChatLink,
+  PageHeader,
+  Sheet,
+  Switch,
+  StandingLink,
+} from './common.tsx'
 
 function Status({ item: q }: { item: Question }) {
   if (deliveryIssue(q.delivery)) return <span class="failed">Delivery issue</span>
@@ -103,7 +114,7 @@ export function Questions() {
                 }}
               >
                 <div class="line">
-                  <Project id={q.projectId} />
+                  <Project id={q.projectId} part={q.subProject?.name} />
                   {q.key}
                   <span class="grow" />
                   <Status item={q} />
@@ -180,6 +191,11 @@ export function useQuestionView(key: string, item?: Question) {
 export function pendingAnswer(key: string) {
   const draft = answerDrafts.value.get(key)
   return draft?.sending || !!draft?.receipt
+}
+
+/** The view shows the form of the question, also while an answer is on its way. */
+function isOpen(q: QuestionView) {
+  return !q.notice && (pendingAnswer(q.key) || q.status === 'open')
 }
 
 export interface AnswerFlow {
@@ -296,6 +312,9 @@ export function useAnswer(item: QuestionView, flow: AnswerFlow) {
   const touch = () => {
     touched.current = true
   }
+  // The time of the click, because a busy page handles it late.
+  const isSecondTap = (e: MouseEvent) =>
+    arrivedAt.current !== null && (guarded.current || e.timeStamp - arrivedAt.current < 500)
   return {
     selected,
     text,
@@ -315,8 +334,11 @@ export function useAnswer(item: QuestionView, flow: AnswerFlow) {
       if (arrivedAt.current === null || touched.current) send()
     },
     click: (e: MouseEvent) => {
-      // The time of the click, because a busy page handles it late.
-      if (arrivedAt.current === null || (!guarded.current && e.timeStamp - arrivedAt.current >= 500)) send()
+      if (!isSecondTap(e)) send()
+    },
+    /** For the link to the chat, which can take the place of the button under the finger. */
+    chat: (e: MouseEvent) => {
+      if (isSecondTap(e)) e.preventDefault()
     },
     touches: {
       onKeyDown: (e: KeyboardEvent) => {
@@ -404,7 +426,7 @@ export function QuestionPage({ item: q }: { item: QuestionView }) {
   return (
     <article class="page question-page">
       <PageHeader title={q.key} to="/q">
-        <ChatLink item={q} />
+        {!isOpen(q) && <ChatLink item={q} />}
         {!(q.notice && q.status === 'open') && (
           <button aria-label="Delete question" onClick={() => removeQuestion(q.key)}>
             <Icon name="trash" />
@@ -444,7 +466,7 @@ function Answer({ item: q, flow }: { item: QuestionView; flow: AnswerFlow }) {
       if (part) enter(part, { opacity: 0, transform: 'translateX(24px)' })
     }
   }, [])
-  const open = !closed && (busy || q.status === 'open')
+  const open = isOpen(q)
   const actions = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     const bar = actions.current
@@ -469,15 +491,15 @@ function Answer({ item: q, flow }: { item: QuestionView; flow: AnswerFlow }) {
           <div class="answer-scroll">
             <div ref={prompt} class="prompt">
               <div class="line">
-                <Project id={q.projectId} />
+                <Project id={q.projectId} part={q.subProject?.name} />
                 {q.ticketKey && (
                   <a class="action" href={'/t/' + q.ticketKey}>
                     <TicketName id={q.ticketKey} />
                   </a>
                 )}
-                {page && <ChatLink compact item={q} />}
+                {page && !open && <ChatLink compact item={q} />}
                 <span class="grow" />
-                {pane ? <ChatLink item={q} /> : !closed && <Status item={q} />}
+                {pane ? !open && <ChatLink item={q} /> : !closed && <Status item={q} />}
               </div>
               {q.standing && <StandingLink task={q.standing} />}
               <h1 ref={heading} id={id + '-question'} tabIndex={-1}>
@@ -554,6 +576,7 @@ function Answer({ item: q, flow }: { item: QuestionView; flow: AnswerFlow }) {
                   {error}
                 </div>
               )}
+              <ChatAbout item={q} onClick={reply.chat} />
               <button
                 class="primary confirm"
                 disabled={selected === null && !text.trim()}
@@ -680,7 +703,7 @@ export function Notifications() {
                         <Icon name={n.kind === 'review' ? 'review' : n.kind === 'question' ? 'questions' : 'failed'} />
                       </span>
                       <div class="line">
-                        <Project id={n.projectId} />
+                        <Project id={n.projectId} part={n.subProject?.name} />
                         {n.questionKey ? <span>{n.questionKey}</span> : n.ticketKey && <TicketName id={n.ticketKey} />}
                         <Time date={n.createdAt} />
                       </div>
