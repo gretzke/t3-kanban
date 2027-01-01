@@ -1,9 +1,25 @@
 import { useCallback, useRef, useState } from 'preact/hooks'
-import type { Project, ProjectThread, OrchestratorState, SubProject, ThreadRef } from '../src/shared/types.ts'
+import type {
+  Project,
+  ProjectThread,
+  OrchestratorState,
+  SubProject,
+  ThreadRef,
+  TicketSummary,
+} from '../src/shared/types.ts'
 import { api } from './api.ts'
 import { board, projectSheet, projects, refresh } from './state.ts'
 import { Sheet, Time } from './common.tsx'
-import { areaName, canAddPart, chatStatus, partOf, projectChat, waitingForChat } from './logic.ts'
+import {
+  areaName,
+  boardChat,
+  canAddPart,
+  chatStatus,
+  partChats,
+  partOf,
+  projectChat,
+  waitingForChat,
+} from './logic.ts'
 import { isWebLink, outsideLink } from './links.ts'
 import { Icon } from './icons.tsx'
 import { PartForm, useThreads } from './sub-project.tsx'
@@ -23,22 +39,24 @@ interface Props {
   part?: SubProject
 }
 
-export function BoardChat({ id }: { id: string }) {
+export function BoardChat({ id, tickets }: { id: string; tickets: TicketSummary[] }) {
   const item = projects.value.find((p) => p.id === id)
-  return item ? <ChatControls item={item} {...projectChat(item)} /> : null
+  return item ? <ChatControls item={item} {...boardChat(item, undefined, tickets)} /> : null
 }
 
 interface ControlProps extends Props {
   chat?: ThreadRef | null
+  /** Only sub-projects have chats, and the user has to choose one. */
+  several?: boolean
   /** In the menu the chooser stays next to the link and closes the menu. */
   close?: () => void
 }
 
-export function ChatControls({ item, part, chat = (part ?? item).orchestrator, close }: ControlProps) {
+export function ChatControls({ item, part, chat = (part ?? item).orchestrator, several, close }: ControlProps) {
   const area = part ?? item
   const name = areaName(item, part)
   const waiting = close ? waitingForChat(board.value!.tickets, item.id, part) : 0
-  const action = (chat ? 'Change' : 'Choose') + ' orchestrator for ' + name
+  const action = several ? item.label + ' chats' : (chat ? 'Change' : 'Choose') + ' orchestrator for ' + name
   const link = 'Open chat for ' + name
   const href = chat?.link
   const canOpen = isWebLink(href)
@@ -67,10 +85,14 @@ export function ChatControls({ item, part, chat = (part ?? item).orchestrator, c
           title={action}
           onClick={() => {
             close?.()
-            projectSheet.value = { projectId: item.id, subProjectId: part?.id }
+            projectSheet.value = several
+              ? { projectId: item.id, chats: true }
+              : { projectId: item.id, subProjectId: part?.id }
           }}
         >
-          {chat ? (
+          {several ? (
+            <Icon name="comment" size={17} />
+          ) : chat ? (
             <Icon name="edit" size={16} />
           ) : (
             <>
@@ -91,7 +113,54 @@ export function ChatPicker() {
   const part = partOf(item, target.subProjectId)
   if (target.subProjectId && !part) return null
   const key = JSON.stringify(target)
+  if (target.chats) return <ChatList key={key} item={item} />
   return target.form ? <PartForm key={key} item={item} part={part} /> : <Chooser key={key} item={item} part={part} />
+}
+
+function ChatList({ item }: { item: Project }) {
+  const close = () => (projectSheet.value = null)
+  const { chat } = projectChat(item)
+  const action = (chat ? 'Change' : 'Choose') + ' orchestrator'
+  return (
+    <Sheet title={item.label + ' chats'} close={close}>
+      <div class="chat-list">
+        {partChats(item).map(({ chat, part }) =>
+          isWebLink(chat.link) ? (
+            <a
+              key={part.id}
+              class="row"
+              aria-label={'Open chat for ' + areaName(item, part)}
+              {...outsideLink(chat.link)}
+              onClick={close}
+            >
+              <Icon name="comment" size={17} />
+              <span>{part.name}</span>
+            </a>
+          ) : (
+            <button
+              key={part.id}
+              class="row"
+              aria-label={'Change orchestrator for ' + areaName(item, part)}
+              onClick={() => (projectSheet.value = { projectId: item.id, subProjectId: part.id })}
+            >
+              <Icon name="edit" size={17} />
+              <span>{part.name}</span>
+            </button>
+          ),
+        )}
+        <div>
+          <button
+            class="row"
+            aria-label={action + ' for ' + item.label}
+            onClick={() => (projectSheet.value = { projectId: item.id })}
+          >
+            <Icon name={chat ? 'edit' : item.chatStart === 'starting' ? 'clock' : 'add-chat'} size={17} />
+            {action}
+          </button>
+        </div>
+      </div>
+    </Sheet>
+  )
 }
 
 function Chooser({ item, part }: Props) {

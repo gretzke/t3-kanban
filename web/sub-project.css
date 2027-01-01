@@ -40,6 +40,16 @@
   padding-bottom: 0.45em;
   margin-bottom: 0.45em;
 }
+.chat-list > div {
+  color: var(--accent);
+  border-top: 1px solid var(--line);
+  padding-top: 0.45em;
+  margin-top: 0.45em;
+}
+.chat-list span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .chat-actions .chat-status {
   display: block;
   padding: 0.55em 0.7em;

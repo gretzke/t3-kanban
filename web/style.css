@@ -82,6 +82,7 @@ select {
   -webkit-tap-highlight-color: transparent;
 }
 button,
+:where(a.row),
 a.action,
 .primary,
 nav > a {
@@ -548,7 +549,7 @@ dialog:focus {
   }
 }
 @media (hover: hover) {
-  :where(button:enabled:not([aria-disabled='true']), nav > a, a.action):hover {
+  :where(button:enabled:not([aria-disabled='true']), nav > a, a.row, a.action):hover {
     background: var(--active);
     color: var(--accent);
   }

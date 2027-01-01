@@ -57,7 +57,7 @@ export const offline = signal(false)
 /** Counts how often the live channel opened. */
 export const connections = signal(0)
 export const problem = signal('')
-export const projectSheet = signal<(Area & { form?: 'new' | 'edit' }) | null>(null)
+export const projectSheet = signal<(Area & { form?: 'new' | 'edit'; chats?: true }) | null>(null)
 export const preferences = settingsStore(api.saveSettings, refresh)
 export const archiveQuery = signal<ArchiveQuery & { subProjectId?: string }>({})
 export const archived = signal<{ items: TicketSummary[]; more: boolean } | null>(null)

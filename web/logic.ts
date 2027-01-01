@@ -145,6 +145,28 @@ export function projectChat(project: Project, part?: SubProject) {
   return { chat, part: chat ? undefined : part }
 }
 
+/** The sub-projects with a chat, in the order of the project. */
+export function partChats(project: Project) {
+  return project.subProjects.flatMap((part) => {
+    const chat = registeredChat(part)
+    return chat ? [{ chat, part }] : []
+  })
+}
+
+/**
+ * The chat that the button on the board opens. Without one for the selected area or the project, it is the one of a
+ * sub-project: of the given tickets if they share it, or the only one. `several` means that the user has to choose.
+ */
+export function boardChat(project: Project, part?: SubProject, tickets: Pick<TicketSummary, 'subProject'>[] = []) {
+  const target = projectChat(project, part)
+  if (part || target.chat) return { ...target, several: false }
+  const chats = partChats(project)
+  const id = tickets[0]?.subProject?.id
+  const shared = tickets.every((t) => t.subProject?.id === id) ? chats.find((c) => c.part.id === id) : undefined
+  const only = shared ?? (chats.length === 1 ? chats[0] : undefined)
+  return { chat: only?.chat ?? null, part: only?.part, several: !only && chats.length > 1 }
+}
+
 /** The chat for the user to talk about the ticket or the question. The thread that claimed or asked only counts without one. */
 export function linkedChat(item: TicketSummary | Question, projects: Project[]): ThreadRef | null {
   const project = projects.find((p) => p.id === item.projectId)

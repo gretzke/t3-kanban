@@ -23,6 +23,7 @@ import {
 } from '../web/forms.ts'
 import {
   areaName,
+  boardChat,
   boardRows,
   canAddPart,
   chatStatus,
@@ -31,6 +32,7 @@ import {
   firstWithoutChat,
   keepOrder,
   movedBoard,
+  partChats,
   partOf,
   projectChat,
   tagsOf,
@@ -104,6 +106,61 @@ test('the board names the area whose chat opens, or the selected area for a new 
   assert.deepEqual(target(audio, settled), ['player', 'Audio / Player'])
   assert.deepEqual(target(audio, gone), ['main', 'Audio'])
   assert.deepEqual(target(project, gone), [null, 'Audio / Player'])
+})
+
+test('the board falls back to the chats of the sub-projects', () => {
+  const link = { id: 'audio', title: null, link: 'https://example.com/chat' }
+  const withChat = (part: SubProject, id: string): SubProject => ({ ...part, orchestrator: { ...link, id } })
+  const edit = withChat(editor, 'editor')
+  const play = withChat(player, 'player')
+  const mixer = { ...player, id: 3, name: 'Mixer' }
+  const inEditor = ticket('A-5', edit, [])
+  const inPlayer = ticket('A-6', play, [])
+  const inMixer = ticket('A-7', mixer, [])
+  function target(subProjects: SubProject[], tickets?: TicketSummary[], selected?: SubProject, own?: typeof link) {
+    const item = { ...project, orchestrator: own ?? null, subProjects }
+    const { chat, part, several } = boardChat(item, selected, tickets)
+    return [chat?.id ?? null, areaName(item, part), several]
+  }
+  const several = [null, 'Audio', true]
+
+  assert.deepEqual(target([edit, play], [main, inPlayer], undefined, link), ['audio', 'Audio', false])
+  assert.deepEqual(target([edit, play], [inPlayer], undefined, link), ['audio', 'Audio', false])
+
+  assert.deepEqual(target([edit, play], [inPlayer, inPlayer]), ['player', 'Audio / Player', false])
+  assert.deepEqual(target([edit, play], [inEditor, inPlayer]), several)
+  assert.deepEqual(target([edit, play], [main, inPlayer]), several)
+  assert.deepEqual(target([edit, play], [inPlayer, main]), several)
+  assert.deepEqual(target([edit, play, mixer], [inMixer]), several)
+  assert.deepEqual(target([edit, play]), several)
+
+  assert.deepEqual(target([edit, player]), ['editor', 'Audio / Editor', false])
+  assert.deepEqual(target([edit, player], [other]), ['editor', 'Audio / Editor', false])
+
+  assert.deepEqual(target([player, mixer], [inMixer]), [null, 'Audio', false])
+  assert.deepEqual(target([edit, player], undefined, player), [null, 'Audio / Player', false])
+
+  const settled: SubProject = { ...player, inactiveOrchestrator: { ...link, id: 'player', reason: 'settled' } }
+  const gone: SubProject = { ...mixer, inactiveOrchestrator: { ...link, reason: 'gone' } }
+  const chats = partChats({ ...project, subProjects: [settled, gone, edit] })
+  assert.deepEqual(
+    chats.map(({ chat, part }) => [chat.id, part.name]),
+    [
+      ['player', 'Player'],
+      ['editor', 'Editor'],
+    ],
+  )
+  assert.deepEqual(target([settled, gone]), ['player', 'Audio / Player', false])
+
+  // A missing web link must not redirect to another chat.
+  const noLink = { ...play, orchestrator: { ...link, id: 'player', link: null } }
+  for (const [parts, tickets] of [
+    [[noLink, mixer], undefined],
+    [[edit, noLink], [inPlayer]],
+  ] as const) {
+    assert.deepEqual(target([...parts], tickets && [...tickets]), ['player', 'Audio / Player', false])
+    assert.equal(boardChat({ ...project, subProjects: [...parts] }, undefined, tickets && [...tickets]).chat?.link, null)
+  }
 })
 
 test('a sub-project scopes tags, family search, delivery issues and waiting counts', () => {

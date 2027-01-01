@@ -43,7 +43,7 @@ import {
   place,
   openQuestions,
   openQuestionsByTicket,
-  projectChat,
+  boardChat,
 } from './logic.ts'
 import { ProgressMark, Project, Sheet, Dial, Switch, useMediaQuery } from './common.tsx'
 import { api } from './api.ts'
@@ -77,7 +77,7 @@ function Filters({ tickets, issues, search, setSearch, children }: FilterProps) 
   const close = () => setDialog('')
   const item = selectedProject.value
   const part = subProject.value
-  const target = item && projectChat(item, part)
+  const target = item && boardChat(item, part)
   const starting = part?.chatStart === 'starting' && target?.chat
   const failed = part?.chatStart === 'failed' || !!part?.dispatcher?.lost
   const row = (
@@ -549,7 +549,7 @@ function Column({
                   <Project id={id} />
                   <Icon name="next" size={14} />
                 </button>
-                <BoardChat id={id} />
+                <BoardChat id={id} tickets={items} />
               </div>
             )}
             {items.map((item) => (
