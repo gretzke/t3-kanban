@@ -254,9 +254,9 @@ export function humanRoutes(app: App, events: Events, push: Push): Route[] {
     route('DELETE', '/api/notifications/:id', (call) => ok(deleteNotification(app, HUMAN, numberParam(call)))),
 
     route('GET', '/api/push', () => ok(push.state())),
-    // The access check allows a change only with the one origin of this listener.
     route('POST', '/api/push/check', async () => ok({ reachable: await push.isReachable() })),
 
+    // The access check allows a change only with the one origin of this listener.
     route('POST', '/api/push/subscriptions', async ({ req, body }) =>
       created(push.subscribe(HUMAN, req.headers.origin!, subscriptionField(await body()))),
     ),

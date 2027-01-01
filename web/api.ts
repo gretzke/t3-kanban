@@ -122,7 +122,7 @@ export const api = {
   notifications: () => load<Notification[]>('notifications'),
   read: (id?: number) => request('notifications/read', 'POST', id ? { ids: [id] } : { all: true }),
   clear: (id?: number) => request('notifications' + (id ? '/' + id : ''), 'DELETE'),
-  push: () => request<PushState>('push'),
+  push: () => load<PushState>('push'),
   checkPush: () => request<PushCheck>('push/check', 'POST', undefined, { hasLimit: true }).catch(() => ({ reachable: false })),
   subscribe: (body: SubscribeBody) => request<PushDevice>('push/subscriptions', 'POST', body),
   unsubscribe: (hash: string) => request('push/subscriptions/' + hash, 'DELETE'),
