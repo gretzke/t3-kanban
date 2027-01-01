@@ -6,7 +6,7 @@ import type { App } from '../src/server/app.ts'
 import { loadConfig } from '../src/server/config.ts'
 import { openDatabase } from '../src/server/db.ts'
 import { CANCEL_WAKES, hasRecovered, isRepairing, isShown, keepsAll, lossOf, nextLoss, type DispatcherRow } from '../src/server/losses.ts'
-import { WAKE_QUERIES } from '../src/server/outbox.ts'
+import { HEARD_SIGN_IN_DONE, WAKE_QUERIES } from '../src/server/outbox.ts'
 import type { Stall } from '../src/server/stalls.ts'
 import { DRIVER_QUERIES, MESSAGE_QUERIES, PROVIDER_QUERIES, T3Db, renewalCommand, THREAD_QUERIES, type LastTurn } from '../src/server/t3-db.ts'
 import { minutesAgo } from './fake-agents.ts'
@@ -265,13 +265,16 @@ for (const [name, sql] of Object.entries({
   })
 }
 
-test('no query about the wakes reads the whole table of messages', async (t) => {
+test('no query about wakes or completed sign-ins reads the whole table of messages', async (t) => {
   const home = temporaryFolder(t)
   const db = await openDatabase(home)
   t.after(() => db.close())
-  for (const [name, query] of Object.entries({ ...WAKE_QUERIES, cancelFailedWake: CANCEL_WAKES.failed, cancelWakes: CANCEL_WAKES.all })) {
+  const queries = { ...WAKE_QUERIES, cancelFailedWake: CANCEL_WAKES.failed, cancelWakes: CANCEL_WAKES.all, heard: HEARD_SIGN_IN_DONE }
+  for (const [name, query] of Object.entries(queries)) {
     const details = db.all<{ detail: string }>(`EXPLAIN QUERY PLAN ${query}`).map(({ detail }) => detail).join('\n')
-    assert.match(details, name === 'lastRenewal' ? /messages_wakes \(thread_id=\?\)/ : /messages_open \(project_id=\?\)/, `${name}: ${details}`)
+    const index = name === 'heard' ? /messages_sign_ins \(thread_id=\? AND attempt_at>\?\)/
+      : name === 'lastRenewal' ? /messages_wakes \(thread_id=\?\)/ : /messages_open \(project_id=\?\)/
+    assert.match(details, index, `${name}: ${details}`)
     assert.doesNotMatch(details, /SCAN/, `${name}: ${details}`)
   }
 })

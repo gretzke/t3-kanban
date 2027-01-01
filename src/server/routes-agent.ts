@@ -11,6 +11,7 @@ import { badRequest, messageOf } from './errors.ts'
 import { created, noContent, ok, route, type Route } from './http.ts'
 import {
   booleanField,
+  cutToLine,
   deleteOptions,
   docChanges,
   docText,
@@ -28,6 +29,7 @@ import {
   priorityValue,
   questionStatus,
   requiredText,
+  signInName,
   standingChanges,
   standingFields,
   statusValue,
@@ -43,6 +45,7 @@ import { orchestratorInfo, registerOrchestrator } from './orchestrator.ts'
 import { agentContext, findProject, listProjectsForAgent, showThread, threadRef, type ProjectHints, type ProjectRow } from './projects.ts'
 import { askQuestion, getQuestion, listQuestions, withdrawQuestion } from './questions.ts'
 import { search } from './search.ts'
+import { listSignIns, reportDone, reportEnded } from './sign-ins.ts'
 import {
   createStanding,
   editStanding,
@@ -78,7 +81,7 @@ const MAX_HITS = 100
 /**
  * The routes of the Unix socket. An agent can never answer a question, send a message to a
  * thread, retry one, change a notification or see the settings. Such a route must not be added here.
- * There are five exceptions. A start time: the server sends the ticket to the orchestrator chat when it is due.
+ * There are six exceptions. A start time: the server sends the ticket to the orchestrator chat when it is due.
  * A standing task: its worker can make a ticket that goes to that chat, but only for a version that the user
  * approved on the board. A route that starts a standing task or approves a version must never be added here.
  * A dispatcher: the orchestrator chat, and a dispatcher that handed over, can send a message to the present one. The
@@ -88,6 +91,8 @@ const MAX_HITS = 100
  * name of one, or if the agent is the chat or the dispatcher of another part of the project. The main orchestrator gets
  * one message about a new sub-project that it did not create, with the name and the responsibility that an agent wrote.
  * The order of a chat: an orchestrator that the user asked can create a sub-project, and the board starts a chat for it.
+ * An ended sign-in: the board sends one message with a fixed text, a name and a short note to the orchestrator chat,
+ * one for each name until it ends. The command "done" sends a fixed text to the threads that joined.
  */
 export function agentRoutes(app: App): Route[] {
   return [
@@ -355,6 +360,17 @@ export function agentRoutes(app: App): Route[] {
       const reason = optionalText(await body(), 'reason', LIMITS.comment) ?? null
       return ok(await withdrawQuestion(app, actorOf(req), params[0]!, reason))
     }),
+
+    route('GET', '/agent/sign-ins', ({ req }) => ok(listSignIns(app, threadOf(req)))),
+    route('POST', '/agent/sign-ins', async ({ req, body }) => {
+      const fields = await body()
+      const name = signInName(fields.name)
+      const note = cutToLine(optionalText(fields, 'note', LIMITS.signInNote) ?? '', LIMITS.signInNote)
+      const report = reportEnded(app, actorOf(req), await findProject(app, projectHints(req)), name, note)
+      fillThreadLink(app, threadOf(req))
+      return ok(report)
+    }),
+    route('POST', '/agent/sign-ins/:name/done', ({ req, params }) => ok(reportDone(app, actorOf(req), signInName(params[0])))),
 
     route('GET', '/agent/standing', async ({ req, query }) => {
       const project = query.get('all') === '1' ? null : await findProject(app, projectHints(req))
