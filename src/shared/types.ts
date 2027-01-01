@@ -515,6 +515,8 @@ export interface Notification {
   id: number
   kind: NotificationKind
   projectId: string
+  /** The one of its question or its ticket. Null for the main part, and for a standing task. */
+  subProject: SubProjectRef | null
   ticketKey: string | null
   questionKey: string | null
   standingKey: string | null

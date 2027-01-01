@@ -15,7 +15,7 @@ import { chatWait, deliveryIssue, firstWithoutChat, keepOrder, linkedChat } from
 import { Icon, Mark, hasIcon } from './icons.tsx'
 import { formatDate } from './dates.ts'
 import { api } from './api.ts'
-import { isWebLink, outsideLink } from './links.ts'
+import { draftLink, isWebLink, outsideLink } from './links.ts'
 
 // Match reading and keyboard order to layouts that move interactive sections.
 export function useMediaQuery(query: string) {
@@ -253,9 +253,15 @@ export function PageHeader({
   )
 }
 
-export function ChatLink({ item, compact = false }: { item: TicketSummary | Question; compact?: boolean }) {
+/** The chat for the item, if it has a link that a browser can open. */
+function webChat(item: TicketSummary | Question) {
   const chat = board.value && linkedChat(item, board.value.projects)
-  if (!chat || !isWebLink(chat.link)) return null
+  return chat && isWebLink(chat.link) ? { link: chat.link, title: chat.title } : null
+}
+
+export function ChatLink({ item, compact = false }: { item: TicketSummary | Question; compact?: boolean }) {
+  const chat = webChat(item)
+  if (!chat) return null
   const { link, title } = chat
   return (
     <a
@@ -266,6 +272,23 @@ export function ChatLink({ item, compact = false }: { item: TicketSummary | Ques
     >
       <span>{compact ? 'Chat' : title || 'Thread'}</span>
       <Icon name="link" size={16} />
+    </a>
+  )
+}
+
+/** Opens the chat with the start of a message about the question in its input. The user writes the rest and sends it. */
+export function ChatAbout({ item, onClick }: { item: Question; onClick?: (e: MouseEvent) => void }) {
+  const chat = webChat(item)
+  if (!chat) return null
+  return (
+    <a
+      class="action chat-about"
+      title={chat.title || undefined}
+      onClick={onClick}
+      {...draftLink(chat.link, 'I want to chat about ' + item.key + ': ')}
+    >
+      <Icon name="comment" size={17} />
+      Chat about this
     </a>
   )
 }

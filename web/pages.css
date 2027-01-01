@@ -582,9 +582,6 @@ time,
   margin-right: 5px;
   color: var(--green);
 }
-.confirm {
-  width: 100%;
-}
 .closed-answer p {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -670,14 +667,32 @@ dialog .answer-scroll {
   outline-color: currentColor;
 }
 .answer-actions .error {
-  margin-bottom: 8px;
+  flex-basis: 100%;
   max-height: 12dvh;
   overflow: auto;
 }
 .answer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
   flex: none;
   padding-top: 12px;
   background: var(--paper);
+}
+.answer-actions .confirm {
+  flex: 1;
+  white-space: nowrap;
+}
+.answer-actions .chat-about {
+  background: var(--selected);
+  border-radius: 24px;
+  padding: 0 14px;
+  white-space: nowrap;
+}
+@media (hover: hover) {
+  .answer-actions .chat-about:hover {
+    background: var(--active);
+  }
 }
 .decision-pane .answer-actions {
   z-index: 1;
@@ -755,6 +770,11 @@ dialog .answer-body .gallery {
 .inbox .line > span:last-child {
   flex: none;
 }
+/* A key breaks at its hyphen next to a long name. */
+:is(.question-row, .notice) .line,
+.answer-body .ticket-name {
+  white-space: nowrap;
+}
 .given {
   display: -webkit-box;
   -webkit-line-clamp: 3;
@@ -811,6 +831,10 @@ dialog .answer-body .gallery {
   margin-top: 4px;
 }
 @media (max-width: 620px) {
+  /* The ticket starts the second line. */
+  .answer-body .project[data-sub-project] + .action {
+    margin-left: -6px;
+  }
   .answer-body .options {
     margin: 6px 0;
     gap: 4px;
@@ -2053,7 +2077,4 @@ dialog .draft-list {
   display: flex;
   gap: 1em;
   align-items: center;
-}
-.ticket-project .project[data-sub-project] > span:last-child {
-  white-space: normal;
 }

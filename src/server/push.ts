@@ -5,6 +5,7 @@ import { request, type RequestOptions } from 'node:https'
 import { join } from 'node:path'
 import type { NotificationKind, PushDevice, PushState, SubscribeBody } from '../shared/types.ts'
 import { requireHuman, type Actor, type App } from './app.ts'
+import { subProjectOfItem } from './areas.ts'
 import { now } from './db.ts'
 import { AppError, badRequest, conflict, messageOf, notFound } from './errors.ts'
 import { boardCounts } from './notifications.ts'
@@ -359,11 +360,14 @@ function textOf(app: App, notificationId: number): PushText | null {
     body: string
     question_number: number | null
     question: string | null
+    question_ticket_id: number | null
+    thread_id: string | null
     ticket_key: string | null
     ticket_title: string | null
   }>(
     `SELECT n.kind, n.project_id, n.dedupe_key GLOB 'start:*' AS is_start, n.standing_id, n.title,
-       n.body, n.question_number, q.question, p.prefix || '-' || t.number AS ticket_key, t.title AS ticket_title
+       n.body, n.question_number, q.question, q.ticket_id AS question_ticket_id, q.thread_id,
+       p.prefix || '-' || t.number AS ticket_key, t.title AS ticket_title
      FROM notifications n
      LEFT JOIN questions q ON q.number = n.question_number
      LEFT JOIN tickets t ON t.id = n.ticket_id
@@ -379,7 +383,7 @@ function textOf(app: App, notificationId: number): PushText | null {
   const isQuestion = row.question_number !== null
   const key = isQuestion ? `Q-${row.question_number}` : row.ticket_key!
   const title = {
-    question: `${key} ${shorten(projectLabel(app, row.project_id), 40)}`,
+    question: `${key} ${placeOf(app, row.project_id, row.question_ticket_id, row.thread_id)}`,
     review: `${key} ready for review`,
     delivery_failed: `${key} not ${row.is_start ? 'started' : 'delivered'}`,
   }[row.kind]
@@ -389,6 +393,13 @@ function textOf(app: App, notificationId: number): PushText | null {
     path: `/${isQuestion ? 'q' : 't'}/${key}`,
     tag: `n${notificationId}`,
   }
+}
+
+/** Both names are cut on their own, so that the sub-project stays visible behind a long project. */
+function placeOf(app: App, projectId: string, ticketId: number | null, threadId: string | null): string {
+  const project = projectLabel(app, projectId)
+  const subProject = subProjectOfItem(app, { projectId, ticketId, threadId })
+  return subProject ? `${shorten(project, 20)} / ${shorten(subProject.name, 30)}` : shorten(project, 40)
 }
 
 function shorten(text: string, max: number): string {
