@@ -6,9 +6,9 @@ const OPEN_LIMIT_MS = 30_000
 
 interface ChannelActions {
   connect: () => EventSource
-  /** Loads everything that the page shows. Calls `lost` if the server is not reachable. */
+  /** Loads everything that the page shows. Its end calls `loaded`, or `lost` if the server is not reachable. */
   load: () => Promise<void>
-  /** The connection is open, and the load after it is complete. */
+  /** The connection was lost. Now it is open, and everything is loaded. */
   recovered: () => void
   changed: (data: string) => void
 }
@@ -28,15 +28,11 @@ export function liveChannel({ connect, load, recovered, changed }: ChannelAction
     channel?.close()
     const events = (channel = connect())
     timer = setTimeout(lost, OPEN_LIMIT_MS)
-    events.onopen = async () => {
+    events.onopen = () => {
       if (channel !== events) return
       clearTimeout(timer)
       connections.value++
-      await load()
-      if (channel !== events) return
-      failures = 0
-      offline.value = false
-      recovered()
+      void load()
     }
     events.onerror = () => {
       if (channel === events) lost()
@@ -65,9 +61,13 @@ export function liveChannel({ connect, load, recovered, changed }: ChannelAction
     open()
   }
 
-  /** A full load was good, so an open connection is not lost, even if its own load still runs. */
+  /** The only end of a recovery: the latest load of everything was good, and the connection is open. */
   function loaded() {
-    if (channel?.readyState === 1) offline.value = false
+    if (channel?.readyState !== 1) return
+    failures = 0
+    if (!offline.value) return
+    offline.value = false
+    recovered()
   }
 
   return { offline, connections, lost, resume, loaded }

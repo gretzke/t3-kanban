@@ -4,14 +4,16 @@ import { liveChannel } from '../web/channel.ts'
 
 class FakeEventSource extends EventTarget {
   readyState = 0
-  onopen: (() => Promise<void>) | null = null
+  onopen: (() => void) | null = null
   onerror: (() => void) | null = null
   close() {
     this.readyState = 2
   }
-  open() {
+  /** Waits for a load that does not hang. */
+  async open() {
     this.readyState = 1
-    return this.onopen!()
+    this.onopen!()
+    await new Promise((resolve) => setImmediate(resolve))
   }
   change(data: string) {
     this.dispatchEvent(new MessageEvent('change', { data }))
@@ -29,9 +31,10 @@ function start(t: TestContext) {
       sources.push(source)
       return source as unknown as EventSource
     },
-    load: () => {
+    load: async () => {
       page.loads++
-      return page.load()
+      await page.load()
+      live.loaded()
     },
     recovered: () => void page.recoveries++,
     changed: (data) => void changes.push(data),
@@ -91,12 +94,12 @@ test('a good load ends the recovery', async (t) => {
   waits(2000)
   const { promise, resolve } = Promise.withResolvers<void>()
   page.load = () => promise
-  const opened = last().open()
+  await last().open()
   assert.equal(live.offline.value, true)
   assert.equal(live.connections.value, 1)
   assert.equal(page.recoveries, 0)
   resolve()
-  await opened
+  await new Promise((resolve) => setImmediate(resolve))
   assert.equal(live.offline.value, false)
   assert.deepEqual([page.loads, page.recoveries], [1, 1])
   pass(600_000)
@@ -137,7 +140,7 @@ test('events of an old connection do nothing', async (t) => {
   last().change('new')
   pass(600_000)
   assert.deepEqual(changes, ['new'])
-  assert.deepEqual([sources.length, page.loads, page.recoveries, live.connections.value], [2, 1, 1, 1])
+  assert.deepEqual([sources.length, page.loads, page.recoveries, live.connections.value], [2, 1, 0, 1])
   assert.equal(live.offline.value, false)
 })
 
@@ -146,4 +149,16 @@ test('a resume with an open connection does nothing', async (t) => {
   await last().open()
   live.resume()
   assert.deepEqual([sources.length, page.loads, last().readyState], [1, 1, 1])
+})
+
+test('a good load ends nothing while the connection is not open', (t) => {
+  const { live, page, last, waits } = start(t)
+  last().onerror!()
+  waits(2000)
+  live.loaded()
+  assert.equal(live.offline.value, true)
+  assert.equal(page.recoveries, 0)
+  last().onerror!()
+  live.loaded()
+  waits(4000)
 })

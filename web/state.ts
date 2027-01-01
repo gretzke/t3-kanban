@@ -287,8 +287,10 @@ export async function act(
       onError(error as Error)
       // A form that is gone shows its error here.
       if (problem.value === UNREACHABLE) {
-        problem.value = ''
-        noAnswer()
+        batch(() => {
+          problem.value = ''
+          noAnswer()
+        })
       }
     } else if (current()) {
       if (error instanceof Unreachable) noAnswer()
