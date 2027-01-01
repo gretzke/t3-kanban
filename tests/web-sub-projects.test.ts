@@ -22,6 +22,7 @@ import {
   saveEdit,
 } from '../web/forms.ts'
 import {
+  areaName,
   boardRows,
   canAddPart,
   chatStatus,
@@ -31,6 +32,7 @@ import {
   keepOrder,
   movedBoard,
   partOf,
+  projectChat,
   tagsOf,
   waitingForChat,
   withCreatedPart,
@@ -82,6 +84,27 @@ const first = ticket('A-2', editor, ['loop'])
 const child = ticket('A-3', editor, ['snap'], first.key)
 const other = ticket('A-4', player, ['play'])
 const all = [main, first, child, other]
+
+test('the board names the area whose chat opens, or the selected area for a new chat', () => {
+  const mainChat = { ...thread, id: 'main', link: 'https://example.com/main' }
+  const audio = { ...project, orchestrator: mainChat }
+  function target(item: Project, selected?: SubProject) {
+    const { chat, part } = projectChat(item, selected)
+    return [chat?.id ?? null, areaName(item, part)]
+  }
+  assert.deepEqual(target(audio), ['main', 'Audio'])
+  // The missing web link of the editor must not redirect to the main chat.
+  assert.deepEqual(target(audio, editor), ['editor-chat', 'Audio / Editor'])
+  assert.deepEqual(target(audio, player), ['main', 'Audio'])
+  assert.deepEqual(target(project), [null, 'Audio'])
+  assert.deepEqual(target(project, player), [null, 'Audio / Player'])
+
+  const settled = { ...player, inactiveOrchestrator: { ...thread, id: 'player', reason: 'settled' as const } }
+  const gone = { ...player, inactiveOrchestrator: { ...thread, reason: 'gone' as const } }
+  assert.deepEqual(target(audio, settled), ['player', 'Audio / Player'])
+  assert.deepEqual(target(audio, gone), ['main', 'Audio'])
+  assert.deepEqual(target(project, gone), [null, 'Audio / Player'])
+})
 
 test('a sub-project scopes tags, family search, delivery issues and waiting counts', () => {
   const part = filter(all, project.id, '', editor)

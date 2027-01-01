@@ -821,8 +821,13 @@ dialog:has(.tag-list) [role='switch'] {
   z-index: 1;
   pointer-events: none;
 }
+.branch-heading .chat-control,
 .filter-controls > .chat-control {
   color: var(--accent);
+}
+.branch-heading .chat-control svg {
+  width: 19px;
+  height: 19px;
 }
 .filter-controls > .chat-control svg {
   width: 21px;
@@ -1242,9 +1247,21 @@ dialog:has(.tag-list) [role='switch'] {
     margin-bottom: 0;
   }
 }
+/* The Board tab remains available when the project name needs the space. */
+@container (max-width: 394px) {
+  .board-mark:has(~ .manage-part) {
+    display: none;
+  }
+  .project-selector:has(~ .manage-part) {
+    margin-left: 8px;
+  }
+}
 @container (max-width: 350px) {
   .board-mark:has(~ .chat-control) {
     display: none;
+  }
+  .single .project-selector {
+    margin-left: 8px;
   }
   .project-menu {
     padding: 0 6px;
