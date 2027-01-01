@@ -39,13 +39,10 @@ test('an answer without JSON did arrive', async (t) => {
 })
 
 test('the push list has the same time limit as the board', async (t) => {
-  const limits: number[] = []
-  t.mock.method(AbortSignal, 'timeout', (ms: number) => {
-    limits.push(ms)
-    return new AbortController().signal
-  })
-  answer(t, () => Response.json({}))
+  const timeout = t.mock.method(AbortSignal, 'timeout', () => new AbortController().signal)
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({}))
   await api.state()
   await api.push()
-  assert.deepEqual(limits, [30_000, 30_000])
+  assert.deepEqual(timeout.mock.calls.map((call) => call.arguments[0]), [30_000, 30_000])
+  assert.equal(fetch.mock.calls[1].arguments[1]?.signal, timeout.mock.calls[1].result)
 })
