@@ -116,7 +116,10 @@ export class T3Cli {
     }
   }
 
-  /** Starts no new call. Resolves when the running calls are done and their results are saved. */
+  /**
+   * Starts no new call and waits for running calls to end. A stop during the link lookup leaves
+   * the start open so the next server can adopt the thread.
+   */
   async stop(): Promise<void> {
     this.#stopped = true
     if (this.#running > 0) await new Promise<void>((resolve) => (this.#onIdle = resolve))

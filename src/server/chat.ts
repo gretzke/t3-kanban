@@ -242,7 +242,7 @@ function beginOrder(app: App, id: number): ChatStart | null {
 
 function isWaitingThread(app: App, failed: ChatStart): boolean {
   const thread = threadOf(app, failed)
-  return thread === undefined || (thread !== null && thread.isLive && canAdopt(app, failed, thread.id) !== false)
+  return thread === undefined || (thread !== null && thread.isLive && canAdopt(app, failed, thread.id, true) !== false)
 }
 
 /** Null without the T3 database, because an unclear result could not be cleared up. */
@@ -280,16 +280,24 @@ async function adoptThread(app: App, start: ChatStart): Promise<'settled' | 'mis
   const thread = threadOf(app, start)
   if (thread === undefined) return 'unknown'
   if (thread === null) return 'missing'
-  const isForOrder = isOrdered(app, start)
-  const isUsable = thread.isLive && (!isForOrder || canAdopt(app, start, thread.id))
+  // A failed lookup still leaves a thread to register. The user can change it during the lookup.
+  if (thread.isLive) {
+    try {
+      await showThread(app, thread.id)
+    } catch (error) {
+      app.log('warn', 'chat.lookup-failed', { ...logOf(start), error: messageOf(error) })
+    }
+  }
+  const current = startById(app, start.id)
+  if (current.state !== start.state) return 'settled'
+  const isForOrder = isOrdered(app, current)
+  const isUsable = thread.isLive && canAdopt(app, current, thread.id, isForOrder)
   if (isUsable === null) return 'unknown'
   if (!isUsable) {
-    endStart(app, start, 'started')
-    return isForOrder && start.state === 'failed' ? 'missing' : 'settled'
+    endStart(app, current, 'started')
+    return isForOrder && current.state === 'failed' ? 'missing' : 'settled'
   }
-  if (!register(app, start, thread.id)) return 'unknown'
-  await showThread(app, thread.id)
-  return 'settled'
+  return register(app, current, thread.id) ? 'settled' : 'unknown'
 }
 
 /** The user chose the thread of the start for another area in the meantime. */
@@ -298,11 +306,11 @@ function isChatElsewhere(app: App, start: ChatStart, threadId: string): boolean 
   return other?.chat === threadId && !isSameArea(other, areaOfStart(app, start))
 }
 
-/** The user did not settle the thread, and it is not the chat of another area. Null if it is not known. */
-function canAdopt(app: App, start: ChatStart, threadId: string): boolean | null {
+/** A settled thread still counts for a due ticket. An order needs a live chat. */
+function canAdopt(app: App, start: ChatStart, threadId: string, isForOrder: boolean): boolean | null {
   if (isChatElsewhere(app, start, threadId)) return false
   const state = app.t3db.chatState(threadId)
-  return state && state === 'live'
+  return state && (state === 'live' || (!isForOrder && state === 'settled'))
 }
 
 /**

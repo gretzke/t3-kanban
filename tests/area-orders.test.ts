@@ -436,6 +436,20 @@ test('a failed link lookup still registers the chat', async (t) => {
   assert.equal(stateOf(a, null).orchestrator!.id, started(a)[0])
 })
 
+test('an unclear launch checks the thread again after the link lookup', async (t) => {
+  const a = await open(t, [])
+  a.t3.behave({ start: { fail: 'after' }, show: { isHeld: true } })
+  order(a, null)
+  const running = a.run()
+  await until('the recovery lookup', () => a.t3.calls('show').length === 1)
+  a.settle(started(a)[0]!)
+  a.t3.behave({})
+  await running
+  assert.equal(a.area(null).chat, null)
+  assert.deepEqual(states(a), ['started'])
+  assert.equal(a.world.starts, 1)
+})
+
 /* On a real server. */
 
 for (const [moment, behavior] of Object.entries({
@@ -526,4 +540,34 @@ test('SIGKILL during a main launch with a long title and special characters leav
   assert.deepEqual(board.t3.startedThreads(DEMO), [id])
   assert.equal(board.t3.calls('start').length, 1)
   assert.equal(board.t3.thread(id)!.title, title.slice(0, 187) + ' orchestrator')
+})
+
+test('SIGTERM during show leaves the launch open until recovery gets the link', async (t) => {
+  const board = await Board.create(t, { allowStart: true, timing: { startCheckMs: HOUR, t3CallMs: 5 * MINUTE } })
+  board.t3.behave({ show: { isHeld: true } })
+  await board.web('POST', `/api/projects/${DEMO}/orchestrator/start`)
+  await waitFor('the first lookup', () => board.t3.calls('show').length === 1)
+  const stopped = board.kill('SIGTERM')
+  await waitFor('the closed listener', async () => {
+    try {
+      await board.state()
+      return false
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === 'ECONNREFUSED'
+    }
+  })
+  board.t3.behave({})
+  await stopped
+  assert.equal(board.row<{ state: string }>('SELECT state FROM chat_starts').state, 'starting')
+  board.t3.behave({ show: { isHeld: true } })
+  await board.start()
+  await waitFor('the recovery lookup', () => board.t3.calls('show').length === 2)
+  const project = async () => (await board.state()).projects.find(({ id }) => id === DEMO)!
+  const during = await project()
+  board.t3.behave({})
+  assert.deepEqual([during.chatStart, during.orchestrator], ['starting', null])
+  const chat = await waitFor('registration with the link', async () => (await project()).orchestrator)
+  assert.equal(chat.link, 'https://app.example.com/threads/' + chat.id)
+  assert.deepEqual(board.t3.startedThreads(DEMO), [chat.id])
+  assert.equal(board.t3.calls('start').length, 1)
 })
