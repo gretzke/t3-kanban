@@ -3,12 +3,14 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import type { IncomingMessage } from 'node:http'
 import { request, type RequestOptions } from 'node:https'
 import { join } from 'node:path'
+import { dayOf } from '../shared/time.ts'
 import type { NotificationKind, PushDevice, PushState, SubscribeBody } from '../shared/types.ts'
 import { requireHuman, type Actor, type App } from './app.ts'
 import { subProjectOfItem } from './areas.ts'
 import { now } from './db.ts'
 import { AppError, badRequest, conflict, messageOf, notFound } from './errors.ts'
-import { boardCounts } from './notifications.ts'
+import { boardCounts, endStandingLimits } from './notifications.ts'
+import type { IsAtComputer } from './presence.ts'
 import { projectLabel } from './projects.ts'
 import { createVapid, encrypt, newKeyPair, publicKeyOf, type KeyPair } from './push-crypto.ts'
 import { isPushEndpoint, isReceiver } from './push-endpoint.ts'
@@ -22,6 +24,9 @@ const MAX_AGE_MS = 24 * 3_600_000
 const RETRY_MS = [10_000, 60_000, 300_000, 1_800_000]
 const MAX_RETRY_AFTER_MS = 3_600_000
 const KEPT_JOBS_MS = 7 * 24 * 3_600_000
+
+const HELD = `j.attempts = 0 AND j.created_at > :since AND s.origin NOT GLOB 'http:*'
+  AND j.notification_id > :released`
 
 interface SubscriptionRow {
   id: number
@@ -112,21 +117,35 @@ function readAnswer(response: IncomingMessage, body: Buffer): PushAnswer {
 
 export type Push = ReturnType<typeof createPush>
 
-export function createPush(app: App, send: PushRequest) {
+export function createPush(app: App, send: PushRequest, isAtComputer: IsAtComputer) {
   const keys = loadKeys(app)
   const authorization = keys && createVapid(keys)
   /** Jobs whose request runs now, so that a second start does not take them again. */
   const onTheWay = new Set<number>()
 
-  /** Sends all due jobs. */
+  // Removing the last device deletes all its jobs, so the next job id can be 1 again.
+  // A reading covers notification ids instead.
+  let readUpTo = 0
+  let releasedUpTo = 0
+  let isReading = false
+
   function pump(): void {
     if (!keys) return
+    // After a sleep the push worker can run before the standing tasks.
+    endStandingLimits(app, dayOf(new Date()))
+    const since = new Date(Date.now() - app.config.pushHoldMinutes * 60_000).toISOString()
+    startJobs(since)
+    readSignal(since)
+  }
+
+  function startJobs(since: string): void {
     while (onTheWay.size < MAX_PARALLEL) {
       const job = app.db
         .all<JobRow>(
-          "SELECT * FROM push_jobs WHERE state = 'pending' AND next_try_at <= ? ORDER BY id LIMIT ?",
-          now(),
-          MAX_PARALLEL,
+          `SELECT j.* FROM push_jobs j JOIN push_subscriptions s ON s.id = j.subscription_id
+           WHERE j.state = 'pending' AND j.next_try_at <= :time AND NOT (${HELD})
+           ORDER BY j.id LIMIT :count`,
+          { time: now(), count: MAX_PARALLEL, since, released: releasedUpTo },
         )
         .find(({ id }) => !onTheWay.has(id))
       if (!job) return
@@ -135,6 +154,31 @@ export function createPush(app: App, send: PushRequest) {
         .finally(() => onTheWay.delete(job.id))
         .then(pump, (error: unknown) => app.log('error', 'push.job', { id: job.id, error: messageOf(error) }))
     }
+  }
+
+  function readSignal(since: string): void {
+    if (isReading) return
+    const { newest } = app.db.get<{ newest: number | null }>(
+      `SELECT MAX(j.notification_id) AS newest FROM push_jobs j
+       JOIN push_subscriptions s ON s.id = j.subscription_id
+       JOIN notifications n ON n.id = j.notification_id
+       WHERE j.state = 'pending' AND n.read_at IS NULL AND n.deleted_at IS NULL AND ${HELD}`,
+      { since, released: releasedUpTo },
+    )!
+    if (newest === null || newest <= readUpTo) return
+    isReading = true
+    isAtComputer().then(
+      (present) => {
+        isReading = false
+        readUpTo = newest
+        if (!present) releasedUpTo = newest
+        pump()
+      },
+      (error: unknown) => {
+        isReading = false
+        app.log('error', 'push.hold', { error: messageOf(error) })
+      },
+    )
   }
 
   async function run(job: JobRow): Promise<void> {
@@ -191,10 +235,11 @@ export function createPush(app: App, send: PushRequest) {
   return {
     pump,
 
-    /** Runs at the start and at an interval, because no change of the board tells that a retry is due. */
+    /** Runs at the start and at an interval, because a wait can end or a retry be due without a change of the board. */
     tick(): void {
       const limit = new Date(Date.now() - KEPT_JOBS_MS).toISOString()
       app.db.run("DELETE FROM push_jobs WHERE created_at < ?", limit)
+      readUpTo = releasedUpTo
       pump()
     },
 
@@ -370,11 +415,16 @@ function textOf(app: App, notificationId: number): PushText | null {
        p.prefix || '-' || t.number AS ticket_key, t.title AS ticket_title
      FROM notifications n
      LEFT JOIN questions q ON q.number = n.question_number
+     LEFT JOIN standing_tasks st ON st.id = COALESCE(q.standing_id, n.standing_id)
      LEFT JOIN tickets t ON t.id = n.ticket_id
      LEFT JOIN projects p ON p.id = t.project_id
-     WHERE n.id = ? AND n.read_at IS NULL AND n.deleted_at IS NULL AND n.created_at > ?`,
+     WHERE n.id = ? AND n.read_at IS NULL AND n.deleted_at IS NULL AND n.created_at > ?
+       -- After the end nobody can answer a question or start a paused task.
+       -- An active task can still wait for its last worker, and a failure can be reported after the end.
+       AND (st.ends_at <= ? AND (q.number IS NOT NULL OR st.state = 'paused')) IS NOT TRUE`,
     notificationId,
     new Date(Date.now() - MAX_AGE_MS).toISOString(),
+    now(),
   )
   if (!row) return null
   if (row.standing_id !== null) {

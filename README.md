@@ -288,7 +288,13 @@ The app from the Mac App Store has no `tailscale` command on the PATH. In that c
 
 The board can send a push to your devices for each new question, each review and each failed delivery. A review is a ticket without a parent that an agent moves to Review, or a ticket in Review that an agent restores from the archive. A sub-ticket sends no push for a review, and your own moves and restores send none. Turn on "Push" on the notifications screen of each device. A tap on the push opens the question or the ticket.
 
-A notification goes away when its reason is over, for example when the ticket leaves Review or the question is answered. A push that already arrived stays on the device at least until you open the app there, because iOS allows no push without a visible notification. The badge of the icon also changes only then or with the next push.
+If you work at the Mac when a notification arrives, its push waits up to 5 minutes by default. You can change this time with [`pushHoldMinutes`](#config). The board checks every 30 seconds whether the wait is over.
+
+If you read the notification, answer the question or move the ticket out of Review during the wait, no push goes out. The same applies if the reason for the notification ends in another way. If you leave the Mac or lock it, the push goes out soon after that.
+
+The board counts you as present if the last input on the Mac was less than 2 minutes ago and the Mac is not locked. Without this information the push goes out at once. A browser that uses the local address of the board on this Mac gets its push without a wait.
+
+A notification goes away when its reason is over. The wait avoids many pushes for such notifications. A push that already arrived stays on the device at least until you open the app there, because iOS allows no push without a visible notification. The badge of the icon also changes only then or with the next push.
 
 An iPhone or iPad needs iOS 16.4 or newer and the web app on the home screen:
 
@@ -342,6 +348,7 @@ launchctl kickstart -k gui/$(id -u)/io.github.t3-kanban
 | `t3DesktopStorage` | `~/Library/Application Support/t3code-v2/Local Storage/leveldb` | Folder with the storage of the T3 Code desktop app, for the [theme](#theme) |
 | `macPreferences` | `~/Library/Preferences/.GlobalPreferences.plist` | File with the appearance of this Mac |
 | `maxUploadMB` | `4096` | Largest upload |
+| `pushHoldMinutes` | `5` | Longest wait in minutes for a [push](#push-notifications) while you are at the Mac. From 0 to 720. `0` switches the wait off |
 | `allowChildOrchestrator` | `false` | Lets a delegated thread be the orchestrator chat, only for tests |
 | `dispatcher` | `"off"` | `"offer"` asks the orchestrator chat of each project and [sub-project](#sub-projects) that never had a [dispatcher](#dispatcher) to set one up |
 | `dispatcherMaxTokens` | `100000` | Size of the context, in tokens, from which a [dispatcher](#dispatcher) gets an empty one, or hands over to a fresh dispatcher. From 80000 to 10000000, because a fresh dispatcher can have 60000 to 75000 tokens after one small ticket |

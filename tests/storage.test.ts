@@ -139,6 +139,10 @@ test('wrong values in config.json', (t) => {
     ['{"publicUrl":"https://a:b@my-mac.example.ts.net"}', /"publicUrl" must not contain credentials/],
     ['{"allowedLogins":"you@example.com"}', /"allowedLogins" must be a list/],
     ['{"allowedLogins":[" "]}', /"allowedLogins" must not contain an empty login/],
+    ['{"pushHoldMinutes":-1}', /"pushHoldMinutes" must be a whole number from 0 to 720/],
+    ['{"pushHoldMinutes":1.5}', /"pushHoldMinutes" must be a whole number/],
+    ['{"pushHoldMinutes":"5"}', /"pushHoldMinutes" must be a whole number/],
+    ['{"pushHoldMinutes":721}', /"pushHoldMinutes" must be a whole number/],
     ['{"allowChildOrchestrator":"yes"}', /"allowChildOrchestrator" must be true or false/],
     ['{"dispatcher":true}', /"dispatcher" must be "off" or "offer"/],
     ['{"dispatcher":"on"}', /"dispatcher" must be "off" or "offer"/],
@@ -157,6 +161,11 @@ test('wrong values in config.json', (t) => {
   writeFileSync(join(home, 'config.json'), '{"publicUrl":"https://My-Mac.example.ts.net:443/"}')
   assert.equal(loadConfig(home).config.publicUrl, 'https://my-mac.example.ts.net')
   assert.equal(loadConfig(temporaryFolder(t)).config.localPort, 4170)
+  assert.equal(loadConfig(home).config.pushHoldMinutes, 5)
+  for (const pushHoldMinutes of [0, 720]) {
+    writeFileSync(join(home, 'config.json'), JSON.stringify({ pushHoldMinutes }))
+    assert.equal(loadConfig(home).config.pushHoldMinutes, pushHoldMinutes)
+  }
 })
 
 test('tags are normalized, and similar names are found', () => {

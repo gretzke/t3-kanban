@@ -57,6 +57,8 @@ export interface Config {
   /** The file with the appearance of the Mac. */
   macPreferences: string
   maxUploadMB: number
+  /** Longest wait of a push while the user is at the computer. 0 is off. */
+  pushHoldMinutes: number
   /** Only for tests: a delegated thread can be the orchestrator chat. */
   allowChildOrchestrator: boolean
   /** With offer the board asks each orchestrator chat that never had a dispatcher to set one up. */
@@ -189,6 +191,7 @@ const READERS: { [K in keyof Config]: Reader<Config[K]> } = {
   t3DesktopStorage: path,
   macPreferences: path,
   maxUploadMB: integer(1, 1_000_000),
+  pushHoldMinutes: integer(0, 720),
   allowChildOrchestrator: boolean,
   dispatcher: offer,
   // A fresh dispatcher can have 75000 after one small ticket. A smaller limit would replace each one at once.
@@ -211,6 +214,7 @@ export const DEFAULT_CONFIG = {
   t3DesktopStorage: '~/Library/Application Support/t3code-v2/Local Storage/leveldb',
   macPreferences: '~/Library/Preferences/.GlobalPreferences.plist',
   maxUploadMB: 4096,
+  pushHoldMinutes: 5,
   allowChildOrchestrator: false,
   dispatcher: 'off',
   dispatcherMaxTokens: 100_000,
