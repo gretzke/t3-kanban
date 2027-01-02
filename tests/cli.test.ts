@@ -121,6 +121,13 @@ test('each command prints its object with --json', async (t) => {
   }
   const nameOf = ([first, second]: string[]) => (COMMANDS[`${first} ${second}`] ? `${first} ${second}` : first!)
 
+  const question = await json<Question>(['question', 'ask', 'Ready?', '--option', 'Yes', '--option', 'No', '--blocking'])
+  board.t3.addDialog(THREAD, {
+    status: 'completed', questions: [{ id: 'ready', question: `${question.key} Ready?` }], answers: { ready: 'Yes' },
+  })
+  const passed = await json<{ question: Question; isOwn: boolean }>(['question', 'pass-on', question.key])
+  assert.deepEqual([passed.isOwn, passed.question.answer], [true, { isPassedOn: true, option: 0, text: 'Yes' }])
+
   // The caller is another thread.
   addDispatcherThread(board.t3, DISPATCHER, THREAD)
   const registered = await json<DispatcherInfo>(['dispatcher', 'register', '--thread', DISPATCHER])
@@ -146,7 +153,7 @@ test('each command prints its object with --json', async (t) => {
     assert.deepEqual([task.key, task.state, task.pausedBy, task.content.name], ['S-2', state, pausedBy, 'Watch'], action)
     started.push(`standing ${action}`)
   }
-  const tested = ['create', ...started, ...ofDispatcher, ...checks.map(([args]) => nameOf(args))]
+  const tested = ['create', 'question pass-on', ...started, ...ofDispatcher, ...checks.map(([args]) => nameOf(args))]
   assert.deepEqual(tested.sort(), Object.keys(COMMANDS).sort())
 })
 
