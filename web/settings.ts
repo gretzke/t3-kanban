@@ -1,7 +1,7 @@
 import { computed, signal } from '@preact/signals'
 import type { Settings } from '../src/shared/types.ts'
 
-const names = { theme: 'Theme', appearance: 'Appearance', archiveDoneDays: 'Archive' }
+export const settingNames = { theme: 'Theme', appearance: 'Appearance', tokenSaver: 'Token saver', archiveDoneDays: 'Archive' }
 type Field = keyof Settings
 
 /** Keep writes in selection order, including across page and dialog changes. */
@@ -27,7 +27,7 @@ export function settingsStore(put: (change: Partial<Settings>) => Promise<Settin
         setError(field)
         refresh()
       } catch (error) {
-        setError(field, 'Could not save ' + names[field] + '. ' + (error as Error).message)
+        setError(field, 'Could not save ' + settingNames[field] + '. ' + (error as Error).message)
       } finally {
         if (latest.get(field) === write) {
           latest.delete(field)

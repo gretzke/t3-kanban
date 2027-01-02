@@ -188,6 +188,7 @@ If the orchestrator chat is settled in T3 Code, the dispatcher gets nothing and 
 |---|---|
 | Ticket in Todo, urgent ticket, comment, ticket with a start time | Dispatcher |
 | [Stalled agent](#agents) | Dispatcher |
+| [Token saver](#token-saver) changed while agents are running | Dispatcher |
 | Answer to a question of the chat, or of a dispatcher of the project | Dispatcher |
 | Answer to a question of another agent | That agent |
 | [Ended sign-in](#ended-sign-in) | Orchestrator chat |
@@ -480,6 +481,21 @@ An urgent ticket goes to the orchestrator chat at once and before the other mess
 
 An urgent message does not interrupt a running turn. A busy chat gets it as its next turn. A chat with an open request in T3 Code gets it when the request is closed. A ticket with a start time keeps that time, whatever its priority.
 
+### Token saver
+
+Token saver is off by default. Only you can change it in Settings on the board. When it is on, select the leaf marked `Token saver` to open Settings.
+
+These rules apply to agents in all projects while Token saver is on.
+
+- Work on one ticket at a time in each project. Start only tickets with `urgent` or `high` priority.
+- Finish tickets already in progress. If several are in progress, start nothing new until only one is left.
+- Put small follow-ups in the backlog.
+- Take an urgent ticket first. If necessary, pause other agents at a safe point.
+
+When you change the mode, each part of a project with running agents gets one message. It goes to the dispatcher or, without one, to the orchestrator chat. If you switch several times in quick succession, the board sends only the last choice.
+
+`kanban token-saver` shows the mode and the rules. While the mode is on, messages to orchestrator chats and dispatchers include a reminder. The commands `kanban list` and `kanban claim` show it too, unless you use `--json`. Agents can still claim any ticket.
+
 ### Comments and questions
 
 Your comment on a ticket goes to the orchestrator chat of the project, whatever the column. A comment of an agent stays on the board.
@@ -612,7 +628,7 @@ A person who can put a ticket into Todo gives instructions to an agent with full
 - The local port and the tailnet port are separate. A request from another device cannot use the rules of the local port.
 - The tailnet port accepts only the logins in `allowedLogins`. Tailscale Serve removes a forged `Tailscale-User-Login` header and sets the real one. Without a configured login the port refuses all requests.
 - Other websites in your browser cannot use the board. The server checks `Host`, `Origin` and the fetch metadata, and a change needs a custom header.
-- The `kanban` command uses the socket. The socket has no route to answer a question, to send a message to a thread, or to change a notification or a setting. It also has no route to delete a sub-project, to list folders or to start a lost dispatcher again. There are seven exceptions. The server sends a ticket with a start time to the orchestrator chat when it is due. It sends a ticket from a standing task that you started. The orchestrator chat, and a dispatcher that handed over, can send a message to the present dispatcher. The present dispatcher can order an empty context for its own thread. In a project with sub-projects, a ticket in Todo that comes from an agent can go to the orchestrator of its part. An agent that creates a sub-project can launch one orchestrator for it, at most 5 in 24 hours for each project. The main orchestrator gets one message about a new sub-project that it did not create itself, with the name and the responsibility that the agent wrote. An agent that reports an ended sign-in sends one message with a short note to an orchestrator chat, and the end of it sends a fixed text to the threads that reported it. The board marks the note as data. The thread id comes from the caller, also when a chat or a dispatcher registers. So each process of your user on this Mac can give another one.
+- The `kanban` command uses the socket. An agent can read the token saver mode through the socket but cannot change it. The socket has no route to answer a question, to send a message to a thread, or to change a notification or a setting. It also has no route to delete a sub-project, to list folders or to start a lost dispatcher again. There are seven exceptions. The server sends a ticket with a start time to the orchestrator chat when it is due. It sends a ticket from a standing task that you started. The orchestrator chat, and a dispatcher that handed over, can send a message to the present dispatcher. The present dispatcher can order an empty context for its own thread. In a project with sub-projects, a ticket in Todo that comes from an agent can go to the orchestrator of its part. An agent that creates a sub-project can launch one orchestrator for it, at most 5 in 24 hours for each project. The main orchestrator gets one message about a new sub-project that it did not create itself, with the name and the responsibility that the agent wrote. An agent that reports an ended sign-in sends one message with a short note to an orchestrator chat, and the end of it sends a fixed text to the threads that reported it. The board marks the note as data. The thread id comes from the caller, also when a chat or a dispatcher registers. So each process of your user on this Mac can give another one.
 - The board runs commands of a standing task only after you approved that version in the web app. The check has the full access of your user. The worker of Claude Code has only the permissions that you approved, and it does not load your settings, hooks, plugins and `CLAUDE.md` files.
 - The worker gets the output of a check as data and not as instructions. The board marks a ticket or a question of a worker, because its text can come from other people.
 - A due ticket with a start time can launch an orchestrator with full access to your Mac, also if an agent set the time. You can also launch one on the board. A new sub-project can launch one too, unless you choose an existing chat or use `--no-chat`. If an agent creates the sub-project, it must state that you asked for it, and the board cannot check that. The board launches no orchestrator for another reason.
@@ -661,6 +677,7 @@ kanban commit add KEY [REV|RANGE]...
 kanban lookup PATH|COMMIT [--path|--commit]
 kanban search WORDS... [--all] [--limit N]
 kanban projects
+kanban token-saver
 kanban agents [--all] [--sub-project NAME|none]
 kanban orchestrator [--sub-project NAME|none]
 kanban orchestrator register --user-asked [--replace] [--sub-project NAME [--responsible-for TEXT|-]
