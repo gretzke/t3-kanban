@@ -726,7 +726,12 @@ export function Ticket({ item: t }: { item: TicketDetail }) {
   function jumpToComments() {
     const heading = document.getElementById('comments')
     if (!t.comments.length) document.querySelector<HTMLTextAreaElement>('.composer textarea')?.focus()
-    else heading?.scrollIntoView()
+    else {
+      // On iOS a tap can leave focus in the composer, which removes the page's scroll padding.
+      const active = document.activeElement
+      if (active instanceof HTMLElement && active.closest('.composer')) active.blur()
+      heading?.scrollIntoView()
+    }
   }
   function jump(id: string, title: string, icon: string) {
     return (
