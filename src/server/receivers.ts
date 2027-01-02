@@ -30,7 +30,7 @@ const either = (condition: string, name: string) => `CASE WHEN ${condition} THEN
  * A message to a settled chat would reopen it, and that is the decision of the user. So a settled chat gets nothing,
  * and its dispatcher neither. A dispatcher works on if its chat is gone. But a sub-project whose dispatcher is lost too
  * has nobody, and then the main part gets its messages. While the board starts a chat that somebody ordered, the
- * messages of the area wait for it. A sign-in request goes to a working chat instead.
+ * messages of the area wait for it. A dialog request goes to a working chat instead.
  *
  * It joins each table by its key, so that one message needs no list of all areas.
  */

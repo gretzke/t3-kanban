@@ -23,6 +23,7 @@ import {
   type OrchestratorInfo,
   type Priority,
   type Project,
+  type AskedQuestion,
   type Question,
   type SearchHit,
   type SignIn,
@@ -644,8 +645,8 @@ export const COMMANDS: Record<string, Command> = {
         blocking: values.flag('blocking'),
         mediaIds: await client.upload(values.list('attach')),
       }
-      const question = await client.send<Question>('POST', '/agent/questions', body)
-      return { json: question, text: `${questionLine(question)}\nThe answer arrives in this thread. Do not wait for it.` }
+      const question = await client.send<AskedQuestion>('POST', '/agent/questions', body)
+      return { json: question, text: `${questionLine(question)}\n${question.instructions}` }
     },
   },
   'question list': {
@@ -667,6 +668,18 @@ export const COMMANDS: Record<string, Command> = {
     async run({ client, args }) {
       const question = await client.get<Question>(questionPath(args[0]!))
       return { json: question, text: questionText(question) }
+    },
+  },
+  'question pass-on': {
+    usage: 'question pass-on Q-KEY',
+    args: [1, 1],
+    async run({ client, args }) {
+      const path = `${questionPath(args[0]!)}/pass-on`
+      const result = await client.send<{ question: Question; isOwn: boolean }>('POST', path)
+      const next = result.isOwn
+        ? 'This thread asked, so continue with the answer here. No message comes.'
+        : 'The board sends this answer to the thread that asked.'
+      return { json: result, text: `${questionLine(result.question)}\n${next}` }
     },
   },
   'question withdraw': {

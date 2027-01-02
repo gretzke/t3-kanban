@@ -69,7 +69,8 @@ test('a database of version 6 keeps all rows, and refuses an active task without
       const { standing_id: task, standing_version: version = null, dispatcher_thread_id: dispatcher = null, draft_id: draft = null, last_opened_at: opened = null, sub_project_id: part = null, ...rest } = row
       assert.deepEqual([dispatcher, draft, opened, part], [null, null, null, null])
       if (table !== 'projects') assert.deepEqual([task, version], [null, null], table)
-      assert.deepEqual({ ...rest }, { ...rows[index]![number] }, table)
+      const added = table === 'questions' ? { dialog_thread_id: null, dialog_message_id: null, is_told: 1, is_passed_on: 0 } : {}
+      assert.deepEqual({ ...rest }, { ...rows[index]![number], ...added }, table)
     }
     assert.equal(kept.length, rows[index]!.length)
   }

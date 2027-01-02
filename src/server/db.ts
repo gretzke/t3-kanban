@@ -607,6 +607,34 @@ export const MIGRATIONS = [
   CREATE INDEX messages_wakes ON messages(thread_id, attempt_at) WHERE news = 'wake';
   CREATE INDEX messages_sign_ins ON messages(thread_id, attempt_at) WHERE news = 'sign_in_done';
   `,
+  `
+  ALTER TABLE questions ADD COLUMN dialog_thread_id TEXT;
+  ALTER TABLE questions ADD COLUMN dialog_message_id INTEGER REFERENCES messages(id) ON DELETE SET NULL;
+  ALTER TABLE questions ADD COLUMN is_told INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE questions ADD COLUMN is_passed_on INTEGER NOT NULL DEFAULT 0;
+  UPDATE questions SET is_told = 1;
+
+  ALTER TABLE sign_ins ADD COLUMN is_told INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE sign_ins ADD COLUMN question_number INTEGER REFERENCES questions(number) ON DELETE SET NULL;
+  UPDATE sign_ins SET is_told = 1;
+  -- A background agent that asked before this update waits for the next report.
+  INSERT OR IGNORE INTO sign_in_waiters (name, thread_id, project_id, joined_at)
+    SELECT name, dialog_thread_id, project_id, asked_at FROM sign_ins WHERE is_chat = 0;
+  UPDATE sign_ins SET dialog_thread_id = '', is_open = 0 WHERE is_chat = 0;
+
+  ALTER TABLE push_jobs ADD COLUMN is_direct INTEGER NOT NULL DEFAULT 0;
+
+  DROP INDEX messages_wakes;
+  DROP INDEX messages_sign_ins;
+  ALTER TABLE messages ADD COLUMN new_news TEXT
+    CHECK (new_news IN ('tickets', 'starts', 'stalls', 'notes', 'loss', 'sub_project', 'role', 'clear', 'wake',
+      'sign_in', 'sign_in_done', 'token_saver', 'questions'));
+  UPDATE messages SET new_news = news;
+  ALTER TABLE messages DROP COLUMN news;
+  ALTER TABLE messages RENAME COLUMN new_news TO news;
+  CREATE INDEX messages_wakes ON messages(thread_id, attempt_at) WHERE news = 'wake';
+  CREATE INDEX messages_sign_ins ON messages(thread_id, attempt_at) WHERE news = 'sign_in_done';
+  `,
 ]
 
 export async function openDatabase(home: string, migrations: string[] = MIGRATIONS): Promise<Db> {

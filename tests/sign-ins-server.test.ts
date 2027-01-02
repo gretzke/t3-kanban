@@ -34,8 +34,8 @@ test('two projects report Codex and codex at the same time and get one dialog', 
   ])
   const [a, b] = results.map((text) => JSON.parse(text) as SignInReport)
   const chat = a!.isNew ? CHAT : 'garden'
-  assert.deepEqual([a!.name, a!.role, a!.asker.id], ['codex', 'wait', chat])
-  assert.deepEqual([b!.name, b!.role, b!.asker.id], ['codex', 'wait', chat])
+  assert.deepEqual([a!.name, a!.role, a!.asker?.id], ['codex', 'wait', chat])
+  assert.deepEqual([b!.name, b!.role, b!.asker?.id], ['codex', 'wait', chat])
   assert.equal(a!.isNew, !b!.isNew)
   assert.equal(a!.askedAt, b!.askedAt)
   await sent(board, chat)

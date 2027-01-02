@@ -464,7 +464,7 @@ function Answer({ item: q, flow }: { item: QuestionView; flow: AnswerFlow }) {
   useLayoutEffect(() => {
     if (!reply.arrived()) return
     // On a phone the keyboard would cover the question.
-    const target = touchOnly() ? heading.current : field.current
+    const target = touchOnly() ? heading.current : field.current ?? heading.current
     moveFocus(target, body.current!.closest('dialog, .decision-pane, .question-page'))
     for (const part of [prompt.current, form.current]) {
       if (part) enter(part, { opacity: 0, transform: 'translateX(24px)' })
@@ -536,7 +536,7 @@ function Answer({ item: q, flow }: { item: QuestionView; flow: AnswerFlow }) {
                   </button>
                 ))}
               </div>
-              {open ? (
+              {open && (q.thread || q.standing) && (
                 <textarea
                   ref={field}
                   id={id + '-answer'}
@@ -559,11 +559,12 @@ function Answer({ item: q, flow }: { item: QuestionView; flow: AnswerFlow }) {
                   }}
                   readOnly={busy}
                 />
-              ) : (
+              )}
+              {!open && (
                 <>
                   {q.answer && (
                     <>
-                      <h2>Your answer</h2>
+                      <h2>{q.answer.isPassedOn ? 'Your answer in T3 Code' : 'Your answer'}</h2>
                       <Markdown text={q.answer.text} />
                     </>
                   )}

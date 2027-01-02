@@ -14,8 +14,8 @@ import { HOUR, MINUTE } from './schedule-app.ts'
 
 const STEPS = `1. Test that the sign-in still fails. If it works, go to step 5.
 2. Do everything except the sign-in of the user. For example, start \`codex login\` in the background, so that the page is open.
-3. Open one dialog that says what the user must do. Never ask for a password, a code or a token.
-4. After the answer, test the sign-in again. If it still fails, say so in a new dialog.
+3. Open one dialog that says what the user must do. Start its question with "Sign in to codex", because the board looks for this text. Never ask for a password, a code or a token.
+4. After the answer, test the sign-in again. If it still fails, say so in a new dialog with the same start.
 5. Run \`kanban sign-in done codex\`. The board then tells the agents that wait.`
 const WAIT = 'Open no dialog and write no question on the board. This thread gets one message when the sign-in is done, so do not wait for it and do not poll. Continue with work that does not need it. If the sign-in still fails in a later turn without that message, run this command again. If it works before, run `kanban sign-in done codex`.'
 
@@ -31,33 +31,34 @@ async function open(t: TestContext, chats: Part[] = [null]) {
   const done = (id: string | null = null, name = 'codex') => reportDone(app, { type: 'agent', threadId: id }, name).told
   const list = (thread: string | null = null) => listSignIns(app, thread)
   // Count every send, including ones to unexpected threads and ones that failed.
-  const sent = async (...targets: string[]) => {
+  const sentWithQuestions = async (count: number, ...targets: string[]) => {
     await board.deliver()
     assert.deepEqual(t3.calls('send').map((args) => args[2]).sort(), targets.sort())
     assert.equal(world.starts, 0)
-    assert.deepEqual(world.notifications(), [])
+    assert.equal(world.notifications().length, count)
   }
-  return { app, board, t3, world, ended, done, list, sent }
+  const sent = (...targets: string[]) => sentWithQuestions(0, ...targets)
+  return { app, board, t3, world, ended, done, list, sent, sentWithQuestions }
 }
 
-test('the chat asks itself once, and can ask again without a message', async (t) => {
+test('the chat that asks twice gets one message when another caller reports done', async (t) => {
   const { ended, sent, list, done } = await open(t)
   const first = ended('main')
-  assert.deepEqual([first.role, first.isNew, first.asker.id], ['ask', true, 'main'])
+  assert.deepEqual([first.role, first.isNew, first.asker?.id], ['ask', true, 'main'])
   assert.equal(first.instructions, `No other thread asks the user for this sign-in. Ask now:\n${STEPS}`)
   const since = localTime(new Date())
   const again = ended('main')
   assert.deepEqual([again.role, again.isNew, again.askedAt], ['ask', false, first.askedAt])
   assert.equal(again.instructions, `This thread asks the user already, since ${since}. If no dialog is open, ask again:\n${STEPS}`)
   assert.equal(list()[0]!.waiting, 0)
-  assert.equal(done(), 0)
-  await sent()
+  assert.equal(done(), 1)
+  await sent('main')
 })
 
 test('the request, the two wait outputs, list and the message after done', async (t) => {
   const { ended, sent, list, done, t3, app, world } = await open(t)
   const first = ended('first', 'codex', DEMO, 'Check the account')
-  assert.deepEqual([first.role, first.isNew, first.asker.id], ['wait', true, 'main'])
+  assert.deepEqual([first.role, first.isNew, first.asker?.id], ['wait', true, 'main'])
   assert.equal(first.instructions, `The orchestrator chat asks the user.\n${WAIT}`)
   const since = localTime(new Date())
   world.advance(2 * MINUTE)
@@ -96,25 +97,25 @@ Reference: ${ref('sign_in_done')}`])
 })
 
 test('agents and dispatchers ask the nearest chat, with a fallback to the main chat', async (t) => {
-  const { board, ended, sent, t3, list } = await open(t, [null, 'Web'])
+  const { board, ended, sent, sentWithQuestions, t3, list } = await open(t, [null, 'Web'])
   board.addDispatcher(null)
   board.addDispatcher('Web')
   t3.addAgentThread({ id: 'below', parent: 'web-d', projectId: DEMO })
-  assert.equal(ended('first').asker.id, 'main')
-  assert.equal(ended('main-d', 'github').asker.id, 'main')
-  assert.equal(ended('below', 'claude').asker.id, 'web')
-  assert.equal(ended('web-d', 'work', GARDEN).asker.id, 'web')
+  assert.equal(ended('first').asker?.id, 'main')
+  assert.equal(ended('main-d', 'github').asker?.id, 'main')
+  assert.equal(ended('below', 'claude').asker?.id, 'web')
+  assert.equal(ended('web-d', 'work', GARDEN).asker?.id, 'web')
   await sent('main', 'main', 'web', 'web')
   assert.doesNotMatch(t3.messages('web')[0]!, /Note of this agent/)
   board.register('Web', null)
-  assert.equal(ended('web-d', 'fallback').asker.id, 'main')
-  assert.deepEqual(list().map((entry) => entry.name), ['codex', 'github', 'fallback'])
-  await sent('main', 'main', 'web', 'web', 'main')
+  assert.equal(ended('web-d', 'fallback').asker?.id, 'main')
+  assert.deepEqual(list().map((entry) => entry.name), ['codex', 'github', 'claude', 'work', 'fallback'])
+  await sentWithQuestions(2, 'main', 'main', 'web', 'web', 'main')
 })
 
 for (const state of ['missing', 'settled', 'archived', 'hidden', 'ordered']) {
-  test(`the caller asks if the chat is ${state}, and another caller waits`, async (t) => {
-    const { board, app, ended, sent, list } = await open(t, state === 'missing' ? [] : [null])
+  test(`the board asks if the chat is ${state}, and another caller waits`, async (t) => {
+    const { board, app, ended, sentWithQuestions, list } = await open(t, state === 'missing' ? [] : [null])
     if (state === 'settled') board.settle('main')
     if (state === 'archived') board.end('main')
     if (state === 'hidden') app.db.run('UPDATE projects SET hidden = 1 WHERE id = ?', DEMO)
@@ -122,36 +123,38 @@ for (const state of ['missing', 'settled', 'archived', 'hidden', 'ordered']) {
       app.db.run(`INSERT INTO chat_starts (project_id, ref, state, origin, attempt_at) VALUES (?, 'order', 'starting', 'user', '')`, DEMO)
     }
     const first = ended('first')
-    assert.deepEqual([first.asker.id, first.role, first.isNew], ['first', 'ask', true])
+    assert.deepEqual([first.asker, first.role, first.isNew], [null, 'wait', true])
+    assert.equal(first.instructions, `No orchestrator chat works, so the board asks the user.\n${WAIT}`)
     const next = ended('second')
-    assert.deepEqual([next.asker.id, next.role, next.isNew], ['first', 'wait', false])
+    assert.deepEqual([next.asker, next.role, next.isNew], [null, 'wait', false])
     board.end('first')
     const after = ended('second')
-    assert.deepEqual([after.asker.id, after.role, after.isNew], ['second', 'ask', true])
-    assert.equal(list()[0]!.waiting, 1)
-    await sent()
+    assert.deepEqual([after.asker, after.role, after.isNew], [null, 'wait', false])
+    assert.equal(list()[0]!.waiting, 2)
+    assert.match(signInList(list()), /  the board  2 threads wait  Demo/)
+    await sentWithQuestions(1)
   })
 }
 
-test('a working chat takes over from an agent and the agent gets the end', async (t) => {
-  const { world, ended, done, sent, list } = await open(t, [])
-  assert.equal(ended('first').role, 'ask')
+test('a working chat joins a sign-in that the board asks about', async (t) => {
+  const { world, ended, done, sent, sentWithQuestions, list } = await open(t, [])
+  assert.equal(ended('first').role, 'wait')
   world.registerChat('garden', GARDEN)
   const next = ended('other', 'codex', GARDEN)
-  assert.deepEqual([next.asker.id, next.role, next.isNew], ['garden', 'wait', true])
+  assert.deepEqual([next.asker, next.role, next.isNew], [null, 'wait', false])
   assert.equal(list()[0]!.waiting, 2)
-  await sent('garden')
+  await sentWithQuestions(1)
   assert.equal(done('garden'), 2)
-  await sent('garden', 'first', 'other')
+  await sent('first', 'other')
 })
 
 for (const days of [1, 20]) {
-  test(`a former asker reported ${days} ${days === 1 ? 'day' : 'days'} before another project took over`, async (t) => {
+  test(`a waiter reported ${days} ${days === 1 ? 'day' : 'days'} before another project took over`, async (t) => {
     const { world, ended, done, sent } = await open(t, [])
-    assert.equal(ended('first').role, 'ask')
+    assert.equal(ended('first').role, 'wait')
     world.advance(days * 24 * HOUR)
     world.registerChat('garden', GARDEN)
-    assert.equal(ended('other', 'codex', GARDEN).asker.id, 'garden')
+    assert.equal(ended('other', 'codex', GARDEN).asker?.id, 'garden')
     await sent('garden')
     const told = done('garden')
     await sent('garden', 'other', ...(days === 1 ? ['first'] : []))
@@ -171,9 +174,9 @@ test('done reaches a sub-project chat reopened just before the main chat calls d
   assert.equal(told, 1)
 })
 
-test('a former asker that reports again when a chat takes over gets the end', async (t) => {
+test('a waiter that reports again after expiry gets the end', async (t) => {
   const { world, ended, sent, done } = await open(t, [])
-  assert.equal(ended('first').role, 'ask')
+  assert.equal(ended('first').role, 'wait')
   world.advance(20 * 24 * HOUR)
   world.registerChat('main')
   assert.equal(ended('first').role, 'wait')
@@ -214,10 +217,10 @@ test('the successor of a dispatcher waits too and gets only one message', async 
   ended('old')
   board.addDispatcher(null)
   ended('main-d')
-  assert.equal(done(), 2)
-  await sent('main-d')
+  assert.equal(done(), 3)
+  await sent('main-d', 'web')
   assert.match(t3.messages('main-d')[0]!, /^The sign-in "codex" is done\. An earlier dispatcher waited for it\./)
-  assert.deepEqual(board.messages.map((row) => row.state), ['sent'])
+  assert.deepEqual(board.messages.map((row) => row.state), ['sent', 'sent'])
 })
 
 test('a former dispatcher whose successor calls done does not wake the caller', async (t) => {
@@ -226,8 +229,8 @@ test('a former dispatcher whose successor calls done does not wake the caller', 
   ended('web')
   ended('old')
   board.addDispatcher(null)
-  assert.equal(done('main-d'), 0)
-  await sent()
+  assert.equal(done('main-d'), 1)
+  await sent('web')
 })
 
 test('a waiting chat gets its own message, also with a dispatcher', async (t) => {
@@ -236,8 +239,8 @@ test('a waiting chat gets its own message, also with a dispatcher', async (t) =>
   ended('web')
   ended('main')
   ended('main-d')
-  assert.equal(done(), 2)
-  await sent('main', 'main-d')
+  assert.equal(done(), 3)
+  await sent('main', 'main-d', 'web')
 })
 
 for (const when of ['before', 'after']) {
@@ -248,11 +251,11 @@ for (const when of ['before', 'after']) {
     ended('main')
     ended('main-d')
     board.wait('main-d')
-    assert.equal(done(), 2)
-    if (when === 'after') await sent('main')
+    assert.equal(done(), 3)
+    if (when === 'after') await sent('main', 'web')
     removeDispatcher(app, agentIn('main'), projectById(app, DEMO))
-    await sent('main')
-    assert.deepEqual(board.messages.map((row) => row.state), ['sent'])
+    await sent('main', 'web')
+    assert.deepEqual(board.messages.map((row) => row.state), ['sent', 'sent'])
   })
 }
 
@@ -262,10 +265,10 @@ test('a dispatcher waits until its chat is open again', async (t) => {
   ended('web')
   ended('main-d')
   board.settle('main')
-  assert.equal(done(), 1)
-  await sent()
+  assert.equal(done(), 2)
+  await sent('web')
   board.settle('main', false)
-  await sent('main-d')
+  await sent('web', 'main-d')
 })
 
 test('the end for an archived waiter is cancelled before a send', async (t) => {
@@ -273,9 +276,9 @@ test('the end for an archived waiter is cancelled before a send', async (t) => {
   ended('main')
   ended('first')
   board.end('first')
-  assert.equal(done(), 1)
-  await sent()
-  assert.deepEqual(board.messages, [])
+  assert.equal(done(), 2)
+  await sent('main')
+  assert.deepEqual(board.messages.map((row) => row.state), ['sent'])
 })
 
 test('a waiter and a pending message each expire after seven days', async (t) => {
@@ -306,7 +309,7 @@ test('at eight hours the same chat asks again for another project and keeps both
   world.advance(1)
   assert.deepEqual(list(), [])
   const renewal = ended('other', 'codex', GARDEN)
-  assert.deepEqual([renewal.isNew, renewal.asker.id, renewal.askedAt], [true, 'main', world.now()])
+  assert.deepEqual([renewal.isNew, renewal.asker?.id, renewal.askedAt], [true, 'main', world.now()])
   await sent('main', 'main')
   assert.match(t3.messages('main')[1]!, /Noticed in Garden planner by this thread: other/)
   assert.equal(done(), 2)
@@ -319,29 +322,28 @@ test('done after eight hours still tells the waiter', async (t) => {
   ended('first')
   world.advance(8 * HOUR)
   assert.deepEqual(list(), [])
-  assert.equal(done(), 1)
-  await sent('first')
+  assert.equal(done(), 2)
+  await sent('first', 'main')
 })
 
-test('the replacement chat asks on the next report and a former chat gets its news through its successor', async (t) => {
-  const { board, ended, sent, done, t3 } = await open(t, [null, 'Web'])
+test('the board asks after replacement and a former chat gets its news through its successor', async (t) => {
+  const { board, ended, sentWithQuestions, done, t3 } = await open(t, [null, 'Web'])
   board.wait('main')
   ended('first')
   ended('web', 'github')
   ended('main', 'github')
   board.register(null, 'replacement')
   const renewed = ended('second')
-  assert.deepEqual([renewed.isNew, renewed.asker.id], [true, 'replacement'])
+  assert.deepEqual([renewed.isNew, renewed.asker], [false, null])
   assert.equal(done('web', 'github'), 1)
-  await sent('replacement', 'replacement')
+  await sentWithQuestions(1, 'replacement')
   const messages = t3.messages('replacement')
-  assert.match(messages[0]!, /^The sign-in "codex" ended/)
-  assert.match(messages[1]!, /^The sign-in "github" is done\. An earlier orchestrator chat waited for it\./)
+  assert.match(messages[0]!, /^The sign-in "github" is done\. An earlier orchestrator chat waited for it\./)
 })
 
 for (const change of ['replaced', 'chosen again', 'settled', 'reopened', 'archived']) {
   test(`the pending request ends when its chat is ${change} and cannot come back`, async (t) => {
-    const { app, board, ended, list, sent, world } = await open(t)
+    const { app, board, ended, list, sent, sentWithQuestions, world } = await open(t)
     world.registerChat('garden', GARDEN)
     board.wait('main')
     ended('first')
@@ -356,12 +358,11 @@ for (const change of ['replaced', 'chosen again', 'settled', 'reopened', 'archiv
       if (change === 'reopened') board.settle('main', false)
     }
     board.wait('main', false)
-    assert.deepEqual(list(), [])
-    await sent()
+    assert.deepEqual(list().map((entry) => entry.asker), [null])
+    await sentWithQuestions(1)
     const next = ended('other', 'codex', GARDEN)
-    const chat = change === 'chosen again' || change === 'reopened' ? 'main' : 'garden'
-    assert.deepEqual([next.asker.id, next.isNew, list()[0]!.waiting], [chat, true, 2])
-    await sent(chat)
+    assert.deepEqual([next.asker, next.isNew, list()[0]!.waiting], [null, false, 2])
+    await sentWithQuestions(1)
   })
 }
 
@@ -380,49 +381,49 @@ for (const action of ['done', 'ask', 'send']) {
 }
 
 test('an offline request waits for the connection', async (t) => {
-  const { world, ended, board, sent } = await open(t)
+  const { world, ended, board, sent, sentWithQuestions } = await open(t)
   world.isOnline = false
   ended('first')
   await sent()
   assert.equal(world.onlineChecks, 1)
   world.isOnline = true
   board.pass()
-  await sent('main')
+  await sentWithQuestions(1, 'main')
 })
 
 test('deleting a sub-project cancels its request, and the main part gets news for a former dispatcher', async (t) => {
-  const { board, ended, sent, done, list } = await open(t, [null, 'Web'])
+  const { board, ended, sent, sentWithQuestions, done, list } = await open(t, [null, 'Web'])
   board.addDispatcher('Web')
   board.wait('web')
   ended('web-d')
   await sent()
   board.delete('Web')
-  assert.deepEqual(list(), [])
+  assert.deepEqual(list().map((entry) => entry.asker), [null])
   board.wait('web', false)
-  await sent()
+  await sentWithQuestions(1)
   assert.equal(done(), 1)
   await sent('main')
-  assert.equal(ended('web-d', 'github').asker.id, 'main')
+  assert.equal(ended('web-d', 'github').asker?.id, 'main')
   await sent('main', 'main')
 })
 
 test('without the T3 database the two kinds of asker stay and the main chat is the fallback', async (t) => {
-  const { ended, t3, sent, list } = await open(t, [null, 'Web'])
+  const { ended, t3, sentWithQuestions, list } = await open(t, [null, 'Web'])
   ended('web')
   ended('other', 'github', GARDEN)
   const file = t3.t3Database
   renameSync(file, `${file}.away`)
   try {
-    assert.equal(ended('first', 'claude').asker.id, 'main')
-    assert.deepEqual(list().map((entry) => entry.asker.id), ['web', 'other', 'main'])
+    assert.equal(ended('first', 'claude').asker?.id, 'main')
+    assert.deepEqual(list().map((entry) => entry.asker?.id), ['web', undefined, 'main'])
   } finally {
     renameSync(`${file}.away`, file)
   }
-  await sent('main')
+  await sentWithQuestions(1, 'main')
 })
 
 test('ten open names leave room for another report of the same name, but no other name', async (t) => {
-  const { ended, list, sent, world } = await open(t)
+  const { ended, list, sentWithQuestions, world } = await open(t)
   ended('main', 'old')
   world.advance(8 * HOUR)
   for (let i = 0; i < 10; i++) ended('main', `demo-${i}`)
@@ -430,7 +431,7 @@ test('ten open names leave room for another report of the same name, but no othe
   assert.throws(() => ended('first', 'old'), { code: 'conflict' })
   assert.equal(ended('first', 'demo-1').isNew, false)
   assert.equal(list().length, 10)
-  await sent()
+  await sentWithQuestions(1)
 })
 
 test('version 16 keeps all messages, the wake index and the foreign keys', async (t) => {

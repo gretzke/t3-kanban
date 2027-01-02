@@ -191,7 +191,7 @@ export function signInDoneText({ name, told }: SignInDone): string {
 export function signInList(entries: SignIn[]): string {
   const time = Date.now()
   const lines = entries.map(({ name, askedAt, asker, isThisThread, waiting, project, note }) => {
-    const chat = threadName(asker) + (isThisThread ? '  (this chat)' : '')
+    const chat = asker ? threadName(asker) + (isThisThread ? '  (this chat)' : '') : 'the board'
     const count = `${waiting} ${waiting === 1 ? 'thread waits' : 'threads wait'}`
     return `${name}  asked ${duration(time - Date.parse(askedAt))} ago  ${chat}  ${count}  ${project}${note ? `\n  ${note}` : ''}`
   })
@@ -232,7 +232,7 @@ export function questionText(question: Question): string {
     ),
     ...question.media.map(mediaLine),
     answer &&
-      `Answer of the user${answer.option === null ? ' (own words)' : ''}: ${answer.text}${deliveryNote(question.delivery)}`,
+      `Answer of the user${answer.isPassedOn ? ', passed on by the orchestrator chat' : ''}${answer.option === null ? ' (own words)' : ''}: ${answer.text}${deliveryNote(question.delivery)}`,
     question.withdrawReason && `Withdrawn: ${question.withdrawReason}`,
   ]
     .filter(Boolean)

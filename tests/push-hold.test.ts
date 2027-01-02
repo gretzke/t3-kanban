@@ -4,6 +4,7 @@ import { setImmediate } from 'node:timers/promises'
 import { HUMAN } from '../src/server/app.ts'
 import { openDatabase } from '../src/server/db.ts'
 import { notifyStandingFailed, notifyStandingLimit, readNotifications } from '../src/server/notifications.ts'
+import { refreshChats } from '../src/server/outbox.ts'
 import { projectById } from '../src/server/projects.ts'
 import { createPush } from '../src/server/push.ts'
 import { answerQuestion, askQuestion, askStandingQuestion, withdrawQuestion } from '../src/server/questions.ts'
@@ -90,6 +91,32 @@ for (const reason of ['answered', 'withdrawn', 'read', 'left Review']) {
     assert.deepEqual(box.jobs, ['skipped'])
   })
 }
+
+test('the board asks at once at the computer and the normal question waits', async (t) => {
+  const box = await open(t)
+  const { app } = box
+  box.ask()
+  askQuestion(app, AGENT, projectById(app, DEMO), { ...QUESTION, blocking: true })
+  await box.pump()
+  assert.deepEqual(box.jobs, ['pending', 'sent'])
+  assert.deepEqual(box.sent, ['/phone'])
+  await box.tick(5 * MINUTE)
+  assert.deepEqual(box.jobs, ['sent', 'sent'])
+  assert.deepEqual(box.sent, ['/phone', '/phone'])
+})
+
+test('the direct push of a question older than a day is still new', async (t) => {
+  const box = await open(t)
+  const { app, world } = box
+  world.registerChat('main')
+  askQuestion(app, { type: 'agent', threadId: 'main' }, projectById(app, DEMO), { ...QUESTION, blocking: true })
+  assert.deepEqual(box.jobs, [])
+  world.advance(25 * HOUR)
+  refreshChats(app)
+  await box.pump()
+  assert.deepEqual(box.jobs, ['sent'])
+  assert.deepEqual(box.sent, ['/phone'])
+})
 
 test('an open question waits five minutes at the computer', async (t) => {
   const box = await open(t)

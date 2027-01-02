@@ -93,6 +93,8 @@ test('the update of a database of version 13 keeps all rows, and what waits goes
   assert.deepEqual(tablesOf(updated), [...tables, 'sub_projects', 'sign_ins', 'sign_in_waiters'].sort())
   assert.deepEqual(rowsOf(updated, 'sub_projects'), [])
   const added: Record<string, Row> = {
+    questions: { dialog_thread_id: null, dialog_message_id: null, is_told: 1, is_passed_on: 0 },
+    push_jobs: { is_direct: 0 },
     tickets: { sub_project_id: null },
     messages: { sub_project_id: null, receiver_sub_project_id: null, waiter_id: null, has_sign_in_rule: 0 },
     message_items: { is_moved: 0, is_obsolete: 0 },

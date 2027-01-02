@@ -73,6 +73,64 @@ export const CHAT_STATES = `SELECT t.thread_id AS id, CASE
     END AS state
   FROM json_each(?) AS ids CROSS JOIN orchestration_v2_projection_threads AS t ON t.thread_id = ids.value`
 
+export const DIALOG_QUERIES = {
+  dialogs: `SELECT i.status, i.updated_at, i.payload_json, r.status AS run_status,
+      CASE WHEN json_valid(i.payload_json) THEN json_extract(i.payload_json, '$.startedAt') END AS dialog_started_at
+    FROM orchestration_v2_projection_turn_items i INDEXED BY orchestration_v2_projection_turn_items_thread_type_idx
+    LEFT JOIN orchestration_v2_projection_runs r ON r.run_id = i.run_id
+    WHERE i.thread_id = ? AND i.type = 'user_input_request' AND dialog_started_at >= ?
+    ORDER BY dialog_started_at, i.ordinal`,
+}
+
+interface Dialog {
+  question: string
+  isOpen: boolean
+  endedAt: string | null
+  answer: string[] | null
+}
+
+function isRecord(value: unknown): value is Row {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/** A matching dialog counts for the wait even when its answer is missing or ambiguous. */
+function readDialog(row: Row, subject: string): Dialog | null {
+  const { status, updated_at, payload_json, dialog_started_at: started_at, run_status } = row
+  if (typeof status !== 'string' || typeof updated_at !== 'string' || typeof payload_json !== 'string' ||
+      typeof started_at !== 'string' || !Number.isFinite(Date.parse(started_at))) return null
+  const payload: unknown = JSON.parse(payload_json)
+  if (!isRecord(payload) || !Array.isArray(payload.questions)) return null
+  const questions = payload.questions.filter(isRecord)
+  const matches = questions.filter(({ question }) => {
+    if (typeof question !== 'string') return false
+    const text = question.trimStart()
+    return text.toLowerCase().startsWith(subject.toLowerCase()) && !/^[\p{L}\p{N}-]/u.test(text.slice(subject.length))
+  })
+  const first = matches[0]
+  if (!first || typeof first.question !== 'string') return null
+  // T3 Code can leave a request in waiting after its run ended.
+  const active = run_status === null || (typeof run_status === 'string' && ACTIVE_STATUSES.includes(run_status))
+  const isOpen = active && !['completed', 'interrupted', 'failed', 'cancelled'].includes(status)
+  const dialog: Dialog = { question: first.question, isOpen, endedAt: isOpen ? null : updated_at, answer: null }
+  if (status !== 'completed' || matches.length !== 1 || !isRecord(payload.questionAnswer)) return dialog
+  const { id } = first
+  const { answers } = payload.questionAnswer
+  if (typeof id !== 'string' || !id.trim() || questions.some((q) => q !== first && q.id === id) ||
+      !isRecord(answers) || !Object.hasOwn(answers, id)) return dialog
+  const value = answers[id]
+  const options = Array.isArray(first.options) ? first.options.filter(isRecord) : []
+  const answer: string[] = []
+  for (const item of Array.isArray(value) ? value : [value]) {
+    if (typeof item !== 'string' || !item.trim() || item.includes('\0')) return dialog
+    const choices = options.filter((option) => option.value === item)
+    const text = choices.length === 1 ? choices[0]!.label : item
+    if (typeof text !== 'string' || !text.trim() || text.includes('\0')) return dialog
+    answer.push(text.trim())
+  }
+  if (answer.length > 0) dialog.answer = answer
+  return dialog
+}
+
 export const THREAD_QUERIES = {
   /** The parents of a thread, nearest first. It ends at the chat, or at a step that is not from a subagent. */
   above: `WITH RECURSIVE above (id, level) AS (
@@ -253,6 +311,14 @@ export class T3Db {
   /** Null also if the thread is not in the database. */
   chatState(threadId: string): ChatState | null {
     return this.chatStates([threadId])?.get(threadId) ?? null
+  }
+
+  /** The dialogs with this subject, oldest first. */
+  dialogsAbout(threadId: string, subject: string, since: string): Dialog[] | null {
+    return this.#useThreads((database) => {
+      const rows = database.prepare(DIALOG_QUERIES.dialogs).all(threadId, since)
+      return rows.flatMap((row) => readDialog(row, subject) ?? [])
+    }, DIALOG_QUERIES)
   }
 
   /** The turn of the message with the reference. */
