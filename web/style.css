@@ -77,8 +77,9 @@ html {
   scroll-padding-block: var(--covered-top) var(--covered-bottom);
 }
 /* After each input Safari moves the caret out of the scroll padding. A pinned field does not move
-   with the page, so the page would scroll with each character. Add each new pinned box with a field here. */
-html:has(:is(dialog, .composer, .archive-filters, .decision-pane):focus-within) {
+   with the page, so the page would scroll with each character. These boxes are pinned at every
+   width. The composer is pinned to the screen only on phones. */
+html:has(:is(dialog, .archive-filters, .decision-pane):focus-within) {
   scroll-padding-block: 0;
 }
 button,
@@ -661,6 +662,9 @@ dialog:focus {
     @media (max-width: 500px) {
       --covered-top: calc(236px + var(--bar-top));
     }
+  }
+  html:has(.composer:focus-within) {
+    scroll-padding-block: 0;
   }
   html:has(.composer:focus-within) .comment {
     scroll-margin-bottom: var(--covered-bottom);

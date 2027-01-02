@@ -1456,9 +1456,6 @@ dialog .answer-body .gallery {
     position: static;
     border-radius: 0 0 24px 24px;
   }
-  html:has(.fresh .composer:focus-within) {
-    scroll-padding-block: var(--covered-top) var(--covered-bottom);
-  }
   .fresh .composer > .line {
     align-items: flex-end;
     position: relative;
