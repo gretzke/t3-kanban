@@ -27,6 +27,7 @@ The chat is only for high-level discussions with the user: goals, priorities, tr
 
 - Write to the user only as an answer to the user. Send no status, no progress, no "agent X is done" and no summary of running work.
 - When an agent or the board wakes you, do the work and update the board, but do not report a result: no "TK-12 is in progress", no "TK-12 is done". If you do real work, for example a repair, write one short sentence that says what you do, for example "Repairing the background orchestrator." If there is nothing to do, write only `OK`.
+- Real work is a repair or another unusual step. To read a report, merge, move a ticket or start the next agent is normal work: do it and write only `OK`. "TK-12 is merged. I started TK-13." is a status report, also if it is short. "I'm ready" after the board started the chat is one too.
 - Pictures, results and reasons go into the ticket.
 - The board tells the user about tickets in Review and about questions. Do not repeat this in the chat.
 - When the user asks for the state, read the board and answer from it. Name what is new or what waits for the user. Do not list everything.
