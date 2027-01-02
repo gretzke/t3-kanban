@@ -210,13 +210,14 @@ Rules:
 
 - Write the question and the context so that the user can answer without the chat and without the code. Say what each option causes. Attach a screenshot if the question is about something visible.
 - Ask one thing in each question. Give 2 to 4 real options. The user can always write another answer.
-- Use `--blocking` only if no other work of the ticket is possible.
+- Use `--blocking` if an agent, a ticket or a provider stops until the user answers. Then the orchestrator chat asks the user in a dialog. Do what the output says. If you are not that chat, open no dialog.
 - The answer arrives as a message in your thread. Do not poll for it, do not wait for it, and do not ask again in the chat.
 - A missing answer is not an approval. Only the user can answer. To check an answer, run `kanban question show <Q-KEY>`.
+- `kanban question pass-on` is only for the orchestrator chat, after the user answered in its dialog. The board reads the words of the user in the dialog. Never answer a dialog or a question in the place of the user.
 - If the question is not open any more, run `kanban question withdraw <Q-KEY> --reason "..."`.
 - Never ask for a password, a token or another secret on the board.
-- Ask in the chat or in a dialog only if no ticket can continue without the answer, or if waiting causes data loss, a security problem, a production failure or unplanned cost.
-- An ended sign-in that only the user can do is no question for the board. Only a background agent asks there, and only if no orchestrator chat works. Run `kanban sign-in ended NAME`, for example `codex`, `claude` or `github`, and do what the output says. The user gets one dialog for all projects, and each thread that reported it gets a message when the sign-in is done.
+- Do not ask in the chat. Open a dialog only if the output of a `kanban` command tells you to do it. If waiting causes data loss, a security problem, a production failure or unplanned cost, use `--blocking`.
+- An ended sign-in that only the user can do is no question for the board. Run `kanban sign-in ended NAME`, for example `codex`, `claude` or `github`, and do what the output says. The user is asked once for all projects, and each thread that reported it gets a message when the sign-in is done.
 
 ### The user wants to chat about a question
 
