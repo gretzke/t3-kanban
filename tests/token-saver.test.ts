@@ -348,7 +348,7 @@ test('a removed chat, a deleted part and a hidden project get no switch', async 
 
 test('the migration keeps messages and both partial indexes', async (t) => {
   const home = temporaryFolder(t)
-  const old = await openDatabase(home, MIGRATIONS.slice(0, -1))
+  const old = await openDatabase(home, MIGRATIONS.slice(0, 16))
   old.run("INSERT INTO projects (id, title, root, prefix, updated_at) VALUES (?, 'Demo', '/tmp/demo', 'DEMO', '')", DEMO)
   const rows = (db: Db) => db.all('SELECT * FROM messages ORDER BY id')
   const indexes = (db: Db) => db.all("SELECT sql FROM sqlite_master WHERE name IN ('messages_wakes', 'messages_sign_ins') ORDER BY name")

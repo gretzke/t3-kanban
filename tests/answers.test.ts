@@ -43,8 +43,8 @@ test('an answer with an option and one with own words reach the thread once, in 
   assert.equal(board.t3.messages(ASKER).length, 2)
   assert.match(first!, /^The user answered question Q-1 [^]*\nQuestion: Which color\?\nAnswer: Red\n/)
   assert.match(own!, /\nAnswer \(the user's own words\): As large\nas possible\n/)
-  assert.deepEqual((await board.question(question.key)).answer, { option: 0, text: 'Red' })
-  assert.deepEqual((await board.question(second.key)).answer, { option: null, text: 'As large\nas possible' })
+  assert.deepEqual((await board.question(question.key)).answer, { isPassedOn: false, option: 0, text: 'Red' })
+  assert.deepEqual((await board.question(second.key)).answer, { isPassedOn: false, option: null, text: 'As large\nas possible' })
   assert.deepEqual((await board.state()).counts, { openQuestions: 0, unreadNotifications: 0 })
 })
 

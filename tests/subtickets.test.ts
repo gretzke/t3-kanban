@@ -110,6 +110,8 @@ test('the migration keeps all rows, makes a backup and leaves a clean database',
   for (const table of ['questions', 'notifications']) {
     before[table] = before[table]!.map((row) => ({ ...(row as object), standing_id: null }))
   }
+  before.questions = before.questions!.map((row) => ({ ...(row as object), dialog_thread_id: null, dialog_message_id: null, is_told: 1, is_passed_on: 0 }))
+  before.push_jobs = before.push_jobs!.map((row) => ({ ...(row as object), is_direct: 0 }))
   // The ticket is not in Review.
   const [notification] = after.notifications as { deleted_at: string }[]
   assert.notEqual(notification!.deleted_at, null)

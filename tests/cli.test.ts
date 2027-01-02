@@ -301,7 +301,7 @@ test('questions: ask, list, show, withdraw, and no way to answer', async (t) => 
     'question', 'ask', 'Which color?', '--option', 'Red', '--option', 'Blue',
     '--recommend', '2', '--context', '-', '--ticket', 'DEMO-1', '--blocking',
   ], 'For the logo')
-  assert.equal(asked, 'Q-1  open  Which color?\nThe answer arrives in this thread. Do not wait for it.')
+  assert.equal(asked, 'Q-1  open  Which color?\nNo orchestrator chat works, so the board asks the user. Open no dialog.\nThe answer arrives in this thread. Do not wait for it.')
   const question = await json<Question>(['question', 'show', 'Q-1'])
   assert.equal(question.recommended, 1)
   assert.equal(question.context, 'For the logo')
@@ -311,7 +311,7 @@ test('questions: ask, list, show, withdraw, and no way to answer', async (t) => 
 
   assert.equal((await run(['question', 'answer', 'Q-1', '1'])).code, 2)
   const help = await text(['question', '--help'])
-  assert.match(help, /Only the user can answer, on the board\./)
+  assert.match(help, /Only the user can answer, on the board or in a dialog of the orchestrator chat\./)
   assert.doesNotMatch(help, /kanban question answer/)
   assert.doesNotMatch(await text(['--help']), /kanban (question )?(answer|start|retry|resolve)/)
 

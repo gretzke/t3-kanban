@@ -79,8 +79,8 @@ test('the prompt with news and answers', () => {
         { at: '2030-01-04T11:00:00.000Z', output: 'v2' },
       ],
       answers: [
-        { key: 'Q-12', question: 'Merge it?', context: 'It is large.', options: ['Yes', 'No'], answer: { option: 1, text: 'No' } },
-        { key: 'Q-13', question: 'When?', context: '', options: ['Now', 'Later'], answer: { option: null, text: 'One\n# Two' } },
+        { key: 'Q-12', question: 'Merge it?', context: 'It is large.', options: ['Yes', 'No'], answer: { isPassedOn: false, option: 1, text: 'No' } },
+        { key: 'Q-13', question: 'When?', context: '', options: ['Now', 'Later'], answer: { isPassedOn: false, option: null, text: 'One\n# Two' } },
       ],
       lastEnd: null,
     },
@@ -164,7 +164,7 @@ test('hostile data stays between the markers', () => {
 
 test('an answer in own words cannot look like a heading', () => {
   const text = `a\r\n# b\r# c\u2028# d\u2029# e\f# f${'x'.repeat(11_000)}`
-  const answer = { key: 'Q-1', question: 'What?', context: '', options: ['A', 'B'], answer: { option: null, text } }
+  const answer = { key: 'Q-1', question: 'What?', context: '', options: ['A', 'B'], answer: { isPassedOn: false, option: null, text } }
   const prompt = workerPrompt({ instructions: 'Do it.', checks: [], answers: [answer], lastEnd: null })
   const headings = prompt.match(/^# .*$/gm)
   assert.deepEqual(headings, ['# Instructions', '# Decisions of the user', '# Rules', '# Data'])
