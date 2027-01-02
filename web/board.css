@@ -37,18 +37,20 @@
 }
 .reset {
   padding: 0 12px;
-  max-width: 100%;
+  min-width: 0;
 }
 .board-indicators {
   display: flex;
+  flex: none;
   gap: 8px;
-  min-width: 0;
+  max-width: 100%;
 }
 .board-indicators:empty {
   display: none;
 }
 .token-saver {
   flex: none;
+  white-space: nowrap;
   padding: 0 12px;
   font-size: 14px;
   color: color-mix(in srgb, var(--green) 70%, var(--text));
