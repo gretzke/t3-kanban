@@ -301,18 +301,21 @@ export class FakeT3 {
 
   addDialog(
     thread: string,
-    dialog: { questions: unknown; status: string; startedAt?: string; endedAt?: string; answers?: unknown },
+    dialog: { questions: unknown; status: string; startedAt?: string; endedAt?: string; answers?: unknown; run?: FakeTurn },
   ): void {
     const { questions, status, startedAt = new Date().toISOString(), endedAt, answers } = dialog
     this.#withT3((t3) => {
+      const run = dialog.run ? addRun(t3, thread, {}) : null
+      if (run && dialog.run) writeTurn(t3, thread, run, dialog.run)
       const payload = JSON.stringify({ questions, startedAt, questionAnswer: { answers } })
       t3.prepare(
         `INSERT INTO orchestration_v2_projection_turn_items
-         SELECT ?, ?, NULL, COALESCE(MAX(ordinal), 0) + 1, 'user_input_request', ?, ?, ?
+         SELECT ?, ?, ?, COALESCE(MAX(ordinal), 0) + 1, 'user_input_request', ?, ?, ?
          FROM orchestration_v2_projection_turn_items WHERE thread_id = ?`,
-      ).run(crypto.randomUUID(), thread, status, endedAt ?? startedAt, payload, thread)
+      ).run(crypto.randomUUID(), thread, run, status, endedAt ?? startedAt, payload, thread)
     })
-    this.setPending(thread, !['completed', 'interrupted', 'failed', 'cancelled'].includes(status))
+    const ended = ['completed', 'interrupted', 'failed', 'cancelled']
+    this.setPending(thread, !ended.includes(status) && !(dialog.run && ended.includes(dialog.run.status)))
   }
 
   /** Opens or closes a request of T3 Code that waits for the user. */

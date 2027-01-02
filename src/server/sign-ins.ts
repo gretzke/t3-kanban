@@ -13,7 +13,6 @@ import {
   canAsk,
   deleteSignIn,
   openSignIns,
-  removeWaiter,
   saveSignIn,
   signInByName,
   waitersOf,
@@ -36,7 +35,7 @@ export function reportEnded(app: App, actor: Actor, project: ProjectRow, name: s
     }
     if (old?.is_open) {
       if (old.dialog_thread_id === thread) cancelSignInRequest(app, old.message_id)
-      else addWaiter(app, name, thread, area.projectId)
+      addWaiter(app, name, thread, area.projectId)
       return report(old, false)
     }
 
@@ -65,8 +64,7 @@ export function reportEnded(app: App, actor: Actor, project: ProjectRow, name: s
       question_number: null,
     }
     saveSignIn(app, row)
-    if (asker) removeWaiter(app, name, asker)
-    if (thread !== asker) addWaiter(app, name, thread, area.projectId)
+    addWaiter(app, name, thread, area.projectId)
     if (!asker) askForSignIn(app, row)
     else if (thread !== asker) {
       const receiver = keep ? areaOfOrchestrator(app, asker)! : chat!.area
@@ -107,6 +105,6 @@ export function listSignIns(app: App, threadId: string | null): SignIn[] {
     isThisThread: row.dialog_thread_id === threadId,
     project: projectLabel(app, row.project_id),
     note: row.note,
-    waiting: waitersOf(app, row.name).length,
+    waiting: waitersOf(app, row.name).filter((waiter) => waiter.thread_id !== row.dialog_thread_id).length,
   }))
 }

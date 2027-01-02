@@ -15,7 +15,7 @@ import { HOUR, MINUTE } from './schedule-app.ts'
 const STEPS = `1. Test that the sign-in still fails. If it works, go to step 5.
 2. Do everything except the sign-in of the user. For example, start \`codex login\` in the background, so that the page is open.
 3. Open one dialog that says what the user must do. Start its question with "Sign in to codex", because the board looks for this text. Never ask for a password, a code or a token.
-4. After the answer, test the sign-in again. If it still fails, say so in a new dialog.
+4. After the answer, test the sign-in again. If it still fails, say so in a new dialog with the same start.
 5. Run \`kanban sign-in done codex\`. The board then tells the agents that wait.`
 const WAIT = 'Open no dialog and write no question on the board. This thread gets one message when the sign-in is done, so do not wait for it and do not poll. Continue with work that does not need it. If the sign-in still fails in a later turn without that message, run this command again. If it works before, run `kanban sign-in done codex`.'
 
@@ -41,7 +41,7 @@ async function open(t: TestContext, chats: Part[] = [null]) {
   return { app, board, t3, world, ended, done, list, sent, sentWithQuestions }
 }
 
-test('the chat asks itself once, and can ask again without a message', async (t) => {
+test('the chat that asks twice gets one message when another caller reports done', async (t) => {
   const { ended, sent, list, done } = await open(t)
   const first = ended('main')
   assert.deepEqual([first.role, first.isNew, first.asker?.id], ['ask', true, 'main'])
@@ -51,8 +51,8 @@ test('the chat asks itself once, and can ask again without a message', async (t)
   assert.deepEqual([again.role, again.isNew, again.askedAt], ['ask', false, first.askedAt])
   assert.equal(again.instructions, `This thread asks the user already, since ${since}. If no dialog is open, ask again:\n${STEPS}`)
   assert.equal(list()[0]!.waiting, 0)
-  assert.equal(done(), 0)
-  await sent()
+  assert.equal(done(), 1)
+  await sent('main')
 })
 
 test('the request, the two wait outputs, list and the message after done', async (t) => {
@@ -217,10 +217,10 @@ test('the successor of a dispatcher waits too and gets only one message', async 
   ended('old')
   board.addDispatcher(null)
   ended('main-d')
-  assert.equal(done(), 2)
-  await sent('main-d')
+  assert.equal(done(), 3)
+  await sent('main-d', 'web')
   assert.match(t3.messages('main-d')[0]!, /^The sign-in "codex" is done\. An earlier dispatcher waited for it\./)
-  assert.deepEqual(board.messages.map((row) => row.state), ['sent'])
+  assert.deepEqual(board.messages.map((row) => row.state), ['sent', 'sent'])
 })
 
 test('a former dispatcher whose successor calls done does not wake the caller', async (t) => {
@@ -229,8 +229,8 @@ test('a former dispatcher whose successor calls done does not wake the caller', 
   ended('web')
   ended('old')
   board.addDispatcher(null)
-  assert.equal(done('main-d'), 0)
-  await sent()
+  assert.equal(done('main-d'), 1)
+  await sent('web')
 })
 
 test('a waiting chat gets its own message, also with a dispatcher', async (t) => {
@@ -239,8 +239,8 @@ test('a waiting chat gets its own message, also with a dispatcher', async (t) =>
   ended('web')
   ended('main')
   ended('main-d')
-  assert.equal(done(), 2)
-  await sent('main', 'main-d')
+  assert.equal(done(), 3)
+  await sent('main', 'main-d', 'web')
 })
 
 for (const when of ['before', 'after']) {
@@ -251,11 +251,11 @@ for (const when of ['before', 'after']) {
     ended('main')
     ended('main-d')
     board.wait('main-d')
-    assert.equal(done(), 2)
-    if (when === 'after') await sent('main')
+    assert.equal(done(), 3)
+    if (when === 'after') await sent('main', 'web')
     removeDispatcher(app, agentIn('main'), projectById(app, DEMO))
-    await sent('main')
-    assert.deepEqual(board.messages.map((row) => row.state), ['sent'])
+    await sent('main', 'web')
+    assert.deepEqual(board.messages.map((row) => row.state), ['sent', 'sent'])
   })
 }
 
@@ -265,10 +265,10 @@ test('a dispatcher waits until its chat is open again', async (t) => {
   ended('web')
   ended('main-d')
   board.settle('main')
-  assert.equal(done(), 1)
-  await sent()
+  assert.equal(done(), 2)
+  await sent('web')
   board.settle('main', false)
-  await sent('main-d')
+  await sent('web', 'main-d')
 })
 
 test('the end for an archived waiter is cancelled before a send', async (t) => {
@@ -276,9 +276,9 @@ test('the end for an archived waiter is cancelled before a send', async (t) => {
   ended('main')
   ended('first')
   board.end('first')
-  assert.equal(done(), 1)
-  await sent()
-  assert.deepEqual(board.messages, [])
+  assert.equal(done(), 2)
+  await sent('main')
+  assert.deepEqual(board.messages.map((row) => row.state), ['sent'])
 })
 
 test('a waiter and a pending message each expire after seven days', async (t) => {

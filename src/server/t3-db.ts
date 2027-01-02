@@ -74,11 +74,12 @@ export const CHAT_STATES = `SELECT t.thread_id AS id, CASE
   FROM json_each(?) AS ids CROSS JOIN orchestration_v2_projection_threads AS t ON t.thread_id = ids.value`
 
 export const DIALOG_QUERIES = {
-  dialogs: `SELECT status, updated_at, payload_json,
-      CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.startedAt') END AS started_at
-    FROM orchestration_v2_projection_turn_items INDEXED BY orchestration_v2_projection_turn_items_thread_type_idx
-    WHERE thread_id = ? AND type = 'user_input_request' AND started_at >= ?
-    ORDER BY started_at, ordinal`,
+  dialogs: `SELECT i.status, i.updated_at, i.payload_json, r.status AS run_status,
+      CASE WHEN json_valid(i.payload_json) THEN json_extract(i.payload_json, '$.startedAt') END AS dialog_started_at
+    FROM orchestration_v2_projection_turn_items i INDEXED BY orchestration_v2_projection_turn_items_thread_type_idx
+    LEFT JOIN orchestration_v2_projection_runs r ON r.run_id = i.run_id
+    WHERE i.thread_id = ? AND i.type = 'user_input_request' AND dialog_started_at >= ?
+    ORDER BY dialog_started_at, i.ordinal`,
 }
 
 interface Dialog {
@@ -94,7 +95,7 @@ function isRecord(value: unknown): value is Row {
 
 /** A matching dialog counts for the wait even when its answer is missing or ambiguous. */
 function readDialog(row: Row, subject: string): Dialog | null {
-  const { status, updated_at, payload_json, started_at } = row
+  const { status, updated_at, payload_json, dialog_started_at: started_at, run_status } = row
   if (typeof status !== 'string' || typeof updated_at !== 'string' || typeof payload_json !== 'string' ||
       typeof started_at !== 'string' || !Number.isFinite(Date.parse(started_at))) return null
   const payload: unknown = JSON.parse(payload_json)
@@ -107,7 +108,9 @@ function readDialog(row: Row, subject: string): Dialog | null {
   })
   const first = matches[0]
   if (!first || typeof first.question !== 'string') return null
-  const isOpen = !['completed', 'interrupted', 'failed', 'cancelled'].includes(status)
+  // T3 Code can leave a request in waiting after its run ended.
+  const active = run_status === null || (typeof run_status === 'string' && ACTIVE_STATUSES.includes(run_status))
+  const isOpen = active && !['completed', 'interrupted', 'failed', 'cancelled'].includes(status)
   const dialog: Dialog = { question: first.question, isOpen, endedAt: isOpen ? null : updated_at, answer: null }
   if (status !== 'completed' || matches.length !== 1 || !isRecord(payload.questionAnswer)) return dialog
   const { id } = first

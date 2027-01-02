@@ -5,7 +5,7 @@ import { test, type TestContext } from 'node:test'
 import { MIGRATIONS, openDatabase, type Db } from '../src/server/db.ts'
 import type { Question } from '../src/shared/types.ts'
 import { runCli } from './cli-runner.ts'
-import { Board, CHAT, DEMO, waitFor } from './harness.ts'
+import { Board, CHAT, DEMO, temporaryFolder, waitFor } from './harness.ts'
 
 const ask = ['question', 'ask', 'Which color?', '--option', 'Red', '--option', 'Blue', '--blocking']
 const pass = ['question', 'pass-on', 'Q-1']
@@ -86,12 +86,15 @@ test('SIGKILL after the request and after the answer leaves one message each', a
   assert.deepEqual(await board.notifications(), [])
 })
 
-test('version 18 keeps the data and indexes, and sends nothing for old questions and sign-ins', async (t) => {
+async function migratedBoard(t: TestContext, settled: boolean) {
   const board = await Board.create(t, { timing: { dialogMs: 1 } })
   await board.kill('SIGTERM')
   renameSync(join(board.home, 'kanban.db'), join(board.home, 'empty.db'))
   const old = await openDatabase(board.home, MIGRATIONS.slice(0, 17))
   board.t3.addThread({ id: CHAT, projectId: DEMO, title: 'Chat' })
+  if (settled) board.t3.settle(CHAT)
+  old.run(`INSERT INTO push_subscriptions (endpoint, p256dh, auth, origin, label, created_at)
+           VALUES ('phone', '', '', '', '', '')`)
   const time = new Date(Date.now() - 60_000).toISOString()
   old.run(`INSERT INTO projects (id, title, root, prefix, orchestrator_thread_id, updated_at)
            VALUES (?, 'Demo', '/tmp/demo', 'DEMO', ?, '')`, DEMO, CHAT)
@@ -122,16 +125,37 @@ test('version 18 keeps the data and indexes, and sends nothing for old questions
   ])
   assert.deepEqual({ ...db.get<object>('SELECT * FROM sign_in_waiters') },
     { name: 'github', thread_id: 'other', project_id: DEMO, joined_at: time })
-  db.run('UPDATE questions SET dialog_message_id = 1')
-  db.run('UPDATE sign_ins SET question_number = 1')
-  db.run('DELETE FROM messages WHERE id = 1')
-  assert.equal(db.get<{ dialog_message_id: number | null }>('SELECT dialog_message_id FROM questions')!.dialog_message_id, null)
   db.close()
   await board.start()
-  assert.equal((await board.agent<unknown[]>(CHAT, 'GET', '/agent/sign-ins')).length, 1)
-  assert.deepEqual(await board.notifications(), [])
-  assert.deepEqual(board.t3.calls('send'), [])
-  assert.equal(board.row("SELECT 1 FROM messages WHERE state <> 'sent'"), undefined)
-  await board.web('DELETE', '/api/questions/Q-1')
-  assert.equal(board.row('SELECT 1 FROM sign_ins WHERE question_number IS NOT NULL'), undefined)
+  return board
+}
+
+for (const settled of [false, true]) {
+  test(`version 18 keeps rows and indexes without sending anything for a ${settled ? 'settled' : 'live'} chat`, async (t) => {
+    const board = await migratedBoard(t, settled)
+    const entries = await board.agent<{ asker: { id: string } | null }[]>(CHAT, 'GET', '/agent/sign-ins')
+    assert.deepEqual(entries.map((entry) => entry.asker?.id ?? null), [settled ? null : CHAT])
+    assert.equal(board.row<{ count: number }>('SELECT COUNT(*) AS count FROM questions').count, 1)
+    assert.deepEqual(await board.notifications(), [])
+    assert.deepEqual(board.t3.calls('send'), [])
+    assert.equal(board.row("SELECT 1 FROM messages WHERE state <> 'sent'"), undefined)
+    assert.equal(board.row('SELECT 1 FROM push_jobs'), undefined)
+  })
+}
+
+test('deleting a message or question clears its dialog and sign-in references', async (t) => {
+  const db = await openDatabase(temporaryFolder(t))
+  db.run("INSERT INTO projects (id, title, root, prefix, updated_at) VALUES (?, 'Demo', '/tmp/demo', 'DEMO', '')", DEMO)
+  db.run(`INSERT INTO messages (kind, project_id, news, ref, state, next_try_at, created_at, updated_at)
+          VALUES ('board', ?, 'questions', 'kb-ask', 'sent', '', '', '')`, DEMO)
+  db.run(`INSERT INTO questions (project_id, thread_id, question, context, options_json, blocking, status, created_at, dialog_message_id)
+          VALUES (?, 'worker', 'Color?', '', '["Red","Blue"]', 1, 'open', '', 1)`, DEMO)
+  db.run(`INSERT INTO sign_ins (name, project_id, reporter_id, note, dialog_thread_id, is_chat, asked_at, question_number)
+          VALUES ('codex', ?, 'worker', '', ?, 1, '', 1)`, DEMO, CHAT)
+  db.run('DELETE FROM messages WHERE id = 1')
+  assert.equal(db.get<{ dialog_message_id: number | null }>('SELECT dialog_message_id FROM questions')!.dialog_message_id, null)
+  db.run('DELETE FROM questions WHERE number = 1')
+  assert.equal(db.get<{ question_number: number | null }>('SELECT question_number FROM sign_ins')!.question_number, null)
+  assert.deepEqual(db.all('PRAGMA foreign_key_check'), [])
+  db.close()
 })

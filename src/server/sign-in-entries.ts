@@ -51,14 +51,14 @@ export function saveSignIn(app: App, row: SignInRow): void {
   )
 }
 
-export function addWaiter(app: App, name: string, threadId: string, projectId: string, joinedAt = now()): void {
+export function addWaiter(app: App, name: string, threadId: string, projectId: string): void {
   app.db.run(
     `INSERT INTO sign_in_waiters (name, thread_id, project_id, joined_at) VALUES (?, ?, ?, ?)
      ON CONFLICT(name, thread_id) DO UPDATE SET joined_at = MAX(joined_at, excluded.joined_at)`,
     name,
     threadId,
     projectId,
-    joinedAt,
+    now(),
   )
 }
 
@@ -76,10 +76,6 @@ export function waitersOf(app: App, name: string): Waiter[] {
     name,
     new Date(Date.now() - KEPT_WAIT_MS).toISOString(),
   )
-}
-
-export function removeWaiter(app: App, name: string, threadId: string): void {
-  app.db.run('DELETE FROM sign_in_waiters WHERE name = ? AND thread_id = ?', name, threadId)
 }
 
 export function deleteSignIn(app: App, name: string): void {

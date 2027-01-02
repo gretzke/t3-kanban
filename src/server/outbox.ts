@@ -437,7 +437,10 @@ export function addQuestionRequest(app: App, area: AreaId, chat: string): number
   const waiting = app.db.get<{ id: number }>(
     `SELECT m.id FROM messages m JOIN questions q ON q.dialog_message_id = m.id
      WHERE m.news = 'questions' AND m.state = 'pending' AND m.first_attempt_at IS NULL
+       AND m.project_id = ? AND m.sub_project_id IS ?
        AND q.status = 'open' AND q.dialog_thread_id = ? LIMIT 1`,
+    area.projectId,
+    area.subProjectId,
     chat,
   )
   const id = waiting?.id ?? insertMessage(app, 'board', area, null, 'questions')
@@ -912,14 +915,12 @@ export function checkDialogs(app: App): void {
     if (lost) {
       cancelSignInRequest(app, row.message_id)
       app.db.run(
-        `UPDATE sign_ins SET dialog_thread_id = '', is_chat = 0, message_id = NULL,
-           is_told = CASE WHEN question_number IS NULL THEN 0 ELSE is_told END WHERE name = ?`,
+        "UPDATE sign_ins SET dialog_thread_id = '', is_chat = 0, message_id = NULL WHERE name = ?",
         row.name,
       )
     }
     const request = { chat, subject: `Sign in to ${row.name}`, messageId: row.message_id, askedAt: row.asked_at }
-    const told = lost ? row.question_number !== null : row.is_told
-    if (!told && (lost || !row.is_chat || needsUser(app, request, time))) askForSignIn(app, row)
+    if (!row.is_told && (lost || !row.is_chat || needsUser(app, request, time))) askForSignIn(app, row)
     if (time - Date.parse(row.asked_at) >= app.config.timing.signInMs) {
       app.db.run('UPDATE sign_ins SET is_open = 0 WHERE name = ?', row.name)
       cancelSignInRequest(app, row.message_id)
@@ -946,7 +947,7 @@ export function makeBoardMessagesDue(app: App, projectId: string): void {
   app.db.run(
     `UPDATE messages SET next_try_at = :time, waits_for_input = 0, updated_at = :time
      WHERE kind = 'board' AND project_id = :project AND state = 'pending'
-       AND (news IS NOT 'token_saver' OR first_attempt_at IS NOT NULL)`,
+       AND ((news IS NOT 'token_saver' AND news IS NOT 'questions') OR first_attempt_at IS NOT NULL)`,
     { time: now(), project: projectId },
   )
 }

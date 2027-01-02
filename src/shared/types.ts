@@ -116,7 +116,7 @@ export interface SignIn {
   /** The label of the project that noticed it. */
   project: string
   note: string
-  /** The threads that get a message when it is done. */
+  /** The threads that wait for a message, without the asker. */
   waiting: number
 }
 

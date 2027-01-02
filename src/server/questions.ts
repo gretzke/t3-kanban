@@ -18,7 +18,7 @@ import {
 } from './outbox.ts'
 import { projectLabel, projectOfThread, threadRef, type ProjectRow } from './projects.ts'
 import { workingChat } from './receivers.ts'
-import { addWaiter, saveAsked, type SignInRow } from './sign-in-entries.ts'
+import { saveAsked, type SignInRow } from './sign-in-entries.ts'
 import { closeSignIn } from './sign-ins.ts'
 import { checkEndNotReached, standingById, standingKey, standingName } from './standing.ts'
 import { reportTicket, subProjectOf, ticketById, ticketByKey } from './tickets.ts'
@@ -166,14 +166,13 @@ export function tellQuestion(app: App, number: number): void {
   app.log('info', 'question.told', { key: `Q-${number}` })
 }
 
-export function askForSignIn(app: App, row: SignInRow): void {
+export function askForSignIn(app: App, row: Pick<SignInRow, 'name' | 'project_id'>): void {
   const from = { projectId: row.project_id, threadId: '', standingId: null }
   const { number } = insertQuestion(app, from, {
     ...signInQuestion(row.name), recommended: null, ticketKey: null, blocking: true, mediaIds: [],
   })
   saveAsked(app, row.name, number)
   tellQuestion(app, number)
-  if (row.reporter_id === row.dialog_thread_id) addWaiter(app, row.name, row.reporter_id, row.project_id, row.asked_at)
 }
 
 /** A worker of a standing task asks. The answer goes to the next worker. Returns the number. */
@@ -246,8 +245,23 @@ function signInOfQuestion(app: App, number: number): { name: string } | undefine
   return app.db.get('SELECT name FROM sign_ins WHERE question_number = ?', number)
 }
 
+/** A longer question can start with the same words. Context starts on a new line. */
+function matchesQuestion(dialog: string, key: string, question: string): boolean {
+  const normalize = (text: string) => text.trim().replace(/\s+/g, ' ')
+  const expected = normalize(question)
+  const text = dialog.trimStart().slice(key.length).trimStart().replace(/^[:.\u2013\u2014]/, '')
+  let prefix = ''
+  for (const line of text.split(/[\r\n\u2028\u2029]/)) {
+    prefix = normalize(`${prefix} ${line}`)
+    if (prefix === expected) return true
+    if (!expected.startsWith(prefix)) return false
+  }
+  return false
+}
+
 /** The caller supplies only the key. The words must come from the newest matching dialog. */
 export function passOnAnswer(app: App, actor: Actor, key: string): { question: Question; isOwn: boolean } {
+  refreshChats(app)
   return app.db.tx(() => {
     const thread = requireThread(actor)
     const row = questionByKey(app, key)
@@ -265,13 +279,13 @@ export function passOnAnswer(app: App, actor: Actor, key: string): { question: Q
         'Try once more. If it still fails, tell the user to answer on the board.')
     }
     const dialog = dialogs.at(-1)
-    const normalize = (text: string) => text.trim().replace(/\s+/g, ' ')
-    const question = dialog?.question.trimStart().slice(subject.length) ?? ''
     const words = dialog?.answer
-    if (!words || !normalize(question).startsWith(normalize(row.question)) ||
-        app.db.get('SELECT 1 FROM messages WHERE instr(?, ref) > 0', words.join(', '))) {
+    if (!words || !matchesQuestion(dialog.question, subject, row.question) || app.db.get(
+      'SELECT 1 FROM messages WHERE thread_id = ? AND first_attempt_at >= ? AND instr(?, ref) > 0',
+      thread, row.created_at, words.join(', '),
+    )) {
       throw conflict(`The newest dialog about ${subject} in this thread has no answer that the board can use. ` +
-        `The question of the dialog must start with the key and the exact text: "${subject} ${row.question}". ` +
+        `The question of the dialog must start with the key and the exact text: "${subject} ${row.question}". Context starts on a new line. ` +
         'If the user answered a moment ago, try once more. Else the question stays open. Tell the user to answer it on the board.')
     }
     const options = optionsOf(row)
