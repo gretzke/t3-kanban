@@ -22,7 +22,7 @@ WHEN is a date and time such as 2030-01-04T01:00. Without an offset it is the lo
 "-" as TEXT or FILE reads the standard input. "--" ends the options.
 Exit codes: 0 ok, 1 server error, 2 wrong usage, 3 conflict, 4 not found, 5 server not reachable.`
 
-const QUESTION_NOTE = 'Only the user can answer, on the board.'
+const QUESTION_NOTE = 'Only the user can answer, on the board or in a dialog of the orchestrator chat.'
 const SIGN_IN_NOTE =
   'NAME is short and the same for all callers, for example codex, claude or github. Two accounts need two names, for example claude-work.'
 const DISPATCHER_NOTE = '"dispatcher hand-over" is the same command as "dispatcher renew", for a dispatcher with old instructions.'

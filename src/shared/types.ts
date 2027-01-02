@@ -105,12 +105,12 @@ export interface ThreadRef {
   title: string | null
 }
 
-/** A sign-in that ended. The user is asked in one thread for all projects. */
+/** A sign-in that ended. The user is asked once for all projects. */
 export interface SignIn {
   name: string
   askedAt: string
-  /** The thread with the dialog. */
-  asker: ThreadRef
+  /** The thread with the dialog. Null if the board asks. */
+  asker: ThreadRef | null
   /** The calling thread is the asker. */
   isThisThread: boolean
   /** The label of the project that noticed it. */
@@ -127,7 +127,8 @@ export interface SignInReport {
   /** False if the user was asked before this call. */
   isNew: boolean
   askedAt: string
-  asker: ThreadRef
+  /** The thread with the dialog. Null if the board asks. */
+  asker: ThreadRef | null
   /** What the caller does now. */
   instructions: string
 }
@@ -307,6 +308,8 @@ export interface Comment {
 export type QuestionStatus = 'open' | 'answered' | 'withdrawn'
 
 export interface Answer {
+  /** The user answered in a dialog of the orchestrator chat. */
+  isPassedOn: boolean
   /** Zero-based index in options. Null for the user's own words. */
   option: number | null
   text: string
@@ -319,7 +322,7 @@ export interface Question {
   ticketKey: string | null
   /** Of its ticket. Without a ticket the one whose chat or dispatcher asked, also a former one. Null for the main part. */
   subProject: SubProjectRef | null
-  /** Null for a question of a standing task. */
+  /** Null for a question of a standing task or of the board itself. */
   thread: ThreadRef | null
   /** The standing task whose worker asked. Its next worker gets the answer. */
   standing: { key: string; name: string } | null
@@ -338,6 +341,10 @@ export interface Question {
   media: Media[]
   createdAt: string
   closedAt: string | null
+}
+
+export interface AskedQuestion extends Question {
+  instructions: string
 }
 
 export interface TicketDetail extends TicketSummary {

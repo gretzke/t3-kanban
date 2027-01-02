@@ -35,7 +35,9 @@ const DEFAULT_TIMING = {
   renewalPauseMs: 1_800_000,
   /** Between two looks at the state of the orchestrator chats. */
   chatCheckMs: 10_000,
-  /** How long a dialog for an ended sign-in counts. */
+  /** How long the board waits for a dialog before it asks the user itself. */
+  dialogMs: 300_000,
+  /** How long reports of an ended sign-in share one request. */
   signInMs: 28_800_000,
   /** Between two looks at the standing tasks. */
   standingMs: 10_000,

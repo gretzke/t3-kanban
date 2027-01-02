@@ -1,20 +1,32 @@
-import { type Answer, type Question, type QuestionStatus } from '../shared/types.ts'
+import { type Answer, type AskedQuestion, type Question, type QuestionStatus } from '../shared/types.ts'
 import { requireHuman, requireThread, type Actor, type App } from './app.ts'
-import { subProjectOfThread } from './areas.ts'
+import { callerArea, mainPart, subProjectOfThread } from './areas.ts'
 import { now } from './db.ts'
 import { AppError, badRequest, conflict, notFound } from './errors.ts'
 import { checkOptions } from './input.ts'
 import { assignMedia, mediaOf, removeFilesAfterCommit, toMedia } from './media.ts'
-import { notifyQuestion, endQuestionNotification } from './notifications.ts'
-import { addAnswerMessage, deliveryOfQuestion, type OpenWakes } from './outbox.ts'
+import { questionReportText, signInQuestion } from './messages.ts'
+import { notifyQuestion, endQuestionNotification, pushNow } from './notifications.ts'
+import {
+  addAnswerMessage,
+  addQuestionRequest,
+  cancelQuestionRequest,
+  deliveryOfQuestion,
+  dropOwnAnswer,
+  refreshChats,
+  type OpenWakes,
+} from './outbox.ts'
 import { projectLabel, projectOfThread, threadRef, type ProjectRow } from './projects.ts'
+import { workingChat } from './receivers.ts'
+import { addWaiter, saveAsked, type SignInRow } from './sign-in-entries.ts'
+import { closeSignIn } from './sign-ins.ts'
 import { checkEndNotReached, standingById, standingKey, standingName } from './standing.ts'
 import { reportTicket, subProjectOf, ticketById, ticketByKey } from './tickets.ts'
 
 export interface QuestionRow {
   number: number
   project_id: string
-  /** Empty for a question of a standing task. */
+  /** Empty for a question of a standing task or of the board itself. */
   thread_id: string
   standing_id: number | null
   ticket_id: number | null
@@ -23,6 +35,10 @@ export interface QuestionRow {
   options_json: string
   recommended: number | null
   blocking: number
+  dialog_thread_id: string | null
+  dialog_message_id: number | null
+  is_told: number
+  is_passed_on: number
   status: QuestionStatus
   answer_option: number | null
   answer_text: string | null
@@ -44,10 +60,11 @@ function questionByKey(app: App, key: string): QuestionRow {
 }
 
 export function answerOf(row: QuestionRow): Answer | null {
+  const isPassedOn = row.is_passed_on === 1
   if (row.answer_option !== null) {
-    return { option: row.answer_option, text: optionsOf(row)[row.answer_option]! }
+    return { isPassedOn, option: row.answer_option, text: optionsOf(row)[row.answer_option]! }
   }
-  return row.answer_text === null ? null : { option: null, text: row.answer_text }
+  return row.answer_text === null ? null : { isPassedOn, option: null, text: row.answer_text }
 }
 
 export function optionsOf(row: QuestionRow): string[] {
@@ -61,7 +78,7 @@ function toQuestion(app: App, actor: Actor, row: QuestionRow, wakes?: OpenWakes)
     projectId: row.project_id,
     ticketKey: ticket?.key ?? null,
     subProject: ticket ? subProjectOf(ticket) : subProjectOfThread(app, row.project_id, row.thread_id),
-    thread: row.standing_id === null ? threadRef(app, row.thread_id) : null,
+    thread: row.thread_id ? threadRef(app, row.thread_id) : null,
     standing: row.standing_id === null ? null : { key: standingKey(row.standing_id), name: standingName(app, row.standing_id) },
     question: row.question,
     context: row.context,
@@ -120,12 +137,43 @@ export interface NewQuestion {
   mediaIds: string[]
 }
 
-export function askQuestion(app: App, actor: Actor, project: ProjectRow, input: NewQuestion): Question {
+export function askQuestion(app: App, actor: Actor, project: ProjectRow, input: NewQuestion): AskedQuestion {
   const threadId = requireThread(actor)
+  refreshChats(app)
   return app.db.tx(() => {
     const row = insertQuestion(app, { projectId: project.id, threadId, standingId: null }, input)
-    return toQuestion(app, actor, row)
+    const chat = input.blocking ? workingChat(app, callerArea(app, project.id, threadId) ?? mainPart(project.id)) : null
+    if (chat) {
+      const id = chat.chat === threadId ? null : addQuestionRequest(app, chat.area, chat.chat)
+      app.db.run('UPDATE questions SET dialog_thread_id = ?, dialog_message_id = ? WHERE number = ?', chat.chat, id, row.number)
+    } else if (input.blocking) tellQuestion(app, row.number)
+    const keys = chat?.chat === threadId ? openBlockingKeys(app, threadId) : []
+    const instructions = questionReportText(app.command, input.blocking, chat?.chat ?? null, threadId, keys)
+    return { ...toQuestion(app, actor, row), instructions }
   })
+}
+
+export function openBlockingKeys(app: App, chat: string): string[] {
+  return app.db.all<{ number: number }>(
+    "SELECT number FROM questions WHERE status = 'open' AND blocking = 1 AND dialog_thread_id = ? ORDER BY number",
+    chat,
+  ).map(({ number }) => `Q-${number}`)
+}
+
+export function tellQuestion(app: App, number: number): void {
+  if (!app.db.run('UPDATE questions SET is_told = 1 WHERE number = ? AND is_told = 0', number)) return
+  pushNow(app, `question:${number}`)
+  app.log('info', 'question.told', { key: `Q-${number}` })
+}
+
+export function askForSignIn(app: App, row: SignInRow): void {
+  const from = { projectId: row.project_id, threadId: '', standingId: null }
+  const { number } = insertQuestion(app, from, {
+    ...signInQuestion(row.name), recommended: null, ticketKey: null, blocking: true, mediaIds: [],
+  })
+  saveAsked(app, row.name, number)
+  tellQuestion(app, number)
+  if (row.reporter_id === row.dialog_thread_id) addWaiter(app, row.name, row.reporter_id, row.project_id, row.asked_at)
 }
 
 /** A worker of a standing task asks. The answer goes to the next worker. Returns the number. */
@@ -156,9 +204,9 @@ function insertQuestion(
     input.blocking ? 1 : 0,
     now(),
   )
-  // Only agents and workers ask.
   assignMedia(app, { type: 'agent', threadId: from.threadId }, input.mediaIds, 'question_id', number)
-  notifyQuestion(app, { number, projectId, text: input.question }, projectLabel(app, projectId))
+  const push = input.blocking && from.standingId === null ? 'none' : 'held'
+  notifyQuestion(app, { number, projectId, text: input.question }, projectLabel(app, projectId), push)
   const row = questionByNumber(app, number)
   reportChange(app, row)
   return row
@@ -183,19 +231,76 @@ export function answerQuestion(
     // No worker would read the answer.
     if (row.standing_id !== null) checkEndNotReached(standingById(app, row.standing_id))
     if ('option' in answer && answer.option >= optionsOf(row).length) throw badRequest('This option does not exist')
-    app.db.run(
-      "UPDATE questions SET status = 'answered', answer_option = ?, answer_text = ?, closed_at = ? WHERE number = ?",
-      'option' in answer ? answer.option : null,
-      'text' in answer ? answer.text : null,
-      now(),
-      row.number,
-    )
-    if (row.standing_id === null) addAnswerMessage(app, row.project_id, row.number)
-    else addAnswerNews(app, row.standing_id, questionByNumber(app, row.number))
-    endQuestionNotification(app, row.number)
-    reportChange(app, row)
+    const fromBoard = !row.thread_id && row.standing_id === null
+    if (fromBoard && 'text' in answer) throw badRequest('Choose one of the two options.')
+    saveAnswer(app, row, answer, false)
+    if (fromBoard && 'option' in answer && answer.option === 0) {
+      const entry = signInOfQuestion(app, row.number)
+      if (entry) closeSignIn(app, entry.name, null)
+    }
     return toQuestion(app, actor, questionByNumber(app, row.number))
   })
+}
+
+function signInOfQuestion(app: App, number: number): { name: string } | undefined {
+  return app.db.get('SELECT name FROM sign_ins WHERE question_number = ?', number)
+}
+
+/** The caller supplies only the key. The words must come from the newest matching dialog. */
+export function passOnAnswer(app: App, actor: Actor, key: string): { question: Question; isOwn: boolean } {
+  return app.db.tx(() => {
+    const thread = requireThread(actor)
+    const row = questionByKey(app, key)
+    const subject = `Q-${row.number}`
+    if (row.dialog_thread_id !== thread) {
+      throw new AppError('forbidden', `${subject} did not go to this chat, so this thread cannot pass on an answer.`)
+    }
+    if (row.status === 'answered') {
+      throw conflict(`${subject} is already answered: ${answerOf(row)!.text}. That answer counts. Tell nobody the other one.`)
+    }
+    if (row.status === 'withdrawn') throw conflict(`${subject} is already withdrawn. Tell nobody the answer.`)
+    const dialogs = app.t3db.dialogsAbout(thread, subject, row.created_at)
+    if (!dialogs) {
+      throw new AppError('unavailable', 'The T3 Code database cannot be read, so the board cannot check these words. ' +
+        'Try once more. If it still fails, tell the user to answer on the board.')
+    }
+    const dialog = dialogs.at(-1)
+    const normalize = (text: string) => text.trim().replace(/\s+/g, ' ')
+    const question = dialog?.question.trimStart().slice(subject.length) ?? ''
+    const words = dialog?.answer
+    if (!words || !normalize(question).startsWith(normalize(row.question)) ||
+        app.db.get('SELECT 1 FROM messages WHERE instr(?, ref) > 0', words.join(', '))) {
+      throw conflict(`The newest dialog about ${subject} in this thread has no answer that the board can use. ` +
+        `The question of the dialog must start with the key and the exact text: "${subject} ${row.question}". ` +
+        'If the user answered a moment ago, try once more. Else the question stays open. Tell the user to answer it on the board.')
+    }
+    const options = optionsOf(row)
+    const text = words.join(', ')
+    let option = words.length === 1 ? options.indexOf(text) : -1
+    if (words.length === 1 && option < 0) option = options.indexOf(text.replace(/ \(recommended\)$/i, ''))
+    const id = saveAnswer(app, row, option < 0 ? { text } : { option }, true)
+    const isOwn = thread === row.thread_id && id !== null && dropOwnAnswer(app, id, thread)
+    return { question: toQuestion(app, actor, questionByNumber(app, row.number)), isOwn }
+  })
+}
+
+function saveAnswer(app: App, row: QuestionRow, answer: { option: number } | { text: string }, isPassedOn: boolean): number | null {
+  app.db.run(
+    `UPDATE questions SET status = 'answered', answer_option = ?, answer_text = ?, closed_at = ?, is_passed_on = ?
+     WHERE number = ?`,
+    'option' in answer ? answer.option : null,
+    'text' in answer ? answer.text : null,
+    now(),
+    Number(isPassedOn),
+    row.number,
+  )
+  let id = null
+  if (row.standing_id !== null) addAnswerNews(app, row.standing_id, questionByNumber(app, row.number))
+  else if (row.thread_id) id = addAnswerMessage(app, row.project_id, row.number)
+  endQuestionNotification(app, row.number)
+  cancelQuestionRequest(app, row.dialog_message_id)
+  reportChange(app, row)
+  return id
 }
 
 /** The next worker of the standing task gets the answer. */
@@ -217,6 +322,8 @@ export async function withdrawQuestion(
 ): Promise<Question> {
   const threadId = requireThread(actor)
   const asked = questionByKey(app, key)
+  const entry = signInOfQuestion(app, asked.number)
+  if (entry) throw conflict(`The board asked this itself. Run ${app.command} sign-in done ${entry.name}.`)
   if (asked.thread_id !== threadId && (await projectOfThread(app, threadId)) !== asked.project_id) {
     throw new AppError('forbidden', `Q-${asked.number} belongs to another project`)
   }
@@ -231,6 +338,12 @@ export async function withdrawQuestion(
   })
 }
 
+export function withdrawSignInQuestion(app: App, number: number | null, reason: string): void {
+  if (number === null) return
+  const row = questionByNumber(app, number)
+  if (row.status === 'open') withdraw(app, row, reason)
+}
+
 function withdraw(app: App, row: QuestionRow, reason: string | null): void {
   app.db.run(
     "UPDATE questions SET status = 'withdrawn', withdraw_reason = ?, closed_at = ? WHERE number = ?",
@@ -239,6 +352,7 @@ function withdraw(app: App, row: QuestionRow, reason: string | null): void {
     row.number,
   )
   endQuestionNotification(app, row.number)
+  cancelQuestionRequest(app, row.dialog_message_id)
   reportChange(app, row)
 }
 
@@ -262,6 +376,7 @@ export function deleteQuestion(app: App, actor: Actor, key: string, force: boole
       mediaOf(app, 'question_id', row.number).map(({ id }) => id),
     )
     app.db.run('DELETE FROM questions WHERE number = ?', row.number)
+    cancelQuestionRequest(app, row.dialog_message_id)
     reportChange(app, row)
     app.db.changed('notifications')
   })

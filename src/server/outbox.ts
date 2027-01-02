@@ -5,6 +5,7 @@ import { requireHuman, type Actor, type App } from './app.ts'
 import { areaOf, AREAS, areasWithChat, areaOfTicket, isDispatcherNow, type AreaId } from './areas.ts'
 import { isInactiveChat, savedState, saveChatStates } from './chats.ts'
 import { now } from './db.ts'
+import { isWorkingChat, needsUser } from './dialogs.ts'
 import { AppError, conflict, messageOf, notFound, UNREADABLE_THREADS } from './errors.ts'
 import { mediaOf, mediaPath } from './media.ts'
 import {
@@ -32,6 +33,7 @@ import {
   lossMessage,
   newReference,
   noteMessage,
+  questionRequestMessage,
   roleMessage,
   signInDoneMessage,
   signInMessage,
@@ -60,11 +62,11 @@ import {
   subProjectIn,
   threadRef,
 } from './projects.ts'
-import { answerOf, questionByNumber } from './questions.ts'
+import { answerOf, askForSignIn, openBlockingKeys, questionByNumber, tellQuestion, type QuestionRow } from './questions.ts'
 import { receivingArea, withReceivers } from './receivers.ts'
 import { tokenSaverChoice } from './settings.ts'
 import { tokenSaverLevel } from './token-saver-state.ts'
-import { KEPT_WAIT_MS, lostSignIns, signInOfMessage, type Waiter } from './sign-in-entries.ts'
+import { canAsk, KEPT_WAIT_MS, openSignIns, signInOfMessage, type Waiter } from './sign-in-entries.ts'
 import { isAwake, isStillStalled, type Stall, type StallRow } from './stalls.ts'
 import { MAX_SENDS, stepBeforeRepeat, type StartFacts, type Step } from './start-step.ts'
 import {
@@ -105,18 +107,19 @@ const INTERNAL_ERROR = 'Internal error. See logs/server.log.'
  * the chat to its dispatcher, the loss of the dispatcher, a new sub-project for the main orchestrator, or what the chat
  * of a sub-project is responsible for. Clear is the command that empties the context of a dispatcher, and wake is the
  * message that starts it again. An ended sign-in has one request and one message for each waiter when it is done.
+ * Blocking questions of one chat share a request for a dialog.
  * A change of token saver mode goes to each area with busy agents. The kinds never share a message.
  */
 type News =
   | 'tickets' | 'starts' | 'stalls' | 'notes' | 'loss' | 'sub_project' | 'role' | 'clear' | 'wake'
-  | 'sign_in' | 'sign_in_done' | 'token_saver'
+  | 'sign_in' | 'sign_in_done' | 'token_saver' | 'questions'
 
 /** No screen shows these, so they never fail and never need the user. They wait until their arrival is certain. */
 const UNTIL_ARRIVAL: (News | null)[] = [
-  'stalls', 'notes', 'loss', 'sub_project', 'role', 'clear', 'wake', 'sign_in', 'sign_in_done', 'token_saver',
+  'stalls', 'notes', 'loss', 'sub_project', 'role', 'clear', 'wake', 'sign_in', 'sign_in_done', 'token_saver', 'questions',
 ]
 /** The Mac must be online before their send, because the turn would only fail. */
-const NEEDS_CONNECTION: (News | null)[] = ['starts', 'loss', 'clear', 'wake', 'sign_in']
+const NEEDS_CONNECTION: (News | null)[] = ['starts', 'loss', 'clear', 'wake', 'sign_in', 'questions']
 
 interface MessageRow {
   id: number
@@ -230,11 +233,12 @@ const SELECT_MESSAGE = `SELECT m.*, d.thread_id IS NOT NULL AS to_dispatcher, d.
               AND asker_loss IS NOT 'handed_over' THEN asker_id END) END
         WHEN news = 'notes' AND from_dispatcher = 0 THEN own_works_dispatcher
         WHEN news IN ('stalls', 'token_saver', 'notes') THEN COALESCE(own_works_dispatcher, own_works_chat)
+        WHEN news = 'questions' THEN CASE WHEN hidden = 0 THEN own_works_chat END
         WHEN news IN ('loss', 'role', 'sign_in') THEN own_works_chat
         WHEN news IN ('clear', 'wake') THEN CASE WHEN own_state IS NOT 'settled' AND NOT own_ordered THEN own_dispatcher END
         WHEN news = 'sub_project' THEN COALESCE(main_works_dispatcher, main_works_chat)
         ELSE COALESCE(to_works_dispatcher, to_works_chat) END AS target,
-      CASE WHEN news IN ('stalls', 'token_saver', 'notes', 'loss', 'role', 'clear', 'wake', 'sign_in') THEN area_sub_project_id
+      CASE WHEN news IN ('stalls', 'token_saver', 'notes', 'loss', 'role', 'clear', 'wake', 'sign_in', 'questions') THEN area_sub_project_id
         WHEN news = 'sub_project' THEN NULL ELSE receiving_id END AS target_area_id,
       EXISTS (SELECT 1 FROM message_items i JOIN tickets t ON t.id = i.ticket_id WHERE i.message_id = messages.id
         AND i.comment_id IS NULL AND i.is_obsolete = 0 AND t.priority = 'urgent' AND t.archived_at IS NULL) AS is_urgent
@@ -429,6 +433,41 @@ export function lastNotes(app: App, area: AreaId, count: number): DispatcherNote
     }))
 }
 
+export function addQuestionRequest(app: App, area: AreaId, chat: string): number {
+  const waiting = app.db.get<{ id: number }>(
+    `SELECT m.id FROM messages m JOIN questions q ON q.dialog_message_id = m.id
+     WHERE m.news = 'questions' AND m.state = 'pending' AND m.first_attempt_at IS NULL
+       AND q.status = 'open' AND q.dialog_thread_id = ? LIMIT 1`,
+    chat,
+  )
+  const id = waiting?.id ?? insertMessage(app, 'board', area, null, 'questions')
+  extendQuietTime(app, id)
+  app.db.changed('projects')
+  return id
+}
+
+export function cancelQuestionRequest(app: App, id: number | null): void {
+  if (id === null || app.db.get("SELECT 1 FROM questions WHERE dialog_message_id = ? AND status = 'open'", id)) return
+  cancelPendingRequest(app, id)
+}
+
+function cancelPendingRequest(app: App, id: number | null): void {
+  if (id === null || !app.db.get("SELECT 1 FROM messages WHERE id = ? AND news = 'questions' AND state = 'pending'", id)) return
+  cancelMessage(app, id)
+  app.db.changed('projects')
+}
+
+/** Each new send asks about all questions that still wait in this chat. */
+function takeQuestions(app: App, id: number, chat: string): void {
+  const open = "status = 'open' AND blocking = 1 AND dialog_thread_id = ?"
+  const previous = app.db.all<{ id: number }>(
+    `SELECT DISTINCT dialog_message_id AS id FROM questions WHERE ${open} AND dialog_message_id <> ?`,
+    chat, id,
+  )
+  app.db.run(`UPDATE questions SET dialog_message_id = ? WHERE ${open}`, id, chat)
+  for (const old of previous) cancelQuestionRequest(app, old.id)
+}
+
 /** Sign-in messages are due at once. The change event wakes the outbox after the transaction. */
 export function addSignInRequest(app: App, area: AreaId): number {
   const id = insertMessage(app, 'board', area, null, 'sign_in')
@@ -561,7 +600,7 @@ export function cancelRole(app: App, { subProjectId }: AreaId): void {
 export function cancelReports(app: App, { projectId, subProjectId }: AreaId): void {
   const waiting = app.db.all<MessageRow>(
     `${SELECT_MESSAGE} WHERE m.project_id = ? AND m.sub_project_id IS ? AND m.state = 'pending'
-       AND m.news IN ('stalls', 'token_saver', 'notes', 'loss', 'sub_project', 'role', 'clear', 'wake', 'sign_in')`,
+       AND m.news IN ('stalls', 'token_saver', 'notes', 'loss', 'sub_project', 'role', 'clear', 'wake', 'sign_in', 'questions')`,
     projectId,
     subProjectId,
   )
@@ -637,9 +676,15 @@ function extendQuietTime(app: App, messageId: number): void {
   app.db.run('UPDATE messages SET next_try_at = ? WHERE id = ?', new Date(dueAt).toISOString(), messageId)
 }
 
-export function addAnswerMessage(app: App, projectId: string, questionNumber: number): void {
+export function addAnswerMessage(app: App, projectId: string, questionNumber: number): number {
   // The area of the thread that asked can change until the send, so no column has it.
-  insertMessage(app, 'answer', { projectId, subProjectId: null }, questionNumber, null)
+  return insertMessage(app, 'answer', { projectId, subProjectId: null }, questionNumber, null)
+}
+
+/** The chat has the answer already, unless another thread gets it now. */
+export function dropOwnAnswer(app: App, id: number, threadId: string): boolean {
+  if (messageById(app, id)?.target !== threadId) return false
+  return app.db.run("DELETE FROM messages WHERE id = ? AND kind = 'answer'", id) > 0
 }
 
 function insertMessage(
@@ -854,15 +899,42 @@ export function refreshChats(app: App): void {
       for (const id of new Set(projects)) makeBoardMessagesDue(app, id)
       reportReceivers(app)
     }
-    endLostSignIns(app)
+    checkDialogs(app)
   })
 }
 
-/** Only another report can open it again. Keep the waiters for a late answer. */
-export function endLostSignIns(app: App): void {
-  for (const row of lostSignIns(app, Date.now())) {
-    app.db.run('UPDATE sign_ins SET is_open = 0 WHERE name = ?', row.name)
-    cancelSignInRequest(app, row.message_id)
+/** In the transaction that checks or replaces the chats. Keep the waiters for a late answer. */
+export function checkDialogs(app: App): void {
+  const time = Date.now()
+  for (const row of openSignIns(app)) {
+    const chat = row.dialog_thread_id
+    const lost = !canAsk(app, row)
+    if (lost) {
+      cancelSignInRequest(app, row.message_id)
+      app.db.run(
+        `UPDATE sign_ins SET dialog_thread_id = '', is_chat = 0, message_id = NULL,
+           is_told = CASE WHEN question_number IS NULL THEN 0 ELSE is_told END WHERE name = ?`,
+        row.name,
+      )
+    }
+    const request = { chat, subject: `Sign in to ${row.name}`, messageId: row.message_id, askedAt: row.asked_at }
+    const told = lost ? row.question_number !== null : row.is_told
+    if (!told && (lost || !row.is_chat || needsUser(app, request, time))) askForSignIn(app, row)
+    if (time - Date.parse(row.asked_at) >= app.config.timing.signInMs) {
+      app.db.run('UPDATE sign_ins SET is_open = 0 WHERE name = ?', row.name)
+      cancelSignInRequest(app, row.message_id)
+    }
+  }
+
+  const open = app.db.all<QuestionRow>(
+    "SELECT * FROM questions WHERE status = 'open' AND blocking = 1 AND dialog_thread_id IS NOT NULL",
+  )
+  for (const row of open) {
+    const chat = row.dialog_thread_id!
+    const request = { chat, subject: `Q-${row.number}`, messageId: row.dialog_message_id, askedAt: row.created_at }
+    const lost = !isWorkingChat(app, chat)
+    if (lost) cancelPendingRequest(app, row.dialog_message_id)
+    if (!row.is_told && (lost || needsUser(app, request, time))) tellQuestion(app, row.number)
   }
 }
 
@@ -1525,6 +1597,7 @@ function beginSend(
     if (Date.parse(message.next_try_at) > Date.now()) return null
     if (message.news === 'starts' && !isStartReady(app, message)) return null
     if (!isReportReady(app, message)) return null
+    if (message.news === 'questions') takeQuestions(app, id, threadId)
     let text = textOf(app, message)
     if (message.news !== 'clear' && message.area_project_id !== null && goesToOrchestrator(app, message)) {
       const receiver = { projectId: message.area_project_id, subProjectId: message.target_area_id }
@@ -1571,6 +1644,15 @@ export const HEARD_SIGN_IN_DONE = `SELECT 1 FROM messages WHERE news = 'sign_in_
 
 /** Whether a report still applies. All others are ready. In the transaction of the caller. */
 function isReportReady(app: App, message: MessageRow): boolean {
+  if (message.news === 'questions') {
+    const open = app.db.get(
+      "SELECT 1 FROM questions WHERE status = 'open' AND dialog_message_id = ? AND dialog_thread_id = ?",
+      message.id, message.target,
+    )
+    if (open) return true
+    cancelMessage(app, message.id)
+    return false
+  }
   if (message.news === 'sign_in') {
     const row = signInOfMessage(app, message.id)
     if (row?.is_open && row.dialog_thread_id === message.target) return true
@@ -1825,6 +1907,8 @@ async function settleSend(app: App, message: MessageRow, error: string, urgent: 
   refreshChats(app)
   save(app, message, (current) => {
     if (arrived) finishSend(app, current, urgent)
+    // A close or a lost chat during the send could not cancel the request while it was sending.
+    else if ((current.news === 'questions' || current.news === 'sign_in') && !isReportReady(app, current)) return
     else if (isWake(current) && isForAnother(app, current)) cancelWake(app, current.id)
     // Its area cannot get a message any more.
     else if (current.area_deleted && current.news !== 'sign_in_done' && UNTIL_ARRIVAL.includes(current.news)) cancelReport(app, current)
@@ -2124,6 +2208,9 @@ function roleOf(app: App, threadId: string): 'chat' | 'former-chat' | 'dispatche
 }
 
 function textOf(app: App, message: MessageRow): string {
+  if (message.news === 'questions') {
+    return questionRequestMessage(app.command, openBlockingKeys(app, message.target!), message.ref)
+  }
   // Another text after /compact makes it a normal message.
   if (message.news === 'clear') return message.body === '/clear' ? `/clear ${message.ref}` : message.body!
   if (message.news === 'sign_in') {
@@ -2150,7 +2237,7 @@ function textOf(app: App, message: MessageRow): string {
       app.command,
       `Q-${question.number}`,
       question.question,
-      { text: answer.text, ownWords: answer.option === null },
+      { text: answer.text, ownWords: answer.option === null, isPassedOn: answer.isPassedOn },
       question.thread_id === message.target ? null : asker,
       end,
       message.ref,

@@ -18,7 +18,7 @@ interface NotificationRow {
   read_at: string | null
 }
 
-/** Creates a notification and its push jobs once per dedupe key. It runs in the transaction of the caller. */
+/** Creates a notification once per dedupe key. The push jobs can come later. It runs in the transaction of the caller. */
 function notify(
   app: App,
   notification: {
@@ -31,6 +31,7 @@ function notify(
     title: string
     body: string
   },
+  push: 'held' | 'none' = 'held',
 ): void {
   const added = app.db.run(
     `INSERT OR IGNORE INTO notifications
@@ -46,7 +47,7 @@ function notify(
     notification.body,
     now(),
   )
-  if (added > 0) {
+  if (added > 0 && push === 'held') {
     app.db.run(
       `INSERT INTO push_jobs (subscription_id, notification_id, state, next_try_at, created_at)
        SELECT s.id, n.id, 'pending', n.created_at, n.created_at
@@ -178,6 +179,7 @@ export function notifyQuestion(
   app: App,
   question: { number: number; projectId: string; text: string },
   projectLabel: string,
+  push: 'held' | 'none' = 'held',
 ): void {
   notify(app, {
     kind: 'question',
@@ -186,7 +188,19 @@ export function notifyQuestion(
     questionNumber: question.number,
     title: `Q-${question.number} ${question.text}`,
     body: projectLabel,
-  })
+  }, push)
+}
+
+/** Ask the user now, unless the notification is already read or gone. */
+export function pushNow(app: App, dedupeKey: string): void {
+  app.db.run(
+    `INSERT OR IGNORE INTO push_jobs (subscription_id, notification_id, state, next_try_at, created_at, is_direct)
+     SELECT s.id, n.id, 'pending', :time, :time, 1
+     FROM push_subscriptions s JOIN notifications n ON n.dedupe_key = :key
+     WHERE n.read_at IS NULL AND n.deleted_at IS NULL`,
+    { key: dedupeKey, time: now() },
+  )
+  app.db.changed('notifications')
 }
 
 export function endQuestionNotification(app: App, number: number): void {

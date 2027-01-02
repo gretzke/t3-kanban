@@ -16,7 +16,7 @@ import { dropOrders, orderChat } from './chat-orders.ts'
 import { insertChat, savedState } from './chats.ts'
 import { AppError, badRequest, conflict } from './errors.ts'
 import { cancelWakes, reportReceivers } from './losses.ts'
-import { addRole, cancelRole, cancelStallsElsewhere, endLostSignIns, makeBoardMessagesDue, refreshChats, tellArea } from './outbox.ts'
+import { addRole, cancelRole, cancelStallsElsewhere, checkDialogs, makeBoardMessagesDue, refreshChats, tellArea } from './outbox.ts'
 import { areaLabel, projectById, projectLabel, projectView, showThread, subProjectIn, threadRef, type ProjectRow } from './projects.ts'
 import { areaByName, insertSubProject, isMainPart, tellMainOrchestrator } from './sub-projects.ts'
 
@@ -200,7 +200,7 @@ export function saveOrchestrator(
     cancelStallsElsewhere(app, area, threadId)
     if (subProjectId !== null) tellArea(app, area)
   }
-  endLostSignIns(app)
+  checkDialogs(app)
   // Without the chat of a sub-project the main one gets its messages.
   if (threadId !== null || subProjectId !== null) makeBoardMessagesDue(app, projectId)
   reportReceivers(app)

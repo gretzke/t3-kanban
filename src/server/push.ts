@@ -26,7 +26,7 @@ const RETRY_MS = [10_000, 60_000, 300_000, 1_800_000]
 const MAX_RETRY_AFTER_MS = 3_600_000
 const KEPT_JOBS_MS = 7 * 24 * 3_600_000
 
-const HELD = `j.attempts = 0 AND j.created_at > :since AND s.origin NOT GLOB 'http:*'
+const HELD = `j.is_direct = 0 AND j.attempts = 0 AND j.created_at > :since AND s.origin NOT GLOB 'http:*'
   AND j.notification_id > :released`
 
 interface SubscriptionRow {
@@ -45,6 +45,8 @@ interface JobRow {
   id: number
   subscription_id: number
   notification_id: number
+  is_direct: number
+  created_at: string
   attempts: number
 }
 
@@ -187,7 +189,7 @@ export function createPush(app: App, send: PushRequest, isAtComputer: IsAtComput
     let outcome: Outcome
     try {
       subscription = subscriptionById(app, job.subscription_id)
-      const text = textOf(app, job.notification_id)
+      const text = textOf(app, job)
       if (!subscription || !text) return saveJob(app, job, { state: 'skipped' })
       outcome = await deliver(subscription, text)
     } catch (error) {
@@ -410,7 +412,8 @@ function saveJob(
  * The lock screen shows this text, so it has no context, no answer and no error.
  * Null means that the notification is read, gone or too old.
  */
-function textOf(app: App, notificationId: number): PushText | null {
+function textOf(app: App, job: JobRow): PushText | null {
+  const notificationId = job.notification_id
   const row = app.db.get<{
     kind: NotificationKind
     project_id: string
@@ -433,11 +436,12 @@ function textOf(app: App, notificationId: number): PushText | null {
      LEFT JOIN standing_tasks st ON st.id = COALESCE(q.standing_id, n.standing_id)
      LEFT JOIN tickets t ON t.id = n.ticket_id
      LEFT JOIN projects p ON p.id = t.project_id
-     WHERE n.id = ? AND n.read_at IS NULL AND n.deleted_at IS NULL AND n.created_at > ?
+     WHERE n.id = ? AND n.read_at IS NULL AND n.deleted_at IS NULL AND COALESCE(?, n.created_at) > ?
        -- After the end nobody can answer a question or start a paused task.
        -- An active task can still wait for its last worker, and a failure can be reported after the end.
        AND (st.ends_at <= ? AND (q.number IS NOT NULL OR st.state = 'paused')) IS NOT TRUE`,
     notificationId,
+    job.is_direct ? job.created_at : null,
     new Date(Date.now() - MAX_AGE_MS).toISOString(),
     now(),
   )

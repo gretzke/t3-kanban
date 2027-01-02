@@ -52,8 +52,8 @@ import { ownChatOf } from './receivers.ts'
 import { renewalCommand } from './t3-db.ts'
 
 /**
- * The background agent below the orchestrator chat that gets its messages, except for an ended sign-in and a request
- * of the user for a new dispatcher.
+ * The background agent below the orchestrator chat that gets its messages, except for blocking questions, ended sign-ins
+ * and a request of the user for a new dispatcher.
  */
 
 const MAX_NOTES = 10

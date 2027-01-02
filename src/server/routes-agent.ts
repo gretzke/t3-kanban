@@ -44,7 +44,7 @@ import { uploadMedia } from './media.ts'
 import { tokenSaverNotice, tokenSaverRules } from './messages.ts'
 import { orchestratorInfo, registerOrchestrator } from './orchestrator.ts'
 import { agentContext, findProject, listProjectsForAgent, showThread, threadRef, type ProjectHints, type ProjectRow } from './projects.ts'
-import { askQuestion, getQuestion, listQuestions, withdrawQuestion } from './questions.ts'
+import { askQuestion, getQuestion, listQuestions, passOnAnswer, withdrawQuestion } from './questions.ts'
 import { search } from './search.ts'
 import { tokenSaverChoice } from './settings.ts'
 import { tokenSaverLevel, tokenSaverState } from './token-saver-state.ts'
@@ -85,18 +85,21 @@ const MAX_HITS = 100
  * The routes of the Unix socket. An agent can never answer a question, send a message to a
  * thread, retry one, change a notification or change the settings. Agents can read the token saver choice,
  * the level for their part and the weekly limits in Auto.
- * There are six exceptions. A start time: the server sends the ticket to the orchestrator chat when it is due.
+ * There are nine exceptions. A start time: the server sends the ticket to the orchestrator chat when it is due.
  * A standing task: its worker can make a ticket that goes to that chat, but only for a version that the user
  * approved on the board. A route that starts a standing task or approves a version must never be added here.
  * A dispatcher: the orchestrator chat, and a dispatcher that handed over, can send a message to the present one. The
  * thread id comes from the caller, so each process of the user on this Mac can set it, as for the registration of the
  * chat.
+ * A renewal: a dispatcher can order an empty context for its own thread.
  * A sub-project: a ticket in Todo goes to its receiver if the agent gives it another sub-project or creates it with the
  * name of one, or if the agent is the chat or the dispatcher of another part of the project. The main orchestrator gets
  * one message about a new sub-project that it did not create, with the name and the responsibility that an agent wrote.
  * The order of a chat: an orchestrator that the user asked can create a sub-project, and the board starts a chat for it.
  * An ended sign-in: the board sends one message with a fixed text, a name and a short note to the orchestrator chat,
  * one for each name until it ends. The command "done" sends a fixed text to the threads that joined.
+ * A blocking question: the board asks the orchestrator chat to open a dialog for its open questions.
+ * A dialog answer: only that chat can pass it on. The board reads the words from T3 Code, never from the command.
  */
 export function agentRoutes(app: App): Route[] {
   return [
@@ -376,6 +379,7 @@ export function agentRoutes(app: App): Route[] {
       fillThreadLink(app, threadOf(req))
       return created(question)
     }),
+    route('POST', '/agent/questions/:key/pass-on', ({ req, params }) => ok(passOnAnswer(app, actorOf(req), params[0]!))),
     route('POST', '/agent/questions/:key/withdraw', async ({ req, params, body }) => {
       const reason = optionalText(await body(), 'reason', LIMITS.comment) ?? null
       return ok(await withdrawQuestion(app, actorOf(req), params[0]!, reason))
