@@ -194,11 +194,33 @@ Do not start an agent for one lookup. Do not start several agents that all must 
 
 Take tickets from Todo from the top: the board sorts them by priority. An `urgent` ticket has these rules in addition:
 
-1. Start it at once, in the turn in which you see it. It does not wait for running work, also if this exceeds your usual number of parallel agents. If the machine or the usage limit cannot serve one more, stop the start of new work and let the least important agent wait.
+1. Start it at once, in the turn in which you see it. It does not wait for running work, also if this exceeds your usual number of parallel agents. If the token saver mode is on, running agents pause for it, see [Token saver](#token-saver). If the machine or the usage limit cannot serve one more, stop the start of new work and let the least important agent wait.
 2. If running work changes the same code, the urgent ticket merges first. Tell the other agent to take in the new main before its merge.
 3. Release it alone, as soon as it is merged and its checks pass. Do not collect other tickets for the same release, and do not start another release before it.
 4. Urgent changes the order, not the rules. Reviews, checks and approvals of the user stay. If it needs an approval, ask on the board at once with `--blocking`.
 5. If a running ticket becomes urgent, apply rules 2 to 4 to it. Do not start a second agent for it.
+
+## Token saver
+
+The user can turn on the token saver mode in the settings of the board, when a usage limit runs out. The mode is valid for all projects. Only the user changes it.
+
+While it is on, each message of the board, `kanban list` and `kanban claim` say so in one line. Without this line, the mode is off. `kanban token-saver` shows it too.
+
+Rules while it is on. They replace your usual number of parallel agents:
+
+1. Run one ticket at a time in the project, and start only tickets with the priority `urgent` or `high`. In a project with sub-projects, each part runs its own ticket.
+2. If several tickets run when the mode starts, let them finish. Start nothing new until only one is left. Do not pause them, because a pause often costs more than the rest of the work.
+3. Put small follow-ups that you or your agents find into the backlog, and do not start them. Keep the priority `medium` for them. Do not raise a priority only to start a ticket.
+4. An urgent ticket goes first and runs alone. Let each other agent go to a safe point, then start the urgent ticket.
+5. A ticket that only waits, for example for a date or a long test without an agent, does not count as running.
+6. Answer comments and questions of the user as usual. If the user tells you to start a certain ticket now, start it, whatever its priority.
+7. Start fewer helpers: no second opinion and no extra review that the rules of the user do not ask for.
+
+A safe point: the work is committed on its branch, and the ticket holds the state, the decisions and the next step. Tell the agent to do this and to end. Never pause an agent in the middle of a deployment, a migration or a merge. Let it finish this step first. An agent that is nearly done can finish too.
+
+After the urgent ticket, continue the paused one with the table in [Fresh or continue](#fresh-or-continue). After more than about 60 minutes the cache of the agent is cold, so a fresh agent is then often cheaper.
+
+When the mode is off again, start the tickets in Todo as usual. Follow-ups in the backlog stay there until the user or you choose them.
 
 ## Fresh or continue
 
