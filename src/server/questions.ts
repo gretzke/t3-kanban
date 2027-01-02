@@ -249,7 +249,7 @@ function signInOfQuestion(app: App, number: number): { name: string } | undefine
 function matchesQuestion(dialog: string, key: string, question: string): boolean {
   const normalize = (text: string) => text.trim().replace(/\s+/g, ' ')
   const expected = normalize(question)
-  const text = dialog.trimStart().slice(key.length).trimStart().replace(/^[:.\u2013\u2014]/, '')
+  const text = dialog.trimStart().slice(key.length).replace(/^[:.\u2013\u2014](?=\s)/, '')
   let prefix = ''
   for (const line of text.split(/[\r\n\u2028\u2029]/)) {
     prefix = normalize(`${prefix} ${line}`)
@@ -281,7 +281,7 @@ export function passOnAnswer(app: App, actor: Actor, key: string): { question: Q
     const dialog = dialogs.at(-1)
     const words = dialog?.answer
     if (!words || !matchesQuestion(dialog.question, subject, row.question) || app.db.get(
-      'SELECT 1 FROM messages WHERE thread_id = ? AND first_attempt_at >= ? AND instr(?, ref) > 0',
+      'SELECT 1 FROM messages WHERE thread_id = ? AND attempt_at >= ? AND instr(?, ref) > 0',
       thread, row.created_at, words.join(', '),
     )) {
       throw conflict(`The newest dialog about ${subject} in this thread has no answer that the board can use. ` +

@@ -221,9 +221,27 @@ test('a longer question on the same line cannot supply the answer to a shorter o
   inbox(4)
 })
 
+test('a leading dot in a question belongs to its text', async (t) => {
+  const { ask, pass, t3, read, sent, inbox } = await setup(t)
+  const plain = ask('worker', 'cache/ - delete it?')
+  const hidden = ask('other', '.cache/ - delete it?')
+  const dialog = (question: string) => t3.addDialog('main', { ...completed, questions: [{ ...first, question }] })
+  dialog(plain.key + ' ' + hidden.question)
+  assert.throws(() => pass('main', plain.key), { code: 'conflict' })
+  dialog(plain.key + hidden.question)
+  assert.throws(() => pass('main', plain.key), { code: 'conflict' })
+  assert.equal(read(plain.key).status, 'open')
+  for (const { key, question } of [plain, hidden]) {
+    dialog(key + ' ' + question)
+    assert.equal(pass('main', key).question.answer?.text, 'Red')
+  }
+  await sent('worker', 'other')
+  inbox(2, 0, 0)
+})
+
 test('a question can span lines and a separator can follow the key', async (t) => {
   const { ask, pass, t3, states, inbox } = await setup(t)
-  for (const separator of [':', ' .', '\u2013', '\u2014']) {
+  for (const separator of [':', '.', '\u2013', '\u2014']) {
     const { key } = ask('main', 'Which color?\nFor the logo')
     const question = `${key}${separator} Which   color?\r\nFor the logo\nContext follows here.`
     t3.addDialog('main', { ...completed, questions: [{ ...first, question }] })
@@ -250,6 +268,28 @@ test('only a reference sent to the same chat since the question prevents pass-on
   app.db.run("UPDATE messages SET thread_id = 'other'")
   assert.equal(pass().question.answer?.text, words)
   await sent('main', 'worker')
+})
+
+test('a message retried after the question cannot supply its answer', async (t) => {
+  const { app, board, t3, ask, pass, sent, read, world, inbox } = await setup(t)
+  ask()
+  await board.failSend()
+  world.advance(1)
+  const { key, createdAt } = ask('main')
+  makeBoardMessagesDue(app, DEMO)
+  await sent('main', 'main')
+  const message = app.db.get<{ ref: string; first_attempt_at: string; attempt_at: string }>(
+    "SELECT ref, first_attempt_at, attempt_at FROM messages WHERE state = 'sent'",
+  )!
+  assert.ok(message.first_attempt_at < createdAt && createdAt < message.attempt_at)
+  t3.addDialog('main', {
+    ...completed,
+    questions: [{ ...first, question: key + ': Which color?' }],
+    answers: { color: 'Reference: ' + message.ref },
+  })
+  assert.throws(() => pass('main', key), { code: 'conflict' })
+  assert.equal(read(key).status, 'open')
+  inbox(2)
 })
 
 const long = 'a'.repeat(LIMITS.answer + 1)
