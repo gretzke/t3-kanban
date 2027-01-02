@@ -1,10 +1,26 @@
-import { effect, signal } from '@preact/signals'
+import { computed, effect, signal } from '@preact/signals'
 import type { PushState } from '../src/shared/types.ts'
 import { api, Failure } from './api.ts'
-import { deviceLabel, isIos } from './device.ts'
+import { deviceLabel, isDesktopChromium, isIos } from './device.ts'
 import { currentRequest, endedPushes, isStaleSubscription } from './logic.ts'
+import { pushSupport } from './push-support.ts'
 import { act, board, go } from './state.ts'
 
+const hasPush = 'serviceWorker' in navigator && 'PushManager' in window
+const isChromium = 'userAgentData' in navigator
+const support = pushSupport({
+  version: navigator.userAgent,
+  isChromium,
+  isDesktopChromium: isDesktopChromium(navigator),
+  storage: () => localStorage,
+  isAllowed: () => Notification.permission === 'granted',
+  isOnline: () => navigator.onLine,
+  isConnected: async () => (await api.checkPush()).reachable,
+  wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  now: () => performance.now(),
+})
+
+export const noPush = computed(() => !hasPush || support.missing.value)
 export const push = signal<PushState | null>(null)
 /** Hash of the subscription of this browser. */
 export const ownHash = signal<string | null>(null)
@@ -52,8 +68,11 @@ async function closeEnded() {
 }
 
 /** One change or check at a time, also over all tabs. Else a check removes a subscription that another tab still saves. */
-function locked(run: () => Promise<void>): Promise<void> {
-  return navigator.locks ? navigator.locks.request('push', run) : run()
+function locked(name: string, run: () => Promise<void>, ifAvailable = false): Promise<void> {
+  if (!navigator.locks) return run()
+  return navigator.locks.request(name, { ifAvailable }, async (lock) => {
+    if (lock) await run()
+  })
 }
 
 /** A device that is no longer in the list of the server stays off until the next tap. */
@@ -61,12 +80,12 @@ export async function loadPush() {
   if (busy.value) return
   const isLatest = beginLoad()
   // The list loads again with the next change, so an error here needs no message.
-  await locked(() => check(isLatest)).catch(() => {})
+  await locked('push', () => check(isLatest)).catch(() => {})
 }
 
 async function check(isLatest: () => boolean) {
   if (!isLatest()) return
-  const manager = registration?.pushManager
+  const manager = hasPush ? registration?.pushManager : undefined
   const state = await api.push()
   const subscription = (await manager?.getSubscription()) ?? null
   let hash = subscription && (await hashOf(subscription.endpoint))
@@ -94,36 +113,82 @@ async function hashOf(endpoint: string) {
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')
 }
 
+// The browser can still be working on a request after the time limit.
+let pending: Promise<PushSubscription> | undefined
+
+function subscribe(manager: PushManager) {
+  pending ??= manager.subscribe({ userVisibleOnly: true, applicationServerKey: push.value!.publicKey! }).finally(() => {
+    pending = undefined
+  })
+  return pending
+}
+
+let isTested = false
+
+/** With permission the browser can show whether push works without a tap. Once per page load. */
+export async function testPush() {
+  const manager = registration?.pushManager
+  if (
+    isTested || !isChromium || !hasPush || !manager || !push.value?.available || !push.value.publicKey ||
+    busy.value || Notification.permission !== 'granted' || support.works()
+  ) return
+  isTested = true
+  await locked('push-subscribe', async () => {
+    if (await manager.getSubscription() || Notification.permission !== 'granted') return
+    const result = await support.follow(subscribe(manager), loadPush)
+    // Only the locked check removes an unlisted test subscription, here or on the next load. A tap can reuse it.
+    if (result === 'works') await loadPush()
+  }, true).catch(() => {})
+}
+
 export async function turnOn() {
   const manager = registration!.pushManager
-  const options = { userVisibleOnly: true, applicationServerKey: push.value!.publicKey! }
-  // Safari asks for the permission only if this is the first call after the tap.
-  const subscribing = manager.subscribe(options)
+  // Safari can ask only on the first call after the tap. The question must not hold either lock.
+  const asking = Notification.permission !== 'granted' ? subscribe(manager) : null
   busy.value = true
-  // The other tabs wait for the lock, so the question of the browser must not hold it. An error shows in the change.
-  await subscribing.catch(() => {})
-  await change(async () => {
-    let subscription: PushSubscription
-    try {
-      await subscribing
-      // A check that had the lock at the tap can have removed the subscription.
-      subscription = (await manager.getSubscription()) ?? (await manager.subscribe(options))
-    } catch (error) {
-      if ((error as Error).name === 'NotAllowedError') return
-      throw error
-    }
-    const { endpoint, keys } = subscription.toJSON()
-    try {
-      await api.subscribe({
-        endpoint: endpoint!,
-        keys: { p256dh: keys!.p256dh!, auth: keys!.auth! },
-        label: deviceLabel(navigator),
+  beginLoad()
+  let changing = false
+  try {
+    const answer = asking && (await support.follow(asking, loadPush))
+    // Two tabs can get different addresses. Take push-subscribe before push.
+    await locked('push-subscribe', async () => {
+      if (support.missing.value) return
+      const result = answer ?? (await support.follow(subscribe(manager), loadPush))
+      changing = true
+      await change(async () => {
+        if (checkSubscriptionResult(result)) await saveSubscription(manager)
       })
-    } catch (error) {
-      await subscription.unsubscribe()
-      throw error
-    }
-  })
+    })
+  } finally {
+    if (!changing) busy.value = false
+  }
+}
+
+function checkSubscriptionResult(result: 'works' | 'none' | Error) {
+  if (result === 'works') return true
+  if (result === 'none' || result.name === 'NotAllowedError') return false
+  throw result
+}
+
+async function saveSubscription(manager: PushManager) {
+  // A check that had the lock at the tap can have removed the subscription.
+  let subscription = await manager.getSubscription()
+  if (!subscription) {
+    const retry = subscribe(manager)
+    if (!checkSubscriptionResult(await support.follow(retry, loadPush))) return
+    subscription = await retry
+  }
+  const { endpoint, keys } = subscription.toJSON()
+  try {
+    await api.subscribe({
+      endpoint: endpoint!,
+      keys: { p256dh: keys!.p256dh!, auth: keys!.auth! },
+      label: deviceLabel(navigator),
+    })
+  } catch (error) {
+    await subscription.unsubscribe()
+    throw error
+  }
 }
 
 export function turnOff(hash: string) {
@@ -146,7 +211,10 @@ export async function removeDevice(hash: string) {
 async function change(run: () => Promise<void>) {
   busy.value = true
   beginLoad()
-  await act(() => locked(run))
-  busy.value = false
+  try {
+    await act(() => locked('push', run))
+  } finally {
+    busy.value = false
+  }
   await loadPush()
 }

@@ -15,6 +15,7 @@ import { projectLabel } from './projects.ts'
 import { createVapid, encrypt, newKeyPair, publicKeyOf, type KeyPair } from './push-crypto.ts'
 import { isPushEndpoint, isReceiver } from './push-endpoint.ts'
 
+const PUSH_SERVICE = 'https://fcm.googleapis.com/'
 const MAX_SUBSCRIPTIONS = 20
 const MAX_PARALLEL = 4
 const MAX_ANSWER_BYTES = 2048
@@ -245,6 +246,16 @@ export function createPush(app: App, send: PushRequest, isAtComputer: IsAtComput
       app.db.run("DELETE FROM push_jobs WHERE created_at < ?", limit)
       readUpTo = releasedUpTo
       pump()
+    },
+
+    /** A browser that gives no answer can have no connection or no push service. This tells them apart. */
+    async isReachable(): Promise<boolean> {
+      try {
+        await send(PUSH_SERVICE, {}, Buffer.alloc(0))
+        return true
+      } catch {
+        return false
+      }
     },
 
     state(): PushState {
