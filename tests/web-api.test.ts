@@ -37,3 +37,12 @@ test('an answer without JSON did arrive', async (t) => {
   answer(t, () => new Response('<!doctype html>'))
   await assert.rejects(api.state(), SyntaxError)
 })
+
+test('the push list has the same time limit as the board', async (t) => {
+  const timeout = t.mock.method(AbortSignal, 'timeout', () => new AbortController().signal)
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({}))
+  await api.state()
+  await api.push()
+  assert.deepEqual(timeout.mock.calls.map((call) => call.arguments[0]), [30_000, 30_000])
+  assert.equal(fetch.mock.calls[1].arguments[1]?.signal, timeout.mock.calls[1].result)
+})

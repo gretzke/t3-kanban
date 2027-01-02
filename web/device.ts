@@ -51,3 +51,9 @@ export function viewportGaps(
     keyboard: Math.max(0, rect.bottom - seen - viewport.height),
   }
 }
+
+export function isDesktopChromium(device: object) {
+  if (!('userAgentData' in device)) return false
+  const data = device.userAgentData as { mobile: boolean; platform: string; brands: { brand: string }[] }
+  return data?.mobile === false && data.platform !== 'Android' && !data.brands.some(({ brand }) => brand.includes('Edge'))
+}
