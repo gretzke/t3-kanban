@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { renameSync } from 'node:fs'
 import { test } from 'node:test'
 import { Client } from '../src/cli/client.ts'
 import { COMMANDS } from '../src/cli/commands.ts'
@@ -6,6 +7,7 @@ import { HUMAN } from '../src/server/app.ts'
 import { setSettings } from '../src/server/archive.ts'
 import { MIGRATIONS, openDatabase, type Db } from '../src/server/db.ts'
 import { startOrchestrator } from '../src/server/orchestrator.ts'
+import { addWake } from '../src/server/outbox.ts'
 import { getSettings, isTokenSaverOn } from '../src/server/settings.ts'
 import type { Settings } from '../src/shared/types.ts'
 import { agentIn, AreaApp } from './area-app.ts'
@@ -209,14 +211,17 @@ test('a dispatcher registration between two switches does not shorten the quiet 
   const board = await AreaApp.open(t, [null])
   board.app.config.timing.quietMs = 1000
   board.t3.agents.addRunning({ id: 'worker', parent: 'main' }, board.world.now())
+  const start = Date.now()
   setSettings(board.app, HUMAN, { tokenSaver: 'on' })
   board.addDispatcher(null)
   await board.deliver()
   assert.equal(board.world.sends, 0)
+  board.world.advance(start + 500 - Date.now())
   setSettings(board.app, HUMAN, { tokenSaver: 'off' })
+  board.world.advance(500)
   await board.deliver()
   assert.equal(board.world.sends, 0)
-  board.world.advance(1000)
+  board.world.advance(start + 1500 - Date.now())
   await board.deliver()
   assert.equal(board.world.sends, 1)
   assert.match(board.t3.messages('main-d')[0]!, /^The user turned off/)
@@ -231,7 +236,8 @@ test('a cancelled newer switch supersedes a failed attempt even if work resumes'
   assert.equal(world.sends, 1)
   t3.agents.endRun(run, world.now())
   setSettings(app, HUMAN, { tokenSaver: 'off' })
-  await board.deliver()
+  // The newer switch was cancelled before the worker got to check the earlier attempt.
+  app.db.run("UPDATE messages SET state = 'cancelled' WHERE news = 'token_saver' AND first_attempt_at IS NULL")
   assert.equal(board.messages.length, 1)
   t3.agents.addRunning({ id: 'second', parent: 'main' }, world.now())
   board.pass()
@@ -249,6 +255,59 @@ test('with the watch off the switch is cancelled without a call to T3', async (t
   assert.deepEqual(board.messages, [])
   assert.deepEqual(board.t3.calls('show'), [])
   assert.equal(board.world.sends, 0)
+})
+
+test('a settled chat gets its pending switch when reopened within 24 hours', async (t) => {
+  const board = await AreaApp.open(t, [null])
+  board.t3.agents.addRunning({ id: 'worker', parent: 'main' }, board.world.now())
+  board.settle('main')
+  setSettings(board.app, HUMAN, { tokenSaver: 'on' })
+  board.pass(23 * 60)
+  await board.deliver()
+  assert.deepEqual(board.messages.map(({ state }) => state), ['pending'])
+  assert.equal(board.world.sends, 0)
+  board.settle('main', false)
+  await board.deliver()
+  assert.equal(board.world.sends, 1)
+  checkNotice(board.t3.messages('main')[0]!)
+})
+
+test('a switch expires after 24 hours even while a wake blocks its dispatcher', async (t) => {
+  const board = await AreaApp.open(t, [null])
+  const { app, t3, world } = board
+  board.addDispatcher(null)
+  t3.agents.addRunning({ id: 'worker', parent: 'main-d' }, world.now())
+  world.isOnline = false
+  app.db.tx(() => addWake(app, board.area(null), 'main-d', 'renewed', null))
+  setSettings(app, HUMAN, { tokenSaver: 'on' })
+  await board.deliver()
+  assert.deepEqual(board.messages.map(({ news, state }) => [news, state]), [['wake', 'pending'], ['token_saver', 'pending']])
+  board.pass(24 * 60)
+  await board.deliver()
+  assert.deepEqual(board.messages.map(({ news, state }) => [news, state]), [['wake', 'pending']])
+  assert.equal(world.sends, 0)
+})
+
+test('a temporary failure to read agents delays the switch until the database is back', async (t) => {
+  const board = await AreaApp.open(t, [null])
+  const { app, t3, world } = board
+  t3.agents.addRunning({ id: 'worker', parent: 'main' }, world.now())
+  setSettings(app, HUMAN, { tokenSaver: 'on' })
+  const file = t3.t3Database
+  renameSync(file, `${file}.away`)
+  try {
+    await board.deliver()
+    assert.equal(app.agentWatch.isOff, false)
+    assert.equal(world.sends, 0)
+    const row = app.db.get<{ error: string }>("SELECT error FROM messages WHERE news = 'token_saver' AND state = 'pending'")
+    assert.equal(row?.error, 'The T3 Code database cannot be read')
+  } finally {
+    renameSync(`${file}.away`, file)
+  }
+  world.advance(app.config.timing.inputRetryMs)
+  await board.deliver()
+  assert.equal(world.sends, 1)
+  checkNotice(t3.messages('main')[0]!)
 })
 
 test('a busy chat gets the switch after its request closes, a long settled chat misses it', async (t) => {

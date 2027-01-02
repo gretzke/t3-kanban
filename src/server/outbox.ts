@@ -1319,6 +1319,7 @@ export function createOutboxWorker(app: App): OutboxWorker {
     for (const message of misplacedMessages(app)) {
       if (!isBusy(message.thread_id!, message.id)) occupy(message.thread_id!, message, reconcileMisplaced(app, message.id))
     }
+    cancelObsoleteSwitches(app)
     const open = openMessages(app)
     for (const message of nextMessages(app, open)) {
       const threadId = message.target!
@@ -1338,6 +1339,19 @@ export function createOutboxWorker(app: App): OutboxWorker {
       }
     },
   }
+}
+
+// A switch can expire even if its receiver, a wake or an uncertain attempt prevents the next send.
+function cancelObsoleteSwitches(app: App): void {
+  // Match the partial index on open messages.
+  const pending = app.db.all<MessageRow>(
+    `${SELECT_MESSAGE} WHERE m.state IN ('pending', 'sending') AND m.state <> 'sending' AND m.news = 'token_saver'`,
+  )
+  const obsolete = pending.filter((message) => isObsoleteSwitch(app, message))
+  if (obsolete.length === 0) return
+  app.db.tx(() => {
+    for (const message of obsolete) cancelMessage(app, message.id)
+  })
 }
 
 /** In the order of the send. */
@@ -1361,10 +1375,6 @@ function nextMessages(app: App, open: MessageRow[]): MessageRow[] {
       first.add(key)
     }
     const canGo = message.state === 'pending' && message.target !== null && !isHeldByLoss(message)
-    // A settled chat can stay without a target past the expiry of a switch.
-    if (!canGo && message.state === 'pending' && message.news === 'token_saver' && isObsoleteSwitch(app, message)) {
-      app.db.tx(() => cancelMessage(app, message.id))
-    }
     return canGo && !waitsForWake(message, open) && !waitsForOlder(app, message)
   })
 }
@@ -1593,8 +1603,13 @@ function isTokenSaverReady(app: App, message: MessageRow): boolean {
   if (!isObsoleteSwitch(app, message)) {
     const time = new Date()
     const agents = agentsNow(app, message.own_chat!, null, time)
+    if (agents === null) {
+      if (app.agentWatch.isOff) cancelMessage(app, message.id)
+      else holdBack(app, message, UNREADABLE)
+      return false
+    }
     const { members } = treeOf(app, { projectId: message.project_id, subProjectId: message.sub_project_id })
-    if (agents?.some((agent) => !members.has(agent.threadId) && isAgentBusy(agent, time.getTime()))) return true
+    if (agents.some((agent) => !members.has(agent.threadId) && isAgentBusy(agent, time.getTime()))) return true
   }
   cancelMessage(app, message.id)
   return false

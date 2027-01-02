@@ -492,7 +492,7 @@ These rules apply to agents in all projects while Token saver is on.
 - Put small follow-ups in the backlog.
 - Take an urgent ticket first. If necessary, pause other agents at a safe point.
 
-When you change the mode, each part of a project with running agents gets one message. It goes to the dispatcher or, without one, to the orchestrator chat. If you switch several times in quick succession, the board sends only the last choice.
+When you change the mode, the board checks each part of each project at delivery time. If agents are running there, the board sends one message to the dispatcher or, without one, to the orchestrator chat. If you switch several times in quick succession, the board sends only the last choice. It drops a message that it cannot deliver within 24 hours.
 
 `kanban token-saver` shows the mode and the rules. While the mode is on, messages to orchestrator chats and dispatchers include a reminder. The commands `kanban list` and `kanban claim` show it too, unless you use `--json`. Agents can still claim any ticket.
 
