@@ -53,10 +53,11 @@ import { openProject, projectById } from './projects.ts'
 import { answerQuestion, deleteQuestion, getQuestion, listQuestions } from './questions.ts'
 import { MAX_ENDPOINT } from './push-endpoint.ts'
 import type { Push } from './push.ts'
-import { getSettings, settingsFields } from './settings.ts'
+import { settingsFields } from './settings.ts'
 import { editStanding, endStanding, getStanding, pauseStanding, runStanding, startStanding } from './standing.ts'
 import { createSubProject, deleteSubProject, editSubProject, subProjectArea } from './sub-projects.ts'
 import { isThreadId } from './t3-cli.ts'
+import { settingsView } from './token-saver-state.ts'
 import { setTags } from './tags.ts'
 import {
   addComment,
@@ -147,7 +148,7 @@ export function humanRoutes(app: App, events: Events, push: Push): Route[] {
         }),
       ),
     ),
-    route('GET', '/api/settings', () => ok(getSettings(app))),
+    route('GET', '/api/settings', () => ok(settingsView(app))),
     route('PUT', '/api/settings', async ({ body }) => ok(setSettings(app, HUMAN, settingsFields(await body())))),
 
     route('GET', '/api/drafts', () => ok(listDrafts(app, HUMAN))),

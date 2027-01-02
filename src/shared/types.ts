@@ -579,12 +579,37 @@ export interface BoardState {
   theme: BoardTheme
 }
 
-export const TOKEN_SAVER_CHOICES = ['off', 'on'] as const
+export const TOKEN_SAVER_CHOICES = ['off', 'on', 'auto'] as const
 export type TokenSaverChoice = (typeof TOKEN_SAVER_CHOICES)[number]
 
-/** GET /agent/token-saver. */
-export interface TokenSaver {
+export type TokenSaverLevel = 'off' | 'on' | 'urgent'
+
+export interface TokenSaverAuto {
+  aheadOn: number
+  aheadOff: number
+  urgentLeft: number
+}
+
+export interface AccountLimit {
+  id: string
+  name: string
+  status: 'ok' | 'missing' | 'none'
+  used: number | null
+  elapsed: number | null
+  left: number | null
+  resetsAt: string | null
+  checkedAt: string | null
+}
+
+export interface TokenSaverState {
   isOn: boolean
+  accounts: AccountLimit[]
+}
+
+/** GET /agent/token-saver. */
+export interface TokenSaver extends TokenSaverState {
+  choice: TokenSaverChoice
+  level: TokenSaverLevel
   notice: string | null
   rules: string[]
 }
@@ -596,7 +621,10 @@ export interface Settings {
   theme: ThemeChoice
   appearance: AppearanceChoice
   tokenSaver: TokenSaverChoice
+  tokenSaverAuto: TokenSaverAuto
 }
+
+export type SettingsView = Settings & { tokenSaverState: TokenSaverState }
 
 /**
  * GET /api/archive gives TicketSummary[] without sub-tickets, the newest archived first. All filters are optional.

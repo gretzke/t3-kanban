@@ -1,6 +1,6 @@
 import { LIMITS, type SignIn, type SignInDone, type SignInReport } from '../shared/types.ts'
 import { requireThread, type Actor, type App } from './app.ts'
-import { areaOfDispatcher, areaOfOrchestrator, chatsAbove, isDeleted, mainPart, type AreaId } from './areas.ts'
+import { areaOfOrchestrator, callerArea, mainPart } from './areas.ts'
 import { now } from './db.ts'
 import { conflict } from './errors.ts'
 import { signInReportText } from './messages.ts'
@@ -19,17 +19,11 @@ import {
   type SignInRow,
 } from './sign-in-entries.ts'
 
-function callerArea(app: App, projectId: string, thread: string): AreaId {
-  const own = areaOfOrchestrator(app, thread) ?? areaOfDispatcher(app, thread)
-  if (own) return isDeleted(app, own) ? mainPart(own.projectId) : own
-  return chatsAbove(app, projectId, thread)?.[0]?.area ?? mainPart(projectId)
-}
-
 export function reportEnded(app: App, actor: Actor, project: ProjectRow, name: string, note: string): SignInReport {
   const thread = requireThread(actor)
   refreshChats(app)
   return app.db.tx(() => {
-    const area = callerArea(app, project.id, thread)
+    const area = callerArea(app, project.id, thread) ?? mainPart(project.id)
     const chat = workingChat(app, area)
     const old = signInByName(app, name)
     const report = (row: SignInRow, isNew: boolean): SignInReport => {

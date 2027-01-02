@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { localTime } from '../shared/time.ts'
-import { STATUS_LABELS, type Priority, type SignInReport, type Status, type TicketRef, type TicketSummary } from '../shared/types.ts'
+import { STATUS_LABELS, type Priority, type SignInReport, type Status, type TicketRef, type TicketSummary, type TokenSaverLevel } from '../shared/types.ts'
 import type { LossReason } from './losses.ts'
 import type { StallRow } from './stalls.ts'
 
@@ -21,29 +21,49 @@ export type End =
   /** The tokens of its context if it is over the limit. It renews itself in the same thread, or else it hands over. */
   | { receiver: 'dispatcher'; signInRule: boolean; full: { tokens: number; renews: boolean } | null }
 
-export const TOKEN_SAVER_NOTICE =
-  'Token saver mode is on: one ticket at a time, only urgent or high. See the section "Token saver" of the skill `orchestrator`.'
-
-export const TOKEN_SAVER_RULES = [
-  'Each project runs one ticket at a time, and only an urgent or high one.',
-  'Running tickets finish, but nothing new starts until only one is left.',
-  'Small follow-ups go to the backlog.',
-  'An urgent ticket goes first, also if running agents must pause for it at a safe point.',
-]
-
-export function withTokenSaverNotice(text: string, ref: string): string {
-  const reference = `Reference: ${ref}`
-  return `${text.slice(0, -reference.length)}${TOKEN_SAVER_NOTICE}\n${reference}`
+export function tokenSaverNotice(level: TokenSaverLevel): string | null {
+  if (level === 'off') return null
+  const priority = level === 'urgent' ? 'urgent' : 'urgent or high'
+  return `Token saver mode is on: one ticket at a time, only ${priority}. See the section "Token saver" of the skill \`orchestrator\`.`
 }
 
-export function tokenSaverMessage(cmd: string, isOn: boolean, ref: string, end: End): string {
-  const parts = isOn
-    ? [
-        'The user turned on the token saver mode on the kanban board. It applies to all projects.',
-        TOKEN_SAVER_RULES.map((rule) => `- ${rule}`).join('\n'),
-      ]
-    : ['The user turned off the token saver mode on the kanban board. It applied to all projects. Start tickets again as usual.']
-  return [...parts, `The kanban board sent this message for the user.\n${endLines(cmd, end)}\nReference: ${ref}`].join('\n\n')
+export function tokenSaverRules(level: TokenSaverLevel): string[] {
+  return [
+    level === 'urgent'
+      ? 'Each project runs one ticket at a time, and only an urgent one.'
+      : 'Each project runs one ticket at a time, and only an urgent or high one.',
+    'Running tickets finish, but nothing new starts until only one is left.',
+    'Small follow-ups go to the backlog.',
+    'An urgent ticket goes first, also if running agents must pause for it at a safe point.',
+  ]
+}
+
+export function withTokenSaverNotice(text: string, ref: string, level: TokenSaverLevel): string {
+  const notice = tokenSaverNotice(level)
+  if (!notice) return text
+  const reference = `Reference: ${ref}`
+  return `${text.slice(0, -reference.length)}${notice}\n${reference}`
+}
+
+const AUTO_MESSAGES = {
+  on: 'Token saver mode is on for your part of the project: a weekly usage limit of its agents runs out too fast.',
+  urgent: 'Token saver mode is on for your part of the project, and only urgent tickets can start: little is left of a weekly usage limit of its agents.',
+  off: 'Token saver mode is off for your part of the project. Start tickets again as usual.',
+}
+
+export function tokenSaverMessage(
+  cmd: string,
+  { level, isAuto }: { level: TokenSaverLevel; isAuto: boolean },
+  ref: string,
+  end: End,
+): string {
+  const first = isAuto ? AUTO_MESSAGES[level] : level === 'on'
+    ? 'The user turned on the token saver mode on the kanban board. It applies to all projects.'
+    : 'The user turned off the token saver mode on the kanban board. It applied to all projects. Start tickets again as usual.'
+  const parts = [first]
+  if (level !== 'off') parts.push(tokenSaverRules(level).map((rule) => `- ${rule}`).join('\n'))
+  const from = isAuto ? 'The kanban board sent this message.' : 'The kanban board sent this message for the user.'
+  return [...parts, `${from}\n${endLines(cmd, end)}\nReference: ${ref}`].join('\n\n')
 }
 
 const TO_CHAT: End = { receiver: 'chat', offer: false }

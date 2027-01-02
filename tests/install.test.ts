@@ -130,6 +130,7 @@ test('install twice, use the installed command, uninstall', async (t) => {
   assert.equal(statSync(join(home, 'config.json')).mode & 0o777, 0o600)
   assert.equal(readConfig(home).publicUrl, 'https://my-mac.example.ts.net:8443')
   assert.deepEqual(readConfig(home).allowedLogins, [])
+  assert.equal(readConfig(home).t3Caches, '~/.t3/caches')
   assert.match(first.stdout, /Open on this Mac: http:\/\/127\.0\.0\.1:4170/)
   assert.match(first.stdout, /1\. Allow your Tailscale login:\n {3}\.\/install\.sh --allow-login you@example\.com\n2\. Share/)
   assert.match(first.stdout, /tailscale serve --bg --https=8443 http:\/\/127\.0\.0\.1:4171\n3\. Open https:/)
@@ -149,7 +150,7 @@ test('install twice, use the installed command, uninstall', async (t) => {
 
   const { command, t3 } = createFakeT3(join(folder, 'fake-t3'), [{ id: DEMO, title: 'Demo', root: '/tmp/demo' }])
   const [localPort, tailnetPort] = await freePorts(2)
-  const t3Files = { t3Command: command, t3Database: t3.t3Database, ...storageIn(folder) }
+  const t3Files = { t3Command: command, t3Database: t3.t3Database, t3Caches: join(folder, 'caches'), ...storageIn(folder) }
   const config = { ...readConfig(home), localPort, tailnetPort, ...t3Files, own: 1 }
   writeFileSync(join(home, 'config.json'), JSON.stringify(config))
   writeFileSync(join(home, 'media/data'), 'stays')
@@ -200,7 +201,7 @@ test('a new version that does not start is replaced by the old one', async (t) =
   const { folder, repo, home, bin, run } = setUp(t, { FAKE_BOOTOUT_EXIT: '1' })
   const { command, t3 } = createFakeT3(join(folder, 'fake-t3'), [{ id: DEMO, title: 'Demo', root: '/tmp/demo' }])
   const [localPort, tailnetPort] = await freePorts(2)
-  const config = { localPort, tailnetPort, t3Command: command, t3Database: t3.t3Database, ...storageIn(folder) }
+  const config = { localPort, tailnetPort, t3Command: command, t3Database: t3.t3Database, t3Caches: join(folder, 'caches'), ...storageIn(folder) }
   mkdirSync(home)
   writeFileSync(join(home, 'config.json'), JSON.stringify(config))
   const projects = () => spawnSync(join(bin, 'kanban'), ['projects'], { encoding: 'utf8', cwd: '/' }).stdout

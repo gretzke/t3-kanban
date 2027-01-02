@@ -1,11 +1,13 @@
-import { LIMITS, type Settings, type TicketDetail, type TicketSummary } from '../shared/types.ts'
+import { LIMITS, type Settings, type SettingsView, type TicketDetail, type TicketSummary } from '../shared/types.ts'
 import { HUMAN, requireHuman, type Actor, type App } from './app.ts'
 import { now } from './db.ts'
 import { conflict } from './errors.ts'
 import { endReviewNotification, notifyReview } from './notifications.ts'
-import { addTicketItem, addTokenSaverNews, dropTicketItem, wasAnnounced } from './outbox.ts'
+import { addTicketItem, dropTicketItem, wasAnnounced } from './outbox.ts'
 import { SEARCH_TEXTS, wordsOf } from './search.ts'
-import { getSettings, isTokenSaverOn, writeSettings } from './settings.ts'
+import { getSettings, writeSettings } from './settings.ts'
+import { changeTokenSaver } from './token-saver.ts'
+import { settingsView } from './token-saver-state.ts'
 import { endStart } from './starts.ts'
 import { normalizeTag } from './tags.ts'
 import {
@@ -138,13 +140,11 @@ export function listArchive(app: App, filter: ArchiveFilter): TicketSummary[] {
 }
 
 /** Only the user changes the settings. */
-export function setSettings(app: App, actor: Actor, change: Partial<Settings>): Settings {
+export function setSettings(app: App, actor: Actor, change: Partial<Settings>): SettingsView {
   requireHuman(actor)
-  return app.db.tx(() => {
-    const wasOn = isTokenSaverOn(app)
+  changeTokenSaver(app, change, () => {
     writeSettings(app, change)
-    if (isTokenSaverOn(app) !== wasOn) addTokenSaverNews(app)
     if (change.archiveDoneDays !== undefined) archiveDue(app, new Date())
-    return getSettings(app)
   })
+  return settingsView(app)
 }

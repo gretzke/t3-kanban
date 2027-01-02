@@ -56,7 +56,7 @@ export class ScheduleApp {
     const app = {
       home,
       command: 'kanban',
-      config: { ...config, t3Command: command, timing: { ...config.timing, settleMs: 100, quietMs: 1, quietMaxMs: 1 } },
+      config: { ...config, t3Command: command, t3Caches: join(home, 'caches'), timing: { ...config.timing, settleMs: 100, quietMs: 1, quietMaxMs: 1 } },
       db: await openDatabase(home),
       t3db: new T3Db(t3.t3Database, () => {}),
       agentWatch: newWatchState(),

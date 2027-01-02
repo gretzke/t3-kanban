@@ -8,7 +8,8 @@ import { setSettings } from '../src/server/archive.ts'
 import { MIGRATIONS, openDatabase, type Db } from '../src/server/db.ts'
 import { startOrchestrator } from '../src/server/orchestrator.ts'
 import { addWake, refreshChats } from '../src/server/outbox.ts'
-import { getSettings, isTokenSaverOn } from '../src/server/settings.ts'
+import { getSettings } from '../src/server/settings.ts'
+import { tokenSaverLevel } from '../src/server/token-saver-state.ts'
 import type { Settings } from '../src/shared/types.ts'
 import { agentIn, AreaApp } from './area-app.ts'
 import { runCli } from './cli-runner.ts'
@@ -39,7 +40,7 @@ test('only the user can change the mode, and a partial change keeps it', async (
   assert.equal(await read(), 'off')
   assert.equal(await save({ tokenSaver: 'on' }), 'on')
   assert.equal(await save({ theme: 'iris' }), 'on')
-  for (const tokenSaver of ['auto', true, null]) {
+  for (const tokenSaver of ['unknown', true, null]) {
     assert.equal((await board.webRaw('PUT', '/api/settings', { tokenSaver })).status, 400)
   }
   for (const path of ['/agent/token-saver', '/agent/settings']) {
@@ -56,9 +57,9 @@ test('an unknown saved choice is off and an agent cannot change it', async (t) =
   const { app } = await AreaApp.open(t, [null])
   app.db.run("INSERT INTO settings (key, value) VALUES ('tokenSaver', 'unknown')")
   assert.equal(getSettings(app).tokenSaver, 'off')
-  assert.equal(isTokenSaverOn(app), false)
+  assert.equal(tokenSaverLevel(app, null), 'off')
   assert.throws(() => setSettings(app, agentIn('worker'), { tokenSaver: 'on' }), /Only the user/)
-  assert.equal(isTokenSaverOn(app), false)
+  assert.equal(tokenSaverLevel(app, null), 'off')
 })
 
 test('a switch waiting for input survives a restart and goes out once', async (t) => {
@@ -92,7 +93,7 @@ test('token-saver, list and claim in text and JSON for both choices', async (t) 
     const prefix = isOn ? `${NOTICE}\n\n` : ''
     await board.web('PUT', '/api/settings', { tokenSaver: mode })
     assert.equal(await run('token-saver'), `Token saver mode is ${mode}.\n\nRules while it is on:\n${BULLETS}`)
-    assert.deepEqual(JSON.parse(await run('token-saver', '--json')), { isOn, notice: isOn ? NOTICE : null, rules: RULES })
+    assert.deepEqual(JSON.parse(await run('token-saver', '--json')), { isOn, choice: mode, level: mode, accounts: [], notice: isOn ? NOTICE : null, rules: RULES })
     const { key } = await board.createTicket('Example')
     assert.equal(await run('list', '--status', 'todo'), `${prefix}${key}  todo  Example`)
     const list = JSON.parse(await run('list', '--status', 'todo', '--json'))

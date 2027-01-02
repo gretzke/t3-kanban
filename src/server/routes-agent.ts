@@ -3,7 +3,7 @@ import { LIMITS, type Priority, type Status, type TokenSaver } from '../shared/t
 import { listAgents } from './agents.ts'
 import type { Actor, App } from './app.ts'
 import { archiveTicket, restoreTicket } from './archive.ts'
-import { areaOfOrchestrator, type Area } from './areas.ts'
+import { areaOfOrchestrator, callerArea, type AreaId, type Area } from './areas.ts'
 import { addCommits, commitsField } from './commits.ts'
 import { currentArea, dispatcherInfo, renewOrHandOver, registerDispatcher, removeDispatcher, sendNote } from './dispatcher.ts'
 import { addDoc, deleteDoc, docsOfProject, docsOfTicket, getDoc, updateDoc } from './docs.ts'
@@ -41,12 +41,13 @@ import {
 } from './input.ts'
 import { lookUp, lookupTarget } from './lookup.ts'
 import { uploadMedia } from './media.ts'
-import { TOKEN_SAVER_NOTICE, TOKEN_SAVER_RULES } from './messages.ts'
+import { tokenSaverNotice, tokenSaverRules } from './messages.ts'
 import { orchestratorInfo, registerOrchestrator } from './orchestrator.ts'
 import { agentContext, findProject, listProjectsForAgent, showThread, threadRef, type ProjectHints, type ProjectRow } from './projects.ts'
 import { askQuestion, getQuestion, listQuestions, withdrawQuestion } from './questions.ts'
 import { search } from './search.ts'
-import { isTokenSaverOn } from './settings.ts'
+import { tokenSaverChoice } from './settings.ts'
+import { tokenSaverLevel, tokenSaverState } from './token-saver-state.ts'
 import { listSignIns, reportDone, reportEnded } from './sign-ins.ts'
 import {
   createStanding,
@@ -82,8 +83,8 @@ const MAX_HITS = 100
 
 /**
  * The routes of the Unix socket. An agent can never answer a question, send a message to a
- * thread, retry one, change a notification or change the settings. The only setting an agent
- * can read is whether token saver mode is on.
+ * thread, retry one, change a notification or change the settings. Agents can read the token saver choice,
+ * the level for their part and the weekly limits in Auto.
  * There are six exceptions. A start time: the server sends the ticket to the orchestrator chat when it is due.
  * A standing task: its worker can make a ticket that goes to that chat, but only for a version that the user
  * approved on the board. A route that starts a standing task or approves a version must never be added here.
@@ -99,9 +100,21 @@ const MAX_HITS = 100
  */
 export function agentRoutes(app: App): Route[] {
   return [
-    route('GET', '/agent/token-saver', () => {
-      const isOn = isTokenSaverOn(app)
-      return ok({ isOn, notice: isOn ? TOKEN_SAVER_NOTICE : null, rules: TOKEN_SAVER_RULES } satisfies TokenSaver)
+    route('GET', '/agent/token-saver', async ({ req }) => {
+      let area: AreaId | null = null
+      if (tokenSaverChoice(app) === 'auto') {
+        // A command can list another project, but the limit still belongs to the calling thread.
+        const threadId = threadOf(req)
+        if (threadId) {
+          const project = await findProject(app, { threadId, selector: null, paths: [] }).catch(() => null)
+          if (project && app.t3db.chatState(threadId) !== null) area = callerArea(app, project.id, threadId)
+        }
+      }
+      const level = tokenSaverLevel(app, area)
+      return ok({
+        choice: tokenSaverChoice(app), level, isOn: level !== 'off', notice: tokenSaverNotice(level),
+        rules: tokenSaverRules(level), accounts: tokenSaverState(app, new Date()).accounts,
+      } satisfies TokenSaver)
     }),
     route('GET', '/agent/projects', () => ok(listProjectsForAgent(app))),
     route('GET', '/agent/context', async ({ req }) => ok(await agentContext(app, projectHints(req)))),

@@ -352,7 +352,10 @@ test('the settings for the theme', async (t) => {
   writeMac(join(board.home, 'mac.plist'), 'dark')
   await shows(board, 'the appearance of the Mac', fixed('t3-code', 'dark'))
   const save = (change: object) => board.web<Settings>('PUT', '/api/settings', change)
-  const first = { archiveDoneDays: 7, theme: 't3', appearance: 't3', tokenSaver: 'off' }
+  const first = {
+    archiveDoneDays: 7, theme: 't3', appearance: 't3', tokenSaver: 'off',
+    tokenSaverAuto: { aheadOn: 10, aheadOff: 5, urgentLeft: 15 }, tokenSaverState: { isOn: false, accounts: [] },
+  }
   assert.deepEqual(await board.web('GET', '/api/settings'), first)
   const topics = await listenToChanges(t, board)
   assert.deepEqual(await save({ theme: 'ocean' }), { ...first, theme: 'ocean' })
@@ -360,7 +363,7 @@ test('the settings for the theme', async (t) => {
   await checkPages(board, fixed('ocean', 'dark'))
   assert.deepEqual(await save({ appearance: 'system' }), { ...first, theme: 'ocean', appearance: 'system' })
   await checkPages(board, following('ocean'))
-  const last = { archiveDoneDays: 30, theme: 't3-chat', appearance: 'light', tokenSaver: 'off' }
+  const last = { ...first, archiveDoneDays: 30, theme: 't3-chat', appearance: 'light' }
   assert.deepEqual(await save(last), last)
   await checkPages(board, fixed('t3-chat', 'light'))
   // An older page knows only this one.
@@ -384,11 +387,12 @@ test('the settings for the theme', async (t) => {
 
 test('no test reads the storage of the user', async (t) => {
   const { config } = loadConfig(temporaryFolder(t))
+  assert.ok(config.t3Caches.endsWith('/.t3/caches'))
   assert.ok(config.t3DesktopStorage.endsWith('/Library/Application Support/t3code-v2/Local Storage/leveldb'))
   assert.ok(config.macPreferences.endsWith('/Library/Preferences/.GlobalPreferences.plist'))
   const board = await Board.create(t)
   const used = loadConfig(board.home).config
-  for (const path of [used.t3DesktopStorage, used.macPreferences, dirname(used.t3Database)]) {
+  for (const path of [used.t3Caches, used.t3DesktopStorage, used.macPreferences, dirname(used.t3Database)]) {
     assert.ok(path.startsWith(`${board.home}/`), path)
   }
   assert.ok(!existsSync(used.t3DesktopStorage))

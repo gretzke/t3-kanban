@@ -106,6 +106,15 @@ export const THREAD_QUERIES = {
          ORDER BY updated_at DESC, ordinal DESC LIMIT 1) AS reset_at`,
 }
 
+const ACCOUNT_QUERIES = {
+  threads: AGENT_QUERIES.threads,
+  accounts: `SELECT DISTINCT provider_instance_id AS id
+    FROM json_each(:threads) CROSS JOIN orchestration_v2_projection_runs ON thread_id = json_each.value
+    WHERE provider_instance_id IS NOT NULL AND provider_instance_id <> ''
+      AND (status IN (${ACTIVE_STATUSES.map((status) => `'${status}'`).join(', ')}) OR completed_at >= :since)
+    ORDER BY provider_instance_id`,
+}
+
 export const PROVIDER_QUERIES = {
   current: `SELECT active_provider_thread_id AS id FROM orchestration_v2_projection_threads WHERE thread_id = ?`,
   thread: AGENT_QUERIES.providerThread,
@@ -340,6 +349,28 @@ export class T3Db {
   /** Throws a SchemaError if T3 Code changed its database. All times are ISO texts. The thread keptId is always there. */
   readAgents(chatId: string, endedSince: string, keptId: string | null = null): T3Agent[] | null {
     return this.#use((database) => agentsBelow(database, chatId, endedSince, keptId))
+  }
+
+  /** Include archived agents, but stop at a fork or the chat of another area. */
+  accountsUsed(chatId: string, since: string, otherChats: string[]): string[] | null {
+    return this.#useThreads((database) => {
+      database.exec('BEGIN')
+      const rows = database.prepare(ACCOUNT_QUERIES.threads).all({ chat: chatId })
+      const excluded = new Set(otherChats)
+      const children = new Map<string, string[]>()
+      for (const { id, parent, relationship } of rows) {
+        if (relationship !== 'subagent' || typeof id !== 'string' || typeof parent !== 'string' || excluded.has(id)) continue
+        const list = children.get(parent) ?? []
+        list.push(id)
+        children.set(parent, list)
+      }
+      const threads = new Set([chatId])
+      for (const thread of threads) {
+        for (const child of children.get(thread) ?? []) threads.add(child)
+      }
+      const accounts = database.prepare(ACCOUNT_QUERIES.accounts).all({ threads: JSON.stringify([...threads]), since })
+      return accounts.flatMap(({ id }) => typeof id === 'string' ? [id] : [])
+    }, ACCOUNT_QUERIES)
   }
 
   /** The context after the last turn of the provider. Null if it is not known. */
