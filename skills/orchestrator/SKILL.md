@@ -206,7 +206,7 @@ The user chooses Off, On or Auto for the token saver mode in the settings of the
 
 While the mode is on, each message of the board, `kanban list` and `kanban claim` say so in one line. Without this line, the mode is off. `kanban token-saver` shows the mode, and with Auto also the weekly limits.
 
-The line also names the priorities that can start. If it says "only urgent", little is left of a weekly limit: a `high` ticket in Todo then waits too. Tickets in work go on.
+The line also names the priorities that can start. If it names only `urgent` and not `high`, little is left of a weekly limit: a `high` ticket in Todo then waits too. Tickets in work go on.
 
 Rules while it is on. They replace your usual number of parallel agents:
 
