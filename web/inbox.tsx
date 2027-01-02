@@ -563,7 +563,7 @@ function Answer({ item: q, flow }: { item: QuestionView; flow: AnswerFlow }) {
                 <>
                   {q.answer && (
                     <>
-                      <h2>Your answer</h2>
+                      <h2>{q.answer.isPassedOn ? 'Your answer in T3 Code' : 'Your answer'}</h2>
                       <Markdown text={q.answer.text} />
                     </>
                   )}
