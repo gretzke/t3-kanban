@@ -202,13 +202,15 @@ Take tickets from Todo from the top: the board sorts them by priority. An `urgen
 
 ## Token saver
 
-The user can turn on the token saver mode in the settings of the board, when a usage limit runs out. The mode is valid for all projects. Only the user changes it.
+The user chooses Off, On or Auto for the token saver mode in the settings of the board. Only the user changes this. On is valid for all projects. With Auto, the board turns the mode on and off for each part of a project, when a weekly usage limit of the agents of this part runs out too fast. A part is the project without its sub-projects, or one sub-project.
 
-While it is on, each message of the board, `kanban list` and `kanban claim` say so in one line. Without this line, the mode is off. `kanban token-saver` shows it too.
+While the mode is on, each message of the board, `kanban list` and `kanban claim` say so in one line. Without this line, the mode is off. `kanban token-saver` shows the mode, and with Auto also the weekly limits.
+
+The line also names the priorities that can start. If it says "only urgent", little is left of a weekly limit: a `high` ticket in Todo then waits too. Tickets in work go on.
 
 Rules while it is on. They replace your usual number of parallel agents:
 
-1. Run one ticket at a time in the project, and start only tickets with the priority `urgent` or `high`. In a project with sub-projects, each part runs its own ticket.
+1. Run one ticket at a time in the project, and start only tickets with a priority that the line names: `urgent` or `high`, or only `urgent`. In a project with sub-projects, each part runs its own ticket.
 2. If several tickets run when the mode starts, let them finish. Start nothing new until only one is left. Do not pause them, because a pause often costs more than the rest of the work.
 3. Put small follow-ups that you or your agents find into the backlog, and do not start them. Keep the priority `medium` for them. Do not raise a priority only to start a ticket.
 4. An urgent ticket goes first and runs alone. Let each other agent go to a safe point, then start the urgent ticket.
