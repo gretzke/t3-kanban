@@ -7,7 +7,7 @@ import { HUMAN } from '../src/server/app.ts'
 import { setSettings } from '../src/server/archive.ts'
 import { MIGRATIONS, openDatabase, type Db } from '../src/server/db.ts'
 import { startOrchestrator } from '../src/server/orchestrator.ts'
-import { addWake } from '../src/server/outbox.ts'
+import { addWake, refreshChats } from '../src/server/outbox.ts'
 import { getSettings, isTokenSaverOn } from '../src/server/settings.ts'
 import type { Settings } from '../src/shared/types.ts'
 import { agentIn, AreaApp } from './area-app.ts'
@@ -261,6 +261,7 @@ test('a settled chat gets its pending switch when reopened within 24 hours', asy
   const board = await AreaApp.open(t, [null])
   board.t3.agents.addRunning({ id: 'worker', parent: 'main' }, board.world.now())
   board.settle('main')
+  refreshChats(board.app)
   setSettings(board.app, HUMAN, { tokenSaver: 'on' })
   board.pass(23 * 60)
   await board.deliver()
