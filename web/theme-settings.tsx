@@ -1,4 +1,4 @@
-import { useState } from 'preact/hooks'
+import { useLayoutEffect, useState } from 'preact/hooks'
 import { APPEARANCE_CHOICES, THEME_CHOICES, THEMES } from '../src/shared/theme.ts'
 import { TOKEN_SAVER_CHOICES, type AccountLimit, type TokenSaverAuto } from '../src/shared/types.ts'
 import { Sheet } from './common.tsx'
@@ -17,6 +17,8 @@ export function ThemeSettings({ close }: { close: () => void }) {
   const values = preferences.settings.value
   const pending = preferences.pending.value
   const errors = preferences.errors.value
+  const auto = (pending.tokenSaver ?? values?.tokenSaver) === 'auto'
+  useLayoutEffect(() => () => { preferences.invalidThresholds.value = {} }, [auto])
   return (
     <Sheet title="Settings" close={close}>
       {values ? (
@@ -36,7 +38,7 @@ export function ThemeSettings({ close }: { close: () => void }) {
               {errors[field] && <p class="error" role="alert">{errors[field]}</p>}
             </div>
           ))}
-          {(pending.tokenSaver ?? values.tokenSaver) === 'auto' && (
+          {auto && (
             <>
               <Threshold field="aheadOn" label="Turn on at" />
               <Threshold field="aheadOff" label="Turn off at" />
@@ -57,8 +59,10 @@ export function ThemeSettings({ close }: { close: () => void }) {
 
 function Threshold({ field, label }: { field: keyof TokenSaverAuto; label: string }) {
   const current = preferences.thresholds.value!
-  const [draft, setDraft] = useState<string | null>(null)
-  const error = draft === null ? null : thresholdError(current, field, draft === '' ? NaN : Number(draft))
+  const [typing, setTyping] = useState<string | null>(null)
+  const draft = preferences.invalidThresholds.value[field]
+  const input = typing ?? (Number.isNaN(draft) ? '' : draft)
+  const error = input === undefined ? null : thresholdError(current, field, input === '' ? NaN : Number(input))
   return (
     <div>
       <label>
@@ -69,16 +73,15 @@ function Threshold({ field, label }: { field: keyof TokenSaverAuto; label: strin
             inputMode="numeric"
             min={field === 'aheadOn' ? 1 : 0}
             max={100}
-            value={draft ?? current[field]}
+            value={typing ?? (error ? input : current[field])}
             aria-invalid={!!error}
             aria-describedby={error ? field + '-error' : undefined}
-            onInput={(event) => setDraft(event.currentTarget.value)}
+            onInput={(event) => setTyping(event.currentTarget.value)}
             onChange={(event) => {
-              const value = event.currentTarget.valueAsNumber
-              if (thresholdError(preferences.thresholds.value!, field, value)) return
-              void preferences.saveThreshold(field, value)
-              setDraft(null)
+              void preferences.saveThreshold(field, event.currentTarget.valueAsNumber)
+              setTyping(null)
             }}
+            onBlur={() => setTyping(null)}
           />
           {field === 'urgentLeft' ? '% left' : 'points ahead'}
         </span>

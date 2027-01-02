@@ -61,7 +61,8 @@ function timestamp(value: unknown): number {
 }
 
 function current(checked: number, now: number): boolean {
-  return checked >= now - 2 * HOUR && checked <= now + 5 * 60_000
+  // T3 Code writes the cache only when a value changes, so a quiet account can have an older reading.
+  return checked >= now - 24 * HOUR && checked <= now + 5 * 60_000
 }
 
 function inWindow(reset: number, windowMs: number, now: number): boolean {

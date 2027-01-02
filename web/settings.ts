@@ -47,17 +47,36 @@ export function settingsStore(put: (change: Partial<Settings>) => Promise<Settin
   const showTokenSaver = computed(() => settings.value?.tokenSaverState.isOn ?? false)
   const thresholds = computed(() => pending.value.tokenSaverAuto ?? settings.value?.tokenSaverAuto)
 
+  // An invalid edit stays in the dialog. A change to the other threshold can make both valid together.
+  const invalidThresholds = signal<Partial<TokenSaverAuto>>({})
+
   function saveThreshold(field: keyof TokenSaverAuto, value: number) {
     const current = thresholds.value
-    if (!current || thresholdError(current, field, value)) return
-    return save('tokenSaverAuto', { ...current, [field]: value })
+    if (!current) return
+    const drafts = { ...invalidThresholds.value }
+    if (thresholdError(current, field, value)) {
+      invalidThresholds.value = { ...drafts, [field]: value }
+      return
+    }
+    delete drafts[field]
+    const next = { ...current, [field]: value }
+    if (field !== 'urgentLeft') {
+      const other = field === 'aheadOn' ? 'aheadOff' : 'aheadOn'
+      const draft = drafts[other]
+      if (draft !== undefined && !thresholdError(next, other, draft)) {
+        next[other] = draft
+        delete drafts[other]
+      }
+    }
+    invalidThresholds.value = drafts
+    return save('tokenSaverAuto', next)
   }
 
   function dismiss() {
     alerts.value = {}
   }
 
-  return { settings, pending, errors, alert, save, dismiss, showTokenSaver, thresholds, saveThreshold }
+  return { settings, pending, errors, alert, save, dismiss, showTokenSaver, thresholds, invalidThresholds, saveThreshold }
 }
 
 export function thresholdError(current: TokenSaverAuto, field: keyof TokenSaverAuto, value: number): string | null {

@@ -1,5 +1,11 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { registerHooks } from 'node:module'
 import { test } from 'node:test'
+import { transformSync } from 'esbuild'
+import { h, options } from 'preact'
+import { render } from 'preact-render-to-string'
+import { fakeBrowser, settle } from './fake-page.ts'
 import type { Settings, SettingsView } from '../src/shared/types.ts'
 import { limitText, settingsStore, thresholdError } from '../web/settings.ts'
 
@@ -114,4 +120,86 @@ test('the weekly limit has readable numbers, or the reason they are absent', () 
   assert.match(text[2]!, /[A-Za-z]+ \d\d:\d\d/)
   assert.deepEqual(limitText({ ...account, status: 'none' }), ['No weekly limit'])
   assert.deepEqual(limitText({ ...account, status: 'missing' }), ['No current value'])
+})
+
+test('the rendered settings save both thresholds when one edit makes the other valid', async (t) => {
+  let saved: SettingsView = { ...initial, tokenSaver: 'auto' }
+  const empty = { used: null, elapsed: null, left: null, resetsAt: null, checkedAt: null }
+  saved.tokenSaverState = { isOn: false, accounts: [
+    { ...empty, id: 'a', name: 'Studio', status: 'ok', used: 75, elapsed: 50, left: 25, resetsAt: new Date().toISOString() },
+    { ...empty, id: 'b', name: 'Workshop', status: 'none' },
+    { ...empty, id: 'c', name: 'Notebook', status: 'missing' },
+  ] }
+  const board = { projects: [], tickets: [], standing: [] }
+  const writes: Partial<Settings>[] = []
+  fakeBrowser(t, '/', {}, {
+    navigator: { userAgent: 'Example', platform: 'Example' },
+    async fetch(url: string, { method, body }: RequestInit) {
+      if (url === '/api/state') return Response.json(board)
+      if (url !== '/api/settings') return Response.json([])
+      if (method === 'PUT') {
+        const change = JSON.parse(String(body))
+        writes.push(change)
+        saved = { ...saved, ...change }
+      }
+      return Response.json(saved)
+    },
+  })
+  // Node loads .ts itself. Use the existing JSX transform for the components.
+  const hook = registerHooks({
+    load(url, context, next) {
+      if (url.endsWith('.css')) return { format: 'module', source: '', shortCircuit: true }
+      if (!url.endsWith('.tsx')) return next(url, context)
+      const source = transformSync(readFileSync(new URL(url), 'utf8'), {
+        loader: 'tsx', jsx: 'automatic', jsxImportSource: 'preact', format: 'esm',
+      }).code
+      return { format: 'module', source, shortCircuit: true }
+    },
+  })
+  t.after(() => hook.deregister())
+  const { ThemeSettings } = await import('../web/theme-settings.tsx')
+  const { Board } = await import('../web/board.tsx')
+  const { preferences, refresh } = await import('../web/state.ts')
+  await refresh()
+  assert.doesNotMatch(render(h(Board, {})), /class="token-saver"/)
+  saved = { ...saved, tokenSaverState: { ...saved.tokenSaverState, isOn: true } }
+  await refresh()
+  assert.match(render(h(Board, {})), /class="token-saver"/)
+
+  // Keep the actual input handlers from each render so that a change goes through the store and the API.
+  type Input = { value: number; onInput: (event: object) => void; onChange: (event: object) => void }
+  const fields: Input[] = []
+  const vnode = options.vnode
+  options.vnode = (node) => {
+    vnode?.(node)
+    if (node.type === 'input') fields.push(node.props as unknown as Input)
+  }
+  t.after(() => { options.vnode = vnode })
+  const settings = () => {
+    fields.length = 0
+    return render(h(ThemeSettings, { close() {} }))
+  }
+  const edit = async (index: number, value: number) => {
+    const event = { currentTarget: { value: String(value), valueAsNumber: value } }
+    fields[index].onInput(event)
+    fields[index].onChange(event)
+    await settle()
+    return settings()
+  }
+  const html = settings()
+  assert.equal(fields.length, 3)
+  assert.match(html, /Turn on at.*points ahead.*Turn off at.*points ahead.*Only urgent below.*% left/)
+  assert.match(html, /Studio.*75% used.*50% of week.*Workshop.*No weekly limit.*Notebook.*No current value/)
+  assert.match(await edit(1, 12), /Must be lower than 10/)
+  assert.equal(writes.length, 0)
+  assert.doesNotMatch(await edit(0, 15), /role="alert"/)
+  assert.deepEqual(fields.map((field) => field.value), [15, 12, 15])
+  assert.deepEqual(saved.tokenSaverAuto, { aheadOn: 15, aheadOff: 12, urgentLeft: 15 })
+  await preferences.save('tokenSaverAuto', initial.tokenSaverAuto)
+  await settle()
+  settings()
+  assert.match(await edit(0, 3), /Must be higher than 5/)
+  assert.doesNotMatch(await edit(1, 2), /role="alert"/)
+  assert.deepEqual(fields.map((field) => field.value), [3, 2, 15])
+  assert.deepEqual(saved.tokenSaverAuto, { aheadOn: 3, aheadOff: 2, urgentLeft: 15 })
 })

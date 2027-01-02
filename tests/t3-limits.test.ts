@@ -21,7 +21,7 @@ test('only the general weekly limit and the name leave the cache', (t) => {
       { ...weekly, id: 'seven_day_small', usedPercent: 90 },
       { ...weekly, modelIds: ['small'], usedPercent: 98 },
       { ...weekly, providerIds: ['provider'], usedPercent: 99 },
-    ], at(-120))),
+    ], at(-1440))),
     displayName: '  Sample\nAccount  ', auth: { email: 'secret@example.org', token: 'example-secret' },
   })
   write('b', { ...cache('b', limits([
@@ -35,7 +35,7 @@ test('only the general weekly limit and the name leave the cache', (t) => {
   write('f', cache('f', limits([{ ...weekly, usedPercent: 101 }])))
   const ok = { status: 'ok', resetsAt: weekly.resetsAt, windowMs: 604800000 }
   assert.deepEqual(readLimits(folder, time), [
-    { ...ok, id: 'a', name: 'Sample Account', used: 42, checkedAt: at(-120) },
+    { ...ok, id: 'a', name: 'Sample Account', used: 42, checkedAt: at(-1440) },
     { ...ok, id: 'b', name: 'x'.repeat(60), used: 43, checkedAt: at(5) },
     { id: 'c', name: 'c', status: 'none' },
     { id: 'd', name: 'd', status: 'disabled' },
@@ -55,7 +55,7 @@ test('bad files and stale or incorrect values cannot start or clear a mode', (t)
     JSON.stringify(good).replace('42', 'NaN'), JSON.stringify(good).replace('42', '1e500'),
     { ...good, instanceId: 'other' }, { ...good, enabled: 'true' },
     cache('a', { unavailable: { reason: 'unsupported' } }),
-    ...[limits([]), limits([monthly], at(-121)), limits([weekly], at(-121)), limits([weekly], at(6)),
+    ...[limits([]), limits([monthly], at(-1441)), limits([weekly], at(-1441)), limits([weekly], at(6)),
       limits([weekly], 'yesterday'), limits([{}]), limits([null])].map((value) => cache('a', value)),
     ...[
       { usedPercent: '99' }, { usedPercent: -1 }, { resetsAt: at(-1) }, { resetsAt: at(0) }, { resetsAt: at(10141) },

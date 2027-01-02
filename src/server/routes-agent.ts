@@ -103,10 +103,11 @@ export function agentRoutes(app: App): Route[] {
     route('GET', '/agent/token-saver', async ({ req }) => {
       let area: AreaId | null = null
       if (tokenSaverChoice(app) === 'auto') {
-        const hints = projectHints(req)
-        if (hints.threadId) {
-          const project = await findProject(app, hints).catch(() => null)
-          if (project && app.t3db.chatState(hints.threadId) !== null) area = callerArea(app, project.id, hints.threadId)
+        // A command can list another project, but the limit still belongs to the calling thread.
+        const threadId = threadOf(req)
+        if (threadId) {
+          const project = await findProject(app, { threadId, selector: null, paths: [] }).catch(() => null)
+          if (project && app.t3db.chatState(threadId) !== null) area = callerArea(app, project.id, threadId)
         }
       }
       const level = tokenSaverLevel(app, area)

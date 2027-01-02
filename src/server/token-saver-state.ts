@@ -8,13 +8,13 @@ export interface Account extends Partial<WeeklyLimit> {
   id: string
   name: string
   status: AccountLimit['status']
+  parameters?: TokenSaverAuto
   isAhead: boolean
   isLow: boolean
 }
 
 export interface SavedState {
   readAt: string
-  parameters: TokenSaverAuto
   accounts: Account[]
   parts: (AreaId & { accounts: string[]; level: TokenSaverLevel })[]
 }
@@ -24,8 +24,7 @@ export function loadTokenSaver(app: App): SavedState | null {
   if (!value) return null
   try {
     const state: SavedState = JSON.parse(value)
-    if (!Number.isFinite(Date.parse(state.readAt)) || !state.parameters ||
-        !Array.isArray(state.accounts) || !Array.isArray(state.parts)) return null
+    if (!Number.isFinite(Date.parse(state.readAt)) || !Array.isArray(state.accounts) || !Array.isArray(state.parts)) return null
     if (!state.accounts.every((a) => typeof a.id === 'string' && typeof a.name === 'string' &&
         ['ok', 'missing', 'none'].includes(a.status) && typeof a.isAhead === 'boolean' && typeof a.isLow === 'boolean' &&
         (a.used === undefined ? a.status !== 'ok' : hasLimit(a)))) return null

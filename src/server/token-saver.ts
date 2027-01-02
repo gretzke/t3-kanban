@@ -26,17 +26,18 @@ function accountsAt(
   const current = new Map(readings.map((reading) => [reading.id, reading]))
   const accounts: Account[] = []
   const { aheadOn, aheadOff, urgentLeft } = parameters
-  const old = previous?.parameters
   for (const id of [...new Set([...before.keys(), ...current.keys()])].sort()) {
     const last = before.get(id)
     const value = current.get(id)
     if (value?.status === 'disabled') continue
     if (value?.status === 'ok') {
+      const old = last?.parameters
       const same = last?.resetsAt && Math.abs(Date.parse(last.resetsAt) - Date.parse(value.resetsAt)) < 12 * HOUR
       const wasAhead = same && last.isAhead && old?.aheadOn === aheadOn && old.aheadOff === aheadOff
       const wasLow = same && last.isLow && old?.urgentLeft === urgentLeft
       accounts.push({
         ...value,
+        parameters,
         isAhead: value.used - elapsed(value, now) > (wasAhead ? aheadOff : aheadOn),
         isLow: 100 - value.used < urgentLeft + (wasLow ? 2 : 0),
       })
@@ -57,8 +58,8 @@ function savedReadings(state: SavedState, time: Date): Reading[] {
   return state.accounts.map((account) => {
     const { id, name, status } = account
     if (status === 'ok' && hasLimit(account) && isFresh(account, time.getTime())) {
-      const { used, resetsAt, checkedAt, windowMs } = account
-      return { id, name, status, used, resetsAt, checkedAt, windowMs }
+      const { used, resetsAt, windowMs, checkedAt } = account
+      return { id, name, status, used, resetsAt, windowMs, checkedAt }
     }
     return { id, name, status: status === 'none' ? 'none' : 'missing' }
   })
@@ -84,7 +85,7 @@ function applyReadings(app: App, { readings, parts, previous, time, readAt }: Re
   const accounts = accountsAt(previous, readings, parameters, time.getTime())
   const levels = new Map(accounts.map((account) => [account.id, accountLevel(account)]))
   const state = {
-    readAt, parameters, accounts,
+    readAt, accounts,
     parts: parts.map((part) => ({
       ...part, level: highestLevel(part.accounts.map((id) => levels.get(id) ?? 'off')),
     })),
@@ -104,11 +105,11 @@ function update(app: App, chats: Chats, write: () => void): void {
   })
 }
 
-export function checkTokenSaver(app: App, time: Date, force = false): void {
+export function checkTokenSaver(app: App, time: Date): void {
   if (tokenSaverChoice(app) !== 'auto') return
   const previous = loadTokenSaver(app)
   const age = previous ? time.getTime() - Date.parse(previous.readAt) : Infinity
-  if (!force && age >= 0 && age < READ_INTERVAL) return
+  if (age >= 0 && age < READ_INTERVAL) return
   const chats = areasWithChat(app).filter((area) => !area.hidden)
   const input = collect(app, chats, previous, time, false)
   update(app, chats, () => applyReadings(app, input))
