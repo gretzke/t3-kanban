@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import type { Settings } from '../src/shared/types.ts'
 import { settingsStore } from '../web/settings.ts'
 
-const initial: Settings = { theme: 't3', appearance: 't3', archiveDoneDays: 7 }
+const initial: Settings = { theme: 't3', appearance: 't3', tokenSaver: 'off', archiveDoneDays: 7 }
 
 test('slow settings writes keep the latest choice pending and apply each response before refreshing', async () => {
   const first = Promise.withResolvers<void>()
@@ -52,4 +52,19 @@ test('only saving the failed field clears its error, even after dismissing the g
   assert.match(store.alert.value, /Archive.*Offline/)
   await store.save('theme', 'iris')
   assert.match(store.alert.value, /Theme.*Offline/)
+})
+
+test('the token saver sign can follow the saved value while a new choice waits or fails', async () => {
+  const store = settingsStore(async (change) => {
+    if (change.tokenSaver === 'off') throw new Error('Offline')
+    return { ...initial, ...change }
+  }, () => {})
+  await store.save('tokenSaver', 'on')
+  const saving = store.save('tokenSaver', 'off')
+  assert.equal(store.pending.value.tokenSaver, 'off')
+  assert.equal(store.settings.value?.tokenSaver, 'on')
+  await saving
+  assert.equal(store.pending.value.tokenSaver, undefined)
+  assert.equal(store.settings.value?.tokenSaver, 'on')
+  assert.match(store.errors.value.tokenSaver!, /Token saver.*Offline/)
 })

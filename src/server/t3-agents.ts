@@ -1,4 +1,5 @@
 import type { DatabaseSync, StatementSync } from 'node:sqlite'
+import type { Agent } from '../shared/types.ts'
 
 /** The agents below a chat, from the internal database of T3 Code. */
 
@@ -38,6 +39,23 @@ export interface T3Agent {
   /** Null if T3 Code does not tell it. compactAt is the size at which the provider compacts the context. */
   context: { usedTokens: number; maxTokens: number; compactAt: number | null } | null
   cacheExpiresAt: string | null
+}
+
+/** It works now, or it waits for something that starts it again. */
+export function isAgentBusy(agent: T3Agent, time: number): boolean {
+  return ACTIVE_STATUSES.includes(agent.run.status) || reasonToWait(agent, time) !== null
+}
+
+export function waitsForLimit({ limitResetAt }: T3Agent, time: number): boolean {
+  return limitResetAt !== null && Date.parse(limitResetAt) > time
+}
+
+export function reasonToWait(agent: T3Agent, time: number): Agent['waitsFor'] {
+  if (agent.hasRequest || agent.run.status === 'waiting') return 'user'
+  if (waitsForLimit(agent, time)) return 'limit'
+  if (ACTIVE_STATUSES.includes(agent.run.status)) return null
+  if (agent.isRecent && agent.hasBackgroundTask) return 'background'
+  return agent.isActiveBelow ? 'agents' : null
 }
 
 export type Row = Record<string, unknown>

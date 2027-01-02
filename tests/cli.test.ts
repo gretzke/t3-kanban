@@ -81,6 +81,7 @@ test('each command prints its object with --json', async (t) => {
     [['tag', 'add', key, 'x'], (result) => [result.created, result.ticket.tags], [['x'], ['x']]],
     [['tags'], (tags) => tags, [{ name: 'x', tickets: 1 }]],
     [['tag', 'remove', key, 'x'], (ticket) => ticket.tags, []],
+    [['token-saver'], (mode) => mode.isOn, false],
     [['projects'], (projects) => projects.map((project: Project) => project.prefix), ['DEMO', 'GP']],
     [['orchestrator'], (info) => [info.orchestrator, info.isThisThread], [null, false]],
     [['orchestrator', 'register', '--user-asked'], (info) => [info.orchestrator.id, info.isThisThread], [THREAD, true]],

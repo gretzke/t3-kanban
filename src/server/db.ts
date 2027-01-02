@@ -595,6 +595,18 @@ export const MIGRATIONS = [
   ALTER TABLE dispatchers ADD COLUMN needs_sign_in_rule INTEGER NOT NULL DEFAULT 0;
   UPDATE dispatchers SET needs_sign_in_rule = 1;
   `,
+  `
+  DROP INDEX messages_wakes;
+  DROP INDEX messages_sign_ins;
+  ALTER TABLE messages ADD COLUMN new_news TEXT
+    CHECK (new_news IN ('tickets', 'starts', 'stalls', 'notes', 'loss', 'sub_project', 'role', 'clear', 'wake',
+      'sign_in', 'sign_in_done', 'token_saver'));
+  UPDATE messages SET new_news = news;
+  ALTER TABLE messages DROP COLUMN news;
+  ALTER TABLE messages RENAME COLUMN new_news TO news;
+  CREATE INDEX messages_wakes ON messages(thread_id, attempt_at) WHERE news = 'wake';
+  CREATE INDEX messages_sign_ins ON messages(thread_id, attempt_at) WHERE news = 'sign_in_done';
+  `,
 ]
 
 export async function openDatabase(home: string, migrations: string[] = MIGRATIONS): Promise<Db> {

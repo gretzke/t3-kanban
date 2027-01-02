@@ -1,5 +1,5 @@
 import type { IncomingMessage } from 'node:http'
-import { LIMITS, type Priority, type Status } from '../shared/types.ts'
+import { LIMITS, type Priority, type Status, type TokenSaver } from '../shared/types.ts'
 import { listAgents } from './agents.ts'
 import type { Actor, App } from './app.ts'
 import { archiveTicket, restoreTicket } from './archive.ts'
@@ -41,10 +41,12 @@ import {
 } from './input.ts'
 import { lookUp, lookupTarget } from './lookup.ts'
 import { uploadMedia } from './media.ts'
+import { TOKEN_SAVER_NOTICE, TOKEN_SAVER_RULES } from './messages.ts'
 import { orchestratorInfo, registerOrchestrator } from './orchestrator.ts'
 import { agentContext, findProject, listProjectsForAgent, showThread, threadRef, type ProjectHints, type ProjectRow } from './projects.ts'
 import { askQuestion, getQuestion, listQuestions, withdrawQuestion } from './questions.ts'
 import { search } from './search.ts'
+import { isTokenSaverOn } from './settings.ts'
 import { listSignIns, reportDone, reportEnded } from './sign-ins.ts'
 import {
   createStanding,
@@ -80,7 +82,8 @@ const MAX_HITS = 100
 
 /**
  * The routes of the Unix socket. An agent can never answer a question, send a message to a
- * thread, retry one, change a notification or see the settings. Such a route must not be added here.
+ * thread, retry one, change a notification or change the settings. The only setting an agent
+ * can read is whether token saver mode is on.
  * There are six exceptions. A start time: the server sends the ticket to the orchestrator chat when it is due.
  * A standing task: its worker can make a ticket that goes to that chat, but only for a version that the user
  * approved on the board. A route that starts a standing task or approves a version must never be added here.
@@ -96,6 +99,10 @@ const MAX_HITS = 100
  */
 export function agentRoutes(app: App): Route[] {
   return [
+    route('GET', '/agent/token-saver', () => {
+      const isOn = isTokenSaverOn(app)
+      return ok({ isOn, notice: isOn ? TOKEN_SAVER_NOTICE : null, rules: TOKEN_SAVER_RULES } satisfies TokenSaver)
+    }),
     route('GET', '/agent/projects', () => ok(listProjectsForAgent(app))),
     route('GET', '/agent/context', async ({ req }) => ok(await agentContext(app, projectHints(req)))),
     route('GET', '/agent/tags', async ({ req }) => {

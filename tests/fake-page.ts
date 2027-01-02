@@ -167,7 +167,7 @@ export async function openPage(t: TestContext, route: string, options: Options =
           counts: { openQuestions: server.version },
         }
       case 'settings':
-        return { theme: 't3', appearance: 't3', archiveDoneDays: server.version }
+        return { theme: 't3', appearance: 't3', tokenSaver: 'off', archiveDoneDays: server.version }
       case 'questions':
         return [question]
       case 'questions/DEMO-Q1':

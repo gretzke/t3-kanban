@@ -13,6 +13,7 @@ import {
 import { rankOf } from '../src/shared/order.ts'
 import {
   board,
+  preferences,
   now,
   ticketsByKey,
   questions,
@@ -119,18 +120,31 @@ function Filters({ tickets, issues, search, setSearch, children }: FilterProps) 
           </button>
         </div>
       </div>
-      {(tag.value || grouped.value) && (
-        <button
-          class="reset"
-          onClick={() => {
-            tag.value = ''
-            grouped.value = false
-          }}
-        >
-          <span>{tag.value || 'By tag'}</span>
-          <Icon name="close" size={16} />
-        </button>
-      )}
+      <div class="board-indicators">
+        {(tag.value || grouped.value) && (
+          <button
+            class="reset"
+            onClick={() => {
+              tag.value = ''
+              grouped.value = false
+            }}
+          >
+            <span>{tag.value || 'By tag'}</span>
+            <Icon name="close" size={16} />
+          </button>
+        )}
+        {preferences.settings.value?.tokenSaver === 'on' && (
+          <button
+            class="token-saver"
+            aria-label="Token saver is on, open settings"
+            aria-haspopup="dialog"
+            onClick={() => setDialog('Settings')}
+          >
+            <Icon name="leaf" size={18} />
+            Token saver
+          </button>
+        )}
+      </div>
     </div>
   )
   return (

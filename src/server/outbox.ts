@@ -37,7 +37,9 @@ import {
   signInMessage,
   stallMessage,
   subProjectMessage,
+  tokenSaverMessage,
   wakeMessage,
+  withTokenSaverNotice,
   type End,
   type TicketStart,
   type WakeReason,
@@ -60,6 +62,7 @@ import {
 } from './projects.ts'
 import { answerOf, questionByNumber } from './questions.ts'
 import { receivingArea, withReceivers } from './receivers.ts'
+import { isTokenSaverOn } from './settings.ts'
 import { KEPT_WAIT_MS, lostSignIns, signInOfMessage, type Waiter } from './sign-in-entries.ts'
 import { isAwake, isStillStalled, type Stall, type StallRow } from './stalls.ts'
 import { MAX_SENDS, stepBeforeRepeat, type StartFacts, type Step } from './start-step.ts'
@@ -75,7 +78,7 @@ import {
   type StartRow,
   startsOfMessage,
 } from './starts.ts'
-import { SchemaError, type T3Agent } from './t3-agents.ts'
+import { isAgentBusy, SchemaError, type T3Agent } from './t3-agents.ts'
 import type { T3Calls } from './t3-cli.ts'
 import { agentsSince, renewalCommand, searchStart, type ChatState, type LastTurn, type RenewalCommand } from './t3-db.ts'
 import { parentOf, reportTicket, STANDING_NAME, standingOf, ticketById, type TicketRow } from './tickets.ts'
@@ -101,15 +104,15 @@ const INTERNAL_ERROR = 'Internal error. See logs/server.log.'
  * the chat to its dispatcher, the loss of the dispatcher, a new sub-project for the main orchestrator, or what the chat
  * of a sub-project is responsible for. Clear is the command that empties the context of a dispatcher, and wake is the
  * message that starts it again. An ended sign-in has one request and one message for each waiter when it is done.
- * The kinds never share a message.
+ * A change of token saver mode goes to each area with busy agents. The kinds never share a message.
  */
 type News =
   | 'tickets' | 'starts' | 'stalls' | 'notes' | 'loss' | 'sub_project' | 'role' | 'clear' | 'wake'
-  | 'sign_in' | 'sign_in_done'
+  | 'sign_in' | 'sign_in_done' | 'token_saver'
 
 /** No screen shows these, so they never fail and never need the user. They wait until their arrival is certain. */
 const UNTIL_ARRIVAL: (News | null)[] = [
-  'stalls', 'notes', 'loss', 'sub_project', 'role', 'clear', 'wake', 'sign_in', 'sign_in_done',
+  'stalls', 'notes', 'loss', 'sub_project', 'role', 'clear', 'wake', 'sign_in', 'sign_in_done', 'token_saver',
 ]
 /** The Mac must be online before their send, because the turn would only fail. */
 const NEEDS_CONNECTION: (News | null)[] = ['starts', 'loss', 'clear', 'wake', 'sign_in']
@@ -140,6 +143,8 @@ interface MessageRow {
   /** Null for the main part. */
   area_name: string | null
   area_deleted: number
+  hidden: number | null
+  own_chat: string | null
   /** The area that gets the tickets of this area now. Null is the main part. */
   receiving_id: number | null
   /** The area of the target. */
@@ -223,12 +228,12 @@ const SELECT_MESSAGE = `SELECT m.*, d.thread_id IS NOT NULL AS to_dispatcher, d.
             CASE WHEN chat_state IS NOT 'settled' AND own_chat IS NOT asker_id AND NOT to_ordered
               AND asker_loss IS NOT 'handed_over' THEN asker_id END) END
         WHEN news = 'notes' AND from_dispatcher = 0 THEN own_works_dispatcher
-        WHEN news IN ('stalls', 'notes') THEN COALESCE(own_works_dispatcher, own_works_chat)
+        WHEN news IN ('stalls', 'token_saver', 'notes') THEN COALESCE(own_works_dispatcher, own_works_chat)
         WHEN news IN ('loss', 'role', 'sign_in') THEN own_works_chat
         WHEN news IN ('clear', 'wake') THEN CASE WHEN own_state IS NOT 'settled' AND NOT own_ordered THEN own_dispatcher END
         WHEN news = 'sub_project' THEN COALESCE(main_works_dispatcher, main_works_chat)
         ELSE COALESCE(to_works_dispatcher, to_works_chat) END AS target,
-      CASE WHEN news IN ('stalls', 'notes', 'loss', 'role', 'clear', 'wake', 'sign_in') THEN area_sub_project_id
+      CASE WHEN news IN ('stalls', 'token_saver', 'notes', 'loss', 'role', 'clear', 'wake', 'sign_in') THEN area_sub_project_id
         WHEN news = 'sub_project' THEN NULL ELSE receiving_id END AS target_area_id,
       EXISTS (SELECT 1 FROM message_items i JOIN tickets t ON t.id = i.ticket_id WHERE i.message_id = messages.id
         AND i.comment_id IS NULL AND i.is_obsolete = 0 AND t.priority = 'urgent' AND t.archived_at IS NULL) AS is_urgent
@@ -514,6 +519,18 @@ function lastRenewal(app: App, threadId: string): string | null {
   return app.db.get<{ at: string | null }>(WAKE_QUERIES.lastRenewal, threadId)!.at
 }
 
+/** Wait for the last switch. Whether agents are busy matters only at delivery. */
+export function addTokenSaverNews(app: App): void {
+  const waiting = app.db.all<{ id: number }>(
+    "SELECT id FROM messages WHERE news = 'token_saver' AND state = 'pending' AND first_attempt_at IS NULL",
+  )
+  for (const { id } of waiting) cancelMessage(app, id)
+  const due = new Date(Date.now() + app.config.timing.quietMs).toISOString()
+  for (const area of areasWithChat(app)) {
+    if (!area.hidden) insertMessage(app, 'board', area, null, 'token_saver', due)
+  }
+}
+
 /** Tells the main orchestrator of a new sub-project. No screen shows it, so it can wait long. */
 export function addSubProjectNews(app: App, area: AreaId): void {
   insertMessage(app, 'board', area, null, 'sub_project')
@@ -541,7 +558,7 @@ export function cancelRole(app: App, { subProjectId }: AreaId): void {
 export function cancelReports(app: App, { projectId, subProjectId }: AreaId): void {
   const waiting = app.db.all<MessageRow>(
     `${SELECT_MESSAGE} WHERE m.project_id = ? AND m.sub_project_id IS ? AND m.state = 'pending'
-       AND m.news IN ('stalls', 'notes', 'loss', 'sub_project', 'role', 'clear', 'wake', 'sign_in')`,
+       AND m.news IN ('stalls', 'token_saver', 'notes', 'loss', 'sub_project', 'role', 'clear', 'wake', 'sign_in')`,
     projectId,
     subProjectId,
   )
@@ -628,6 +645,7 @@ function insertMessage(
   { projectId, subProjectId }: AreaId,
   questionNumber: number | null,
   news: News | null,
+  due?: string,
 ): number {
   const time = now()
   return app.db.insert(
@@ -640,7 +658,7 @@ function insertMessage(
     questionNumber,
     news,
     newReference(),
-    time,
+    due ?? time,
     time,
     time,
   )
@@ -852,7 +870,8 @@ export function endLostSignIns(app: App): void {
 export function makeBoardMessagesDue(app: App, projectId: string): void {
   app.db.run(
     `UPDATE messages SET next_try_at = :time, waits_for_input = 0, updated_at = :time
-     WHERE kind = 'board' AND project_id = :project AND state = 'pending'`,
+     WHERE kind = 'board' AND project_id = :project AND state = 'pending'
+       AND (news IS NOT 'token_saver' OR first_attempt_at IS NOT NULL)`,
     { time: now(), project: projectId },
   )
 }
@@ -1300,6 +1319,7 @@ export function createOutboxWorker(app: App): OutboxWorker {
     for (const message of misplacedMessages(app)) {
       if (!isBusy(message.thread_id!, message.id)) occupy(message.thread_id!, message, reconcileMisplaced(app, message.id))
     }
+    cancelObsoleteSwitches(app)
     const open = openMessages(app)
     for (const message of nextMessages(app, open)) {
       const threadId = message.target!
@@ -1319,6 +1339,19 @@ export function createOutboxWorker(app: App): OutboxWorker {
       }
     },
   }
+}
+
+// A switch can expire even if its receiver, a wake or an uncertain attempt prevents the next send.
+function cancelObsoleteSwitches(app: App): void {
+  // Match the partial index on open messages.
+  const pending = app.db.all<MessageRow>(
+    `${SELECT_MESSAGE} WHERE m.state IN ('pending', 'sending') AND m.state <> 'sending' AND m.news = 'token_saver'`,
+  )
+  const obsolete = pending.filter((message) => isObsoleteSwitch(app, message))
+  if (obsolete.length === 0) return
+  app.db.tx(() => {
+    for (const message of obsolete) cancelMessage(app, message.id)
+  })
 }
 
 /** In the order of the send. */
@@ -1489,7 +1522,10 @@ function beginSend(
     if (Date.parse(message.next_try_at) > Date.now()) return null
     if (message.news === 'starts' && !isStartReady(app, message)) return null
     if (!isReportReady(app, message)) return null
-    const text = textOf(app, message)
+    let text = textOf(app, message)
+    if (message.news !== 'clear' && isTokenSaverOn(app) && goesToOrchestrator(app, message)) {
+      text = withTokenSaverNotice(text, message.ref)
+    }
     const urgent = itemsOf(app, id).filter((item) => item.comment_id === null && item.priority === 'urgent')
     app.db.run(
       `UPDATE messages SET state = 'sending', thread_id = :thread, receiver_sub_project_id = :area, attempt_at = :time,
@@ -1544,10 +1580,39 @@ function isReportReady(app: App, message: MessageRow): boolean {
     cancelMessage(app, message.id)
     return false
   }
+  if (message.news === 'token_saver') return isTokenSaverReady(app, message)
   if (message.news === 'stalls') return isStallReady(app, message)
   if (message.news === 'loss') return isLossReady(app, message)
   if (isWake(message)) return isWakeReady(app, message)
   return (message.news !== 'sub_project' && message.news !== 'role') || isRoleReady(app, message)
+}
+
+function isObsoleteSwitch(app: App, message: MessageRow): boolean {
+  if (message.area_deleted || message.hidden || message.own_chat === null) return true
+  if (Date.now() - Date.parse(message.created_at) > 24 * 3_600_000) return true
+  // Even a cancelled switch replaces an earlier attempt.
+  return app.db.get(
+    "SELECT 1 FROM messages WHERE news = 'token_saver' AND project_id = ? AND sub_project_id IS ? AND id > ?",
+    message.project_id,
+    message.sub_project_id,
+    message.id,
+  ) !== undefined
+}
+
+function isTokenSaverReady(app: App, message: MessageRow): boolean {
+  if (!isObsoleteSwitch(app, message)) {
+    const time = new Date()
+    const agents = agentsNow(app, message.own_chat!, null, time)
+    if (agents === null) {
+      if (app.agentWatch.isOff) cancelMessage(app, message.id)
+      else holdBack(app, message, UNREADABLE)
+      return false
+    }
+    const { members } = treeOf(app, { projectId: message.project_id, subProjectId: message.sub_project_id })
+    if (agents.some((agent) => !members.has(agent.threadId) && isAgentBusy(agent, time.getTime()))) return true
+  }
+  cancelMessage(app, message.id)
+  return false
 }
 
 /** The sub-project can be deleted, or its chat cleared or replaced by one that has its own message. */
@@ -1999,13 +2064,17 @@ function needsSignInRule(app: App, message: MessageRow): boolean {
   return app.db.get('SELECT 1 FROM dispatchers WHERE thread_id = ? AND needs_sign_in_rule = 1', message.target) !== undefined
 }
 
+function goesToOrchestrator(app: App, message: MessageRow): boolean {
+  return !!message.to_dispatcher || message.asker_id === null || isOrchestratorChat(app, message.target!)
+}
+
 /** Null if the target is neither a chat nor a dispatcher. */
 function endOf(app: App, message: MessageRow): End | null {
   const target = message.target!
   if (message.to_dispatcher) {
     return { receiver: 'dispatcher', full: fullContextOf(app, target), signInRule: needsSignInRule(app, message) }
   }
-  if (message.asker_id !== null && !isOrchestratorChat(app, target)) return null
+  if (!goesToOrchestrator(app, message)) return null
   return { receiver: 'chat', offer: app.config.dispatcher === 'offer' && hadNoDispatcher(app, message) }
 }
 
@@ -2084,6 +2153,7 @@ function textOf(app: App, message: MessageRow): string {
       missing,
     )
   }
+  if (message.news === 'token_saver') return tokenSaverMessage(app.command, isTokenSaverOn(app), message.ref, end!)
   if (message.news === 'stalls') {
     const dispatcherId = message.to_dispatcher ? message.target : null
     return stallMessage(app.command, stallsOf(app, message.id), Date.now(), message.ref, end!, dispatcherId)

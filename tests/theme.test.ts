@@ -352,7 +352,7 @@ test('the settings for the theme', async (t) => {
   writeMac(join(board.home, 'mac.plist'), 'dark')
   await shows(board, 'the appearance of the Mac', fixed('t3-code', 'dark'))
   const save = (change: object) => board.web<Settings>('PUT', '/api/settings', change)
-  const first = { archiveDoneDays: 7, theme: 't3', appearance: 't3' }
+  const first = { archiveDoneDays: 7, theme: 't3', appearance: 't3', tokenSaver: 'off' }
   assert.deepEqual(await board.web('GET', '/api/settings'), first)
   const topics = await listenToChanges(t, board)
   assert.deepEqual(await save({ theme: 'ocean' }), { ...first, theme: 'ocean' })
@@ -360,7 +360,7 @@ test('the settings for the theme', async (t) => {
   await checkPages(board, fixed('ocean', 'dark'))
   assert.deepEqual(await save({ appearance: 'system' }), { ...first, theme: 'ocean', appearance: 'system' })
   await checkPages(board, following('ocean'))
-  const last = { archiveDoneDays: 30, theme: 't3-chat', appearance: 'light' }
+  const last = { archiveDoneDays: 30, theme: 't3-chat', appearance: 'light', tokenSaver: 'off' }
   assert.deepEqual(await save(last), last)
   await checkPages(board, fixed('t3-chat', 'light'))
   // An older page knows only this one.
