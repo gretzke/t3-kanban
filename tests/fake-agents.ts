@@ -16,6 +16,7 @@ export interface FakeRun {
   requestedAt?: string
   startedAt?: string | null
   completedAt?: string | null
+  account?: string
   model?: string
 }
 
@@ -76,7 +77,7 @@ export class FakeAgents {
     const id = `run:${threadId}:${ordinal}`
     const requestedAt = run.requestedAt ?? run.startedAt ?? new Date().toISOString()
     this.run(
-      `INSERT INTO ${PREFIX}runs VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO ${PREFIX}runs VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       id,
       threadId,
       ordinal,
@@ -84,6 +85,7 @@ export class FakeAgents {
       run.completedAt ?? null,
       JSON.stringify({ startedAt: run.startedAt ?? null, modelSelection: { model: run.model ?? 'demo-model' } }),
       requestedAt,
+      run.account ?? null,
     )
     return id
   }

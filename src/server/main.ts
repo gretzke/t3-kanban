@@ -28,6 +28,7 @@ import { createStandingRunner } from './standing-runs.ts'
 import { T3Cli } from './t3-cli.ts'
 import { T3Db } from './t3-db.ts'
 import { boardTheme, createThemeWatch } from './theme.ts'
+import { checkTokenSaver } from './token-saver.ts'
 
 const MAX_SOCKET_PATH_BYTES = 100
 const PROJECTS_INTERVAL_MS = 60_000
@@ -104,6 +105,14 @@ async function main(): Promise<void> {
     })
   }
   archiveDue(app, new Date())
+  const checkLimits = () => {
+    try {
+      checkTokenSaver(app, new Date())
+    } catch (error) {
+      log('error', 'token-saver.check', { error: messageOf(error) })
+    }
+  }
+  checkLimits()
   outbox.recover()
   void runner.recover()
   void schedule.check(new Date())
@@ -121,6 +130,7 @@ async function main(): Promise<void> {
   const sweep = () => void sweepMedia(app).catch((error) => log('error', 'media.sweep', { error: messageOf(error) }))
   sweep()
   const timers = [
+    setInterval(checkLimits, 60_000),
     setInterval(() => refreshProjects(app), PROJECTS_INTERVAL_MS),
     setInterval(() => refreshChats(app), config.timing.chatCheckMs),
     setInterval(() => archiveDue(app, new Date()), ARCHIVE_INTERVAL_MS),

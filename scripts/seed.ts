@@ -96,6 +96,7 @@ async function openApp(): Promise<App> {
     tailnetPort: port + 1,
     t3Command: join(fake.folder, 't3'),
     t3Database: fake.t3Database,
+    t3Caches: join(home, 'caches'),
     // Without these paths the board would read the theme of the user.
     t3DesktopStorage: join(home, 't3-desktop'),
     macPreferences: join(home, 'mac.plist'),

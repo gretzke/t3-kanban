@@ -37,6 +37,7 @@ import {
   type Tag,
   type TicketDetail,
   type TicketSummary,
+  type AccountLimit,
   type TokenSaver,
   type UpdateDocResult,
 } from '../shared/types.ts'
@@ -146,6 +147,16 @@ async function withTokenSaver(client: Client, values: Values, output: Output): P
   return mode?.notice ? { ...output, text: `${mode.notice}\n\n${output.text}` } : output
 }
 
+function weeklyLimit(account: AccountLimit): string {
+  const { name, status, used, elapsed, left, resetsAt, checkedAt } = account
+  const start = `- ${name}: `
+  if (status === 'none') return start + 'no weekly limit'
+  if (used === null) return start + 'no current value'
+  const missing = status === 'missing' ? 'no current value, last value: ' : ''
+  return start + missing + `${Math.round(used)}% used, ${Math.round(elapsed!)}% of the week elapsed, ${Math.round(left!)}% left, ` +
+    `resets ${localTime(new Date(resetsAt!))}, read ${localTime(new Date(checkedAt!))}`
+}
+
 export const COMMANDS: Record<string, Command> = {
   'token-saver': {
     usage: 'token-saver',
@@ -153,7 +164,12 @@ export const COMMANDS: Record<string, Command> = {
     async run({ client }) {
       const mode = await client.get<TokenSaver>('/agent/token-saver')
       const rules = mode.rules.map((rule) => `- ${rule}`).join('\n')
-      return { json: mode, text: `Token saver mode is ${mode.isOn ? 'on' : 'off'}.\n\nRules while it is on:\n${rules}` }
+      const level = mode.level === 'urgent' ? 'on, only urgent tickets' : mode.level
+      const auto = mode.choice === 'auto'
+      const first = `Token saver mode is ${level}.` + (auto ? ' It is set to Auto.' : '')
+      const lines = [first, '', 'Rules while it is on:', rules]
+      if (auto) lines.push('', 'Weekly limits:', ...mode.accounts.map(weeklyLimit))
+      return { json: mode, text: lines.join('\n') }
     },
   },
   list: {

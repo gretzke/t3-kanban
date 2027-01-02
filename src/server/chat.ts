@@ -8,7 +8,7 @@ import { newChatMessage, newReference, orderedChatMessage, withTokenSaverNotice 
 import { saveOrchestrator } from './orchestrator.ts'
 import { receiverOfTicket, refreshWaitingStarts } from './outbox.ts'
 import { areaLabel, projectLabel, showThread, subProjectById } from './projects.ts'
-import { isTokenSaverOn } from './settings.ts'
+import { tokenSaverLevel } from './token-saver-state.ts'
 import { makeLate, makeProjectLate, startsOfProject } from './starts.ts'
 import type { T3Calls } from './t3-cli.ts'
 import { searchStart } from './t3-db.ts'
@@ -201,7 +201,7 @@ function textOf(app: App, start: ChatStart): string {
   const text = start.origin === 'due'
     ? newChatMessage(label, ref)
     : orderedChatMessage(app.command, areaLabel(app, areaOfStart(app, start)), label, role, ref)
-  return isTokenSaverOn(app) ? withTokenSaverNotice(text, ref) : text
+  return withTokenSaverNotice(text, ref, tokenSaverLevel(app, { projectId, subProjectId }))
 }
 
 /** After all waits, because the Mac can sleep during them. */

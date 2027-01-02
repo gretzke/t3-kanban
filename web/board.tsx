@@ -133,7 +133,7 @@ function Filters({ tickets, issues, search, setSearch, children }: FilterProps) 
             <Icon name="close" size={16} />
           </button>
         )}
-        {preferences.settings.value?.tokenSaver === 'on' && (
+        {preferences.showTokenSaver.value && (
           <button
             class="token-saver"
             aria-label="Token saver is on, open settings"

@@ -107,6 +107,14 @@ export function chatsAbove(app: App, projectId: string, threadId: string): { are
   return found.sort((a, b) => a.buffers.length - b.buffers.length)
 }
 
+/** Null if the search for the nearest chat failed. */
+export function callerArea(app: App, projectId: string, thread: string): AreaId | null {
+  const own = areaOfOrchestrator(app, thread) ?? areaOfDispatcher(app, thread)
+  if (own) return isDeleted(app, own) ? mainPart(own.projectId) : own
+  const above = chatsAbove(app, projectId, thread)
+  return above === null ? null : above[0]?.area ?? mainPart(projectId)
+}
+
 /** All areas with a registered chat. */
 export function areasWithChat(app: App): (Area & { chat: string })[] {
   return allAreas(app, 'chat IS NOT NULL') as (Area & { chat: string })[]

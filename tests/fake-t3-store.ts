@@ -114,7 +114,7 @@ export class FakeT3 {
         CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.lineage.rootThreadId') END);
       CREATE TABLE orchestration_v2_projection_runs (run_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL,
         ordinal INTEGER NOT NULL, status TEXT NOT NULL, completed_at TEXT, payload_json TEXT NOT NULL,
-        requested_at TEXT NOT NULL);
+        requested_at TEXT NOT NULL, provider_instance_id TEXT);
       CREATE UNIQUE INDEX orchestration_v2_projection_runs_thread_ordinal_idx
         ON orchestration_v2_projection_runs(thread_id, ordinal);
       CREATE INDEX orchestration_v2_projection_runs_thread_status_idx
@@ -406,7 +406,7 @@ function addRun(t3: DatabaseSync, threadId: string, payload: object): string {
     .prepare('SELECT COALESCE(MAX(ordinal), 0) + 1 AS ordinal FROM orchestration_v2_projection_runs WHERE thread_id = ?')
     .get(threadId) as { ordinal: number }
   const id = `run:thread:${threadId}:ordinal:${ordinal}`
-  t3.prepare("INSERT INTO orchestration_v2_projection_runs VALUES (?, ?, ?, 'queued', NULL, ?, ?)").run(
+  t3.prepare("INSERT INTO orchestration_v2_projection_runs VALUES (?, ?, ?, 'queued', NULL, ?, ?, NULL)").run(
     id,
     threadId,
     ordinal,

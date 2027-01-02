@@ -484,7 +484,10 @@ test('without the T3 database the message of an archived ticket is uncertain, an
 
 test('the settings are only for the user, and a project of T3 Code that is gone stays with its archive', async (t) => {
   const board = await Board.create(t)
-  const theme = { theme: 't3', appearance: 't3', tokenSaver: 'off' }
+  const theme = {
+    theme: 't3', appearance: 't3', tokenSaver: 'off',
+    tokenSaverAuto: { aheadOn: 10, aheadOff: 5, urgentLeft: 15 }, tokenSaverState: { isOn: false, accounts: [] },
+  }
   assert.deepEqual(await board.web('GET', '/api/settings'), { archiveDoneDays: 7, ...theme })
   for (const days of [1, 3650, null]) {
     assert.deepEqual(await board.web('PUT', '/api/settings', { archiveDoneDays: days }), {

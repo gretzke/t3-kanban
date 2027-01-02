@@ -351,6 +351,7 @@ launchctl kickstart -k gui/$(id -u)/io.github.t3-kanban
 | `allowedLogins` | `[]` | Tailscale logins that can use the board from other devices |
 | `t3Command` | `~/.t3/bin/t3` | Path of the `t3` command |
 | `t3Database` | `~/.t3/userdata/statev2.sqlite` | Path of the T3 Code database |
+| `t3Caches` | `~/.t3/caches` | Folder with the usage limits of T3 Code |
 | `t3DesktopStorage` | `~/Library/Application Support/t3code-v2/Local Storage/leveldb` | Folder with the storage of the T3 Code desktop app, for the [theme](#theme) |
 | `macPreferences` | `~/Library/Preferences/.GlobalPreferences.plist` | File with the appearance of this Mac |
 | `maxUploadMB` | `4096` | Largest upload |
@@ -485,18 +486,26 @@ An urgent message does not interrupt a running turn. A busy chat gets it as its 
 
 ### Token saver
 
-Token saver is off by default. Only you can change it in Settings on the board. When it is on, select the leaf marked `Token saver` to open Settings.
+Choose Off, On or Auto in Settings. Off is the default. On applies to all projects. With Auto, each project and each of its sub-projects has its own mode. The leaf marked `Token saver` appears when the mode is on for at least one part. Select it to open Settings.
 
-These rules apply to agents in all projects while Token saver is on.
+Auto checks the weekly limits every five minutes. Each account counts separately. A part uses the strictest rule of the accounts that its chat, dispatcher or agents used in the last 24 hours. Settings shows the share used and how much of the week has passed.
 
-- Work on one ticket at a time in each project. Start only tickets with `urgent` or `high` priority.
+- Turn on when usage is more than 10 percentage points ahead of the elapsed share of the week. If half the week has passed, using more than 60% turns the mode on.
+- Turn off at 5 points ahead or less. This setting must be lower than the first.
+- Only urgent below 15% left. This applies even when usage is on pace. It ends at 17% left.
+
+These are the defaults. You can change all three. If a value is missing, the last mode of that account stays until its weekly reset. Without a previous value it stays off. An account without a weekly limit does not affect the mode.
+
+While Token saver is on, agents follow these rules.
+
+- Work on one ticket at a time in each project. Start only tickets with `urgent` or `high` priority. If Auto says only urgent, high priority tickets wait.
 - Finish tickets already in progress. If several are in progress, start nothing new until only one is left.
 - Put small follow-ups in the backlog.
 - Take an urgent ticket first. If necessary, pause other agents at a safe point.
 
-When you change the mode, the board checks each part of each project at delivery time. If agents are running there, the board sends one message to the dispatcher or, without one, to the orchestrator chat. If you switch several times in quick succession, the board sends only the last choice. It drops a message that it cannot deliver within 24 hours.
+When the mode changes for a part, the board checks that part at delivery time. If agents are running there, the board sends one message to the dispatcher or, without one, to the orchestrator chat. If you switch several times in quick succession, the board sends only the last choice. It drops a message that it cannot deliver within 24 hours. A part without running agents gets no message when the mode turns off. The reminder disappears from the next message and from `kanban list`.
 
-`kanban token-saver` shows the mode and the rules. While the mode is on, messages to orchestrator chats and dispatchers include a reminder. The commands `kanban list` and `kanban claim` show it too, unless you use `--json`. Agents can still claim any ticket.
+`kanban token-saver` shows the mode and the rules. With Auto it also shows the weekly limits. While the mode is on, messages to orchestrator chats and dispatchers include a reminder. The commands `kanban list` and `kanban claim` show it too, unless you use `--json`. Agents can still claim any ticket.
 
 ### Comments and questions
 
@@ -630,7 +639,8 @@ A person who can put a ticket into Todo gives instructions to an agent with full
 - The local port and the tailnet port are separate. A request from another device cannot use the rules of the local port.
 - The tailnet port accepts only the logins in `allowedLogins`. Tailscale Serve removes a forged `Tailscale-User-Login` header and sets the real one. Without a configured login the port refuses all requests.
 - Other websites in your browser cannot use the board. The server checks `Host`, `Origin` and the fetch metadata, and a change needs a custom header.
-- The `kanban` command uses the socket. An agent can read the token saver mode through the socket but cannot change it. The socket has no route to answer a question, to send a message to a thread, or to change a notification or a setting. It also has no route to delete a sub-project, to list folders or to start a lost dispatcher again. There are seven exceptions. The server sends a ticket with a start time to the orchestrator chat when it is due. It sends a ticket from a standing task that you started. The orchestrator chat, and a dispatcher that handed over, can send a message to the present dispatcher. The present dispatcher can order an empty context for its own thread. In a project with sub-projects, a ticket in Todo that comes from an agent can go to the orchestrator of its part. An agent that creates a sub-project can launch one orchestrator for it, at most 5 in 24 hours for each project. The main orchestrator gets one message about a new sub-project that it did not create itself, with the name and the responsibility that the agent wrote. An agent that reports an ended sign-in sends one message with a short note to an orchestrator chat, and the end of it sends a fixed text to the threads that reported it. The board marks the note as data. The thread id comes from the caller, also when a chat or a dispatcher registers. So each process of your user on this Mac can give another one.
+- With Auto, the server reads weekly usage limits from the local cache files of T3 Code. It reads no credentials and makes no network requests for the limits. A T3 Code update can change this internal format and break the reading.
+- The `kanban` command uses the socket. An agent can read the token saver mode and, with Auto, the weekly limits through the socket. It cannot change the settings. The socket has no route to answer a question, to send a message to a thread, or to change a notification or a setting. It also has no route to delete a sub-project, to list folders or to start a lost dispatcher again. There are seven exceptions. The server sends a ticket with a start time to the orchestrator chat when it is due. It sends a ticket from a standing task that you started. The orchestrator chat, and a dispatcher that handed over, can send a message to the present dispatcher. The present dispatcher can order an empty context for its own thread. In a project with sub-projects, a ticket in Todo that comes from an agent can go to the orchestrator of its part. An agent that creates a sub-project can launch one orchestrator for it, at most 5 in 24 hours for each project. The main orchestrator gets one message about a new sub-project that it did not create itself, with the name and the responsibility that the agent wrote. An agent that reports an ended sign-in sends one message with a short note to an orchestrator chat, and the end of it sends a fixed text to the threads that reported it. The board marks the note as data. The thread id comes from the caller, also when a chat or a dispatcher registers. So each process of your user on this Mac can give another one.
 - The board runs commands of a standing task only after you approved that version in the web app. The check has the full access of your user. The worker of Claude Code has only the permissions that you approved, and it does not load your settings, hooks, plugins and `CLAUDE.md` files.
 - The worker gets the output of a check as data and not as instructions. The board marks a ticket or a question of a worker, because its text can come from other people.
 - A due ticket with a start time can launch an orchestrator with full access to your Mac, also if an agent set the time. You can also launch one on the board. A new sub-project can launch one too, unless you choose an existing chat or use `--no-chat`. If an agent creates the sub-project, it must state that you asked for it, and the board cannot check that. The board launches no orchestrator for another reason.

@@ -62,7 +62,8 @@ import {
 } from './projects.ts'
 import { answerOf, questionByNumber } from './questions.ts'
 import { receivingArea, withReceivers } from './receivers.ts'
-import { isTokenSaverOn } from './settings.ts'
+import { tokenSaverChoice } from './settings.ts'
+import { tokenSaverLevel } from './token-saver-state.ts'
 import { KEPT_WAIT_MS, lostSignIns, signInOfMessage, type Waiter } from './sign-in-entries.ts'
 import { isAwake, isStillStalled, type Stall, type StallRow } from './stalls.ts'
 import { MAX_SENDS, stepBeforeRepeat, type StartFacts, type Step } from './start-step.ts'
@@ -520,14 +521,16 @@ function lastRenewal(app: App, threadId: string): string | null {
 }
 
 /** Wait for the last switch. Whether agents are busy matters only at delivery. */
-export function addTokenSaverNews(app: App): void {
-  const waiting = app.db.all<{ id: number }>(
-    "SELECT id FROM messages WHERE news = 'token_saver' AND state = 'pending' AND first_attempt_at IS NULL",
-  )
-  for (const { id } of waiting) cancelMessage(app, id)
+export function addTokenSaverNews(app: App, areas: AreaId[]): void {
   const due = new Date(Date.now() + app.config.timing.quietMs).toISOString()
-  for (const area of areasWithChat(app)) {
-    if (!area.hidden) insertMessage(app, 'board', area, null, 'token_saver', due)
+  for (const area of areas) {
+    const waiting = app.db.all<{ id: number }>(
+      `SELECT id FROM messages WHERE project_id = ? AND sub_project_id IS ? AND news = 'token_saver'
+         AND state = 'pending' AND first_attempt_at IS NULL`,
+      area.projectId, area.subProjectId,
+    )
+    for (const { id } of waiting) cancelMessage(app, id)
+    insertMessage(app, 'board', area, null, 'token_saver', due)
   }
 }
 
@@ -1523,8 +1526,9 @@ function beginSend(
     if (message.news === 'starts' && !isStartReady(app, message)) return null
     if (!isReportReady(app, message)) return null
     let text = textOf(app, message)
-    if (message.news !== 'clear' && isTokenSaverOn(app) && goesToOrchestrator(app, message)) {
-      text = withTokenSaverNotice(text, message.ref)
+    if (message.news !== 'clear' && message.area_project_id !== null && goesToOrchestrator(app, message)) {
+      const receiver = { projectId: message.area_project_id, subProjectId: message.target_area_id }
+      text = withTokenSaverNotice(text, message.ref, tokenSaverLevel(app, receiver))
     }
     const urgent = itemsOf(app, id).filter((item) => item.comment_id === null && item.priority === 'urgent')
     app.db.run(
@@ -2153,7 +2157,10 @@ function textOf(app: App, message: MessageRow): string {
       missing,
     )
   }
-  if (message.news === 'token_saver') return tokenSaverMessage(app.command, isTokenSaverOn(app), message.ref, end!)
+  if (message.news === 'token_saver') {
+    const level = tokenSaverLevel(app, { projectId: message.project_id, subProjectId: message.sub_project_id })
+    return tokenSaverMessage(app.command, { level, isAuto: tokenSaverChoice(app) === 'auto' }, message.ref, end!)
+  }
   if (message.news === 'stalls') {
     const dispatcherId = message.to_dispatcher ? message.target : null
     return stallMessage(app.command, stallsOf(app, message.id), Date.now(), message.ref, end!, dispatcherId)

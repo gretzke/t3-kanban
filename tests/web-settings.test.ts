@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import type { Settings } from '../src/shared/types.ts'
-import { settingsStore } from '../web/settings.ts'
+import type { Settings, SettingsView } from '../src/shared/types.ts'
+import { limitText, settingsStore, thresholdError } from '../web/settings.ts'
 
-const initial: Settings = { theme: 't3', appearance: 't3', tokenSaver: 'off', archiveDoneDays: 7 }
+const initial: SettingsView = {
+  theme: 't3', appearance: 't3', tokenSaver: 'off', archiveDoneDays: 7,
+  tokenSaverAuto: { aheadOn: 10, aheadOff: 5, urgentLeft: 15 },
+  tokenSaverState: { isOn: false, accounts: [] },
+}
 
 test('slow settings writes keep the latest choice pending and apply each response before refreshing', async () => {
   const first = Promise.withResolvers<void>()
@@ -67,4 +71,47 @@ test('the token saver sign can follow the saved value while a new choice waits o
   assert.equal(store.pending.value.tokenSaver, undefined)
   assert.equal(store.settings.value?.tokenSaver, 'on')
   assert.match(store.errors.value.tokenSaver!, /Token saver.*Offline/)
+})
+
+test('Auto validates against the pending thresholds while a previous change waits', async () => {
+  const first = Promise.withResolvers<void>()
+  const calls: Partial<Settings>[] = []
+  const store = settingsStore(async (change) => {
+    calls.push(change)
+    await first.promise
+    return { ...initial, ...change }
+  }, () => {})
+  store.settings.value = { ...initial, tokenSaver: 'auto' }
+  assert.equal(store.showTokenSaver.value, false)
+  const on = store.saveThreshold('aheadOn', 18)
+  const off = store.saveThreshold('aheadOff', 12)
+  const low = store.saveThreshold('urgentLeft', 25)
+  await Promise.resolve()
+  const current = store.thresholds.value!
+  assert.deepEqual(current, { aheadOn: 18, aheadOff: 12, urgentLeft: 25 })
+  assert.equal(thresholdError(current, 'aheadOn', 12), 'Must be higher than 12')
+  assert.equal(thresholdError(current, 'aheadOff', 18), 'Must be lower than 18')
+  assert.equal(thresholdError(current, 'aheadOn', 0), '1 to 100')
+  assert.equal(thresholdError(current, 'aheadOff', -1), '0 to 100')
+  assert.equal(thresholdError(current, 'urgentLeft', 2.5), '0 to 100')
+  assert.equal(thresholdError(current, 'urgentLeft', NaN), '0 to 100')
+  assert.equal(thresholdError(current, 'aheadOff', 17), null)
+  assert.equal(store.saveThreshold('aheadOff', 20), undefined)
+  assert.equal(calls.length, 1)
+  first.resolve()
+  await Promise.all([on, off, low])
+  assert.equal(calls.length, 3)
+  assert.deepEqual(store.settings.value.tokenSaverAuto, current)
+  assert.deepEqual(store.pending.value, {})
+  store.settings.value = { ...initial, tokenSaver: 'auto', tokenSaverState: { isOn: true, accounts: [] } }
+  assert.equal(store.showTokenSaver.value, true)
+})
+
+test('the weekly limit has readable numbers, or the reason they are absent', () => {
+  const account = { id: 'a', name: 'Example', used: 75.1, elapsed: 49.9, left: 24.9, resetsAt: new Date().toISOString(), checkedAt: null }
+  const text = limitText({ ...account, status: 'ok' })
+  assert.deepEqual(text.slice(0, 2), ['75% used', '50% of week'])
+  assert.match(text[2]!, /[A-Za-z]+ \d\d:\d\d/)
+  assert.deepEqual(limitText({ ...account, status: 'none' }), ['No weekly limit'])
+  assert.deepEqual(limitText({ ...account, status: 'missing' }), ['No current value'])
 })

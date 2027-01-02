@@ -171,7 +171,7 @@ test('a run that waits behind another one is no stall, and its time starts at th
   // One more run in the queue was cancelled in the meantime.
   agents.run("UPDATE orchestration_v2_projection_runs SET ordinal = 3 WHERE run_id = ?", second)
   agents.run(
-    `INSERT INTO orchestration_v2_projection_runs VALUES ('cancelled', 'agent', 2, 'cancelled', ?, '{}', ?)`,
+    `INSERT INTO orchestration_v2_projection_runs VALUES ('cancelled', 'agent', 2, 'cancelled', ?, '{}', ?, NULL)`,
     at(300),
     at(390),
   )
@@ -429,7 +429,7 @@ function fillWithThreads(t3: FakeT3, count: number): void {
         'relationshipToParent', 'subagent', 'rootThreadId', '${CHAT}'), 'text', '${'x'.repeat(2000)}'), 'T' || i, 'p' || i FROM n;
     ${numbers(count)} INSERT INTO ${p}runs SELECT 'r' || i, 't' || i, 1, 'completed',
       CASE WHEN i % 5 = 0 THEN '${at(5)}' ELSE '${at(25 * 60)}' END,
-      json_object('startedAt', '${at(9)}', 'modelSelection', json_object('model', 'demo-model')), '${at(9)}' FROM n;
+      json_object('startedAt', '${at(9)}', 'modelSelection', json_object('model', 'demo-model')), '${at(9)}', NULL FROM n;
     ${numbers(count * 60)} INSERT INTO ${p}turn_items SELECT 'i' || i, 't' || (i % ${count} + 1), 'r' || (i % ${count} + 1),
       i, 'command_execution', 'completed', '${at(6)}', '{}' FROM n;
     ${numbers(count)} INSERT INTO ${p}provider_threads SELECT 'p' || i, 't' || i, '${at(4)}',
